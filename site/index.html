@@ -738,7 +738,7 @@ main>.braid+.band{border-top-color:transparent}
   <div class="tpb-text">
     <h2 class="band-label typed" id="h-tpb">TextPrefBench</h2>
     <p>Predict user choices from text profiles.</p>
-    <p class="tpb-note">Benchmark results, mean NDCG@10 over six datasets. The candidate lists differ from the paper’s, so the scores do too.</p>
+    <p class="tpb-note">Based on the paper's experiments.</p>
     <p class="toplinks"><a href="benchmark.html">See the leaderboard</a></p>
   </div>
   <div class="pfmount" data-paperfig="leaderboard" data-compact data-caption="false" data-controls="false" data-footer="false"><p class="mf-nojs">See the <a href="benchmark.html">leaderboard</a>.</p></div>
@@ -809,7 +809,12 @@ main>.braid+.band{border-top-color:transparent}
       try{PF.render(el,el.getAttribute("data-pf"),{animate:"inview",caption:false,ground:el.dataset.ground})}catch(e){if(W.console)console.warn(e)}
     },d);
   }
-  each("details.mf",function(d){d.addEventListener("toggle",function(){mount(d)})});
+  /* The toggle event can arrive after the first paint, flashing the complete
+     fallback image. Mount on the open attribute change before that paint. */
+  var openings=new MutationObserver(function(records){
+    records.forEach(function(record){mount(record.target)});
+  });
+  each("details.mf",function(d){openings.observe(d,{attributeFilter:["open"]})});
   /* a link to something inside the collapsed section opens it first */
   function reveal(id){
     var t=id?D.getElementById(id):null,d=t&&t.closest?t.closest("details.mf"):null;

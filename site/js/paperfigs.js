@@ -278,6 +278,9 @@
     var hostCap = el.querySelector('figcaption');
     el.innerHTML = '';
     var root = this.root = H('div', 'pf pf-' + id, el);
+    // Drop the panel padding before the first measurement so the diagram
+    // starts at its final width, without a second layout on the next frame.
+    if (id === 'fig2' && opts.ground === 'none') root.classList.add('pf-ground-none');
     this.bar = H('div', 'pf-bar', root);
     this.stage = H('div', 'pf-stage', root);
     this.stage.tabIndex = 0;
@@ -1558,8 +1561,8 @@
     steps: 4, dur: [800, 1100, 1100, 1200],
     draw: function (F, C, svg) {
       // opts.ground 'none' (data-ground="none"): no white backdrop and no panel of its own; it sits on the page's ground
-      var bare = F.o.ground === 'none', gd = bare && groundIsDark(F.root.parentNode, C.dark);
-      F.root.classList.toggle('pf-ground-none', bare); F.root.classList.toggle('pf-ground-dark', !!gd);
+      var bare = F.root.classList.contains('pf-ground-none'), gd = bare && groundIsDark(F.root.parentNode, C.dark);
+      F.root.classList.toggle('pf-ground-dark', !!gd);
       var D = F.data, portrait = C.W < 700, pre = C.id + 'd';
       var vb = portrait ? [0, 0, 356, 650] : D.viewBox;
       var m = C.dark && !bare ? 12 : 0;

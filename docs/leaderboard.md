@@ -31,7 +31,7 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
    | `kind` | `llm` (ranked, in colour) or `baseline` (unranked, striped) |
    | `maker` | For an LLM, its key in [`logos.js`](../site/js/logos.js) |
    | `description`, `details` | Text and extra rows of the hover card |
-   | `footnote` | Only for an unusual run, such as a subsample. It also appears in the grey note below the table |
+   | `footnote` | Only for an unusual run, such as a subsample. It also appears under **Leaderboard details** below the table |
    | `cost_usd` | Cost of the run as scored, or `null`: its tokens at the public list price of the model developer's own API. If the developer has no price, the median of the model's paid hosts on OpenRouter. Count every request, retries included. Reasoning counts as output. No discount for cached input. Do not round it: the build rounds at the end |
    | `cost_off_peak_usd` | Only if the developer has a cheaper off-peak price: the same run at that price. Shown on hover, focus and tap |
    | `cost_note` | The price used and anything unusual about it, shown with the cost and on the model's hover card. Without a `cost_usd`, the reason why there is no price |
@@ -49,15 +49,14 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
 - Six-dataset means and confidence intervals. The interval of the mean treats the six datasets as independent. About 130 people are in more than one, so it is slightly too narrow: by less than 0.0001 for the open-weight models
 - Bars, ranks and the order of rows, on both the benchmark page and the landing page
 - Cost per 1,000 recommendations, so a run on a subsample compares with a full run
-- The rank correlation between datasets, in the grey note below the table
-- The footnotes in that note
+- The rank correlation between datasets and run footnotes under **Leaderboard details**
 - The button below the table, which shows the models after the tenth. Baselines are always listed
 
 ## Check by hand
 
 - [ ] **Logo.** A maker missing from `logos.js` gets a badge with its first letter. Add its logo and colour there, from the developer's own site if possible, and its source and terms to [`logos.md`](../site/js/logos.md).
 - [ ] **Footnotes.** Remove a model's `footnote` when its full run replaces a subsample, as for GPT-6 Luna.
-- [ ] **Retries.** The grey note says how open-weight models were retried. Check that it holds for a new model.
+- [ ] **Retries.** Open **Leaderboard details** below the table and check that the retry policy for open-weight models holds for the new model.
 - [ ] **Rank correlation.** Read the sentence again. It covers every row, baselines included, and is coarse with few rows.
 - [ ] **Baseline text.** If a baseline is refitted, update its `description` and `details`.
 - [ ] **1M Clicks (CF).** Its scores are the `clicks_1m` entry of `reference_results.json`. Versions of that file without the entry stop the build with "No results for 'clicks_1m'". In that case, pass the results as one more `--results` file. To get them, run `python examples/interactions_als.py --max-interactions 1000000 --seed 0 --out clicks_1m.json` in a [full local copy](https://huggingface.co/datasets/acruz/TextPrefBench/blob/main/LINKING.md#rebuild-the-full-benchmark) of the benchmark, then move each dataset's `metrics` to `results` in the schema above.

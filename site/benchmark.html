@@ -180,8 +180,8 @@ table.lb-table .lb-rank{width:2rem;padding-left:0;padding-right:4px;text-align:l
   .lb-datasets .lb-name svg.wide{width:20px;margin:0 -3px 0 0}
 }
 @media (max-width:379px){ .lb-overall .lb-auc{display:none} }
-.notes{margin:14px 0 0;max-width:62rem;font-size:.78rem;line-height:1.6;color:var(--ink3)}
-.notes a{color:inherit}
+.lb-details{margin-top:8px;border-top:1px solid var(--hair)}
+.lb-details p{margin:6px 0 12px;max-width:62rem;font-size:.78rem;line-height:1.6;color:var(--ink3)}
 
 /* hover card */
 .pf-lbcard{max-width:280px}
@@ -227,8 +227,8 @@ main>.band{padding-top:56px;padding-bottom:64px}
 .lb-tabs .qtabs:last-child{order:-1;margin-right:auto}
 .sort .arrow{visibility:hidden}
 th[aria-sort] .arrow,.sort:is(:hover,:focus-visible) .arrow{visibility:visible}
-.notes{max-width:none;text-align:center;text-wrap:balance}
 .uses{margin:0 auto;max-width:44rem;text-align:center;font-size:.98rem;line-height:1.6;color:var(--ink2);text-wrap:balance}
+.uses span{color:var(--ci);font-weight:500}
 .dblock h3{font-size:1rem;letter-spacing:-.005em;margin-bottom:2px}
 .dblock .tablewrap{padding:0;background:none;border:0}
 @media (max-width:820px){ .masthead.sub{padding-top:26px} .masthead.sub .lede{font-size:1rem} .dblock .tablewrap{padding:0} }
@@ -276,7 +276,13 @@ th[aria-sort] .arrow,.sort:is(:hover,:focus-visible) .arrow{visibility:visible}
       <h2 class="sr" id="h-leaderboard">Leaderboard</h2>
       <div class="pfmount" data-paperfig="leaderboard" data-caption="false" data-controls="false" data-footer="false"><p class="mf-nojs">Scores: <a href="data/leaderboard.json">data/leaderboard.json</a>.</p></div>
       <div id="reference" class="lb-box" data-leaderboard><p class="source">Results for each dataset: <a href="data/leaderboard.json">data/leaderboard.json</a>.</p></div>
-      <p class="notes">Mean NDCG@10 over six datasets, with 95% confidence intervals. Striped bars are baselines. Open-weight models: a reply without a score in the expected format was requested again, up to five attempts in total unless the model’s card says otherwise, and pairs still without a score count as 0.5. Ranks follow the overall NDCG@10 of the language models, whichever column is sorted. Costs are estimates from the developer’s list price. They count retries and reasoning, without a discount for cached input. <span data-agreement></span> <span data-run-notes></span></p>
+      <details class="mf lb-details">
+        <summary><span class="mf-name">Leaderboard details</span></summary>
+        <p>Mean NDCG@10 over six datasets, with 95% confidence intervals. Striped bars are baselines. Open-weight models: a reply without a score in the expected format was requested again, up to five attempts in total unless the model’s card says otherwise, and pairs still without a score count as 0.5. Ranks follow the overall NDCG@10 of the language models, whichever column is sorted.</p>
+        <p>Costs are estimates from the developer’s list price. They count retries and reasoning, without a discount for cached input.</p>
+        <p data-agreement></p>
+        <p data-run-notes></p>
+      </details>
     </div>
   </div>
  </div>
@@ -308,7 +314,7 @@ th[aria-sort] .arrow,.sort:is(:hover,:focus-visible) .arrow{visibility:visible}
   <div class="tri" style="--rows:1">
     <div class="gutter"><h2 class="band-label" id="h-evaluate">The data</h2></div>
     <div class="wide r1">
-      <p class="uses">Each user has about 50 items to rank: up to 10 real picks and 40 sampled ones. Tune on <code>train</code>, report on <code>test</code>, and score each item on its own: the rest of the list can give the answer away.</p>
+      <p class="uses"><span class="c-int">Interactions</span>, <span class="c-txt">text</span>, and categorical&nbsp;<span class="c-cat">tags</span> are parallel representations of user preferences.</p>
       <section class="dblock" id="datasets" aria-labelledby="h-datasets">
         <h3 id="h-datasets">Dataset sizes</h3>
         <div class="tablewrap"><table class="ref stats"><thead><tr><th scope="col">Dataset</th><th scope="col">Users <code>test</code></th><th scope="col">Users <code>train</code></th><th scope="col">Test pairs</th><th scope="col">Train pairs</th><th scope="col">Items</th></tr></thead><tbody><tr><th scope="row">Movies &amp; TV<span class="note">Amazon Reviews 2023 · <code>amazon_<wbr>movies_<wbr>tv</code></span></th><td>990</td><td>992</td><td>49,462</td><td>49,560</td><td>72,568</td></tr><tr><th scope="row">Toys &amp; Games<span class="note">Amazon Reviews 2023 · <code>amazon_<wbr>toys_<wbr>games</code></span></th><td>995</td><td>992</td><td>49,742</td><td>49,593</td><td>73,638</td></tr><tr><th scope="row">Digital Music<span class="note">Amazon Reviews 2023 · <code>amazon_<wbr>digital_<wbr>music</code></span></th><td>985</td><td>986</td><td>49,193</td><td>49,256</td><td>103,806</td></tr><tr><th scope="row">Fantasy &amp; Paranormal<span class="note">Goodreads · <code>goodreads_<wbr>fantasy_<wbr>paranormal</code></span></th><td>997</td><td>994</td><td>49,826</td><td>49,668</td><td>42,303</td></tr><tr><th scope="row">History &amp; Biography<span class="note">Goodreads · <code>goodreads_<wbr>history_<wbr>biography</code></span></th><td>986</td><td>992</td><td>49,280</td><td>49,561</td><td>51,573</td></tr><tr><th scope="row">Mystery, Thriller &amp; Crime<span class="note">Goodreads · <code>goodreads_<wbr>mystery_<wbr>thriller_<wbr>crime</code></span></th><td>999</td><td>999</td><td>49,931</td><td>49,919</td><td>49,289</td></tr></tbody></table></div>
