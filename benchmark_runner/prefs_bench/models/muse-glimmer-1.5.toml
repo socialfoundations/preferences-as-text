@@ -1,0 +1,7 @@
+# Muse Glimmer 1.5 (30B). Always reasons; "xhigh" is the default effort. A reply is a series of messages, and the answer is
+# the one addressed to the user. Temperature 1.0, top_p 0.95 and top_k 64 come from its generation config.
+# The template writes today's date into the prompt: fixed here, so that all jobs of a run send the same prompts.
+answer_after = "to=user<|message|>"
+template = { reasoning_effort = "xhigh", current_date = "2026-12-19" }
+sampling = { max_tokens = 32768 }
+engine = { max_model_len = 49152, max_num_seqs = 512, language_model_only = true }  # on 1 GPU with 180 GB
