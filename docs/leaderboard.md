@@ -26,6 +26,7 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
    | Field | Value |
    |---|---|
    | `name`, `subtitle` | Name on the chart, and the short line below it in the table. Say whether the weights are open and whether the model is zero-shot |
+   | `hf_id` | For open weights, the exact Hugging Face repository. Shown at the top of the hover card, so `name` can be short |
    | `kind` | `llm` (ranked if it ran on the full test set, in colour) or `baseline` (unranked, striped) |
    | `maker` | For an LLM, its key in [`logos.js`](../site/js/logos.js) |
    | `description`, `details` | Text and extra rows of the hover card |

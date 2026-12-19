@@ -456,16 +456,13 @@
   },
   {
    "key": "text_deepseek-v4-flash-0731",
-   "name": "DeepSeek V4 Flash (0731)",
+   "name": "DeepSeek V4 Flash",
+   "hf_id": "deepseek-ai/DeepSeek-V4-Flash-0731",
    "subtitle": "Open weights, zero-shot, reasoning on",
    "kind": "llm",
    "maker": "deepseek",
    "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
    "details": [
-    [
-     "Weights",
-     "deepseek-ai/DeepSeek-V4-Flash-0731"
-    ],
     [
      "Reasoning",
      "High effort"
@@ -660,15 +657,12 @@
   {
    "key": "text_nemotron-3.5-super-vl-120b",
    "name": "Nemotron 3.5 Super VL",
+   "hf_id": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
    "subtitle": "Open weights, zero-shot, reasoning on",
    "kind": "llm",
    "maker": "nvidia",
    "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
    "details": [
-    [
-     "Weights",
-     "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"
-    ],
     [
      "Reasoning",
      "On, the default"
@@ -859,15 +853,12 @@
   {
    "key": "text_qwen3.5-122b-a10b",
    "name": "Qwen3.5 122B",
+   "hf_id": "Qwen/Qwen3.5-122B-A10B",
    "subtitle": "Open weights, zero-shot, reasoning on",
    "kind": "llm",
    "maker": "qwen",
    "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
    "details": [
-    [
-     "Weights",
-     "Qwen/Qwen3.5-122B-A10B"
-    ],
     [
      "Reasoning",
      "On, the default"
@@ -1060,16 +1051,13 @@
   },
   {
    "key": "text_mistral-5-nano-preview",
-   "name": "Mistral 5 Nano (preview)",
+   "name": "Mistral 5 Nano",
+   "hf_id": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
    "subtitle": "Open weights, zero-shot, reasoning on",
    "kind": "llm",
    "maker": "mistral",
    "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
    "details": [
-    [
-     "Weights",
-     "mistralai/NemoChonk-Nano-95B-A7B-Preview"
-    ],
     [
      "Reasoning",
      "High effort"
@@ -1259,15 +1247,12 @@
   {
    "key": "text_inkling-small",
    "name": "Inkling Small",
+   "hf_id": "thinkingmachines/Inkling-Small",
    "subtitle": "Open weights, zero-shot, reasoning on",
    "kind": "llm",
    "maker": "thinkingmachines",
    "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
    "details": [
-    [
-     "Weights",
-     "thinkingmachines/Inkling-Small"
-    ],
     [
      "Reasoning",
      "Effort 0.9, the default"
@@ -1457,15 +1442,12 @@
   {
    "key": "text_mistral-small-4-119b-2603",
    "name": "Mistral Small 4",
+   "hf_id": "mistralai/Mistral-Small-4-119B-2603",
    "subtitle": "Open weights, zero-shot, reasoning on",
    "kind": "llm",
    "maker": "mistral",
    "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
    "details": [
-    [
-     "Weights",
-     "mistralai/Mistral-Small-4-119B-2603"
-    ],
     [
      "Reasoning",
      "High effort"
@@ -1654,16 +1636,13 @@
   },
   {
    "key": "text_mimo-v2.6-flash-mopd",
-   "name": "MiMo V2.6 Flash (MOPD)",
+   "name": "MiMo V2.6 Flash",
+   "hf_id": "XiaomiMiMo/MiMo-V2.6-Flash-MOPD",
    "subtitle": "Open weights, zero-shot, reasoning on",
    "kind": "llm",
    "maker": "xiaomi",
    "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
    "details": [
-    [
-     "Weights",
-     "XiaomiMiMo/MiMo-V2.6-Flash-MOPD"
-    ],
     [
      "Reasoning",
      "On, the default"
@@ -1853,15 +1832,12 @@
   {
    "key": "text_qwen3.8-flash-next",
    "name": "Qwen3.8 Flash-Next",
+   "hf_id": "Qwen/Qwen3.8-Flash-Next",
    "subtitle": "Open weights, zero-shot, reasoning on",
    "kind": "llm",
    "maker": "qwen",
    "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
    "details": [
-    [
-     "Weights",
-     "Qwen/Qwen3.8-Flash-Next"
-    ],
     [
      "Reasoning",
      "Extra-high effort, the default"
@@ -2052,15 +2028,12 @@
   {
    "key": "text_glm-5.3-flash",
    "name": "GLM-5.3 Flash",
+   "hf_id": "zai-org/GLM-5.3-Flash",
    "subtitle": "Open weights, zero-shot, reasoning on",
    "kind": "llm",
    "maker": "zai",
    "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
    "details": [
-    [
-     "Weights",
-     "zai-org/GLM-5.3-Flash"
-    ],
     [
      "Reasoning",
      "Maximum effort, the default"
@@ -2254,15 +2227,12 @@
   {
    "key": "text_minimax-m3.1-flash",
    "name": "MiniMax M3.1 Flash",
+   "hf_id": "MiniMaxAI/MiniMax-M3.1-Flash",
    "subtitle": "Open weights, zero-shot, reasoning on",
    "kind": "llm",
    "maker": "minimax",
    "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
    "details": [
-    [
-     "Weights",
-     "MiniMaxAI/MiniMax-M3.1-Flash"
-    ],
     [
      "Reasoning",
      "Maximum effort, adaptive"
@@ -2459,16 +2429,13 @@
   },
   {
    "key": "text_mistral-5-flash-preview",
-   "name": "Mistral 5 Flash (preview)",
+   "name": "Mistral 5 Flash",
+   "hf_id": "mistralai/NemoChonk-Flash-422B-A24B-Preview",
    "subtitle": "Open weights, zero-shot, reasoning on",
    "kind": "llm",
    "maker": "mistral",
    "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
    "details": [
-    [
-     "Weights",
-     "mistralai/NemoChonk-Flash-422B-A24B-Preview"
-    ],
     [
      "Reasoning",
      "High effort"
@@ -2661,16 +2628,13 @@
   },
   {
    "key": "text_deepseek-v4.1-flash-1214",
-   "name": "DeepSeek V4.1 Flash (1214)",
+   "name": "DeepSeek V4.1 Flash",
+   "hf_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
    "subtitle": "Open weights, zero-shot, reasoning on",
    "kind": "llm",
    "maker": "deepseek",
    "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
    "details": [
-    [
-     "Weights",
-     "deepseek-ai/DeepSeek-V4.1-Flash-1214"
-    ],
     [
      "Reasoning",
      "High effort"
@@ -2860,16 +2824,13 @@
   },
   {
    "key": "text_ernie-5.5-flash-preview",
-   "name": "ERNIE 5.5 Flash (preview)",
+   "name": "ERNIE 5.5 Flash",
+   "hf_id": "baidu/ERNIE-5.5-Flash-Preview",
    "subtitle": "Open weights, zero-shot, reasoning on",
    "kind": "llm",
    "maker": "baidu",
    "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
    "details": [
-    [
-     "Weights",
-     "baidu/ERNIE-5.5-Flash-Preview"
-    ],
     [
      "Reasoning",
      "High effort, the default"
@@ -3063,15 +3024,12 @@
   {
    "key": "text_inkling-2-small",
    "name": "Inkling 2 Small",
+   "hf_id": "thinkingmachines/Inkling-2-Small",
    "subtitle": "Open weights, zero-shot, reasoning on",
    "kind": "llm",
    "maker": "thinkingmachines",
    "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
    "details": [
-    [
-     "Weights",
-     "thinkingmachines/Inkling-2-Small"
-    ],
     [
      "Reasoning",
      "Effort 0.9, the default"

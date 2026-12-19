@@ -71,7 +71,8 @@ def summarise(method: dict, entry: dict, datasets: list[dict]) -> dict:
             overall["ci95"] = [round(overall["mean"] - half, 6), round(overall["mean"] + half, 6)]
         scores[key] = {"overall": overall, "datasets": {d["key"]: c for d, c in zip(datasets, cells)}}
 
-    kept = ("key", "name", "subtitle", "kind", "maker", "glyph", "description", "details", "footnote", "cost_note")
+    kept = ("key", "name", "hf_id", "subtitle", "kind", "maker", "glyph", "description", "details", "footnote",
+            "cost_note")
     out = {k: method[k] for k in kept if method.get(k) is not None}
     out["n_users"] = [tests[d["key"]]["n_users"] for d in datasets]
     out["scores"] = scores

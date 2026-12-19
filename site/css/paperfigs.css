@@ -211,6 +211,7 @@
 .pf:is(.pf-fig4,.pf-fig4tt) .pf-uihint { white-space:normal; }
 
 /* leaderboard: the hover card of a method */
+.pf-tip .pf-hf { margin-bottom: 5px; font: 11px/1.4 var(--mono, monospace); letter-spacing: -.02em; overflow-wrap: anywhere; }
 .pf-tip .pf-lbcard .pf-th { font-size: 14px; gap: 8px; }
 .pf-tip .pf-lbcard .pf-th svg { width: 20px; height: 20px; flex: none; }
 .pf-tip .pf-lbcard p { margin: 0 0 6px; white-space: normal; }

@@ -2204,7 +2204,7 @@
       rows.push(['Test users', (few < most ? few + ' to ' : '') + most + ' per dataset']);
       if (m.cost) rows.push(['Cost', 'About ' + usd(m.cost.per_thousand_usd) + ' per 1,000 recommendations']);
       (m.details || []).forEach(function (d) { rows.push([d[0], esc(d[1])]); });
-      return '<div class="pf-lbcard"><div class="pf-th"><svg viewBox="0 0 24 24" aria-hidden="true">' + lbIcon(m, true) + '</svg>' + esc(m.name) + '</div><p>' + esc(m.description) + '</p>' +
+      return '<div class="pf-lbcard">' + (m.hf_id ? '<div class="pf-hf">' + esc(m.hf_id) + '</div>' : '') + '<div class="pf-th"><svg viewBox="0 0 24 24" aria-hidden="true">' + lbIcon(m, true) + '</svg>' + esc(m.name) + '</div><p>' + esc(m.description) + '</p>' +
         tipHTML({ title: '', rows: rows, note: [m.cost_note, m.footnote].filter(Boolean).join(' ') }).replace(/^<div class="pf-th"><\/div>/, '') + '</div>';
     },
     draw: function (F, C, svg) {

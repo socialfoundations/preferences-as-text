@@ -65,13 +65,13 @@
     },
     {
       "key": "text_deepseek-v4-flash-0731",
-      "name": "DeepSeek V4 Flash (0731)",
+      "name": "DeepSeek V4 Flash",
+      "hf_id": "deepseek-ai/DeepSeek-V4-Flash-0731",
       "kind": "llm",
       "maker": "deepseek",
       "subtitle": "Open weights, zero-shot, reasoning on",
       "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
       "details": [
-        ["Weights", "deepseek-ai/DeepSeek-V4-Flash-0731"],
         ["Reasoning", "High effort"],
         ["Reply limit", "32,768 tokens, reached by 1.44% of replies"],
         ["No score", "216 of 297,434 pairs"]
@@ -83,12 +83,12 @@
     {
       "key": "text_nemotron-3.5-super-vl-120b",
       "name": "Nemotron 3.5 Super VL",
+      "hf_id": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
       "kind": "llm",
       "maker": "nvidia",
       "subtitle": "Open weights, zero-shot, reasoning on",
       "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
       "details": [
-        ["Weights", "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"],
         ["Reasoning", "On, the default"],
         ["Reply limit", "16,384 tokens"]
       ],
@@ -99,12 +99,12 @@
     {
       "key": "text_qwen3.5-122b-a10b",
       "name": "Qwen3.5 122B",
+      "hf_id": "Qwen/Qwen3.5-122B-A10B",
       "kind": "llm",
       "maker": "qwen",
       "subtitle": "Open weights, zero-shot, reasoning on",
       "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
       "details": [
-        ["Weights", "Qwen/Qwen3.5-122B-A10B"],
         ["Reasoning", "On, the default"],
         ["Reply limit", "16,384 tokens, reached by 0.07% of replies"],
         ["No score", "1 of 297,434 pairs"]
@@ -114,13 +114,13 @@
     },
     {
       "key": "text_mistral-5-nano-preview",
-      "name": "Mistral 5 Nano (preview)",
+      "name": "Mistral 5 Nano",
+      "hf_id": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
       "kind": "llm",
       "maker": "mistral",
       "subtitle": "Open weights, zero-shot, reasoning on",
       "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
       "details": [
-        ["Weights", "mistralai/NemoChonk-Nano-95B-A7B-Preview"],
         ["Reasoning", "High effort"],
         ["Reply limit", "16,384 tokens, reached by 0.33% of replies"]
       ],
@@ -130,12 +130,12 @@
     {
       "key": "text_inkling-small",
       "name": "Inkling Small",
+      "hf_id": "thinkingmachines/Inkling-Small",
       "kind": "llm",
       "maker": "thinkingmachines",
       "subtitle": "Open weights, zero-shot, reasoning on",
       "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
       "details": [
-        ["Weights", "thinkingmachines/Inkling-Small"],
         ["Reasoning", "Effort 0.9, the default"],
         ["Reply limit", "16,384 tokens"]
       ],
@@ -145,12 +145,12 @@
     {
       "key": "text_mistral-small-4-119b-2603",
       "name": "Mistral Small 4",
+      "hf_id": "mistralai/Mistral-Small-4-119B-2603",
       "kind": "llm",
       "maker": "mistral",
       "subtitle": "Open weights, zero-shot, reasoning on",
       "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
       "details": [
-        ["Weights", "mistralai/Mistral-Small-4-119B-2603"],
         ["Reasoning", "High effort"],
         ["Reply limit", "16,384 tokens"]
       ],
@@ -159,13 +159,13 @@
     },
     {
       "key": "text_mimo-v2.6-flash-mopd",
-      "name": "MiMo V2.6 Flash (MOPD)",
+      "name": "MiMo V2.6 Flash",
+      "hf_id": "XiaomiMiMo/MiMo-V2.6-Flash-MOPD",
       "kind": "llm",
       "maker": "xiaomi",
       "subtitle": "Open weights, zero-shot, reasoning on",
       "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
       "details": [
-        ["Weights", "XiaomiMiMo/MiMo-V2.6-Flash-MOPD"],
         ["Reasoning", "On, the default"],
         ["Reply limit", "32,768 tokens"]
       ],
@@ -175,12 +175,12 @@
     {
       "key": "text_qwen3.8-flash-next",
       "name": "Qwen3.8 Flash-Next",
+      "hf_id": "Qwen/Qwen3.8-Flash-Next",
       "kind": "llm",
       "maker": "qwen",
       "subtitle": "Open weights, zero-shot, reasoning on",
       "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
       "details": [
-        ["Weights", "Qwen/Qwen3.8-Flash-Next"],
         ["Reasoning", "Extra-high effort, the default"],
         ["Reply limit", "16,384 tokens, reached by 0.33% of replies"]
       ],
@@ -191,12 +191,12 @@
     {
       "key": "text_glm-5.3-flash",
       "name": "GLM-5.3 Flash",
+      "hf_id": "zai-org/GLM-5.3-Flash",
       "kind": "llm",
       "maker": "zai",
       "subtitle": "Open weights, zero-shot, reasoning on",
       "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
       "details": [
-        ["Weights", "zai-org/GLM-5.3-Flash"],
         ["Reasoning", "Maximum effort, the default"],
         ["Reply limit", "32,768 tokens, reached by 0.40% of replies"],
         ["No score", "30 of 297,434 pairs"]
@@ -207,12 +207,12 @@
     {
       "key": "text_minimax-m3.1-flash",
       "name": "MiniMax M3.1 Flash",
+      "hf_id": "MiniMaxAI/MiniMax-M3.1-Flash",
       "kind": "llm",
       "maker": "minimax",
       "subtitle": "Open weights, zero-shot, reasoning on",
       "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
       "details": [
-        ["Weights", "MiniMaxAI/MiniMax-M3.1-Flash"],
         ["Reasoning", "Maximum effort, adaptive"],
         ["Reply limit", "32,768 tokens"],
         ["Attempts", "Up to 10 per pair, 1.41 on average; 27.5% of first replies had no score"],
@@ -223,13 +223,13 @@
     },
     {
       "key": "text_mistral-5-flash-preview",
-      "name": "Mistral 5 Flash (preview)",
+      "name": "Mistral 5 Flash",
+      "hf_id": "mistralai/NemoChonk-Flash-422B-A24B-Preview",
       "kind": "llm",
       "maker": "mistral",
       "subtitle": "Open weights, zero-shot, reasoning on",
       "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
       "details": [
-        ["Weights", "mistralai/NemoChonk-Flash-422B-A24B-Preview"],
         ["Reasoning", "High effort"],
         ["Reply limit", "32,768 tokens, reached by 0.23% of replies"],
         ["No score", "3 of 297,434 pairs"]
@@ -239,13 +239,13 @@
     },
     {
       "key": "text_deepseek-v4.1-flash-1214",
-      "name": "DeepSeek V4.1 Flash (1214)",
+      "name": "DeepSeek V4.1 Flash",
+      "hf_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
       "kind": "llm",
       "maker": "deepseek",
       "subtitle": "Open weights, zero-shot, reasoning on",
       "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
       "details": [
-        ["Weights", "deepseek-ai/DeepSeek-V4.1-Flash-1214"],
         ["Reasoning", "High effort"],
         ["Reply limit", "65,536 tokens"]
       ],
@@ -255,13 +255,13 @@
     },
     {
       "key": "text_ernie-5.5-flash-preview",
-      "name": "ERNIE 5.5 Flash (preview)",
+      "name": "ERNIE 5.5 Flash",
+      "hf_id": "baidu/ERNIE-5.5-Flash-Preview",
       "kind": "llm",
       "maker": "baidu",
       "subtitle": "Open weights, zero-shot, reasoning on",
       "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
       "details": [
-        ["Weights", "baidu/ERNIE-5.5-Flash-Preview"],
         ["Reasoning", "High effort, the default"],
         ["Reply limit", "32,768 tokens"],
         ["No score", "5 of 297,434 pairs"]
@@ -272,12 +272,12 @@
     {
       "key": "text_inkling-2-small",
       "name": "Inkling 2 Small",
+      "hf_id": "thinkingmachines/Inkling-2-Small",
       "kind": "llm",
       "maker": "thinkingmachines",
       "subtitle": "Open weights, zero-shot, reasoning on",
       "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
       "details": [
-        ["Weights", "thinkingmachines/Inkling-2-Small"],
         ["Reasoning", "Effort 0.9, the default"],
         ["Reply limit", "32,768 tokens"],
         ["No score", "1 of 297,434 pairs"]
