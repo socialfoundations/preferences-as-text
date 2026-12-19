@@ -57,22 +57,22 @@
  "n_pairs": 297434,
  "agreement": {
   "within": [
-   0.879,
-   0.989
+   0.865,
+   0.985
   ],
   "across": [
-   0.554,
-   0.821
+   0.559,
+   0.826
   ]
  },
  "agreement_ranked": {
   "within": [
-   0.934,
+   0.916,
    0.978
   ],
   "across": [
-   0.907,
-   0.989
+   0.916,
+   0.987
   ]
  },
  "methods": [
@@ -3058,6 +3058,208 @@
     "n_scored": 297434,
     "per_thousand_usd": 1.2321295,
     "benchmark_usd": 366.4772
+   }
+  },
+  {
+   "key": "text_inkling-2-small",
+   "name": "Inkling 2 Small",
+   "subtitle": "Open weights, zero-shot, reasoning on",
+   "kind": "llm",
+   "maker": "thinkingmachines",
+   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
+   "details": [
+    [
+     "Weights",
+     "thinkingmachines/Inkling-2-Small"
+    ],
+    [
+     "Reasoning",
+     "Effort 0.9, the default"
+    ],
+    [
+     "Reply limit",
+     "32,768 tokens"
+    ],
+    [
+     "No score",
+     "1 of 297,434 pairs"
+    ]
+   ],
+   "cost_note": "List price: $0.30 per 1M input and $1.00 per 1M output tokens. Sampling price on Tinker, the developer's platform.",
+   "n_users": [
+    990,
+    995,
+    985,
+    997,
+    986,
+    999
+   ],
+   "scores": {
+    "ndcg10": {
+     "overall": {
+      "mean": 0.532582,
+      "ci95": [
+       0.527388,
+       0.537776
+      ]
+     },
+     "datasets": {
+      "amazon_movies_tv": {
+       "mean": 0.57099,
+       "ci95": [
+        0.55823,
+        0.58375
+       ]
+      },
+      "amazon_toys_games": {
+       "mean": 0.588243,
+       "ci95": [
+        0.572817,
+        0.603669
+       ]
+      },
+      "amazon_digital_music": {
+       "mean": 0.665065,
+       "ci95": [
+        0.653996,
+        0.676133
+       ]
+      },
+      "goodreads_fantasy_paranormal": {
+       "mean": 0.441192,
+       "ci95": [
+        0.429248,
+        0.453136
+       ]
+      },
+      "goodreads_history_biography": {
+       "mean": 0.465995,
+       "ci95": [
+        0.454315,
+        0.477674
+       ]
+      },
+      "goodreads_mystery_thriller_crime": {
+       "mean": 0.46401,
+       "ci95": [
+        0.451013,
+        0.477008
+       ]
+      }
+     }
+    },
+    "auc": {
+     "overall": {
+      "mean": 0.765166,
+      "ci95": [
+       0.761869,
+       0.768463
+      ]
+     },
+     "datasets": {
+      "amazon_movies_tv": {
+       "mean": 0.795507,
+       "ci95": [
+        0.787879,
+        0.803136
+       ]
+      },
+      "amazon_toys_games": {
+       "mean": 0.796656,
+       "ci95": [
+        0.787613,
+        0.8057
+       ]
+      },
+      "amazon_digital_music": {
+       "mean": 0.860574,
+       "ci95": [
+        0.854334,
+        0.866814
+       ]
+      },
+      "goodreads_fantasy_paranormal": {
+       "mean": 0.698719,
+       "ci95": [
+        0.690328,
+        0.70711
+       ]
+      },
+      "goodreads_history_biography": {
+       "mean": 0.731273,
+       "ci95": [
+        0.7233,
+        0.739247
+       ]
+      },
+      "goodreads_mystery_thriller_crime": {
+       "mean": 0.708267,
+       "ci95": [
+        0.699416,
+        0.717118
+       ]
+      }
+     }
+    },
+    "mrr": {
+     "overall": {
+      "mean": 0.791252,
+      "ci95": [
+       0.78463,
+       0.797874
+      ]
+     },
+     "datasets": {
+      "amazon_movies_tv": {
+       "mean": 0.817328,
+       "ci95": [
+        0.801799,
+        0.832858
+       ]
+      },
+      "amazon_toys_games": {
+       "mean": 0.812435,
+       "ci95": [
+        0.79578,
+        0.829089
+       ]
+      },
+      "amazon_digital_music": {
+       "mean": 0.890662,
+       "ci95": [
+        0.878612,
+        0.902712
+       ]
+      },
+      "goodreads_fantasy_paranormal": {
+       "mean": 0.726955,
+       "ci95": [
+        0.709347,
+        0.744562
+       ]
+      },
+      "goodreads_history_biography": {
+       "mean": 0.745438,
+       "ci95": [
+        0.728672,
+        0.762203
+       ]
+      },
+      "goodreads_mystery_thriller_crime": {
+       "mean": 0.754692,
+       "ci95": [
+        0.736703,
+        0.772681
+       ]
+      }
+     }
+    }
+   },
+   "cost": {
+    "run_usd": 765.18,
+    "n_scored": 297434,
+    "per_thousand_usd": 2.5725942,
+    "benchmark_usd": 765.177
    }
   },
   {

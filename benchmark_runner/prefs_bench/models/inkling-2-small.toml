@@ -1,0 +1,6 @@
+# Inkling 2 Small (NVFP4). Replies are typed blocks; the answer is the text block. 0.9 is the template's default effort.
+# The release states no sampling advice; the developer's own evaluations use temperature 1.0 (at effort 0.99).
+answer_after = "<|content_text|>"
+template = { reasoning_effort = 0.9 }
+sampling = { temperature = 1.0, max_tokens = 32768 }
+engine = { max_model_len = 49152, enable_batch_sharded_sampling = true, language_model_only = true }

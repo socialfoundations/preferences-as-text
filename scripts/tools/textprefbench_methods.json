@@ -270,6 +270,22 @@
       "cost_note": "List price: $0.28 per 1M input and $1.13 per 1M output tokens. Baidu's price outside China."
     },
     {
+      "key": "text_inkling-2-small",
+      "name": "Inkling 2 Small",
+      "kind": "llm",
+      "maker": "thinkingmachines",
+      "subtitle": "Open weights, zero-shot, reasoning on",
+      "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
+      "details": [
+        ["Weights", "thinkingmachines/Inkling-2-Small"],
+        ["Reasoning", "Effort 0.9, the default"],
+        ["Reply limit", "32,768 tokens"],
+        ["No score", "1 of 297,434 pairs"]
+      ],
+      "cost_usd": 765.1769901,
+      "cost_note": "List price: $0.30 per 1M input and $1.00 per 1M output tokens. Sampling price on Tinker, the developer's platform."
+    },
+    {
       "key": "clicks_1m",
       "name": "1M Clicks (CF)",
       "kind": "baseline",
