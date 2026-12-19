@@ -2210,14 +2210,13 @@
     draw: function (F, C, svg) {
       var D = F.data, cp = !!F.o.compact, W_ = C.W, key = 'ndcg10', narrow = W_ < 620;
       var L = D.methods.slice().sort(function (a, b) { return b.scores[key].overall.mean - a.scores[key].overall.mean; });
-      function name(m) { return m.name + (m.subsample ? '*' : ''); } // the star is explained below the table
       C.setScale(1, 9);
       var n = L.length, step = Math.min(W_ / n, cp ? 112 : 138), bw = Math.min(step * 0.6, cp ? 54 : 66), left = (W_ - step * n) / 2;
       var fsV = clamp(bw * 0.3, 9, cp ? 14.5 : 17), fsN = clamp(step * 0.12, 11, cp ? 12.5 : 13.5), ic = clamp(bw * 0.5, 14, cp ? 22 : 26);
-      var labs = L.map(function (m) { return lbSplit(name(m), step - 6, fsN, C); }), slant = labs.some(function (l) { return !l; });
+      var labs = L.map(function (m) { return lbSplit(m.name, step - 6, fsN, C); }), slant = labs.some(function (l) { return !l; });
       if (slant) { // many bars: steep names, with room at the left for the first ones
         fsN = 11.5;
-        var cut = Math.max.apply(0, L.map(function (m, i) { return tw(name(m), fsN, false, C.fam) * 0.5 + 6 - step * (i + 0.5); }));
+        var cut = Math.max.apply(0, L.map(function (m, i) { return tw(m.name, fsN, false, C.fam) * 0.5 + 6 - step * (i + 0.5); }));
         if (cut > 0) { step = (W_ - cut) / n; left = cut; bw = step * 0.66; ic = clamp(step - 5, 12, 26); }
       }
       while (fsV > 10 && tw('0.000', fsV, true, C.fam) > step - 2) fsV -= 0.5;
@@ -2225,7 +2224,7 @@
       var top = vh + 12, h = cp ? 120 : narrow ? 130 : 160, base = top + h;
       var ymax = Math.max.apply(0, L.map(function (m) { var s = m.scores[key].overall; return s.ci95 ? s.ci95[1] : s.mean; }));
       var Y = scale(false, [0, ymax], base, top), root = S('g', null, svg);
-      var nameH = slant ? Math.max.apply(0, L.map(function (m) { return tw(name(m), fsN, false, C.fam); })) * 0.87 + fsN : Math.max.apply(0, labs.map(function (l) { return l.length; })) * fsN * 1.25;
+      var nameH = slant ? Math.max.apply(0, L.map(function (m) { return tw(m.name, fsN, false, C.fam); })) * 0.87 + fsN : Math.max.apply(0, labs.map(function (l) { return l.length; })) * fsN * 1.25;
       var bottom = base + 12 + ic + 8 + nameH + 4;
       // baselines: grey with stripes, so they differ from the models without colour
       var pid = C.id + 'stripe', pat = S('pattern', { id: pid, width: 7, height: 7, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' }, F.defs);
@@ -2251,13 +2250,13 @@
         var g = S('g', { 'class': llm ? 'pf-ink' : 'pf-mute', transform: 'translate(' + r2(cx - il / 2) + ' ' + r2(base + 12 + (ic - il) / 2) + ') scale(' + r2(il / 24) + ')', style: 'color:var(' + (llm ? '--pf-ink' : '--pf-mute') + ')' }, root);
         g.innerHTML = lbIcon(m, C.dark);
         var ny = base + 12 + ic + 8 + fsN * 0.8;
-        if (slant) T(root, cx + 4, ny - 2, name(m), { fs: fsN, anchor: 'end', rot: -60, cls: llm ? 'pf-ink' : 'pf-mute' });
+        if (slant) T(root, cx + 4, ny - 2, m.name, { fs: fsN, anchor: 'end', rot: -60, cls: llm ? 'pf-ink' : 'pf-mute' });
         else labs[i].forEach(function (l, k) { T(root, cx, ny + k * fsN * 1.25, l, { fs: fsN, anchor: 'middle', cls: llm ? 'pf-ink' : 'pf-mute' }); });
         F.addTarget({ a: F.anims[ga], rx0: cx - step / 2, rx1: cx + step / 2, ry0: hi - vh - 8, ry1: bottom, x: cx, y: hi - vh - 4,
           fx: function (o) { S('path', { d: bar, fill: 'none', stroke: 'var(--pf-ink)', 'stroke-width': 1.5 }, o); },
           tip: function () { return RENDER.leaderboard.card(D, m); } });
       });
-      F.stage.setAttribute('aria-label', 'Bar chart of mean NDCG@10 over six datasets. ' + L.map(function (m) { var by = W.ModelLogos && W.ModelLogos.label(m); return m.name + (by ? ' by ' + by : '') + (m.subsample ? ', on part of the test users,' : '') + ' ' + fmtV(m.scores[key].overall.mean); }).join(', ') + '. Use the arrow keys for details.');
+      F.stage.setAttribute('aria-label', 'Bar chart of mean NDCG@10 over six datasets. ' + L.map(function (m) { var by = W.ModelLogos && W.ModelLogos.label(m); return m.name + (by ? ' by ' + by : '') + ' ' + fmtV(m.scores[key].overall.mean); }).join(', ') + '. Use the arrow keys for details.');
       return { h: bottom };
     }
   };

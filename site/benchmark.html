@@ -136,49 +136,50 @@ table.ref thead th{padding:6px 10px;font-size:.8rem;border-bottom:1px solid var(
 table.ref tbody tr:last-child>*{border-bottom:0}
 table.ref tbody th .note{font-size:.76rem;margin-top:1px}
 table.ref td b{font-weight:500}
+/* one line per row, all of the same height; details such as the size in grey behind the name */
+table.lb-table{border-collapse:separate;border-spacing:0;font-size:.875rem}
+table.lb-table tbody :is(th,td){height:40px;padding-top:0;padding-bottom:0;white-space:nowrap}
+table.lb-table thead th{font-size:.78rem}
 .lb-table thead .lb-m{text-align:left}
-.lb-table .lb-rank{width:2.4rem;padding-left:0;padding-right:4px;text-align:left;color:var(--ink3)}
-.lb-table .is-llm .lb-rank{font-size:1.1rem;font-weight:600;color:var(--ink)}
+table.lb-table .lb-rank{width:2rem;padding-left:0;padding-right:4px;text-align:left;color:var(--ink3)}
 .lb-table .is-base td,.lb-table .is-base .lb-name{color:var(--ink3)}
 .lb-table .is-llm .lb-name{font-weight:600}
-.lb-name{display:flex;align-items:center;gap:11px;min-height:32px;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:help}
-.lb-name svg{flex:none;width:24px;height:24px}
-.lb-name svg.wide{width:38px;margin:0 -7px}
-.lb-name small{display:block;font-size:.76rem;font-weight:400;color:var(--ink3)}
-.lb-name:focus-visible,.lb-cost-b:focus-visible,.sort:focus-visible{outline:2px solid var(--link);outline-offset:3px;border-radius:2px}
-.lb-overall .lb-ndcg10{width:38%}
-.lb-overall td.lb-ndcg10{white-space:nowrap}
+.lb-name{display:flex;align-items:center;gap:9px;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:help}
+.lb-name svg{flex:none;width:20px;height:20px}
+.lb-name svg.wide{width:28px;margin:0 -4px}
+.lb-name small{margin-left:.25em;font-size:.86em;font-weight:400;color:var(--ink3)}
+.lb-name:focus-visible,.lb-cost-b:focus-visible,.lb-more:focus-visible,.sort:focus-visible{outline:2px solid var(--link);outline-offset:3px;border-radius:2px}
 .lb-overall td.lb-ndcg10 b{font-weight:600}
-.lb-cost-b{margin:0;padding:0 0 1px;border:0;border-bottom:1px dotted var(--ink3);background:none;color:inherit;font:inherit;cursor:help}
-.lb-datasets{font-size:.86rem!important}
-.lb-datasets th,.lb-datasets td{padding-left:8px!important;padding-right:8px!important}
-.lb-datasets .pm{display:block;line-height:1.2;font-size:.8em}
+.lb-cost-b{position:relative;margin:0;padding:0;border:0;border-bottom:1px dotted var(--ink3);background:none;color:inherit;font:inherit;line-height:1.35;cursor:help}
+.lb-cost-b::after{content:"";position:absolute;inset:-11px 0 -11px -8px} /* a larger target for fingers */
+.lb-datasets .lb-m{position:sticky;left:0;z-index:1;background:var(--bg)}
+.lb-more{display:block;min-height:40px;margin:0 auto;padding:0 12px;border:0;background:none;color:var(--ink3);font:.8rem var(--sans);cursor:pointer}
+.lb-more::after{content:" \2193"}
+.lb-more[aria-expanded="true"]::after{content:" \2191"}
+.lb-more:hover{color:var(--ink)}
 .sort{display:flex;align-items:flex-end;justify-content:flex-end;gap:4px;width:100%;min-height:28px;border:0;padding:0;background:none;color:inherit;font:inherit;text-align:right;cursor:pointer}
 .sort .arrow{color:var(--ink3);line-height:1.2}
 .sort:hover,th[aria-sort] .sort,th[aria-sort] .arrow{color:var(--link)}
+@media (max-width:960px){ .lb-datasets .pm{display:none} }
 @media (max-width:820px){
-  .lb-box{padding:4px 12px 10px}
   table.ref{font-size:.84rem}
   table.ref th,table.ref td,table.ref thead th{padding-left:5px;padding-right:5px}
   table.ref th:last-child,table.ref td:last-child{padding-right:0}
-  .lb-table .lb-rank{width:1.5rem}
-  .lb-name{gap:8px;min-height:44px} .lb-name svg{width:20px;height:20px} .lb-name svg.wide{width:28px;margin:0 -4px}
-  .lb-overall .pm,  .lb-overall .lb-ndcg10{width:auto}
-  .lb-overall{font-size:.8rem!important}
-  .lb-overall .lb-name{gap:6px} .lb-overall .lb-name svg{width:18px;height:18px} .lb-overall .lb-name svg.wide{width:24px;margin:0 -3px}
-  .lb-overall .lb-rank{width:1.25rem!important;font-size:.9rem!important}
-  .lb-overall .arrow{display:none}
-  .lb-overall .lb-name{white-space:normal;line-height:1.25}
-  .lb-overall th,.lb-overall td{padding-left:3px!important;padding-right:3px!important}
-  .lb-overall td:last-child,.lb-overall th:last-child{padding-right:0!important}
-  .lb-overall .lb-rank{padding-left:0!important}
-  /* datasets scroll sideways, the model names stay */
-  .lb-datasets{min-width:640px!important}
-  .lb-datasets .lb-rank{display:none}
-  .lb-datasets .lb-m{position:sticky;left:0;z-index:1;background:var(--panel);padding-left:0!important}
-  .lb-datasets .lb-name{white-space:normal;max-width:7.6rem}
-  .lb-datasets .lb-name svg.wide{width:22px;margin:0 -2px 0 0}
+  table.lb-table tbody :is(th,td),.lb-more{height:44px}
+  .lb-name{height:43px}
+  .lb-overall .pm,.lb-overall .arrow{display:none}
 }
+@media (max-width:500px){ /* the names stay whole: the interval, then MRR and, by dataset, the size give way */
+  table.lb-table{font-size:.76rem}
+  table.lb-table thead th{font-size:.7rem}
+  table.lb-table :is(th,td){padding-left:3px;padding-right:3px}
+  table.lb-table .lb-rank{width:1.1rem;padding-right:0}
+  .lb-name{gap:6px} .lb-name svg{width:17px;height:17px} .lb-name svg.wide{width:23px;margin:0 -3px}
+  .lb-overall .lb-mrr,.lb-datasets :is(.lb-rank,.lb-name small){display:none}
+  .lb-datasets .lb-m{padding-left:0!important}
+  .lb-datasets .lb-name svg.wide{width:20px;margin:0 -3px 0 0}
+}
+@media (max-width:379px){ .lb-overall .lb-auc{display:none} }
 .notes{margin:14px 0 0;max-width:62rem;font-size:.78rem;line-height:1.6;color:var(--ink3)}
 .notes a{color:inherit}
 
@@ -224,16 +225,14 @@ main>.band{padding-top:56px;padding-bottom:64px}
 .lb-box{margin-top:30px;padding:0;background:none;border:0}
 .lb-tabs{justify-content:flex-end}
 .lb-tabs .qtabs:last-child{order:-1;margin-right:auto}
-.lb-overall .lb-ndcg10{width:auto}
 .sort .arrow{visibility:hidden}
 th[aria-sort] .arrow,.sort:is(:hover,:focus-visible) .arrow{visibility:visible}
 .notes{max-width:none;text-align:center;text-wrap:balance}
 .uses{margin:0 auto;max-width:44rem;text-align:center;font-size:.98rem;line-height:1.6;color:var(--ink2);text-wrap:balance}
 .dblock h3{font-size:1rem;letter-spacing:-.005em;margin-bottom:2px}
 .dblock .tablewrap{padding:0;background:none;border:0}
-.lb-datasets .lb-m{background:var(--bg)}
-@media (max-width:820px){ .masthead.sub{padding-top:26px} .masthead.sub .lede{font-size:1rem} .lb-datasets .lb-m{background:var(--bg)!important} .dblock .tablewrap{padding:0} }
-@media (max-width:820px){ .lb-overall .pm{display:none} .dblock table.reps tbody th{white-space:nowrap} .mk{margin-right:5px} }
+@media (max-width:820px){ .masthead.sub{padding-top:26px} .masthead.sub .lede{font-size:1rem} .dblock .tablewrap{padding:0} }
+@media (max-width:820px){ .dblock table.reps tbody th{white-space:nowrap} .mk{margin-right:5px} }
 .nbs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 28px;list-style:none;margin:0;padding:0}
 .nbs a{display:block;height:100%;padding:12px 0 14px;border-top:1px solid var(--ink);color:var(--ink);text-decoration:none}
 .nbs b{display:block;font-size:.95rem;font-weight:500}
@@ -277,7 +276,7 @@ th[aria-sort] .arrow,.sort:is(:hover,:focus-visible) .arrow{visibility:visible}
       <h2 class="sr" id="h-leaderboard">Leaderboard</h2>
       <div class="pfmount" data-paperfig="leaderboard" data-caption="false" data-controls="false" data-footer="false"><p class="mf-nojs">Scores: <a href="data/leaderboard.json">data/leaderboard.json</a>.</p></div>
       <div id="reference" class="lb-box" data-leaderboard><p class="source">Results for each dataset: <a href="data/leaderboard.json">data/leaderboard.json</a>.</p></div>
-      <p class="notes">Mean NDCG@10 over six datasets, with 95% confidence intervals. Striped bars are baselines. Open-weight models: a reply without a score in the expected format was requested again, up to five attempts in total unless the model’s card says otherwise, and pairs still without a score count as 0.5. Ranks follow the overall NDCG@10 among language models run on the full test set, whichever column is sorted. Costs are estimates from the developer’s list price. They count retries and reasoning, without a discount for cached input. <span data-agreement></span> <span data-run-notes></span></p>
+      <p class="notes">Mean NDCG@10 over six datasets, with 95% confidence intervals. Striped bars are baselines. Open-weight models: a reply without a score in the expected format was requested again, up to five attempts in total unless the model’s card says otherwise, and pairs still without a score count as 0.5. Ranks follow the overall NDCG@10 of the language models, whichever column is sorted. Costs are estimates from the developer’s list price. They count retries and reasoning, without a discount for cached input. <span data-agreement></span> <span data-run-notes></span></p>
     </div>
   </div>
  </div>

@@ -4,7 +4,7 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
 
 ## Add a model
 
-1. **Get its results** as JSON in the schema of the benchmark's [`reference_results.json`](https://huggingface.co/datasets/acruz/TextPrefBench/blob/main/reference_results.json), with `test` scores for all six datasets. If the run covers only part of the test set, include `settings.n_pairs`, the number of scored pairs per dataset. The cost per recommendation is worked out from it, and the page marks the row with a star and gives it no rank.
+1. **Get its results** as JSON in the schema of the benchmark's [`reference_results.json`](https://huggingface.co/datasets/acruz/TextPrefBench/blob/main/reference_results.json), with `test` scores for all six datasets. If the run covers only part of the test set, include `settings.n_pairs`, the number of scored pairs per dataset. The cost per recommendation is worked out from it. Say so in a `footnote`.
 
    [`benchmark_runner/`](../benchmark_runner/README.md) scores open-weight models on your own GPUs. After a run, write the file with:
 
@@ -25,9 +25,10 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
 
    | Field | Value |
    |---|---|
-   | `name`, `subtitle` | Name on the chart, and the short line below it in the table. Say whether the weights are open and whether the model is zero-shot |
+   | `name` | Short name on the chart and in the table |
    | `hf_id` | For open weights, the exact Hugging Face repository. Shown at the top of the hover card, so `name` can be short |
-   | `kind` | `llm` (ranked if it ran on the full test set, in colour) or `baseline` (unranked, striped) |
+   | `params_b` | Total parameters in billions as the developer states them, shown in grey behind the name. Leave it out if they are not published |
+   | `kind` | `llm` (ranked, in colour) or `baseline` (unranked, striped) |
    | `maker` | For an LLM, its key in [`logos.js`](../site/js/logos.js) |
    | `description`, `details` | Text and extra rows of the hover card |
    | `footnote` | Only for an unusual run, such as a subsample. It also appears in the grey note below the table |
@@ -50,12 +51,12 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
 - Cost per 1,000 recommendations, so a run on a subsample compares with a full run
 - The rank correlation between datasets, in the grey note below the table
 - The footnotes in that note
-- The star of a run on part of the test set
+- The button below the table, which shows the models after the tenth. Baselines are always listed
 
 ## Check by hand
 
 - [ ] **Logo.** A maker missing from `logos.js` gets a badge with its first letter. Add its logo and colour there, from the developer's own site if possible, and its source and terms to [`logos.md`](../site/js/logos.md).
-- [ ] **Footnotes.** Remove a model's `footnote` when its full run replaces a subsample, as for GPT-6 Luna. The star and the missing rank follow `settings.n_pairs` by themselves.
+- [ ] **Footnotes.** Remove a model's `footnote` when its full run replaces a subsample, as for GPT-6 Luna.
 - [ ] **Retries.** The grey note says how open-weight models were retried. Check that it holds for a new model.
 - [ ] **Rank correlation.** Read the sentence again. It covers every row, baselines included, and is coarse with few rows.
 - [ ] **Baseline text.** If a baseline is refitted, update its `description` and `details`.

@@ -11,7 +11,7 @@ benchmark's ``reference_results.json``. ``--results`` can be repeated; each take
     python scripts/tools/build_site_data.py --results reference_results.json --results new_model.json
 
 Set ``cost_usd`` to the cost of the run, as scored and not rounded. The page shows the price per 1,000 recommendations, so runs
-on a subsample compare directly with full runs. Their scores do not: the page marks these rows and gives them no rank.
+on a subsample compare directly with full runs.
 Without ``--results`` the script uses the public reference results. ``--pack-only`` only repacks the figure data.
 """
 
@@ -71,7 +71,7 @@ def summarise(method: dict, entry: dict, datasets: list[dict]) -> dict:
             overall["ci95"] = [round(overall["mean"] - half, 6), round(overall["mean"] + half, 6)]
         scores[key] = {"overall": overall, "datasets": {d["key"]: c for d, c in zip(datasets, cells)}}
 
-    kept = ("key", "name", "hf_id", "subtitle", "kind", "maker", "glyph", "description", "details", "footnote",
+    kept = ("key", "name", "hf_id", "params_b", "kind", "maker", "glyph", "description", "details", "footnote",
             "cost_note")
     out = {k: method[k] for k in kept if method.get(k) is not None}
     out["n_users"] = [tests[d["key"]]["n_users"] for d in datasets]
@@ -163,7 +163,7 @@ def build_leaderboard(methods: dict, results: dict) -> dict:
         "datasets": datasets,
         "n_pairs": sum(d["test_pairs"] for d in datasets),
         "agreement": rank_agreement(rows, datasets),
-        "agreement_ranked": rank_agreement([r for r in rows if r["kind"] == "llm" and not r.get("subsample")], datasets),
+        "agreement_llms": rank_agreement([row for row in rows if row["kind"] == "llm"], datasets),
         "methods": rows,
     }
 

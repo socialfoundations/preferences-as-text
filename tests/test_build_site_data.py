@@ -53,11 +53,11 @@ def test_missing_price_keeps_its_note():
     assert out["cost"] is None and out["cost_note"] == "No list price." and "subsample" not in out
 
 
-def test_agreement_is_also_given_for_the_ranked_models_alone():
+def test_agreement_is_also_given_for_the_language_models_alone():
     data = json.loads((site.SITE_DATA / "leaderboard.json").read_text())
-    ranked = [m for m in data["methods"] if m["kind"] == "llm" and not m.get("subsample")]
+    models = [m for m in data["methods"] if m["kind"] == "llm"]
     assert data["agreement"] == site.rank_agreement(data["methods"], data["datasets"])
-    assert data["agreement_ranked"] == site.rank_agreement(ranked, data["datasets"])
+    assert data["agreement_llms"] == site.rank_agreement(models, data["datasets"])
 
 
 @pytest.mark.parametrize("name", ["leaderboard.json", "paperfigs-data.js"])
