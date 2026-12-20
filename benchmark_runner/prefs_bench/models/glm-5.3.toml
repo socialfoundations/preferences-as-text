@@ -1,0 +1,5 @@
+# GLM-5.3 (NVFP4). Always reasons; "max" is the template's default effort. Temperature 1.0 and top_p 0.95 come from its
+# generation config.
+template = { reasoning_effort = "max" }
+sampling = { max_tokens = 65536 }  # at 32,768, 2.4% of the replies on the Amazon datasets were cut off
+engine = { max_model_len = 81920, max_num_seqs = 128, kv_cache_dtype = "fp8_e4m3" }  # on 4 GPUs with 180 GB

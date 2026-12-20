@@ -298,6 +298,23 @@
       "cost_note": "Market price: $0.30 per 1M input and $1.20 per 1M output tokens. Both hosts on OpenRouter charge this; Meta has no list price."
     },
     {
+      "key": "text_glm-5.3",
+      "name": "GLM-5.3",
+      "hf_id": "RedHatAI/GLM-5.3-NVFP4",
+      "params_b": 753,
+      "kind": "llm",
+      "maker": "zai",
+      "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
+      "details": [
+        ["Size", "753B parameters, 40B active"],
+        ["Reasoning", "Maximum effort, the default"],
+        ["Reply limit", "65,536 tokens, reached by 0.33% of replies"],
+        ["No score", "39 of 297,434 pairs"]
+      ],
+      "cost_usd": 5262.4216972,
+      "cost_note": "List price: $1.40 per 1M input and $4.40 per 1M output tokens."
+    },
+    {
       "key": "clicks_1m",
       "name": "1M Clicks (CF)",
       "kind": "baseline",
