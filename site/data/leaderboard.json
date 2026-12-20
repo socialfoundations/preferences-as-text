@@ -57,22 +57,22 @@
  "n_pairs": 297434,
  "agreement": {
   "within": [
-   0.873,
-   0.991
+   0.868,
+   0.989
   ],
   "across": [
-   0.579,
-   0.817
+   0.565,
+   0.829
   ]
  },
  "agreement_llms": {
   "within": [
-   0.897,
-   0.985
+   0.876,
+   0.982
   ],
   "across": [
-   0.919,
-   0.971
+   0.909,
+   0.994
   ]
  },
  "methods": [
@@ -3068,210 +3068,6 @@
     "n_scored": 297434,
     "per_thousand_usd": 2.5725942,
     "benchmark_usd": 765.177
-   }
-  },
-  {
-   "key": "text_muse-glimmer-1.5-30b",
-   "name": "Muse Glimmer 1.5",
-   "hf_id": "meta-models/Muse-Glimmer-1.5-30B",
-   "params_b": 30,
-   "kind": "llm",
-   "maker": "meta",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "30B parameters"
-    ],
-    [
-     "Reasoning",
-     "Extra-high effort, the default"
-    ],
-    [
-     "Reply limit",
-     "32,768 tokens, reached by 0.09% of replies"
-    ],
-    [
-     "No score",
-     "1 of 297,434 pairs"
-    ]
-   ],
-   "footnote": "The cost of Muse Glimmer 1.5 uses the price of its two hosts on OpenRouter, because Meta has no list price.",
-   "cost_note": "Market price: $0.30 per 1M input and $1.20 per 1M output tokens. Both hosts on OpenRouter charge this; Meta has no list price.",
-   "n_users": [
-    990,
-    995,
-    985,
-    997,
-    986,
-    999
-   ],
-   "scores": {
-    "ndcg10": {
-     "overall": {
-      "mean": 0.544857,
-      "ci95": [
-       0.539599,
-       0.550115
-      ]
-     },
-     "datasets": {
-      "amazon_movies_tv": {
-       "mean": 0.595995,
-       "ci95": [
-        0.583407,
-        0.608584
-       ]
-      },
-      "amazon_toys_games": {
-       "mean": 0.590281,
-       "ci95": [
-        0.574789,
-        0.605774
-       ]
-      },
-      "amazon_digital_music": {
-       "mean": 0.676028,
-       "ci95": [
-        0.664599,
-        0.687457
-       ]
-      },
-      "goodreads_fantasy_paranormal": {
-       "mean": 0.456594,
-       "ci95": [
-        0.444247,
-        0.468941
-       ]
-      },
-      "goodreads_history_biography": {
-       "mean": 0.473581,
-       "ci95": [
-        0.461614,
-        0.485548
-       ]
-      },
-      "goodreads_mystery_thriller_crime": {
-       "mean": 0.476665,
-       "ci95": [
-        0.463607,
-        0.489722
-       ]
-      }
-     }
-    },
-    "auc": {
-     "overall": {
-      "mean": 0.767381,
-      "ci95": [
-       0.764092,
-       0.77067
-      ]
-     },
-     "datasets": {
-      "amazon_movies_tv": {
-       "mean": 0.803532,
-       "ci95": [
-        0.796159,
-        0.810905
-       ]
-      },
-      "amazon_toys_games": {
-       "mean": 0.796264,
-       "ci95": [
-        0.787411,
-        0.805118
-       ]
-      },
-      "amazon_digital_music": {
-       "mean": 0.864265,
-       "ci95": [
-        0.857977,
-        0.870554
-       ]
-      },
-      "goodreads_fantasy_paranormal": {
-       "mean": 0.701001,
-       "ci95": [
-        0.692405,
-        0.709597
-       ]
-      },
-      "goodreads_history_biography": {
-       "mean": 0.730487,
-       "ci95": [
-        0.722505,
-        0.738469
-       ]
-      },
-      "goodreads_mystery_thriller_crime": {
-       "mean": 0.708737,
-       "ci95": [
-        0.699817,
-        0.717656
-       ]
-      }
-     }
-    },
-    "mrr": {
-     "overall": {
-      "mean": 0.807396,
-      "ci95": [
-       0.800602,
-       0.81419
-      ]
-     },
-     "datasets": {
-      "amazon_movies_tv": {
-       "mean": 0.843425,
-       "ci95": [
-        0.828466,
-        0.858383
-       ]
-      },
-      "amazon_toys_games": {
-       "mean": 0.810509,
-       "ci95": [
-        0.793214,
-        0.827804
-       ]
-      },
-      "amazon_digital_music": {
-       "mean": 0.894747,
-       "ci95": [
-        0.882147,
-        0.907348
-       ]
-      },
-      "goodreads_fantasy_paranormal": {
-       "mean": 0.760428,
-       "ci95": [
-        0.741963,
-        0.778893
-       ]
-      },
-      "goodreads_history_biography": {
-       "mean": 0.756415,
-       "ci95": [
-        0.738574,
-        0.774255
-       ]
-      },
-      "goodreads_mystery_thriller_crime": {
-       "mean": 0.778853,
-       "ci95": [
-        0.760938,
-        0.796769
-       ]
-      }
-     }
-    }
-   },
-   "cost": {
-    "run_usd": 1073.93,
-    "n_scored": 297434,
-    "per_thousand_usd": 3.6106618,
-    "benchmark_usd": 1073.9336
    }
   },
   {

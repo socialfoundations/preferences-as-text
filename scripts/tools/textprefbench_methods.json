@@ -280,24 +280,6 @@
       "cost_note": "List price: $0.30 per 1M input and $1.00 per 1M output tokens. Sampling price on Tinker, the developer's platform."
     },
     {
-      "key": "text_muse-glimmer-1.5-30b",
-      "name": "Muse Glimmer 1.5",
-      "hf_id": "meta-models/Muse-Glimmer-1.5-30B",
-      "params_b": 30,
-      "kind": "llm",
-      "maker": "meta",
-      "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-      "details": [
-        ["Size", "30B parameters"],
-        ["Reasoning", "Extra-high effort, the default"],
-        ["Reply limit", "32,768 tokens, reached by 0.09% of replies"],
-        ["No score", "1 of 297,434 pairs"]
-      ],
-      "footnote": "The cost of Muse Glimmer 1.5 uses the price of its two hosts on OpenRouter, because Meta has no list price.",
-      "cost_usd": 1073.9335788,
-      "cost_note": "Market price: $0.30 per 1M input and $1.20 per 1M output tokens. Both hosts on OpenRouter charge this; Meta has no list price."
-    },
-    {
       "key": "text_glm-5.3",
       "name": "GLM-5.3",
       "hf_id": "RedHatAI/GLM-5.3-NVFP4",
