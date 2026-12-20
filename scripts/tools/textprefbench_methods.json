@@ -217,6 +217,20 @@
       "cost_note": "Developer's list price: $1.40 per 1M input and $4.40 per 1M output tokens."
     },
     {
+      "key": "text_muse-spark-open-816b-a42b",
+      "name": "Muse Spark Open",
+      "hf_id": "meta-models/Muse-Spark-Open-816B-A42B-NVFP4",
+      "kind": "llm",
+      "maker": "meta",
+      "params_b": 816,
+      "active_b": 42,
+      "released": "2026-10-15",
+      "precision": "NVFP4 (experts)",
+      "reasoning": "Extra-high (default)",
+      "cost_usd": 2849.312642,
+      "cost_note": "Price of all five hosts on OpenRouter: $1.25 per 1M input and $4.25 per 1M output tokens. Meta has no list price."
+    },
+    {
       "key": "clicks_1m",
       "name": "1M Clicks (CF)",
       "kind": "baseline",

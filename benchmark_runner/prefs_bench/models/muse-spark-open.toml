@@ -1,0 +1,15 @@
+# Muse Spark Open (NVFP4). Always reasons; "xhigh" is the default effort. Replies as in Muse Glimmer 1.5. Sampling from the
+# model card, which disables top_k; set here because a generation config may say otherwise.
+# The template writes today's date into the prompt: fixed here, so that all jobs of a run send the same prompts.
+answer_after = "to=user<|message|>"
+template = { reasoning_effort = "xhigh", current_date = "2026-12-19" }
+sampling = { temperature = 1.0, top_p = 1.0, top_k = -1, max_tokens = 32768 }
+
+[engine]                                  # on 4 GPUs with 180 GB
+max_model_len = 49152
+max_num_seqs = 128
+enable_expert_parallel = true             # this and the next line: vLLM's recipe
+moe_backend = "deep_gemm_mega_moe"
+language_model_only = true
+# A fused step for batches of up to 48 tokens stops vLLM at start with FlashInfer 0.7.7 (vLLM pull request 75857).
+hf_overrides = { text_config = { muse_spark_tep_fused_attn_all_reduce = false } }

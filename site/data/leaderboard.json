@@ -57,22 +57,22 @@
  "n_pairs": 297434,
  "agreement": {
   "within": [
-   0.821,
-   0.988
+   0.814,
+   0.983
   ],
   "across": [
-   0.507,
-   0.838
+   0.523,
+   0.864
   ]
  },
  "agreement_llms": {
   "within": [
-   0.863,
-   0.973
+   0.89,
+   0.965
   ],
   "across": [
-   0.901,
-   0.995
+   0.912,
+   0.996
   ]
  },
  "methods": [
@@ -2516,6 +2516,194 @@
     "n_scored": 297434,
     "per_thousand_usd": 17.6927375,
     "benchmark_usd": 5262.4217
+   }
+  },
+  {
+   "key": "text_muse-spark-open-816b-a42b",
+   "name": "Muse Spark Open",
+   "hf_id": "meta-models/Muse-Spark-Open-816B-A42B-NVFP4",
+   "kind": "llm",
+   "maker": "meta",
+   "params_b": 816,
+   "active_b": 42,
+   "released": "2026-10-15",
+   "precision": "NVFP4 (experts)",
+   "reasoning": "Extra-high (default)",
+   "cost_note": "Price of all five hosts on OpenRouter: $1.25 per 1M input and $4.25 per 1M output tokens. Meta has no list price.",
+   "n_users": [
+    990,
+    995,
+    985,
+    997,
+    986,
+    999
+   ],
+   "scores": {
+    "ndcg10": {
+     "overall": {
+      "mean": 0.545676,
+      "ci95": [
+       0.540461,
+       0.550891
+      ]
+     },
+     "datasets": {
+      "amazon_movies_tv": {
+       "mean": 0.587876,
+       "ci95": [
+        0.575601,
+        0.600152
+       ]
+      },
+      "amazon_toys_games": {
+       "mean": 0.590941,
+       "ci95": [
+        0.575565,
+        0.606318
+       ]
+      },
+      "amazon_digital_music": {
+       "mean": 0.669182,
+       "ci95": [
+        0.658029,
+        0.680336
+       ]
+      },
+      "goodreads_fantasy_paranormal": {
+       "mean": 0.457996,
+       "ci95": [
+        0.446046,
+        0.469947
+       ]
+      },
+      "goodreads_history_biography": {
+       "mean": 0.490677,
+       "ci95": [
+        0.478516,
+        0.502838
+       ]
+      },
+      "goodreads_mystery_thriller_crime": {
+       "mean": 0.477385,
+       "ci95": [
+        0.464088,
+        0.490682
+       ]
+      }
+     }
+    },
+    "auc": {
+     "overall": {
+      "mean": 0.764776,
+      "ci95": [
+       0.761491,
+       0.768061
+      ]
+     },
+     "datasets": {
+      "amazon_movies_tv": {
+       "mean": 0.795788,
+       "ci95": [
+        0.788285,
+        0.803292
+       ]
+      },
+      "amazon_toys_games": {
+       "mean": 0.794768,
+       "ci95": [
+        0.785789,
+        0.803747
+       ]
+      },
+      "amazon_digital_music": {
+       "mean": 0.859356,
+       "ci95": [
+        0.853136,
+        0.865576
+       ]
+      },
+      "goodreads_fantasy_paranormal": {
+       "mean": 0.70228,
+       "ci95": [
+        0.694025,
+        0.710534
+       ]
+      },
+      "goodreads_history_biography": {
+       "mean": 0.730604,
+       "ci95": [
+        0.722446,
+        0.738762
+       ]
+      },
+      "goodreads_mystery_thriller_crime": {
+       "mean": 0.705859,
+       "ci95": [
+        0.697013,
+        0.714705
+       ]
+      }
+     }
+    },
+    "mrr": {
+     "overall": {
+      "mean": 0.812998,
+      "ci95": [
+       0.806225,
+       0.819771
+      ]
+     },
+     "datasets": {
+      "amazon_movies_tv": {
+       "mean": 0.832491,
+       "ci95": [
+        0.817149,
+        0.847833
+       ]
+      },
+      "amazon_toys_games": {
+       "mean": 0.818913,
+       "ci95": [
+        0.801911,
+        0.835915
+       ]
+      },
+      "amazon_digital_music": {
+       "mean": 0.899502,
+       "ci95": [
+        0.887298,
+        0.911706
+       ]
+      },
+      "goodreads_fantasy_paranormal": {
+       "mean": 0.772905,
+       "ci95": [
+        0.754917,
+        0.790894
+       ]
+      },
+      "goodreads_history_biography": {
+       "mean": 0.775013,
+       "ci95": [
+        0.757155,
+        0.792871
+       ]
+      },
+      "goodreads_mystery_thriller_crime": {
+       "mean": 0.779161,
+       "ci95": [
+        0.760845,
+        0.797477
+       ]
+      }
+     }
+    }
+   },
+   "cost": {
+    "run_usd": 2849.31,
+    "n_scored": 297434,
+    "per_thousand_usd": 9.5796467,
+    "benchmark_usd": 2849.3126
    }
   },
   {
