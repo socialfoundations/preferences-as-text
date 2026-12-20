@@ -31,7 +31,7 @@
     if (s.ci95) el('span', 'pm', td, ' ± ' + U.fmtV((s.ci95[1] - s.ci95[0]) / 2));
   }
   function tipOn(e, html) { // hover, keyboard focus and tap
-    function show() { var r = e.getBoundingClientRect(); U.showTip(html(), r.left + Math.min(r.width, 60), r.top, true); }
+    function show() { var r = e.getBoundingClientRect(); U.showTip(html(), r.left + Math.min(r.width, 60), r.top, true, r.bottom); }
     e.addEventListener('pointerenter', function (ev) { if (ev.pointerType !== 'touch') show(); });
     e.addEventListener('pointerleave', U.hideTip);
     e.addEventListener('focus', show);
@@ -40,11 +40,12 @@
     e.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') U.hideTip(); });
   }
   function costTip(m) {
-    var c = m.cost, note = m.cost_note ? '<div class="pf-note">' + U.esc(m.cost_note) + '</div>' : '';
+    var c = m.cost, note = U.esc(m.cost_note || '');
     if (!c) return note;
-    return 'About <b>' + U.usd(c.per_thousand_usd) + '</b> per 1,000 recommendations. ' +
-      (c.off_peak_per_thousand_usd ? '<br>Off-peak: <b>' + U.usd(c.off_peak_per_thousand_usd) + '</b>. ' : '') +
-      '<div class="pf-note">About ' + U.usd(c.benchmark_usd) + ' for the full benchmark' + (m.subsample ? ', extrapolated from ' + c.n_scored.toLocaleString('en') + ' pairs' : '') + '. </div>' + note;
+    return '<b>' + U.usd(c.per_thousand_usd) + '</b> per 1,000 recommendations' +
+      (c.off_peak_per_thousand_usd ? '<br><b>' + U.usd(c.off_peak_per_thousand_usd) + '</b> off-peak' : '') +
+      '<br><b>' + U.usd(c.benchmark_usd) + '</b> for the full benchmark' + (m.subsample ? ' (extrapolated)' : '') +
+      '<div class="pf-note">' + note + ' Retries and reasoning count. No discount for cached input.</div>';
   }
 
   function tabs(label, items, pick) {
@@ -113,7 +114,7 @@
           if (!m.cost && !m.cost_note) { td.textContent = m.kind === 'llm' ? '–' : ''; return; }
           var cb = el('button', 'lb-cost-b', td, m.cost ? U.usd(m.cost.per_thousand_usd) : '–');
           cb.type = 'button';
-          cb.setAttribute('aria-label', costTip(m).replace(/<[^>]+>/g, '').trim());
+          cb.setAttribute('aria-label', costTip(m).replace(/<br>|<div[^>]*>/g, '. ').replace(/<[^>]+>/g, ''));
           tipOn(cb, function () { return costTip(m); });
           return;
         }

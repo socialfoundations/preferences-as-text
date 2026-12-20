@@ -57,22 +57,22 @@
  "n_pairs": 297434,
  "agreement": {
   "within": [
-   0.846,
+   0.821,
    0.988
   ],
   "across": [
-   0.523,
-   0.823
+   0.507,
+   0.838
   ]
  },
  "agreement_llms": {
   "within": [
-   0.85,
-   0.979
+   0.863,
+   0.973
   ],
   "across": [
-   0.889,
-   0.993
+   0.901,
+   0.995
   ]
  },
  "methods": [
@@ -81,9 +81,10 @@
    "name": "GPT-6 Luna",
    "kind": "llm",
    "maker": "openai",
-   "description": "Reads the user's profile and an item description, then scores the match. No training.",
+   "released": "2026-09-22",
+   "reasoning": "Medium (default)",
    "footnote": "GPT-6 Luna and GPT-6.3 Astra were scored on a 10% random subsample of the test users (100 per dataset) to lower API costs, so their confidence intervals are wider.",
-   "cost_note": "List price: $0.10 per 1M input and $0.50 per 1M output tokens.",
+   "cost_note": "OpenAI's list price: $0.10 per 1M input and $0.50 per 1M output tokens.",
    "n_users": [
     100,
     100,
@@ -259,22 +260,17 @@
     "per_thousand_usd": 0.1756573,
     "benchmark_usd": 52.2464
    },
-   "subsample": true
+   "subsample": 0.101
   },
   {
    "key": "text_gpt-6.3-astra_hub",
    "name": "GPT-6.3 Astra",
    "kind": "llm",
    "maker": "openai",
-   "description": "Reads the user's profile and an item description, then scores the match. No training.",
-   "details": [
-    [
-     "Reasoning",
-     "Provider default, 19 reasoning tokens per reply on average"
-    ]
-   ],
+   "released": "2026-12-11",
+   "reasoning": "Medium (default)",
    "footnote": "GPT-6 Luna and GPT-6.3 Astra were scored on a 10% random subsample of the test users (100 per dataset) to lower API costs, so their confidence intervals are wider.",
-   "cost_note": "List price: $8 per 1M input and $40 per 1M output tokens.",
+   "cost_note": "OpenAI's list price: $8 per 1M input and $40 per 1M output tokens.",
    "n_users": [
     100,
     100,
@@ -450,32 +446,20 @@
     "per_thousand_usd": 6.8907199,
     "benchmark_usd": 2049.5344
    },
-   "subsample": true
+   "subsample": 0.101
   },
   {
    "key": "text_nemotron-3.5-super-vl-120b",
    "name": "Nemotron 3.5 Super VL",
    "hf_id": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
-   "params_b": 120,
    "kind": "llm",
    "maker": "nvidia",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "120B parameters, 12B active"
-    ],
-    [
-     "Reasoning",
-     "On, the default"
-    ],
-    [
-     "Reply limit",
-     "16,384 tokens"
-    ]
-   ],
-   "footnote": "The cost of Nemotron 3.5 Super VL uses the median price of nine hosts on OpenRouter, because NVIDIA has no list price.",
-   "cost_note": "Market price: $0.15 per 1M input and $0.50 per 1M output tokens. Median of nine paid hosts on OpenRouter; NVIDIA has no list price.",
+   "params_b": 120,
+   "active_b": 12,
+   "released": "2026-10-15",
+   "precision": "BF16",
+   "reasoning": "On (default)",
+   "cost_note": "Median price of nine paid hosts on OpenRouter: $0.15 per 1M input and $0.50 per 1M output tokens. NVIDIA has no list price.",
    "n_users": [
     990,
     995,
@@ -653,231 +637,17 @@
    }
   },
   {
-   "key": "text_qwen3.5-122b-a10b",
-   "name": "Qwen3.5",
-   "hf_id": "Qwen/Qwen3.5-122B-A10B",
-   "params_b": 122,
-   "kind": "llm",
-   "maker": "qwen",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "122B parameters, 10B active"
-    ],
-    [
-     "Reasoning",
-     "On, the default"
-    ],
-    [
-     "Reply limit",
-     "16,384 tokens, reached by 0.07% of replies"
-    ],
-    [
-     "No score",
-     "1 of 297,434 pairs"
-    ]
-   ],
-   "cost_note": "List price: $0.40 per 1M input and $3.20 per 1M output tokens. Alibaba Cloud's price outside China.",
-   "n_users": [
-    990,
-    995,
-    985,
-    997,
-    986,
-    999
-   ],
-   "scores": {
-    "ndcg10": {
-     "overall": {
-      "mean": 0.520851,
-      "ci95": [
-       0.515651,
-       0.526051
-      ]
-     },
-     "datasets": {
-      "amazon_movies_tv": {
-       "mean": 0.562041,
-       "ci95": [
-        0.549251,
-        0.57483
-       ]
-      },
-      "amazon_toys_games": {
-       "mean": 0.573605,
-       "ci95": [
-        0.558472,
-        0.588737
-       ]
-      },
-      "amazon_digital_music": {
-       "mean": 0.633059,
-       "ci95": [
-        0.621665,
-        0.644454
-       ]
-      },
-      "goodreads_fantasy_paranormal": {
-       "mean": 0.436337,
-       "ci95": [
-        0.424602,
-        0.448073
-       ]
-      },
-      "goodreads_history_biography": {
-       "mean": 0.462327,
-       "ci95": [
-        0.450357,
-        0.474297
-       ]
-      },
-      "goodreads_mystery_thriller_crime": {
-       "mean": 0.457736,
-       "ci95": [
-        0.444692,
-        0.470779
-       ]
-      }
-     }
-    },
-    "auc": {
-     "overall": {
-      "mean": 0.752458,
-      "ci95": [
-       0.749134,
-       0.755782
-      ]
-     },
-     "datasets": {
-      "amazon_movies_tv": {
-       "mean": 0.780025,
-       "ci95": [
-        0.772309,
-        0.78774
-       ]
-      },
-      "amazon_toys_games": {
-       "mean": 0.784221,
-       "ci95": [
-        0.775262,
-        0.79318
-       ]
-      },
-      "amazon_digital_music": {
-       "mean": 0.839283,
-       "ci95": [
-        0.83272,
-        0.845845
-       ]
-      },
-      "goodreads_fantasy_paranormal": {
-       "mean": 0.687392,
-       "ci95": [
-        0.678904,
-        0.69588
-       ]
-      },
-      "goodreads_history_biography": {
-       "mean": 0.72359,
-       "ci95": [
-        0.715556,
-        0.731624
-       ]
-      },
-      "goodreads_mystery_thriller_crime": {
-       "mean": 0.700238,
-       "ci95": [
-        0.691386,
-        0.709089
-       ]
-      }
-     }
-    },
-    "mrr": {
-     "overall": {
-      "mean": 0.783602,
-      "ci95": [
-       0.776652,
-       0.790552
-      ]
-     },
-     "datasets": {
-      "amazon_movies_tv": {
-       "mean": 0.8127,
-       "ci95": [
-        0.796725,
-        0.828676
-       ]
-      },
-      "amazon_toys_games": {
-       "mean": 0.798192,
-       "ci95": [
-        0.780538,
-        0.815846
-       ]
-      },
-      "amazon_digital_music": {
-       "mean": 0.868356,
-       "ci95": [
-        0.854553,
-        0.882159
-       ]
-      },
-      "goodreads_fantasy_paranormal": {
-       "mean": 0.740821,
-       "ci95": [
-        0.72257,
-        0.759073
-       ]
-      },
-      "goodreads_history_biography": {
-       "mean": 0.735844,
-       "ci95": [
-        0.71835,
-        0.753339
-       ]
-      },
-      "goodreads_mystery_thriller_crime": {
-       "mean": 0.745697,
-       "ci95": [
-        0.727198,
-        0.764197
-       ]
-      }
-     }
-    }
-   },
-   "cost": {
-    "run_usd": 3680.63,
-    "n_scored": 297434,
-    "per_thousand_usd": 12.3746169,
-    "benchmark_usd": 3680.6318
-   }
-  },
-  {
    "key": "text_mistral-5-nano-preview",
    "name": "Mistral 5 Nano",
    "hf_id": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
-   "params_b": 95,
    "kind": "llm",
    "maker": "mistral",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "95B parameters, 6.7B active"
-    ],
-    [
-     "Reasoning",
-     "High effort"
-    ],
-    [
-     "Reply limit",
-     "16,384 tokens, reached by 0.33% of replies"
-    ]
-   ],
-   "cost_note": "List price: $0.105 per 1M input and $0.30 per 1M output tokens. Price of the preview.",
+   "params_b": 95,
+   "active_b": 6.7,
+   "released": "2026-12-17",
+   "precision": "MXFP4 (experts)",
+   "reasoning": "High (default)",
+   "cost_note": "Mistral's list price for the preview: $0.105 per 1M input and $0.30 per 1M output tokens.",
    "n_users": [
     990,
     995,
@@ -1055,227 +825,17 @@
    }
   },
   {
-   "key": "text_inkling-small",
-   "name": "Inkling Small",
-   "hf_id": "thinkingmachines/Inkling-Small",
-   "params_b": 276,
-   "kind": "llm",
-   "maker": "thinkingmachines",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "276B parameters, 12B active"
-    ],
-    [
-     "Reasoning",
-     "Effort 0.9, the default"
-    ],
-    [
-     "Reply limit",
-     "16,384 tokens"
-    ]
-   ],
-   "cost_note": "List price: $0.58 per 1M input and $1.44 per 1M output tokens. Sampling price on Tinker, the developer's platform.",
-   "n_users": [
-    990,
-    995,
-    985,
-    997,
-    986,
-    999
-   ],
-   "scores": {
-    "ndcg10": {
-     "overall": {
-      "mean": 0.502059,
-      "ci95": [
-       0.496883,
-       0.507235
-      ]
-     },
-     "datasets": {
-      "amazon_movies_tv": {
-       "mean": 0.54633,
-       "ci95": [
-        0.533765,
-        0.558895
-       ]
-      },
-      "amazon_toys_games": {
-       "mean": 0.565366,
-       "ci95": [
-        0.550202,
-        0.58053
-       ]
-      },
-      "amazon_digital_music": {
-       "mean": 0.611626,
-       "ci95": [
-        0.600102,
-        0.62315
-       ]
-      },
-      "goodreads_fantasy_paranormal": {
-       "mean": 0.409188,
-       "ci95": [
-        0.397338,
-        0.421037
-       ]
-      },
-      "goodreads_history_biography": {
-       "mean": 0.437743,
-       "ci95": [
-        0.426085,
-        0.449401
-       ]
-      },
-      "goodreads_mystery_thriller_crime": {
-       "mean": 0.442099,
-       "ci95": [
-        0.429149,
-        0.455049
-       ]
-      }
-     }
-    },
-    "auc": {
-     "overall": {
-      "mean": 0.740936,
-      "ci95": [
-       0.737632,
-       0.74424
-      ]
-     },
-     "datasets": {
-      "amazon_movies_tv": {
-       "mean": 0.773025,
-       "ci95": [
-        0.76545,
-        0.780601
-       ]
-      },
-      "amazon_toys_games": {
-       "mean": 0.779647,
-       "ci95": [
-        0.770395,
-        0.788898
-       ]
-      },
-      "amazon_digital_music": {
-       "mean": 0.830199,
-       "ci95": [
-        0.823608,
-        0.836789
-       ]
-      },
-      "goodreads_fantasy_paranormal": {
-       "mean": 0.667612,
-       "ci95": [
-        0.659366,
-        0.675859
-       ]
-      },
-      "goodreads_history_biography": {
-       "mean": 0.708019,
-       "ci95": [
-        0.700199,
-        0.715839
-       ]
-      },
-      "goodreads_mystery_thriller_crime": {
-       "mean": 0.687115,
-       "ci95": [
-        0.678315,
-        0.695915
-       ]
-      }
-     }
-    },
-    "mrr": {
-     "overall": {
-      "mean": 0.768927,
-      "ci95": [
-       0.76172,
-       0.776134
-      ]
-     },
-     "datasets": {
-      "amazon_movies_tv": {
-       "mean": 0.803029,
-       "ci95": [
-        0.786499,
-        0.819559
-       ]
-      },
-      "amazon_toys_games": {
-       "mean": 0.798916,
-       "ci95": [
-        0.781012,
-        0.816819
-       ]
-      },
-      "amazon_digital_music": {
-       "mean": 0.86189,
-       "ci95": [
-        0.847351,
-        0.876429
-       ]
-      },
-      "goodreads_fantasy_paranormal": {
-       "mean": 0.703876,
-       "ci95": [
-        0.684471,
-        0.723281
-       ]
-      },
-      "goodreads_history_biography": {
-       "mean": 0.71378,
-       "ci95": [
-        0.695758,
-        0.731802
-       ]
-      },
-      "goodreads_mystery_thriller_crime": {
-       "mean": 0.732074,
-       "ci95": [
-        0.713008,
-        0.75114
-       ]
-      }
-     }
-    }
-   },
-   "cost": {
-    "run_usd": 1043.08,
-    "n_scored": 297434,
-    "per_thousand_usd": 3.5069319,
-    "benchmark_usd": 1043.0808
-   }
-  },
-  {
    "key": "text_mimo-v2.6-flash-mopd",
    "name": "MiMo V2.6 Flash",
    "hf_id": "XiaomiMiMo/MiMo-V2.6-Flash-MOPD",
-   "params_b": 309,
    "kind": "llm",
    "maker": "xiaomi",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "309B parameters, 15B active"
-    ],
-    [
-     "Reasoning",
-     "On, the default"
-    ],
-    [
-     "Reply limit",
-     "32,768 tokens"
-    ]
-   ],
-   "cost_note": "List price: $0.14 per 1M input and $0.28 per 1M output tokens.",
+   "params_b": 309,
+   "active_b": 15,
+   "released": "2026-09-27",
+   "precision": "MXFP4 (experts)",
+   "reasoning": "On (default)",
+   "cost_note": "Developer's list price: $0.14 per 1M input and $0.28 per 1M output tokens.",
    "n_users": [
     990,
     995,
@@ -1456,26 +1016,14 @@
    "key": "text_qwen3.8-flash-next",
    "name": "Qwen3.8 Flash-Next",
    "hf_id": "Qwen/Qwen3.8-Flash-Next",
-   "params_b": 125,
    "kind": "llm",
    "maker": "qwen",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "125B parameters, 6B active, plus 51B n-gram embedding and 4B MTP"
-    ],
-    [
-     "Reasoning",
-     "Extra-high effort, the default"
-    ],
-    [
-     "Reply limit",
-     "16,384 tokens, reached by 0.33% of replies"
-    ]
-   ],
-   "footnote": "The cost of Qwen3.8 Flash-Next uses the price of the related Qwen3.8-Flash, because the open weights have none.",
-   "cost_note": "List price: $0.15 per 1M input and $0.47 per 1M output tokens. Price of the related Qwen3.8-Flash, outside China.",
+   "params_b": 125,
+   "active_b": 6,
+   "released": "2026-08-26",
+   "precision": "BF16",
+   "reasoning": "Extra-high (default)",
+   "cost_note": "Alibaba Cloud's list price of the related Qwen3.8-Flash, outside China: $0.15 per 1M input and $0.47 per 1M output tokens. The open weights have no price.",
    "n_users": [
     990,
     995,
@@ -1656,29 +1204,14 @@
    "key": "text_glm-5.3-flash",
    "name": "GLM-5.3 Flash",
    "hf_id": "zai-org/GLM-5.3-Flash",
-   "params_b": 320,
    "kind": "llm",
    "maker": "zai",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "320B parameters, 18B active"
-    ],
-    [
-     "Reasoning",
-     "Maximum effort, the default"
-    ],
-    [
-     "Reply limit",
-     "32,768 tokens, reached by 0.40% of replies"
-    ],
-    [
-     "No score",
-     "30 of 297,434 pairs"
-    ]
-   ],
-   "cost_note": "List price: $0.15 per 1M input and $0.50 per 1M output tokens.",
+   "params_b": 320,
+   "active_b": 18,
+   "released": "2026-08-26",
+   "precision": "FP8 (experts)",
+   "reasoning": "Maximum (default)",
+   "cost_note": "Developer's list price: $0.15 per 1M input and $0.50 per 1M output tokens.",
    "n_users": [
     990,
     995,
@@ -1859,33 +1392,15 @@
    "key": "text_minimax-m3.1-flash",
    "name": "MiniMax M3.1 Flash",
    "hf_id": "MiniMaxAI/MiniMax-M3.1-Flash",
-   "params_b": 428,
    "kind": "llm",
    "maker": "minimax",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "428B parameters, 23B active"
-    ],
-    [
-     "Reasoning",
-     "Maximum effort, adaptive"
-    ],
-    [
-     "Reply limit",
-     "32,768 tokens"
-    ],
-    [
-     "Attempts",
-     "Up to 10 per pair, 1.41 on average; 27.5% of first replies had no score"
-    ],
-    [
-     "No score",
-     "26 of 297,434 pairs"
-    ]
-   ],
-   "cost_note": "List price: $0.15 per 1M input and $0.60 per 1M output tokens.",
+   "params_b": 428,
+   "active_b": 23,
+   "released": "2026-10-23",
+   "precision": "NVFP4 (experts)",
+   "reasoning": "Maximum (default)",
+   "footnote": "MiniMax M3.1 Flash had up to 10 attempts: 27.5% of its first replies had no score.",
+   "cost_note": "Developer's list price: $0.15 per 1M input and $0.60 per 1M output tokens.",
    "n_users": [
     990,
     995,
@@ -2066,29 +1581,14 @@
    "key": "text_mistral-5-flash-preview",
    "name": "Mistral 5 Flash",
    "hf_id": "mistralai/NemoChonk-Flash-422B-A24B-Preview",
-   "params_b": 422,
    "kind": "llm",
    "maker": "mistral",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "422B parameters, 24.1B active"
-    ],
-    [
-     "Reasoning",
-     "High effort"
-    ],
-    [
-     "Reply limit",
-     "32,768 tokens, reached by 0.23% of replies"
-    ],
-    [
-     "No score",
-     "3 of 297,434 pairs"
-    ]
-   ],
-   "cost_note": "List price: $0.21 per 1M input and $0.60 per 1M output tokens. Price of the preview.",
+   "params_b": 422,
+   "active_b": 24.1,
+   "released": "2026-12-17",
+   "precision": "MXFP4 (experts)",
+   "reasoning": "High (default)",
+   "cost_note": "Mistral's list price for the preview: $0.21 per 1M input and $0.60 per 1M output tokens.",
    "n_users": [
     990,
     995,
@@ -2269,25 +1769,14 @@
    "key": "text_deepseek-v4.1-flash-1214",
    "name": "DeepSeek V4.1 Flash",
    "hf_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
-   "params_b": 552,
    "kind": "llm",
    "maker": "deepseek",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "552B parameters, 8 to 16B active, plus 196B Engram memory"
-    ],
-    [
-     "Reasoning",
-     "High effort"
-    ],
-    [
-     "Reply limit",
-     "65,536 tokens"
-    ]
-   ],
-   "cost_note": "Peak price: $0.30 per 1M input and $1.20 per 1M output tokens.",
+   "params_b": 552,
+   "active_b": "8 to 16",
+   "released": "2026-12-14",
+   "precision": "MXFP4 (experts)",
+   "reasoning": "High (default)",
+   "cost_note": "DeepSeek's peak price: $0.30 per 1M input and $1.20 per 1M output tokens.",
    "n_users": [
     990,
     995,
@@ -2469,29 +1958,14 @@
    "key": "text_ernie-5.5-flash-preview",
    "name": "ERNIE 5.5 Flash",
    "hf_id": "baidu/ERNIE-5.5-Flash-Preview",
-   "params_b": 280,
    "kind": "llm",
    "maker": "baidu",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "280B parameters, 14B active"
-    ],
-    [
-     "Reasoning",
-     "High effort, the default"
-    ],
-    [
-     "Reply limit",
-     "32,768 tokens"
-    ],
-    [
-     "No score",
-     "5 of 297,434 pairs"
-    ]
-   ],
-   "cost_note": "List price: $0.28 per 1M input and $1.13 per 1M output tokens. Baidu's price outside China.",
+   "params_b": 280,
+   "active_b": 14,
+   "released": "2026-11-24",
+   "precision": "MXFP4 (experts)",
+   "reasoning": "High (default)",
+   "cost_note": "Baidu's list price outside China: $0.28 per 1M input and $1.13 per 1M output tokens.",
    "n_users": [
     990,
     995,
@@ -2672,29 +2146,14 @@
    "key": "text_inkling-2-small",
    "name": "Inkling 2 Small",
    "hf_id": "thinkingmachines/Inkling-2-Small",
-   "params_b": 594,
    "kind": "llm",
    "maker": "thinkingmachines",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "594B parameters, 17B active"
-    ],
-    [
-     "Reasoning",
-     "Effort 0.9, the default"
-    ],
-    [
-     "Reply limit",
-     "32,768 tokens"
-    ],
-    [
-     "No score",
-     "1 of 297,434 pairs"
-    ]
-   ],
-   "cost_note": "List price: $0.30 per 1M input and $1.00 per 1M output tokens. Sampling price on Tinker, the developer's platform.",
+   "params_b": 594,
+   "active_b": 17,
+   "released": "2026-11-12",
+   "precision": "NVFP4 (experts)",
+   "reasoning": "0.9 (default)",
+   "cost_note": "Sampling price on Tinker, the developer's platform: $0.30 per 1M input and $1.00 per 1M output tokens.",
    "n_users": [
     990,
     995,
@@ -2875,29 +2334,14 @@
    "key": "text_glm-5.3",
    "name": "GLM-5.3",
    "hf_id": "RedHatAI/GLM-5.3-NVFP4",
-   "params_b": 753,
    "kind": "llm",
    "maker": "zai",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "753B parameters, 40B active"
-    ],
-    [
-     "Reasoning",
-     "Maximum effort, the default"
-    ],
-    [
-     "Reply limit",
-     "65,536 tokens, reached by 0.33% of replies"
-    ],
-    [
-     "No score",
-     "39 of 297,434 pairs"
-    ]
-   ],
-   "cost_note": "List price: $1.40 per 1M input and $4.40 per 1M output tokens.",
+   "params_b": 753,
+   "active_b": 40,
+   "released": "2026-08-28",
+   "precision": "NVFP4 (experts)",
+   "reasoning": "Maximum (default)",
+   "cost_note": "Developer's list price: $1.40 per 1M input and $4.40 per 1M output tokens.",
    "n_users": [
     990,
     995,
@@ -3080,24 +2524,6 @@
    "kind": "baseline",
    "glyph": "clicks",
    "description": "Collaborative filtering: recommends what people with similar clicks chose. It reads no text.",
-   "details": [
-    [
-     "Model",
-     "Alternating least squares (ALS)"
-    ],
-    [
-     "Trained on",
-     "About 1M pool clicks per dataset"
-    ],
-    [
-     "Tuning",
-     "154 configurations per dataset, at 1M clicks, on validation users"
-    ],
-    [
-     "Best settings",
-     "Amazon: 25 or 50 factors, α = 1,000. Goodreads: 250 factors, α = 100"
-    ]
-   ],
    "n_users": [
     990,
     995,
@@ -3274,20 +2700,6 @@
    "kind": "baseline",
    "glyph": "tags",
    "description": "A small neural network, trained on user choices, that learns which user tags go with which item tags.",
-   "details": [
-    [
-     "User tags",
-     "Written by GPT-5 from user text (GPT-5 mini for training users)"
-    ],
-    [
-     "Item tags",
-     "The nearest tags, found with Qwen3-Embedding-8B"
-    ],
-    [
-     "Model",
-     "MLP, one hidden layer of 128 units"
-    ]
-   ],
    "n_users": [
     990,
     995,
@@ -3464,16 +2876,6 @@
    "kind": "baseline",
    "glyph": "overlap",
    "description": "Counts the tags that a user and an item share. No training.",
-   "details": [
-    [
-     "User tags",
-     "Written by GPT-5 from user text (GPT-5 mini for training users)"
-    ],
-    [
-     "Item tags",
-     "The nearest tags, found with Qwen3-Embedding-8B"
-    ]
-   ],
    "n_users": [
     990,
     995,

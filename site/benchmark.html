@@ -278,8 +278,8 @@ th[aria-sort] .arrow,.sort:is(:hover,:focus-visible) .arrow{visibility:visible}
       <div id="reference" class="lb-box" data-leaderboard><p class="source">Results for each dataset: <a href="data/leaderboard.json">data/leaderboard.json</a>.</p></div>
       <details class="mf lb-details">
         <summary><span class="mf-name">Leaderboard details</span></summary>
-        <p>Mean NDCG@10 over six datasets, with 95% confidence intervals. Striped bars are baselines. Open-weight models: a reply without a score in the expected format was requested again, up to five attempts in total unless the model’s card says otherwise, and pairs still without a score count as 0.5. Ranks follow the overall NDCG@10 of the language models, whichever column is sorted.</p>
-        <p>Costs are estimates from the developer’s list price. They count retries and reasoning, without a discount for cached input.</p>
+        <p>Mean NDCG@10 over six datasets, with 95% confidence intervals. Striped bars are baselines. Open-weight models: a reply without a score in the expected format was requested again, up to five attempts in total unless noted below, and pairs still without a score count as 0.5. A precision marked “(experts)” is that of the expert weights of a mixture-of-experts model, which are most of the model; its other layers ran at 8 or 16 bits. Ranks follow the overall NDCG@10 of the language models, whichever column is sorted.</p>
+        <p>1M Clicks is alternating least squares on about 1M clicks per dataset, the best of 154 configurations on validation users (Amazon: 25 or 50 factors, α = 1,000; Goodreads: 250 factors, α = 100). GPT-5 wrote the user tags (GPT-5 mini for training users), and an item has its nearest tags by Qwen3-Embedding-8B. The MLP has one hidden layer of 128 units.</p>
         <p data-agreement></p>
         <p data-run-notes></p>
       </details>

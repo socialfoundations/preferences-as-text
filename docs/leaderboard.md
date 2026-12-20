@@ -4,7 +4,7 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
 
 ## Add a model
 
-1. **Get its results** as JSON in the schema of the benchmark's [`reference_results.json`](https://huggingface.co/datasets/acruz/TextPrefBench/blob/main/reference_results.json), with `test` scores for all six datasets. If the run covers only part of the test set, include `settings.n_pairs`, the number of scored pairs per dataset. The cost per recommendation is worked out from it. Say so in a `footnote`.
+1. **Get its results** as JSON in the schema of the benchmark's [`reference_results.json`](https://huggingface.co/datasets/acruz/TextPrefBench/blob/main/reference_results.json), with `test` scores for all six datasets. If the run covers only part of the test set, include `settings.n_pairs`, the number of scored pairs per dataset. The cost per recommendation is worked out from it, and the hover card states the share of the test set. Also say so in a `footnote`.
 
    [`benchmark_runner/`](../benchmark_runner/README.md) scores open-weight models on your own GPUs. After a run, write the file with:
 
@@ -30,11 +30,15 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
    | `params_b` | Total parameters in billions as the developer states them, shown in grey behind the name. Leave it out if they are not published |
    | `kind` | `llm` (ranked, in colour) or `baseline` (unranked, striped) |
    | `maker` | For an LLM, its key in [`logos.js`](../site/js/logos.js) |
-   | `description`, `details` | Text and extra rows of the hover card |
-   | `footnote` | Only for an unusual run, such as a subsample. It also appears under **Leaderboard details** below the table |
+   | `active_b` | Active parameters in billions: a number, or a range such as `"8 to 16"`. On the hover card, as are the next three |
+   | `released` | Release date, as `YYYY-MM-DD` |
+   | `precision` | Precision of the weights that were run, such as `BF16`, or `NVFP4 (experts)` if only the experts have it |
+   | `reasoning` | Reasoning effort of the run, with `(default)` if it is the developer's default |
+   | `description` | Only for a baseline: one or two short sentences for the hover card |
+   | `footnote` | Only for an unusual run, such as a subsample or more than five attempts. Shown under **Leaderboard details** below the table |
    | `cost_usd` | Cost of the run as scored, or `null`: its tokens at the public list price of the model developer's own API. If the developer has no price, the median of the model's paid hosts on OpenRouter. Count every request, retries included. Reasoning counts as output. No discount for cached input. Do not round it: the build rounds at the end |
    | `cost_off_peak_usd` | Only if the developer has a cheaper off-peak price: the same run at that price. Shown on hover, focus and tap |
-   | `cost_note` | The price used and anything unusual about it, shown with the cost and on the model's hover card. Without a `cost_usd`, the reason why there is no price |
+   | `cost_note` | The price per 1M tokens, whose it is and anything unusual about it. Shown with the cost on hover, focus and tap. Without a `cost_usd`, the reason why there is no price |
 
 3. **Rebuild.** Pass every results file, because each build starts from scratch.
 
@@ -58,7 +62,7 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
 - [ ] **Footnotes.** Remove a model's `footnote` when its full run replaces a subsample, as for GPT-6 Luna.
 - [ ] **Retries.** Open **Leaderboard details** below the table and check that the retry policy for open-weight models holds for the new model.
 - [ ] **Rank correlation.** Read the sentence again. It covers every row, baselines included, and is coarse with few rows.
-- [ ] **Baseline text.** If a baseline is refitted, update its `description` and `details`.
+- [ ] **Baseline text.** If a baseline is refitted, update its `description`, and the paragraph on baselines under **Leaderboard details** in `benchmark.html`.
 - [ ] **1M Clicks (CF).** Its scores are the `clicks_1m` entry of `reference_results.json`. Versions of that file without the entry stop the build with "No results for 'clicks_1m'". In that case, pass the results as one more `--results` file. To get them, run `python examples/interactions_als.py --max-interactions 1000000 --seed 0 --out clicks_1m.json` in a [full local copy](https://huggingface.co/datasets/acruz/TextPrefBench/blob/main/LINKING.md#rebuild-the-full-benchmark) of the benchmark, then move each dataset's `metrics` to `results` in the schema above.
 - [ ] **Datasets.** If the test set changes, update `test_pairs` in the methods file, and the dataset table and the line above it in `benchmark.html`.
 - [ ] **Hugging Face.** Keep `reference_results.json`, `BASELINES.md` and the dataset card in line with the page.

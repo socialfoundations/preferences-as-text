@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -43,7 +44,7 @@ def test_costs_are_rounded_only_at_the_end():
 
 def test_subsample_is_marked_and_priced_per_scored_pair():
     out = row({"n_pairs": {"a": 60, "b": 40}}, cost_usd=2.0)
-    assert out["subsample"] is True
+    assert out["subsample"] == 0.1
     assert out["cost"]["per_thousand_usd"] == 20
     assert "off_peak_per_thousand_usd" not in out["cost"]
 
@@ -51,6 +52,21 @@ def test_subsample_is_marked_and_priced_per_scored_pair():
 def test_missing_price_keeps_its_note():
     out = row({}, cost_usd=None, cost_note="No list price.")
     assert out["cost"] is None and out["cost_note"] == "No list price." and "subsample" not in out
+
+
+def test_model_details_are_copied_and_missing_ones_left_out():
+    facts = {"params_b": 125, "active_b": 6, "released": "2026-08-27", "precision": "NVFP4",
+             "reasoning": "High (default)"}
+    assert facts.items() <= row({}, **facts).items()
+    assert not facts.keys() & row({}).keys()
+
+
+def test_model_details_on_the_page():
+    models = [m for m in json.loads((site.SITE_DATA / "leaderboard.json").read_text())["methods"] if m["kind"] == "llm"]
+    for model in models:
+        wanted = {"released", "reasoning", "cost_note"} | ({"params_b", "precision"} if "hf_id" in model else set())
+        assert wanted <= model.keys(), model["name"]
+        date.fromisoformat(model["released"])
 
 
 def test_agreement_is_also_given_for_the_language_models_alone():

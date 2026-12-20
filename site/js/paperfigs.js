@@ -108,13 +108,13 @@
   var tipEl;
   function tip() { if (!tipEl) { tipEl = H('div', 'pf-tip', DOC.body); tipEl.setAttribute('role', 'status'); } return tipEl; }
   function tipHTML(o) {
-    var s = '<div class="pf-th">' + (o.color ? '<i style="background:' + o.color + '"></i>' : '') + esc(o.title) + '</div><table>';
+    var s = (o.title ? '<div class="pf-th">' + (o.color ? '<i style="background:' + o.color + '"></i>' : '') + esc(o.title) + '</div>' : '') + '<table>';
     (o.rows || []).forEach(function (r) { if (r && r[1] != null && r[1] !== '') s += '<tr><td>' + esc(r[0]) + '</td><td>' + r[1] + '</td></tr>'; });
     s += '</table>';
     if (o.note) s += '<div class="pf-note">' + esc(o.note) + '</div>';
     return s;
   }
-  function showTip(html, x, y, dark) {
+  function showTip(html, x, y, dark, below) { // above y, or else under `below`
     var t = tip();
     t.innerHTML = html;
     t.classList.toggle('pf-dark', !!dark);
@@ -123,7 +123,7 @@
     var L = x + 14, Tp = y - h - 12;
     if (L + w > vw - 8) L = x - w - 14;
     if (L < 8) L = clamp(x - w / 2, 8, Math.max(8, vw - w - 8));
-    if (Tp < 8) Tp = y + 16;
+    if (Tp < 8) Tp = below != null ? below + 8 : y + 16;
     if (Tp + h > vh - 8) Tp = Math.max(8, vh - h - 8);
     t.style.left = Math.round(L) + 'px';
     t.style.top = Math.round(Tp) + 'px';
@@ -694,7 +694,7 @@
     var r = this.svg.getBoundingClientRect(), x = e && e.clientX != null ? e.clientX : r.left + (t.x != null ? t.x : t.cx != null ? t.cx : ((t.hx0 || t.rx0) + (t.hx1 || t.rx1)) / 2);
     var y = e && e.clientY != null ? e.clientY : r.top + (t.y != null ? t.y : t.ry0);
     if (e && t.x != null && !t.follow) { x = r.left + t.x; y = r.top + t.y; }
-    showTip(t.tip(t), x, y, this.C.dark);
+    showTip(t.tip(t), x, y, this.C.dark, t.below && r.top + t.below);
     this.hov = t;
   };
   FP._unhover = function () { if (this.R.unhover) return this.R.unhover(this); if (this.R.preview && this.state.pv) this._preview(null); var h = this.hover; if (h && h.firstChild) while (h.firstChild) h.removeChild(h.firstChild); hideTip(); this.hov = null; };
@@ -2182,6 +2182,7 @@
    * leaderboard: TextPrefBench at a glance. One bar per LLM in its maker's colour, striped grey bars for baselines,
    * 95% whiskers, the score on top, logo and name below. opts.compact (data-compact): a shorter version.
    * ===================================================================== */
+  function lbDate(iso) { var d = iso.split('-'); return +d[2] + ' ' + 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[d[1] - 1] + ' ' + d[0]; }
   function lbPm(s) { return s && s.ci95 ? ' ± ' + fmtV((s.ci95[1] - s.ci95[0]) / 2) : ''; }
   function usd(v) { return v == null ? '–' : '$' + (v >= 100 ? fmtInt(v) : v >= 0.1 || v === 0 ? v.toFixed(2) : String(+v.toPrecision(2))); }
   function lbTone(h) { // maker colours on a dark ground: a little lighter, the same hue
@@ -2200,15 +2201,17 @@
   RENDER.leaderboard = {
     steps: 1, dur: [1000], quick: [1000], replayScale: 2.2,
     // a method's hover card; also used by the table on benchmark.html
-    card: function (D, m) { // the tooltip is always dark
-      var few = Math.min.apply(0, m.n_users), most = Math.max.apply(0, m.n_users); // not the sum: some people are in two datasets
-      var rows = m.kind === 'llm' && W.ModelLogos ? [['Developer', esc(W.ModelLogos.maker(m.maker).name)]] : [];
+    card: function (D, m) { // the tooltip is always dark; a missing field gets no line
+      var size = m.params_b && [m.params_b + 'B', m.active_b && m.active_b + 'B active'].filter(Boolean).join(', ');
+      var rows = [['Released', m.released && lbDate(m.released)], ['Parameters', size], ['Precision', m.precision], ['Reasoning', m.reasoning]]
+        .map(function (r) { return [r[0], r[1] && esc(r[1])]; });
       rows = rows.concat(D.metrics.map(function (k) { var s = m.scores[k.key].overall; return [k.label, '<b>' + fmtV(s.mean) + '</b>' + lbPm(s)]; }));
-      rows.push(['Test users', (few < most ? few + ' to ' : '') + most + ' per dataset']);
-      if (m.cost) rows.push(['Cost', 'About ' + usd(m.cost.per_thousand_usd) + ' per 1,000 recommendations']);
-      (m.details || []).forEach(function (d) { rows.push([d[0], esc(d[1])]); });
-      return '<div class="pf-lbcard">' + (m.hf_id ? '<div class="pf-hf">' + esc(m.hf_id) + '</div>' : '') + '<div class="pf-th"><svg viewBox="0 0 24 24" aria-hidden="true">' + lbIcon(m, true) + '</svg>' + esc(m.name) + '</div><p>' + esc(m.description) + '</p>' +
-        tipHTML({ title: '', rows: rows, note: [m.cost_note, m.footnote].filter(Boolean).join(' ') }).replace(/^<div class="pf-th"><\/div>/, '') + '</div>';
+      if (m.cost) rows.push(['Cost', usd(m.cost.per_thousand_usd) + ' per 1,000 recommendations']);
+      return '<div class="pf-lbcard">' + (m.hf_id ? '<div class="pf-hf">' + esc(m.hf_id) + '</div>' : '') +
+        '<div class="pf-th"><svg viewBox="0 0 24 24" aria-hidden="true">' + lbIcon(m, true) + '</svg><span>' + esc(m.name) +
+        (m.kind === 'llm' && W.ModelLogos ? ' <small>' + esc(W.ModelLogos.maker(m.maker).name) + '</small>' : '') + '</span></div>' +
+        (m.description ? '<p>' + esc(m.description) + '</p>' : '') +
+        tipHTML({ rows: rows, note: m.subsample && 'Evaluated on a ' + Math.round(m.subsample * 100) + '% random subsample of users.' }) + '</div>';
     },
     draw: function (F, C, svg) {
       var D = F.data, cp = !!F.o.compact, W_ = C.W, key = 'ndcg10', narrow = W_ < 620;
@@ -2255,7 +2258,7 @@
         var ny = base + 12 + ic + 8 + fsN * 0.8;
         if (slant) T(root, cx + 4, ny - 2, m.name, { fs: fsN, anchor: 'end', rot: -60, cls: llm ? 'pf-ink' : 'pf-mute' });
         else labs[i].forEach(function (l, k) { T(root, cx, ny + k * fsN * 1.25, l, { fs: fsN, anchor: 'middle', cls: llm ? 'pf-ink' : 'pf-mute' }); });
-        F.addTarget({ a: F.anims[ga], rx0: cx - step / 2, rx1: cx + step / 2, ry0: hi - vh - 8, ry1: bottom, x: cx, y: hi - vh - 4,
+        F.addTarget({ a: F.anims[ga], rx0: cx - step / 2, rx1: cx + step / 2, ry0: hi - vh - 8, ry1: bottom, x: cx, y: hi - vh - 4, below: bottom,
           fx: function (o) { S('path', { d: bar, fill: 'none', stroke: 'var(--pf-ink)', 'stroke-width': 1.5 }, o); },
           tip: function () { return RENDER.leaderboard.card(D, m); } });
       });

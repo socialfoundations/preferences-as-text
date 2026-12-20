@@ -2,7 +2,7 @@
 """Build the website's data: the TextPrefBench leaderboard and the packed figure data.
 
 Writes ``site/data/leaderboard.json`` from benchmark results and ``textprefbench_methods.json`` (names, makers,
-descriptions, costs), then packs every ``site/data/*.json`` into ``site/data/paperfigs-data.js``.
+model details, costs), then packs every ``site/data/*.json`` into ``site/data/paperfigs-data.js``.
 
 Extra example users for the landing page go in ``site/data/example-users.json`` (optional, checked by
 ``check_users``). To add a model, append an entry to ``textprefbench_methods.json`` and pass its results in the schema of the
@@ -71,15 +71,16 @@ def summarise(method: dict, entry: dict, datasets: list[dict]) -> dict:
             overall["ci95"] = [round(overall["mean"] - half, 6), round(overall["mean"] + half, 6)]
         scores[key] = {"overall": overall, "datasets": {d["key"]: c for d, c in zip(datasets, cells)}}
 
-    kept = ("key", "name", "hf_id", "params_b", "kind", "maker", "glyph", "description", "details", "footnote",
-            "cost_note")
+    kept = ("key", "name", "hf_id", "kind", "maker", "glyph", "params_b", "active_b", "released", "precision",
+            "reasoning", "description", "footnote", "cost_note")
     out = {k: method[k] for k in kept if method.get(k) is not None}
     out["n_users"] = [tests[d["key"]]["n_users"] for d in datasets]
     out["scores"] = scores
     if method["kind"] == "llm":
         out["cost"] = cost(method, entry, datasets)
-    if pairs_scored(entry, datasets) < sum(d["test_pairs"] for d in datasets):
-        out["subsample"] = True
+    scored, full = pairs_scored(entry, datasets), sum(d["test_pairs"] for d in datasets)
+    if scored < full:
+        out["subsample"] = round(scored / full, 3)
     return out
 
 
@@ -181,7 +182,7 @@ def pack(site_data: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--results", action="append", help="results file: a path or an https URL (repeatable)")
-    parser.add_argument("--methods", type=Path, default=METHODS, help="names, makers, descriptions and costs")
+    parser.add_argument("--methods", type=Path, default=METHODS, help="names, makers, model details and costs")
     parser.add_argument("--site-data", type=Path, default=SITE_DATA, help="folder with the website's JSON files")
     parser.add_argument("--pack-only", action="store_true", help="only repack the figure data")
     args = parser.parse_args()
