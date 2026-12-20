@@ -128,22 +128,6 @@
       "cost_note": "List price: $0.58 per 1M input and $1.44 per 1M output tokens. Sampling price on Tinker, the developer's platform."
     },
     {
-      "key": "text_mistral-small-4-119b-2603",
-      "name": "Mistral Small 4",
-      "hf_id": "mistralai/Mistral-Small-4-119B-2603",
-      "params_b": 119,
-      "kind": "llm",
-      "maker": "mistral",
-      "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-      "details": [
-        ["Size", "119B parameters, 6.5B active"],
-        ["Reasoning", "High effort"],
-        ["Reply limit", "16,384 tokens"]
-      ],
-      "cost_usd": 211.6710492,
-      "cost_note": "List price: $0.15 per 1M input and $0.60 per 1M output tokens."
-    },
-    {
       "key": "text_mimo-v2.6-flash-mopd",
       "name": "MiMo V2.6 Flash",
       "hf_id": "XiaomiMiMo/MiMo-V2.6-Flash-MOPD",

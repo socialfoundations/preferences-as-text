@@ -57,22 +57,22 @@
  "n_pairs": 297434,
  "agreement": {
   "within": [
-   0.868,
-   0.989
+   0.846,
+   0.988
   ],
   "across": [
-   0.565,
-   0.829
+   0.523,
+   0.823
   ]
  },
  "agreement_llms": {
   "within": [
-   0.876,
-   0.982
+   0.85,
+   0.979
   ],
   "across": [
-   0.909,
-   0.994
+   0.889,
+   0.993
   ]
  },
  "methods": [
@@ -1251,205 +1251,6 @@
     "n_scored": 297434,
     "per_thousand_usd": 3.5069319,
     "benchmark_usd": 1043.0808
-   }
-  },
-  {
-   "key": "text_mistral-small-4-119b-2603",
-   "name": "Mistral Small 4",
-   "hf_id": "mistralai/Mistral-Small-4-119B-2603",
-   "params_b": 119,
-   "kind": "llm",
-   "maker": "mistral",
-   "description": "Reads the user's profile and an item's public description, then scores the match. No training.",
-   "details": [
-    [
-     "Size",
-     "119B parameters, 6.5B active"
-    ],
-    [
-     "Reasoning",
-     "High effort"
-    ],
-    [
-     "Reply limit",
-     "16,384 tokens"
-    ]
-   ],
-   "cost_note": "List price: $0.15 per 1M input and $0.60 per 1M output tokens.",
-   "n_users": [
-    990,
-    995,
-    985,
-    997,
-    986,
-    999
-   ],
-   "scores": {
-    "ndcg10": {
-     "overall": {
-      "mean": 0.468814,
-      "ci95": [
-       0.463787,
-       0.473841
-      ]
-     },
-     "datasets": {
-      "amazon_movies_tv": {
-       "mean": 0.515373,
-       "ci95": [
-        0.502706,
-        0.52804
-       ]
-      },
-      "amazon_toys_games": {
-       "mean": 0.53537,
-       "ci95": [
-        0.520718,
-        0.550022
-       ]
-      },
-      "amazon_digital_music": {
-       "mean": 0.581078,
-       "ci95": [
-        0.569282,
-        0.592874
-       ]
-      },
-      "goodreads_fantasy_paranormal": {
-       "mean": 0.365116,
-       "ci95": [
-        0.354037,
-        0.376195
-       ]
-      },
-      "goodreads_history_biography": {
-       "mean": 0.4234,
-       "ci95": [
-        0.412121,
-        0.434678
-       ]
-      },
-      "goodreads_mystery_thriller_crime": {
-       "mean": 0.392547,
-       "ci95": [
-        0.38049,
-        0.404604
-       ]
-      }
-     }
-    },
-    "auc": {
-     "overall": {
-      "mean": 0.709831,
-      "ci95": [
-       0.706565,
-       0.713097
-      ]
-     },
-     "datasets": {
-      "amazon_movies_tv": {
-       "mean": 0.735061,
-       "ci95": [
-        0.727187,
-        0.742936
-       ]
-      },
-      "amazon_toys_games": {
-       "mean": 0.743225,
-       "ci95": [
-        0.734458,
-        0.751992
-       ]
-      },
-      "amazon_digital_music": {
-       "mean": 0.791787,
-       "ci95": [
-        0.784533,
-        0.799042
-       ]
-      },
-      "goodreads_fantasy_paranormal": {
-       "mean": 0.64478,
-       "ci95": [
-        0.636799,
-        0.65276
-       ]
-      },
-      "goodreads_history_biography": {
-       "mean": 0.686232,
-       "ci95": [
-        0.678449,
-        0.694015
-       ]
-      },
-      "goodreads_mystery_thriller_crime": {
-       "mean": 0.657902,
-       "ci95": [
-        0.649642,
-        0.666162
-       ]
-      }
-     }
-    },
-    "mrr": {
-     "overall": {
-      "mean": 0.728518,
-      "ci95": [
-       0.721454,
-       0.735582
-      ]
-     },
-     "datasets": {
-      "amazon_movies_tv": {
-       "mean": 0.775352,
-       "ci95": [
-        0.758262,
-        0.792441
-       ]
-      },
-      "amazon_toys_games": {
-       "mean": 0.776905,
-       "ci95": [
-        0.759766,
-        0.794044
-       ]
-      },
-      "amazon_digital_music": {
-       "mean": 0.839589,
-       "ci95": [
-        0.824665,
-        0.854513
-       ]
-      },
-      "goodreads_fantasy_paranormal": {
-       "mean": 0.614133,
-       "ci95": [
-        0.596086,
-        0.632179
-       ]
-      },
-      "goodreads_history_biography": {
-       "mean": 0.703436,
-       "ci95": [
-        0.685777,
-        0.721096
-       ]
-      },
-      "goodreads_mystery_thriller_crime": {
-       "mean": 0.661694,
-       "ci95": [
-        0.64297,
-        0.680418
-       ]
-      }
-     }
-    }
-   },
-   "cost": {
-    "run_usd": 211.67,
-    "n_scored": 297434,
-    "per_thousand_usd": 0.7116572,
-    "benchmark_usd": 211.671
    }
   },
   {
