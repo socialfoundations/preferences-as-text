@@ -16,6 +16,7 @@ The artwork is in [`logos.js`](logos.js), without scripts or links to other site
 | Baidu | The ERNIE mark, [favicon.svg](https://ernie.baidu.com/img/favicon.svg) of [ernie.baidu.com](https://ernie.baidu.com/), as on the [model card](https://huggingface.co/baidu/ERNIE-5.5-Flash-Preview) | No brand terms found |
 | Tencent | The mark of Tencent Hy, [logo.svg](https://cdn-front.hy.tencent.com/logo.svg) of [hy.tencent.com](https://hy.tencent.com/), as on the [model card](https://huggingface.co/tencent/Hy4-FP8) | No brand terms found for Tencent Hy |
 | Meta | Lobe Icons, same mark as the symbol in the logo on [dev.meta.ai](https://dev.meta.ai/models/muse-spark-open), in one blue. A little lighter on the dark theme | [Brand resource center](https://www.meta.com/brand/resources/meta/company-brand/): all usage of the logo requires approval |
+| StepFun | Lobe Icons, same mark as the icon of [stepfun.com](https://www.stepfun.com/step_favicon.svg), in the blue of StepFun's [documentation](https://platform.stepfun.ai/docs). A little lighter on the dark theme | No brand terms found |
 | Others in `logos.js` | Lobe Icons, not in use yet. Check against the developer's own logo before use | |
 
 Lobe Icons is [`@lobehub/icons-static-svg`](https://github.com/lobehub/lobe-icons) 1.107.0, MIT License, Copyright (c) LobeHub.

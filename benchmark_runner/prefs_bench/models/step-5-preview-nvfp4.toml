@@ -1,0 +1,10 @@
+# Step-5 Preview (StepFun's NVFP4). Always reasons; "high" is the highest effort, the one of StepFun's own results. The chat template
+# states an effort only if one is given, and StepFun names no default. No generation config: sampling from the model card.
+template = { reasoning_effort = "high" }
+sampling = { temperature = 1.0, top_p = 0.95, max_tokens = 32768 }
+
+[engine]                                  # on 4 GPUs with 180 GB
+max_model_len = 49152
+max_num_seqs = 128
+language_model_only = true
+disable_custom_all_reduce = true          # StepFun's and vLLM's commands
