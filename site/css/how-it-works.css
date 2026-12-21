@@ -12,11 +12,6 @@
 .hiw-ready .hiw-fallback {
   position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
 }
-/* While the reader scrolls through the extra height, the illustration stays in the middle of the window. */
-@media screen and (prefers-reduced-motion:no-preference) {
-  .hiw-hold::after {content:"";display:block;height:35vh;height:35svh}
-  .hiw-hold>.hiw {position:sticky;top:calc(50vh - var(--scene)/2);top:calc(50svh - var(--scene)/2)}
-}
 .hiw-stage {display:block;width:100%;margin:auto}
 .hiw-ink {fill:none;stroke:var(--pen);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 .hiw-controls {
