@@ -128,6 +128,7 @@ main>#leaderboard{padding-top:34px}
 .lb-box>.source:first-child{margin:8px 0 4px}
 .lb-tabs{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 24px}
 .lb-tabs [hidden]{display:none}
+.lb-scope{margin:0 auto 0 0;padding:6px 0;font-size:.78rem;line-height:1.2;color:var(--ink3)}
 .qtabs button[aria-pressed="true"]{color:var(--ink);text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:4px}
 .lb-box .tablewrap{margin:2px 0 0}
 table.ref{font-size:.92rem;min-width:0;font-variant-numeric:tabular-nums}
@@ -278,10 +279,9 @@ th[aria-sort] .arrow,.sort:is(:hover,:focus-visible) .arrow{visibility:visible}
       <div id="reference" class="lb-box" data-leaderboard><p class="source">Results for each dataset: <a href="data/leaderboard.json">data/leaderboard.json</a>.</p></div>
       <details class="mf lb-details">
         <summary><span class="mf-name">Leaderboard details</span></summary>
-        <p>Mean NDCG@10 over six datasets, with 95% confidence intervals. Striped bars are baselines. Open-weight models: a reply without a score in the expected format was requested again, up to five attempts in total unless noted below, and pairs still without a score count as 0.5. A precision marked “(experts)” is that of the expert weights of a mixture-of-experts model, which are most of the model; its other layers ran at 8 or 16 bits. Ranks follow the overall NDCG@10 of the language models, whichever column is sorted.</p>
-        <p>1M Clicks is alternating least squares on about 1M clicks per dataset, the best of 154 configurations on validation users (Amazon: 25 or 50 factors, α = 1,000; Goodreads: 250 factors, α = 100). GPT-5 wrote the user tags (GPT-5 mini for training users), and an item has its nearest tags by Qwen3-Embedding-8B. The MLP has one hidden layer of 128 units.</p>
+        <p>Mean NDCG@10 over six datasets, with 95% confidence intervals. Striped bars are baselines. Open-weight models got up to five attempts per pair, and pairs still without a score count as 0.5. “(experts)” marks the precision of a mixture-of-experts model’s expert weights; its other layers ran at 8 or 16 bits. <span data-run-notes></span></p>
+        <p>1M Clicks is alternating least squares, tuned on validation users. Tags (MLP) is a small network trained on LLM-written tags. The paper describes the <a href="https://arxiv.org/html/2612.27582#Sx2.SSx4" target="_blank" rel="noopener">evaluation setup</a>.</p>
         <p data-agreement></p>
-        <p data-run-notes></p>
       </details>
     </div>
   </div>

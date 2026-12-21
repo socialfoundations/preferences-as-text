@@ -26,9 +26,9 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
    | Field | Value |
    |---|---|
    | `name` | Short name on the chart and in the table |
-   | `hf_id` | For open weights, the exact Hugging Face repository. Shown at the top of the hover card, so `name` can be short |
+   | `hf_id` | For open weights, the exact Hugging Face repository. Shown at the top of the hover card, so `name` can be short. Only models with an `hf_id` are ranked; without one, a model is listed as proprietary |
    | `params_b` | Total parameters in billions as the developer states them, shown in grey behind the name. Leave it out if they are not published |
-   | `kind` | `llm` (ranked, in colour) or `baseline` (unranked, striped) |
+   | `kind` | `llm` (in colour) or `baseline` (striped, never ranked) |
    | `maker` | For an LLM, its key in [`logos.js`](../site/js/logos.js) |
    | `active_b` | Active parameters in billions: a number, or a range such as `"8 to 16"`. On the hover card, as are the next three |
    | `released` | Release date, as `YYYY-MM-DD` |
@@ -54,14 +54,15 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
 - Bars, ranks and the order of rows, on both the benchmark page and the landing page
 - Cost per 1,000 recommendations, so a run on a subsample compares with a full run
 - The rank correlation between datasets and run footnotes under **Leaderboard details**
-- The button below the table, which shows the models after the tenth. Baselines are always listed
+- The button below the table, which shows the ranked models after the tenth. Proprietary models and baselines are always listed
 
 ## Check by hand
 
 - [ ] **Logo.** A maker missing from `logos.js` gets a badge with its first letter. Add its logo and colour there, from the developer's own site if possible, and its source and terms to [`logos.md`](../site/js/logos.md).
 - [ ] **Footnotes.** Remove a model's `footnote` when its full run replaces a subsample, as for GPT-6 Luna.
 - [ ] **Retries.** Open **Leaderboard details** below the table and check that the retry policy for open-weight models holds for the new model.
-- [ ] **Rank correlation.** Read the sentence again. It covers every row, baselines included, and is coarse with few rows.
+- [ ] **Scope.** The line above the table says that the ranked models are open-weight and above 90B parameters. Check that it holds for a new model. It is set in `leaderboard.js`.
+- [ ] **Rank correlation.** Read the sentence again. It covers the language models, proprietary ones included.
 - [ ] **Baseline text.** If a baseline is refitted, update its `description`, and the paragraph on baselines under **Leaderboard details** in `benchmark.html`.
 - [ ] **1M Clicks (CF).** Its scores are the `clicks_1m` entry of `reference_results.json`. Versions of that file without the entry stop the build with "No results for 'clicks_1m'". In that case, pass the results as one more `--results` file. To get them, run `python examples/interactions_als.py --max-interactions 1000000 --seed 0 --out clicks_1m.json` in a [full local copy](https://huggingface.co/datasets/acruz/TextPrefBench/blob/main/LINKING.md#rebuild-the-full-benchmark) of the benchmark, then move each dataset's `metrics` to `results` in the schema above.
 - [ ] **Datasets.** If the test set changes, update `test_pairs` in the methods file, and the dataset table and the line above it in `benchmark.html`.

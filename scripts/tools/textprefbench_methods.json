@@ -45,7 +45,7 @@
       "maker": "openai",
       "released": "2026-09-22",
       "reasoning": "Medium (default)",
-      "footnote": "GPT-6 Luna and GPT-6.3 Astra were scored on a 10% random subsample of the test users (100 per dataset) to lower API costs, so their confidence intervals are wider.",
+      "footnote": "GPT-6 Luna and GPT-6.3 Astra ran on a random 10% of test users, so their intervals are wider.",
       "cost_usd": 5.2658531,
       "cost_note": "OpenAI's list price: $0.10 per 1M input and $0.50 per 1M output tokens."
     },
@@ -56,7 +56,7 @@
       "maker": "openai",
       "released": "2026-12-11",
       "reasoning": "Medium (default)",
-      "footnote": "GPT-6 Luna and GPT-6.3 Astra were scored on a 10% random subsample of the test users (100 per dataset) to lower API costs, so their confidence intervals are wider.",
+      "footnote": "GPT-6 Luna and GPT-6.3 Astra ran on a random 10% of test users, so their intervals are wider.",
       "cost_usd": 206.57,
       "cost_note": "OpenAI's list price: $8 per 1M input and $40 per 1M output tokens."
     },
@@ -141,7 +141,7 @@
       "released": "2026-10-23",
       "precision": "NVFP4 (experts)",
       "reasoning": "Maximum (default)",
-      "footnote": "MiniMax M3.1 Flash had up to 10 attempts: 27.5% of its first replies had no score.",
+      "footnote": "MiniMax M3.1 Flash had up to ten attempts.",
       "cost_usd": 410.7897354,
       "cost_note": "Developer's list price: $0.15 per 1M input and $0.60 per 1M output tokens."
     },

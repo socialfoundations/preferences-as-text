@@ -69,10 +69,9 @@ def test_model_details_on_the_page():
         date.fromisoformat(model["released"])
 
 
-def test_agreement_is_also_given_for_the_language_models_alone():
+def test_agreement_covers_the_language_models():
     data = json.loads((site.SITE_DATA / "leaderboard.json").read_text())
     models = [m for m in data["methods"] if m["kind"] == "llm"]
-    assert data["agreement"] == site.rank_agreement(data["methods"], data["datasets"])
     assert data["agreement_llms"] == site.rank_agreement(models, data["datasets"])
 
 

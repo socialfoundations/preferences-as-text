@@ -3,9 +3,10 @@
   'use strict';
   var D = document, box = D.querySelector('[data-leaderboard]'), PF = window.PaperFigs, data = (window.PAPERFIGS_DATA || {}).leaderboard;
   if (!box || !PF || !data) return;
-  var U = PF._util, card = PF._R.leaderboard.card, HEAD = 'ndcg10', TOP = 10; // how many models are listed before the button below the table
+  var U = PF._util, card = PF._R.leaderboard.card, HEAD = 'ndcg10', TOP = 10; // how many ranked models are listed before the button below the table
   var state = { view: 'overall', metric: HEAD, sort: 'ndcg10', desc: true, all: false };
-  var models = data.methods.filter(function (m) { return m.kind === 'llm'; }).sort(by(HEAD, true));
+  function open(m) { return !!m.hf_id; } // only open-weight models are ranked; proprietary ones and baselines are listed without a rank
+  var models = data.methods.filter(open).sort(by(HEAD, true));
 
   function el(tag, cls, parent, text) {
     var e = D.createElement(tag);
@@ -69,7 +70,7 @@
     thead.textContent = '';
     var tr = el('tr', '', thead), r = el('th', 'lb-rank', tr);
     r.scope = 'col';
-    el('span', 'sr', r, 'Rank by overall NDCG@10');
+    el('span', 'sr', r, 'Rank among open-weight models by overall NDCG@10');
     el('th', 'lb-m', tr, 'Model').scope = 'col';
     columns().forEach(function (c) {
       var th = el('th', 'lb-' + c.key, tr), b = el('button', 'sort', th);
@@ -96,7 +97,7 @@
       th.querySelector('.arrow').textContent = on ? (state.desc ? '↓' : '↑') : '↕';
     });
     var all = state.view === 'datasets';
-    data.methods.filter(function (m) { return state.all || models.indexOf(m) < TOP; }).sort(by(state.sort, state.desc)) // -1: a baseline
+    data.methods.filter(function (m) { return state.all || models.indexOf(m) < TOP; }).sort(by(state.sort, state.desc)) // -1: not ranked
       .forEach(function (m) {
       var tr = el('tr', m.kind === 'llm' ? 'is-llm' : 'is-base', tbody), rank = models.indexOf(m);
       el('td', 'lb-rank', tr, rank < 0 ? '' : rank + 1);
@@ -107,6 +108,7 @@
       b.innerHTML = '<svg ' + (wide ? 'class="wide" viewBox="0 7 24 10" ' : 'viewBox="0 0 24 24" ') + (maker ? 'role="img" aria-label="' + U.esc(maker) + '"' : 'aria-hidden="true"') + '>' + window.ModelLogos.icon(m, dark() ? U.tone : null) + '</svg>';
       var name = el('span', '', b, m.name);
       if (m.params_b) el('small', '', name, ' ' + m.params_b + 'B');
+      else if (m.kind === 'llm' && !open(m)) el('small', '', name, ' proprietary');
       tipOn(b, function () { return card(data, m); });
       columns().forEach(function (c) {
         var td = el('td', 'lb-' + c.key, tr);
@@ -128,6 +130,7 @@
     table.className = 'ref lb-table lb-' + state.view;
     caption.textContent = state.view === 'overall' ? 'Mean scores over six datasets' : data.metrics.filter(function (m) { return m.key === state.metric; })[0].label + ' on each dataset';
     metricTabs.hidden = state.view === 'overall';
+    scope.hidden = state.view !== 'overall';
     viewTabs.mark(state.view); metricTabs.mark(state.metric);
     head(); body();
   }
@@ -140,6 +143,7 @@
 
   box.textContent = '';
   var bar = el('div', 'lb-tabs', box);
+  var scope = el('p', 'lb-scope', bar, 'Ranking state-of-the-art open-weight models above 90B');
   var viewTabs = bar.appendChild(tabs('View', [{ key: 'overall', label: 'Overall' }, { key: 'datasets', label: 'By dataset' }], setView));
   var metricTabs = bar.appendChild(tabs('Metric', data.metrics, function (k) { state.metric = k; draw(); }));
   var wrap = el('div', 'tablewrap', box), table = el('table', '', wrap), caption = el('caption', 'sr', table), thead = el('thead', '', table), tbody = el('tbody', '', table);
@@ -158,10 +162,12 @@
   var run = D.querySelector('[data-run-notes]');
   if (run) run.textContent = notes.join(' ');
 
-  // how similarly the datasets order the methods; updates as models are added
-  function range(r) { return r[0].toFixed(2) === r[1].toFixed(2) ? r[0].toFixed(2) : r[0].toFixed(2) + ' to ' + r[1].toFixed(2); }
+  // how similarly the datasets order the language models; updates as models are added
   var agree = D.querySelector('[data-agreement]');
-  if (agree) agree.textContent = 'The order of all methods, baselines included, correlates at ' + range(data.agreement.within) + ' within Amazon or Goodreads, and at ' + range(data.agreement.across) + ' across them. For the language models alone, it correlates at ' + range(data.agreement_llms.within) + ' and ' + range(data.agreement_llms.across) + '.';
+  if (agree) {
+    var pairs = data.agreement_llms.within.concat(data.agreement_llms.across);
+    agree.textContent = 'Rank correlation of the language models between datasets: ' + Math.min.apply(0, pairs).toFixed(2) + ' to ' + Math.max.apply(0, pairs).toFixed(2) + '.';
+  }
 
   // the dataset card links to #reference: the per-dataset scores
   function hash() { if (location.hash === '#reference') setView('datasets'); }

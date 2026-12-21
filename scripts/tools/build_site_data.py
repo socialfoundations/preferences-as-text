@@ -163,7 +163,6 @@ def build_leaderboard(methods: dict, results: dict) -> dict:
         "metrics": [{"key": key, "label": label} for key, label in METRICS.values()],
         "datasets": datasets,
         "n_pairs": sum(d["test_pairs"] for d in datasets),
-        "agreement": rank_agreement(rows, datasets),
         "agreement_llms": rank_agreement([row for row in rows if row["kind"] == "llm"], datasets),
         "methods": rows,
     }
