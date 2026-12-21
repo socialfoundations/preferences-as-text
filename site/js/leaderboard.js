@@ -143,7 +143,7 @@
 
   box.textContent = '';
   var bar = el('div', 'lb-tabs', box);
-  var scope = el('p', 'lb-scope', bar, 'Ranking state-of-the-art open-weight models above 90B');
+  var scope = el('p', 'lb-scope', bar, 'Ranking state-of-the-art open-weight models');
   var viewTabs = bar.appendChild(tabs('View', [{ key: 'overall', label: 'Overall' }, { key: 'datasets', label: 'By dataset' }], setView));
   var metricTabs = bar.appendChild(tabs('Metric', data.metrics, function (k) { state.metric = k; draw(); }));
   var wrap = el('div', 'tablewrap', box), table = el('table', '', wrap), caption = el('caption', 'sr', table), thead = el('thead', '', table), tbody = el('tbody', '', table);
