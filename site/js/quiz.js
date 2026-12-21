@@ -1,6 +1,7 @@
 // Guess what the example user chose. Each pick flips its card and moves a live race against the three models.
-// Readers who do not play see the answers once the grid reaches the middle of the window.
+// Readers who do not play see the answers once the grid is in the upper part of the window.
 const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+const SOLVE_AT = 1 / 3; // where the grid's centre is when it solves itself: 0 is the top of the window, 1 the bottom
 const MODELS = { Text: 'GPT-5', Tags: 'Categorical MLP', Interactions: 'Collaborative filtering at 1M interactions' };
 
 function animate(element, frames, options) {
@@ -118,20 +119,11 @@ function initQuiz(quiz, next) {
   });
 
   const head = quiz.querySelector('.held-head');
-  head.innerHTML = '<strong></strong><span class="pips" aria-hidden="true"></span><span role="status"></span><button type="button"></button>';
+  head.innerHTML = '<strong></strong><span class="pips" aria-hidden="true"></span><span role="status"></span>';
   head.querySelector('strong').textContent = quiz.dataset.question;
   const pips = head.querySelector('.pips');
   pips.innerHTML = '<i></i>'.repeat(answers.size);
   const status = head.querySelector('[role=status]');
-  const action = head.querySelector('button');
-  if (next) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'next-user';
-    button.textContent = next.label;
-    button.onclick = next.run;
-    head.append(button);
-  }
   const name = quiz.closest('.sc-panel').id + '-question';
   head.querySelector('strong').id = name;
   list.setAttribute('aria-labelledby', name);
@@ -143,7 +135,22 @@ function initQuiz(quiz, next) {
   board.innerHTML = '<div><div class="scoreline"><i class="scene" aria-hidden="true"></i><strong role="status"></strong> <span></span></div><div class="scores"></div></div>';
   const [scene, headline, hint] = board.querySelector('.scoreline').children;
   const scores = board.querySelector('.scores');
-  quiz.append(board);
+  // the buttons stay in the bottom right corner, below the scores
+  const foot = document.createElement('div');
+  foot.className = 'quiz-foot';
+  const action = document.createElement('button');
+  action.type = 'button';
+  action.className = 'solve';
+  foot.append(action);
+  if (next) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'next-user';
+    button.textContent = next.label;
+    button.onclick = next.run;
+    foot.append(button);
+  }
+  quiz.append(board, foot);
 
   let correct, streak, revealed, solved, centreArmed, endArmed;
   let timers = [], frame = 0;
@@ -266,7 +273,7 @@ function initQuiz(quiz, next) {
           [{ transform: 'none' }, { transform: `translateY(7px) rotate(${i % 2 ? 1.6 : -1.6}deg)`, offset: .3 }, { transform: `translateY(7px) rotate(${i % 2 ? 1.6 : -1.6}deg)`, offset: .65 }, { transform: 'none' }],
           { duration: 1700, delay: (button.getBoundingClientRect().top - box.top) / box.height * 260, easing: 'ease-in-out' }));
       }
-      if (manual) board.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' });
+      if (manual) foot.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' });
       // the best score celebrates in its own colour; a good round is yours to celebrate
       for (const tab of scores.querySelectorAll(result === 'good' ? '[data-model=You]' : '.best')) later(() => {
         const at = tab.getBoundingClientRect();
@@ -307,7 +314,8 @@ function initQuiz(quiz, next) {
     board.classList.remove('open');
     scores.replaceChildren();
     say(status, 'Can you beat the models?');
-    action.textContent = 'See model picks';
+    action.textContent = 'See solution';
+    action.classList.remove('done');
     for (const pip of pips.children) pip.className = '';
     const before = new Map(again ? options.map(button => [button, button.getBoundingClientRect()]) : []);
     for (let i = options.length - 1; i > 0; i--) {
@@ -353,6 +361,7 @@ function initQuiz(quiz, next) {
     const summary = picked ? correct + ' of ' + picked + ' correct' : 'Checks mark recorded interactions.';
     say(status, summary);
     action.textContent = 'Play again';
+    action.classList.add('done');
     later(() => {
       solved = true;
       say(status, summary); // a pick made just before may have written its own
@@ -382,7 +391,7 @@ function initQuiz(quiz, next) {
         hint.textContent = 'Select a score to highlight the picks.';
         face.feel('happy', true);
       }
-      if (manual) later(() => board.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' }), 450);
+      if (manual) later(() => foot.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' }), 600); // once the scores have opened
     }, end);
   }
 
@@ -392,7 +401,6 @@ function initQuiz(quiz, next) {
     if (hit) correct++;
     streak = hit ? streak + 1 : 0;
     button.setAttribute('aria-disabled', 'true');
-    action.textContent = 'Compare picks';
     button.style.removeProperty('--rx');
     button.style.removeProperty('--ry');
     // turn the card, change its face when it is edge-on, then celebrate or shake
@@ -445,12 +453,12 @@ function initQuiz(quiz, next) {
   list.addEventListener('pointerleave', level);
   quiz.addEventListener('pointermove', event => face.look(event.clientX, event.clientY), { passive: true, signal });
 
-  // Solve when the grid's centre passes the middle of the window. Once someone plays, wait until the grid has
+  // Solve when the grid's centre passes SOLVE_AT on its way up. Once someone plays, wait until the grid has
   // almost left: its last row is then in the top quarter.
   function watchScroll() {
     if (revealed || !quiz.offsetHeight) return;
-    const box = list.getBoundingClientRect(), middle = innerHeight / 2;
-    if ((box.top + box.bottom) / 2 > middle) centreArmed = true;
+    const box = list.getBoundingClientRect(), line = innerHeight * SOLVE_AT;
+    if ((box.top + box.bottom) / 2 > line) centreArmed = true;
     else if (centreArmed && !guesses.length) return reveal();
     if (box.bottom > innerHeight / 4) endArmed = true;
     else if (endArmed) reveal();
