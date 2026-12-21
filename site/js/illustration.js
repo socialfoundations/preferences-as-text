@@ -249,6 +249,15 @@ window.PreferenceIllustration = (() => {
     new ResizeObserver(() => {
       if ((host.clientWidth < 770) !== small) { layout(); draw(time); }
     }).observe(host);
+    // The page holds the illustration in the middle of the window for a short scroll (.hiw-hold in the CSS).
+    // Not when it is taller than the window: its controls would be out of reach.
+    function hold() {
+      const height = scene.offsetHeight;
+      host.style.setProperty('--scene', height+'px');
+      host.classList.toggle('hiw-hold', height > 0 && height < window.innerHeight);
+    }
+    new ResizeObserver(hold).observe(scene);
+    window.addEventListener('resize',hold);
     if ('IntersectionObserver' in window) {
       // Wait until most of the illustration is in view. Once it starts, allow
       // a little scrolling before pausing. Account for short landscape windows.
