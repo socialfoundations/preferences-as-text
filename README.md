@@ -74,9 +74,9 @@ To score an open-weight model on your own GPUs, use [`benchmark_runner/`](benchm
 - Install the package with `python -m pip install ".[tests]"` and run `python -m pytest`.
 - [MIT](LICENSE) covers the code and website. The website examples use CC BY 4.0. The source datasets retain their own terms.
 
-## Citing
+## Citation
 
-If you use this in your research, please cite the [paper](https://arxiv.org/abs/2612.27582).
+Please cite as:
 
 ```bibtex
 @article{cruz2026description,
