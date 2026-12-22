@@ -1,0 +1,15 @@
+# Hy4 (NVFP4, only the routed experts in 4 bits). Reasons at "high" by default; the only other level is "no_think".
+# Temperature 0.9 and top_p 1.0 come from its generation config. Needs vLLM 0.35.0 or newer.
+answer_after = "</think:opensource>"
+template = { reasoning_effort = "high" }
+sampling = { max_tokens = 65536 }          # at 32,768, 2.7% of the replies on Music were cut off
+
+[engine]                                  # on 4 GPUs with 180 GB
+max_model_len = 81920
+max_num_seqs = 128
+max_num_batched_tokens = 8192
+gpu_memory_utilization = 0.95
+kv_cache_dtype = "fp8_ds_mla"             # replies are long: twice as many tokens fit into the cache
+dtype = "bfloat16"
+attention_backend = "FLASHMLA_SPARSE"
+language_model_only = true

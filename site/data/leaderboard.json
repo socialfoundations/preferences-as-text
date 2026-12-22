@@ -57,12 +57,12 @@
  "n_pairs": 297434,
  "agreement_llms": {
   "within": [
-   0.871,
-   0.957
+   0.891,
+   0.947
   ],
   "across": [
-   0.879,
-   0.971
+   0.871,
+   0.974
   ]
  },
  "methods": [
@@ -2882,6 +2882,194 @@
     "n_scored": 297434,
     "per_thousand_usd": 6.1455887,
     "benchmark_usd": 1827.907
+   }
+  },
+  {
+   "key": "text_hy4-nvfp4",
+   "name": "Hy4",
+   "hf_id": "RedHatAI/Hy4-NVFP4",
+   "kind": "llm",
+   "maker": "tencent",
+   "params_b": 770,
+   "active_b": 49,
+   "released": "2026-11-20",
+   "precision": "NVFP4 (experts)",
+   "reasoning": "High (default)",
+   "cost_note": "Developer's list price: $0.834 per 1M input and $2.501 per 1M output tokens. Without the 50% discount that ends in December 2026.",
+   "n_users": [
+    990,
+    995,
+    985,
+    997,
+    986,
+    999
+   ],
+   "scores": {
+    "ndcg10": {
+     "overall": {
+      "mean": 0.547313,
+      "ci95": [
+       0.542074,
+       0.552552
+      ]
+     },
+     "datasets": {
+      "amazon_movies_tv": {
+       "mean": 0.586937,
+       "ci95": [
+        0.57419,
+        0.599684
+       ]
+      },
+      "amazon_toys_games": {
+       "mean": 0.597674,
+       "ci95": [
+        0.582384,
+        0.612964
+       ]
+      },
+      "amazon_digital_music": {
+       "mean": 0.673203,
+       "ci95": [
+        0.661897,
+        0.684509
+       ]
+      },
+      "goodreads_fantasy_paranormal": {
+       "mean": 0.467047,
+       "ci95": [
+        0.455053,
+        0.479042
+       ]
+      },
+      "goodreads_history_biography": {
+       "mean": 0.48933,
+       "ci95": [
+        0.477201,
+        0.501459
+       ]
+      },
+      "goodreads_mystery_thriller_crime": {
+       "mean": 0.469685,
+       "ci95": [
+        0.456538,
+        0.482832
+       ]
+      }
+     }
+    },
+    "auc": {
+     "overall": {
+      "mean": 0.771732,
+      "ci95": [
+       0.768379,
+       0.775085
+      ]
+     },
+     "datasets": {
+      "amazon_movies_tv": {
+       "mean": 0.799875,
+       "ci95": [
+        0.792013,
+        0.807737
+       ]
+      },
+      "amazon_toys_games": {
+       "mean": 0.799717,
+       "ci95": [
+        0.79073,
+        0.808704
+       ]
+      },
+      "amazon_digital_music": {
+       "mean": 0.868749,
+       "ci95": [
+        0.862516,
+        0.874981
+       ]
+      },
+      "goodreads_fantasy_paranormal": {
+       "mean": 0.711255,
+       "ci95": [
+        0.702722,
+        0.719789
+       ]
+      },
+      "goodreads_history_biography": {
+       "mean": 0.737749,
+       "ci95": [
+        0.729416,
+        0.746081
+       ]
+      },
+      "goodreads_mystery_thriller_crime": {
+       "mean": 0.713048,
+       "ci95": [
+        0.704038,
+        0.722057
+       ]
+      }
+     }
+    },
+    "mrr": {
+     "overall": {
+      "mean": 0.805771,
+      "ci95": [
+       0.799424,
+       0.812118
+      ]
+     },
+     "datasets": {
+      "amazon_movies_tv": {
+       "mean": 0.834169,
+       "ci95": [
+        0.819718,
+        0.84862
+       ]
+      },
+      "amazon_toys_games": {
+       "mean": 0.826078,
+       "ci95": [
+        0.809985,
+        0.842172
+       ]
+      },
+      "amazon_digital_music": {
+       "mean": 0.890139,
+       "ci95": [
+        0.878623,
+        0.901654
+       ]
+      },
+      "goodreads_fantasy_paranormal": {
+       "mean": 0.769248,
+       "ci95": [
+        0.752372,
+        0.786124
+       ]
+      },
+      "goodreads_history_biography": {
+       "mean": 0.765541,
+       "ci95": [
+        0.74925,
+        0.781832
+       ]
+      },
+      "goodreads_mystery_thriller_crime": {
+       "mean": 0.749452,
+       "ci95": [
+        0.732142,
+        0.766762
+       ]
+      }
+     }
+    }
+   },
+   "cost": {
+    "run_usd": 9150.88,
+    "n_scored": 297434,
+    "per_thousand_usd": 30.7660721,
+    "benchmark_usd": 9150.8759
    }
   },
   {

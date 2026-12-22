@@ -68,7 +68,7 @@ code first, and pin its version with `--set engine.revision=<commit>` and `--set
 | DeepSeek-V4-Flash, DeepSeek-V4.1-Flash, GLM-5.3-Flash, MiMo-V2.6-Flash, MiniMax-M3.1-Flash, Mistral-Small-4, Nemotron-3.5-Super, Qwen3.5-122B, Muse-Glimmer-1.5, GLM-5.3, Step-5-Preview | 0.34.0 | 5.22.2 |
 | Inkling-Small | 0.34.0 with the fix [#51951](https://github.com/vllm-project/vllm/pull/51951) applied | 5.22.2 |
 | Qwen3.8-Flash-Next | 0.34.0 with the fix [#66461](https://github.com/vllm-project/vllm/pull/66461) applied | 5.22.2 |
-| NemoChonk-Nano, NemoChonk-Flash, Inkling-2-Small, Muse-Spark-Open | 0.36.0rc1.dev322+g254f5daec with [#75326](https://github.com/vllm-project/vllm/pull/75326) applied | 5.27.1 |
+| NemoChonk-Nano, NemoChonk-Flash, Inkling-2-Small, Muse-Spark-Open, Hy4 | 0.36.0rc1.dev322+g254f5daec with [#75326](https://github.com/vllm-project/vllm/pull/75326) applied | 5.27.1 |
 | ERNIE-5.5-Flash-Preview | 0.32.0 with Baidu's plugin [vLLM-ERNIE](https://github.com/baidu/vLLM-ERNIE) at `ba322a56` and its fix [#28](https://github.com/baidu/vLLM-ERNIE/pull/28) | 5.19.0 |
 
 vLLM 0.35.0 contains both fixes, but we have not run it.
