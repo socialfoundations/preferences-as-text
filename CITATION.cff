@@ -27,7 +27,7 @@ preferred-citation:
       given-names: "Jon"
     - family-names: "Abebe"
       given-names: "Rediet"
-  journal: "Available at SSRN 7733660"
+  journal: "arXiv preprint arXiv:2612.27582"
   year: 2026
-  doi: "10.2139/ssrn.7733660"
-  url: "https://ssrn.com/abstract=7733660"
+  doi: "10.48550/arXiv.2612.27582"
+  url: "https://arxiv.org/abs/2612.27582"

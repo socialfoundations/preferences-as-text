@@ -1,6 +1,6 @@
 # A Description is Worth a Million Clicks
 
-[📄 Paper](https://ssrn.com/abstract=7733660) · [📊 Interactive figures](https://socialfoundations.github.io/preferences-as-text/) · [📦 Replication data](https://doi.org/10.5281/zenodo.25304576) · [🏆 TextPrefBench](https://socialfoundations.github.io/preferences-as-text/benchmark.html) · [🤗 Dataset](https://huggingface.co/datasets/acruz/TextPrefBench)
+[📄 Paper](https://arxiv.org/abs/2612.27582) · [📊 Interactive figures](https://socialfoundations.github.io/preferences-as-text/) · [📦 Replication data](https://doi.org/10.5281/zenodo.25304576) · [🏆 TextPrefBench](https://socialfoundations.github.io/preferences-as-text/benchmark.html) · [🤗 Dataset](https://huggingface.co/datasets/acruz/TextPrefBench)
 
 This companion repository contains code to rerun the paper’s experiments and reproduce its tables and figures.
 
@@ -71,5 +71,5 @@ To score an open-weight model on your own GPUs, use [`benchmark_runner/`](benchm
 ## Tests and citation
 
 - Install the package with `python -m pip install ".[tests]"` and run `python -m pytest`.
-- Please cite the [paper](https://doi.org/10.2139/ssrn.7733660), the [replication data](https://doi.org/10.5281/zenodo.25304576) and the [source datasets](docs/data.md).
+- Please cite the [paper](https://arxiv.org/abs/2612.27582), the [replication data](https://doi.org/10.5281/zenodo.25304576) and the [source datasets](docs/data.md).
 - [MIT](LICENSE) covers the code and website. The website examples use CC BY 4.0. The source datasets retain their own terms.
