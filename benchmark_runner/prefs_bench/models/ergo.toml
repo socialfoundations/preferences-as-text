@@ -1,0 +1,12 @@
+# Amazon Ergo (MXFP4). Always reasons, with one fixed effort. Temperature 1.0 and top_p 0.99 come from its generation
+# config. Not in a vLLM release yet (newest: 0.35.0): needs a build of the main branch from 2026-12-04 or later.
+answer_after = "<ctrl2>"
+sampling = { max_tokens = 32768 }
+
+[engine]                                  # on 8 GPUs with 180 GB
+max_model_len = 49152
+max_num_seqs = 128
+max_num_batched_tokens = 8192             # vLLM's recipe
+enable_expert_parallel = true             # required on more than one GPU
+enable_flashinfer_autotune = false        # on B200 it can tune for minutes at each of the 63 expert layers
+attention_config = { use_trtllm_attention = false }  # these kernels crashed under load on B200 with FlashInfer 0.7.6

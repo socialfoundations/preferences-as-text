@@ -259,6 +259,20 @@
       "cost_note": "Developer's list price: $0.834 per 1M input and $2.501 per 1M output tokens. Without the 50% discount that ends in December 2026."
     },
     {
+      "key": "text_ergo",
+      "name": "Ergo",
+      "hf_id": "Amazon-FMR/Ergo",
+      "kind": "llm",
+      "maker": "amazon",
+      "params_b": 1100,
+      "active_b": 55,
+      "released": "2026-12-01",
+      "precision": "MXFP4 (experts)",
+      "reasoning": "Always on, fixed effort",
+      "cost_usd": 1908.783534,
+      "cost_note": "Amazon Bedrock's price for global inference: $1.00 per 1M input and $3.00 per 1M output tokens."
+    },
+    {
       "key": "clicks_1m",
       "name": "1M Clicks (CF)",
       "kind": "baseline",

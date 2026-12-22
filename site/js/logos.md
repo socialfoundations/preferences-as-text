@@ -17,6 +17,7 @@ The artwork is in [`logos.js`](logos.js), without scripts or links to other site
 | Tencent | The mark of Tencent Hy, [logo.svg](https://cdn-front.hy.tencent.com/logo.svg) of [hy.tencent.com](https://hy.tencent.com/), as on the [model card](https://huggingface.co/tencent/Hy4-FP8) | No brand terms found for Tencent Hy |
 | Meta | Lobe Icons, same mark as the symbol in the logo on [dev.meta.ai](https://dev.meta.ai/models/muse-spark-open), in one blue. A little lighter on the dark theme | [Brand resource center](https://www.meta.com/brand/resources/meta/company-brand/): all usage of the logo requires approval |
 | StepFun | Lobe Icons, same mark as the icon of [stepfun.com](https://www.stepfun.com/step_favicon.svg), in the blue of StepFun's [documentation](https://platform.stepfun.ai/docs). A little lighter on the dark theme | No brand terms found |
+| Amazon | [logo-inverse-1.svg](https://assets.aboutamazon.com/59/21/d658597b447d97f8bc9aef3362e0/logo-inverse-1.svg) of Amazon's [press center](https://press.aboutamazon.com/images-videos), the logo that [Amazon-FMR](https://huggingface.co/Amazon-FMR) uses on Hugging Face. Letters black, or light on the dark theme | [Brand usage guidelines](https://advertising.amazon.com/resources/ad-policy/brand-usage), written for advertising: use of the logo needs Amazon's approval |
 | Others in `logos.js` | Lobe Icons, not in use yet. Check against the developer's own logo before use | |
 
 Lobe Icons is [`@lobehub/icons-static-svg`](https://github.com/lobehub/lobe-icons) 1.107.0, MIT License, Copyright (c) LobeHub.
