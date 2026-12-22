@@ -68,8 +68,26 @@ To score an open-weight model on your own GPUs, use [`benchmark_runner/`](benchm
 | Vary training size or combine scores | [Figs. 1 and 4](docs/experiments/fig1_fig4_cf_scaling.md) · [Fig. 5](docs/experiments/fig5_ensembles.md) |
 | Compare six language models on Movies & TV | [Supplement](docs/experiments/multi_llm.md) |
 
-## Tests and citation
+## Data, tests and license
 
+- The [replication data](https://doi.org/10.5281/zenodo.25304576) on Zenodo holds the stored results and generated inputs. The [source datasets](docs/data.md) are Amazon Reviews 2023 and Goodreads.
 - Install the package with `python -m pip install ".[tests]"` and run `python -m pytest`.
-- Please cite the [paper](https://arxiv.org/abs/2612.27582), the [replication data](https://doi.org/10.5281/zenodo.25304576) and the [source datasets](docs/data.md).
 - [MIT](LICENSE) covers the code and website. The website examples use CC BY 4.0. The source datasets retain their own terms.
+
+## Citing
+
+If you use this in your research, please cite the [paper](https://arxiv.org/abs/2612.27582).
+
+```bibtex
+@article{cruz2026description,
+  title         = {A Description is Worth a Million Clicks},
+  author        = {Cruz, Andr{\'e} F. and Bjerre-Nielsen, Andreas and Kleinberg, Jon and Abebe, Rediet},
+  journal       = {arXiv preprint arXiv:2612.27582},
+  year          = {2026},
+  eprint        = {2612.27582},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.IR},
+  doi           = {10.48550/arXiv.2612.27582},
+  url           = {https://arxiv.org/abs/2612.27582}
+}
+```

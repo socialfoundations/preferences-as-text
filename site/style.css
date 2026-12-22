@@ -187,6 +187,7 @@ details.more[open] summary{margin-bottom:6px}
 .deliv .cell .what{font-family:var(--sans);font-size:.82rem;color:var(--ink3);margin-top:2px}
 .ph{font-family:var(--sans);font-size:.82rem;color:var(--ink3);border:1px dashed var(--rule);padding:1px 7px;border-radius:3px;white-space:nowrap}
 .cite pre{font-size:.78rem}
+.cite .cite-note{margin:0 0 12px}
 footer{border-top:1px solid var(--rule);padding:18px 0 40px;font-family:var(--sans);font-size:.76rem;color:var(--ink3)}
 footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}
 
