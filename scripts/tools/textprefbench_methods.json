@@ -256,7 +256,7 @@
       "precision": "NVFP4 (experts)",
       "reasoning": "High (default)",
       "cost_usd": 9150.875879297,
-      "cost_note": "Developer's list price: $0.834 per 1M input and $2.501 per 1M output tokens. Without the 50% discount that ends in December 2026."
+      "cost_note": "Developer's list price: $0.834 per 1M input and $2.501 per 1M output tokens."
     },
     {
       "key": "text_ergo",
