@@ -273,6 +273,20 @@
       "cost_note": "Amazon Bedrock's price for global inference: $1.00 per 1M input and $3.00 per 1M output tokens."
     },
     {
+      "key": "text_mimo-v2.6-pro-mopd",
+      "name": "MiMo V2.6 Pro",
+      "hf_id": "XiaomiMiMo/MiMo-V2.6-Pro-MOPD",
+      "kind": "llm",
+      "maker": "xiaomi",
+      "params_b": 1020,
+      "active_b": 42,
+      "released": "2026-09-27",
+      "precision": "MXFP4 (experts)",
+      "reasoning": "On (default)",
+      "cost_usd": 285.34293408,
+      "cost_note": "Developer's list price: $0.435 per 1M input and $0.87 per 1M output tokens."
+    },
+    {
       "key": "clicks_1m",
       "name": "1M Clicks (CF)",
       "kind": "baseline",

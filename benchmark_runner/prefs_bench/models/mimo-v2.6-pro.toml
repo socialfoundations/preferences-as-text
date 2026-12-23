@@ -1,0 +1,10 @@
+# MiMo-V2.6-Pro. Reasons by default and has no effort levels. Sampling from the model card.
+template = { enable_thinking = true }
+sampling = { temperature = 1.0, top_p = 0.95, max_tokens = 32768 }
+
+[engine]
+max_model_len = 49152
+trust_remote_code = true                  # for the model's configuration class; also needs --trust-remote-code
+language_model_only = true
+# Without this, vLLM can return garbled text on 4 GPUs (vLLM issue 66387). 8 GPUs are not affected; kept for safety.
+compilation_config = { custom_ops = ["+rotary_embedding"] }
