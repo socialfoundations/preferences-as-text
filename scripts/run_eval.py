@@ -90,6 +90,11 @@ def main(argv: list[str] | None = None) -> int:
 
     prefix = eval_artifacts.results_file_prefix(args.model, args.split)
     handlers = logging.getLogger().handlers[:]
+    try:
+        fileio.check_private(args.results_dir, "--results-dir", "write it elsewhere")  # before the log file
+    except TextPrefBenchError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     fileio.make_private_dirs(args.results_dir)  # the predictions name users
     setup_log_file(logger_name=None, file_path=args.results_dir / f"{prefix}_eval.log",
                    console_level=getattr(logging, args.log_level), file_level=logging.INFO)

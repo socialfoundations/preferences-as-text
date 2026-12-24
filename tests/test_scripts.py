@@ -480,7 +480,7 @@ def test_private_outputs_go_only_to_ignored_folders(built, profiled, tmp_path, m
     err = capsys.readouterr().err
     assert refused == dict.fromkeys(refused, 2) and err.count("not ignored by git") == len(refused), err
     assert requests == [] and not (clone / "other").exists() and not (clone / "pairs").exists()
-    assert not list((clone / "res").glob("*_predictions.csv")) and not (clone / "llm").exists()
+    assert not (clone / "res").exists() and not (clone / "llm").exists()  # not even the log file
     assert not (clone / "clusters").exists()
     assert build(built["db"], clone / "data" / "x") == 0   # an ignored folder takes them
     assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
@@ -505,6 +505,17 @@ def test_a_failed_dataset_write_leaves_no_partial_file(built, tmp_path, monkeypa
     assert not list(tmp_path.rglob("*.partial"))
     monkeypatch.setattr(datasets, "write_parquet", write)
     assert build(built["db"], tmp_path / "x") == 0 and not list(tmp_path.rglob("*.partial"))
+
+
+def test_an_io_error_of_a_dataset_write_exits_74(built, tmp_path, monkeypatch, capsys):
+    """An operating-system error such as EIO is one line and exit 74, as for the textprefbench command."""
+    def broken(arrow, path):
+        raise OSError(errno.EIO, "Input/output error", str(path))
+
+    monkeypatch.setattr(datasets, "write_parquet", broken)
+    assert build(built["db"], tmp_path / "x") == 74
+    err = capsys.readouterr().err
+    assert "system error" in err and "Traceback" not in err and not list(tmp_path.rglob("*.partial"))
 
 
 SIGTERMED = """

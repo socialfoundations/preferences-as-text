@@ -225,6 +225,11 @@ def main(argv: list[str] | None = None) -> int:
     except TextPrefBenchError as error:
         print(f"error: {error}", file=sys.stderr)
         return 3 if isinstance(error, RunStopped) else 2  # 3: a full disk or quota
+    except OSError as error:
+        if not error.errno:
+            raise
+        print(f"error: system error: {error}; fix its cause and rerun the command", file=sys.stderr)
+        return 74  # as the textprefbench command: an operating-system error such as EIO
     print(f"Wrote {args.dataset} to {args.out}")
     return 0
 
