@@ -1291,10 +1291,13 @@ def test_real_client_logs_no_prompt_or_reply(monkeypatch, caplog, capsys, loopba
     assert "a request failed (ServiceUnavailableError, HTTP 503); sending it again" in err
 
 
-def test_records_during_a_call_are_withheld(monkeypatch, caplog):
+@pytest.mark.parametrize("threads", [True, False])  # logging.logThreads: off, records have no thread
+def test_records_during_a_call_are_withheld(monkeypatch, caplog, threads):
     """What LiteLLM and the HTTP libraries log on the thread of a call (child loggers, tracebacks and stacks too)
-    is withheld; the same loggers elsewhere are not."""
+    is withheld, whether or not records carry their thread; the same loggers elsewhere are not, also while a call is
+    out."""
     mark = "PRIVATE-PROMPT-MARKER"
+    calling, release = threading.Event(), threading.Event()
 
     def reply(kwargs):
         logging.getLogger("openai._base_client").debug("Request options: %s", kwargs["messages"])
@@ -1302,35 +1305,35 @@ def test_records_during_a_call_are_withheld(monkeypatch, caplog):
             raise RuntimeError(f"the endpoint said: {mark}")
         except RuntimeError:
             logging.getLogger("LiteLLM").exception("call failed", stack_info=True)
-        return testing.fake_completion("[[5]]")
+        calling.set()
+        release.wait(5)
+        return testing.fake_completion(f"{mark} [[5]]")
 
+    monkeypatch.setattr(logging, "logThreads", threads)
     caplog.set_level(logging.DEBUG)
     backend, _, _ = started(monkeypatch, reply, workers=1)
     backend.submit([request(mark)])
+    assert calling.wait(5)
+    bystander = threading.Thread(target=logging.getLogger("httpx").error, args=("another thread %s", "kept"))
+    bystander.start()
+    bystander.join()
+    release.set()
     drain(backend)
     backend.close()
     logging.getLogger("LiteLLM").warning("elsewhere %s", "kept")
     assert mark not in caplog.text and caplog.messages.count(redaction.WITHHELD) == 2
-    assert "elsewhere kept" in caplog.text
+    assert "another thread kept" in caplog.text and "elsewhere kept" in caplog.text
 
 
-def test_records_of_the_client_token_count_are_withheld(monkeypatch, caplog):
-    """llm_api_client counts a prompt's tokens on a thread of its own, where older LiteLLM logs the messages."""
-    mark = "PRIVATE-PROMPT-MARKER"
-
-    def count_messages_tokens(self, messages, *, model, timeout=10):
-        counter = threading.Thread(target=logging.getLogger("LiteLLM").debug,
-                                   args=("messages in token_counter: %s", messages))
-        counter.start()
-        counter.join()
-        return 1
-
-    monkeypatch.setattr(testing.FakeAPIClient, "count_messages_tokens", count_messages_tokens, raising=False)
+def test_the_client_counts_tokens_by_the_estimate(monkeypatch, caplog):
+    """The client's token counts for --max-tpm are the backend's estimate, made without LiteLLM's token counter
+    (which logs the messages, on a thread of the client's own)."""
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(token_counter=lambda **kwargs: pytest.fail("used")))
     caplog.set_level(logging.DEBUG)
     backend, _, _ = started(monkeypatch, ok(), workers=1)
-    assert backend._client.count_messages_tokens([{"role": "user", "content": mark}], model=MODEL) == 1
+    assert backend._client.count_messages_tokens([{"role": "user", "content": "x" * 44}], model=MODEL) == 10
     backend.close()
-    assert mark not in caplog.text and redaction.WITHHELD in caplog.messages
+    assert not caplog.records
 
 
 def test_real_client_refusals_and_think_tags(monkeypatch, loopback_only, real_litellm):

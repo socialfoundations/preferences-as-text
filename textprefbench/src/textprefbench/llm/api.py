@@ -208,26 +208,32 @@ class _Quiet(logging.Filter):
     calls) log while some of its calls are still out: once a run stops (a signal, an error), their replies are
     dropped, and LiteLLM would log each failure of those calls. Records of other threads, such as those of another
     backend or of LiteLLM's own background threads, are kept. The `textprefbench` command does not wait for those
-    calls (`calls_out`)."""
+    calls (`calls_out`). A filter of a logger runs on the thread that logs, which is the one checked (`record.thread`
+    is None when `logging.logThreads` is off)."""
 
     def __init__(self) -> None:
         super().__init__()
         self.closed: weakref.WeakSet[ChatAPIBackend] = weakref.WeakSet()
 
     def filter(self, record: logging.LogRecord) -> bool:
-        return not any(backend.silences(record.thread) for backend in list(self.closed))
+        return not any(backend.silences(threading.get_ident()) for backend in list(self.closed))
 
 
 _QUIET = _Quiet()
 _LIVE: weakref.WeakSet[ChatAPIBackend] = weakref.WeakSet()  # every started backend
 
 
-def _private(thread: int | None) -> bool:
+def _private(thread: int) -> bool:
     """Whether the records of `thread` may quote a prompt or a reply (`redaction.withhold`): it is a worker of a
-    started backend or runs one of its calls, or it is not the main thread while the client counts a prompt's tokens.
-    """
-    return any(thread in backend._threads or (backend._counts and thread != threading.main_thread().ident)
-               for backend in list(_LIVE))
+    started backend or runs one of its calls."""
+    return any(thread in backend._threads for backend in list(_LIVE))
+
+
+def _count_tokens(messages, **unused) -> int:
+    """The prompt tokens of a request for the client's --max-tpm: `estimate_tokens`. The client would count them
+    with LiteLLM's token counter, on a thread of its own, which logs the messages at DEBUG (and may download a
+    tokenizer)."""
+    return estimate_tokens(messages)
 
 
 def calls_out() -> bool:
@@ -332,7 +338,6 @@ class ChatAPIBackend:
         # Threads that may log about this backend's calls: {thread ident: number of calls or workers it runs}
         self._threads: collections.Counter[int] = collections.Counter()
         self._call_threads: dict[int, int] = {}  # id(messages) -> ident of the client thread running that call
-        self._counts = 0  # token counts of the client running (`_counting`)
         self._stopped: str | None = None  # why no further request is sent
         self._closed = False
 
@@ -343,11 +348,11 @@ class ChatAPIBackend:
         Sets LITELLM_LOCAL_MODEL_COST_MAP and LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS to True unless they are set, so
         that LiteLLM fetches no cost map or header table from the network; refuses to bind a key while
         `litellm.set_verbose` is on (it prints every call, key included, to stdout), or a key holding white space or
-        control characters (LiteLLM may log it escaped, past the redaction);
-        takes the client's usage tracker off LiteLLM's callbacks (it keeps every response and logs its text) and
-        silences the client's logger (it logs failed calls with the endpoint's error, which may quote the prompt; the
-        backend reports each failure itself). It also sets `litellm.suppress_debug_info`, for the rest of the
-        process: LiteLLM would print a help banner to stdout for every failed call.
+        control characters (LiteLLM may log it escaped, past the redaction); takes the client's usage tracker off
+        LiteLLM's callbacks (it keeps every response and logs its text), silences the client's logger (it logs failed
+        calls with the endpoint's error, which may quote the prompt; the backend reports each failure itself) and
+        gives the client its token counts (`_count_tokens`). It also sets `litellm.suppress_debug_info`, for the rest
+        of the process: LiteLLM would print a help banner to stdout for every failed call.
         """
         if self._client is not None:
             raise RuntimeError("ChatAPIBackend.start() was called twice")
@@ -371,8 +376,7 @@ class ChatAPIBackend:
         redaction.untrack(client)
         if hasattr(client, "_logger"):
             client._logger = _SILENT
-        if callable(count := getattr(client, "count_messages_tokens", None)):
-            client.count_messages_tokens = self._counting(count)
+        client.count_messages_tokens = _count_tokens  # for --max-tpm
         _LIVE.add(self)
         redaction.withhold(_private)
         client.api_call = self._recording(functools.partial(client.api_call, **bound, logger_fn=_keep_finish))
@@ -463,7 +467,7 @@ class ChatAPIBackend:
         """Whether the backend is closed while some of its calls are still out."""
         return self._closed and self._in_flight > 0
 
-    def silences(self, thread: int | None) -> bool:
+    def silences(self, thread: int) -> bool:
         """Whether a log record of `thread` is dropped: the backend is closed with calls out, and the thread is one of
         its workers or runs one of its calls (`_Quiet`)."""
         return self.in_flight_after_close() and thread in self._threads
@@ -568,20 +572,6 @@ class ChatAPIBackend:
             return response
 
         return recorded
-
-    def _counting(self, count):
-        """The client's `count_messages_tokens`, keeping in `_counts` how many run: it counts on a thread of its own,
-        where LiteLLM's token counter logs the messages at DEBUG (`_private`)."""
-        def counted(*args, **kwargs):
-            with self._errors_lock:
-                self._counts += 1
-            try:
-                return count(*args, **kwargs)
-            finally:
-                with self._errors_lock:
-                    self._counts -= 1
-
-        return counted
 
     def _hint(self) -> str:
         """What to check when calls fail, by how the endpoint is given."""
