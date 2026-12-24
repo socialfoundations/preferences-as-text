@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -487,6 +487,55 @@ def test_private_outputs_go_only_to_ignored_folders(built, profiled, tmp_path, m
                           "--results-dir", str(clone / "results" / "r"), "--model", "random_baseline"]) == 0
     for folder in (clone / "data" / "x", clone / "results" / "r"):  # readable by the owner alone
         assert (os.stat(folder).st_mode & 0o777) == 0o700, folder
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_links_in_ignored_folders_lead_nowhere(built, profiled, tmp_path, monkeypatch, capsys):
+    """A link inside an ignored dataset directory or run folder to a place git sees is refused before a request."""
+    clone = make_clone(tmp_path / "clone")
+    requests = fake_api(monkeypatch, lambda messages: "[[7]]")
+    (clone / "visible").mkdir()
+    (clone / "data" / "x").mkdir(parents=True)
+    (clone / "data" / "x" / "data").symlink_to(clone / "visible", target_is_directory=True)
+    shutil.copytree(built["out"], clone / "data" / "copy")
+    (clone / "data" / "run").mkdir()
+    (clone / "data" / "run" / DATASET).symlink_to(clone / "visible", target_is_directory=True)
+    assert build(built["db"], clone / "data" / "x") == 2
+    assert profile(clone / "data" / "copy", clone / "data" / "run") == 2
+    err = capsys.readouterr().err
+    assert err.count("through a symbolic link") == 2 and requests == [] and os.listdir(clone / "visible") == [], err
+
+
+def test_scheduled_results_are_private(built, tmp_path, monkeypatch):
+    """The launcher creates the results folders 0700 and run_eval writes predictions 0600, whatever the umask; a
+    file as --results-dir is an input error (2), before any fit."""
+    import submit_htcondor_jobs
+
+    launched = []
+
+    def launch(self, results_dir):  # no scheduler: the folder made for the job
+        launched.append(results_dir)
+        return SimpleNamespace(cluster=lambda: 0)
+
+    monkeypatch.setattr(submit_htcondor_jobs.HtcondorJob, "launch", launch)
+    job = tmp_path / "job.json"
+    job.write_text(json.dumps({"script_path": "scripts/run_eval.py", "model": "random_baseline"}))
+    root = tmp_path / "results" / "x" / "test"
+    monkeypatch.setattr(sys, "argv", ["submit", "--job-file", str(job), "--root-results-dir", str(root)])
+    previous = os.umask(0o022)
+    try:
+        submit_htcondor_jobs.main()
+        folder = Path(launched[0])
+        assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
+                              "--model", "random_baseline", "--results-dir", str(folder)]) == 0
+    finally:
+        os.umask(previous)
+    for path in (tmp_path / "results", root.parent, root, folder):
+        assert (path.stat().st_mode & 0o777) == 0o700, path
+    assert all((path.stat().st_mode & 0o777) == 0o600 for path in folder.glob("*predictions.csv"))
+    (tmp_path / "file").write_text("x")
+    assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
+                          "--model", "random_baseline", "--results-dir", str(tmp_path / "file")]) == 2
 
 
 def test_a_failed_dataset_write_leaves_no_partial_file(built, tmp_path, monkeypatch, capsys):

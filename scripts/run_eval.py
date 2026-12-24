@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 from textprefbench import fileio
-from textprefbench.errors import Incomplete, InputError, RunStopped, TextPrefBenchError
+from textprefbench.errors import Incomplete, InputError, RunStopped, TextPrefBenchError, unwritable
 
 from llms_for_md import experiments, protocol
 from llms_for_md.pipeline.commons import KeyValueAction, load_dotenv
@@ -92,13 +92,12 @@ def main(argv: list[str] | None = None) -> int:
     handlers = logging.getLogger().handlers[:]
     try:
         fileio.check_private(args.results_dir, "--results-dir", "write it elsewhere")  # before the log file
-    except TextPrefBenchError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 2
-    fileio.make_private_dirs(args.results_dir)  # the predictions name users
-    setup_log_file(logger_name=None, file_path=args.results_dir / f"{prefix}_eval.log",
-                   console_level=getattr(logging, args.log_level), file_level=logging.INFO)
-    try:
+        try:
+            fileio.make_private_dirs(args.results_dir)  # the predictions name users
+            setup_log_file(logger_name=None, file_path=args.results_dir / f"{prefix}_eval.log",
+                           console_level=getattr(logging, args.log_level), file_level=logging.INFO)
+        except OSError as error:
+            raise unwritable(error, f"cannot write --results-dir {args.results_dir}", "write it elsewhere") from None
         with sigterm_exits():  # SIGTERM exits through `finally` blocks, which remove the run folder's lock
             load_dotenv()
             bench = Benchmark(args.dataset_dir)

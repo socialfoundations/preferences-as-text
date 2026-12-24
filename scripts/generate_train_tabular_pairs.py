@@ -157,8 +157,7 @@ def write(pairs: pd.DataFrame, path: Path, record: dict, *, overwrite: bool) -> 
     """The pairs as Parquet and `record` as JSON next to it, each through a temporary file."""
     if path.exists() and not overwrite:
         raise InputError(f"{path} exists: pass --overwrite to replace it")
-    fileio.make_private_dirs(path.parent)  # the pairs name users
-    fileio.write_atomic(path, lambda temporary: pairs.to_parquet(temporary, index=False))
+    fileio.write_private(path, lambda temporary: pairs.to_parquet(temporary, index=False))  # the pairs name users
     fileio.write_json_atomic(path.with_suffix(".json"), record)
 
 
@@ -169,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         bench = Benchmark(args.dataset_dir)
         path = args.output_path if args.output_path.suffix == ".parquet" else args.output_path / pairs_name(args)
-        fileio.check_private(path.parent, "--output-path", "write it elsewhere")  # the pairs name users
+        fileio.check_private(path, "--output-path", "write it elsewhere", file=True)  # the pairs name users
         pairs = make_pairs(bench, args)
         n_positive = int(pairs.label.sum())
         record = {"dataset": args.dataset, "dataset_manifest_sha256": bench.manifest_sha256(),

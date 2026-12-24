@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING, Any, ClassVar
 if TYPE_CHECKING:
     import htcondor
 
+from textprefbench import fileio
+
 from llms_for_md.pipeline import site_config
 from llms_for_md.utils import hash_dict
 
@@ -187,7 +189,7 @@ class HtcondorJob:
         # Name/prefix for the scheduler's log files of this job
         logs_root = site_config.logs_dir()
         logs_dir = Path(results_dir) if logs_root is None else logs_root / Path(results_dir).name
-        logs_dir.mkdir(parents=True, exist_ok=True)
+        fileio.make_private_dirs(logs_dir)  # job output may quote what the job read
         cluster_job_log_name = (logs_dir / "log.$(Cluster).$(Process)").as_posix()
 
         # Parse job arguments

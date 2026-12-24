@@ -75,6 +75,7 @@ from pprint import pprint
 
 from dotenv import load_dotenv
 from sklearn.model_selection import ParameterGrid
+from textprefbench import fileio
 
 from llms_for_md.pipeline import site_config
 from llms_for_md.pipeline.htcondor_job import HtcondorJob
@@ -320,8 +321,8 @@ def main():
         "job_bid": DEFAULT_JOB_BID,
     }
 
-    # Set-up results directory
-    Path(args.root_results_dir).mkdir(parents=True, exist_ok=True)
+    # Set-up results directory; created readable by the owner alone: predictions name users
+    fileio.make_private_dirs(Path(args.root_results_dir))
 
     # Load the job file; site variables (${LLMS_FOR_MD_*}) are expanded, an unset one is an error
     job_settings = site_config.load_job_file(args.job_file)
@@ -366,7 +367,7 @@ def main():
         timestamp = datetime.now().strftime('%Y-%m-%d-%H-%M-%S')
         job_results_dir = args.root_results_dir / f"{timestamp}_{job_hash}"
         if not args.dry_run:
-            job_results_dir.mkdir(parents=True, exist_ok=True)
+            fileio.make_private_dirs(job_results_dir)
 
         # Add results_dir to kwargs
         job.kwargs["results_dir"] = job_results_dir.as_posix()
