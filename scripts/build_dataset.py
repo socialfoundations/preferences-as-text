@@ -67,6 +67,8 @@ def add_source_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--dataset", required=True, help="dataset name, e.g. goodreads_fantasy_paranormal")
     parser.add_argument("--use-tmp-dir", action="store_true",
                         help="copy the database to the temporary folder first (TMPDIR; file systems without locks)")
+    parser.add_argument("--refresh-tmp-copy", action="store_true",
+                        help="with --use-tmp-dir: copy the database again even when its copy looks current")
     group = parser.add_argument_group("user split (defaults: the paper's job files)")
     group.add_argument("--test-frac", type=float, default=split.test_frac)
     group.add_argument("--validation-frac", type=float, default=split.validation_frac)
@@ -112,7 +114,8 @@ def load_source(args: argparse.Namespace):
     from llms_for_md.sources import amazon, goodreads
 
     loader = {"goodreads": goodreads, "amazon": amazon}[datasets.source_of(args.dataset)]
-    return loader.load(args.db_path, args.category, tmp_dir=tempfile.gettempdir() if args.use_tmp_dir else None)
+    return loader.load(args.db_path, args.category, tmp_dir=tempfile.gettempdir() if args.use_tmp_dir else None,
+                       refresh_copy=args.refresh_tmp_copy)
 
 
 def split_config(args: argparse.Namespace) -> protocol.SplitConfig:

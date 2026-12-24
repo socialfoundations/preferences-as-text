@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 from textprefbench.datasets import SOURCES
 from textprefbench.errors import InputError
+from textprefbench.fileio import content_key
 from textprefbench.text.render import REVIEW_COLUMNS
 
 
@@ -94,12 +95,14 @@ def _require_columns(frame: pd.DataFrame, columns, what: str) -> None:
         raise InputError(f"{what} have no column {', '.join(missing)}: load the upstream fields")
 
 
-def local_copy(db_path: Path | str, tmp_dir: Path | str | None) -> Path:
+def local_copy(db_path: Path | str, tmp_dir: Path | str | None, *, refresh: bool = False) -> Path:
     """`db_path`, or its copy in `tmp_dir`, for file systems without locks. The copy is named after the source's
-    resolved path and reused only while the source keeps its size and modification time (recorded next to the copy
-    in `<copy>.source`), so another database of the same name, or a changed one, is never read in its place. The
-    copy is written to a temporary file and renamed when complete, so a reader never sees a partial copy; processes
-    copying the same database into one `tmp_dir` take turns (lock file `<copy>.lock`, where locks work)."""
+    resolved path and reused only while the source keeps its size, modification time, inode and change time
+    (recorded next to the copy in `<copy>.source`) and was last modified long enough ago for its timestamps to tell
+    versions apart (`textprefbench.fileio.content_key`), so another database of the same name, or a changed one, is
+    never read in its place. `refresh`: copy again in any case. The copy is written to a temporary file and renamed
+    when complete, so a reader never sees a partial copy; processes copying the same database into one `tmp_dir`
+    take turns (lock file `<copy>.lock`, where locks work)."""
     db_path = Path(db_path).expanduser()
     if not db_path.is_file():
         raise InputError(f"{db_path} is not a database file: pass the path of the source database")
@@ -110,32 +113,34 @@ def local_copy(db_path: Path | str, tmp_dir: Path | str | None) -> Path:
     copy = Path(tmp_dir).expanduser() / f"{db_path.stem}-{key}{db_path.suffix}"
     stamp = copy.with_name(copy.name + ".source")
 
-    def identity() -> str:
-        stat = source.stat()
-        return f"{source}\n{stat.st_size}\n{stat.st_mtime_ns}\n"
+    def version(stat: os.stat_result) -> str:
+        return "".join(f"{v}\n" for v in (source, stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns))
 
-    def complete(expected: str) -> bool:
+    def reusable() -> bool:  # the copy is whole and of the source as it is now
         with contextlib.suppress(OSError):
-            return stamp.read_text() == expected and copy.stat().st_size == source.stat().st_size
+            stat = source.stat()
+            return (not refresh and content_key(source, stat) is not None and stamp.read_text() == version(stat)
+                    and copy.stat().st_size == stat.st_size)
         return False
 
-    expected = identity()
-    if complete(expected):
+    if reusable():
         return copy
     copy.parent.mkdir(parents=True, exist_ok=True)
     with _locked(copy.with_name(copy.name + ".lock")):
-        if complete(expected):  # made by another process while this one waited
+        if reusable():  # made by another process while this one waited
             return copy
         handle, partial = tempfile.mkstemp(dir=copy.parent, prefix=copy.name + ".", suffix=".partial")
         os.close(handle)
         try:
             stamp.unlink(missing_ok=True)
+            before = source.stat()
             shutil.copyfile(source, partial)
-            if identity() != expected or os.stat(partial).st_size != source.stat().st_size:
+            after = source.stat()
+            if version(after) != version(before) or os.stat(partial).st_size != after.st_size:
                 raise InputError(f"{db_path} changed while it was copied to {copy.parent}, or the copy is short: "
                                  "check the free space there and run again")
             os.replace(partial, copy)
-            stamp.write_text(expected)
+            stamp.write_text(version(after))
         finally:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(partial)

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from textprefbench import fileio
 from textprefbench.errors import InputError
 from textprefbench.text.render import REVIEW_COLUMNS
 
@@ -104,16 +105,41 @@ def _marker(path: Path) -> int:
     return marker
 
 
-def test_local_copy_never_reads_another_database(tmp_path):
-    """Databases of one name and size in other folders, and a source changed since its copy, are each copied anew."""
+def test_local_copy_never_reads_another_database(tmp_path, monkeypatch):
+    """Databases of one name and size in other folders, and a source changed since its copy, are each copied anew,
+    also when the change keeps the size and modification time; an unchanged source is not copied again."""
+    monkeypatch.setattr(fileio, "SETTLED_S", 0.0)  # reuse copies of sources just written
     tmp_dir = tmp_path / "tmp"
     sources = [_marker_db(tmp_path / str(i) / "goodreads.db", i) for i in (1, 2, 3)]
     assert len({p.stat().st_size for p in sources}) == 1
     assert [_marker(local_copy(p, tmp_dir)) for p in sources] == [1, 2, 3]
-    changed = _marker_db(sources[0], 7)
-    os.utime(changed, ns=(changed.stat().st_atime_ns, changed.stat().st_mtime_ns + 10**9))
-    assert _marker(local_copy(changed, tmp_dir)) == 7
-    assert [_marker(local_copy(p, tmp_dir)) for p in sources] == [7, 2, 3]
+    copy = local_copy(sources[0], tmp_dir)
+    assert local_copy(sources[0], tmp_dir).stat().st_ino == copy.stat().st_ino
+    before = sources[0].stat()
+    _marker_db(sources[0], 7)  # in place: same size, and the modification time put back
+    os.utime(sources[0], ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert sources[0].stat().st_size == before.st_size
+    assert _marker(local_copy(sources[0], tmp_dir)) == 7
+    replacement = _marker_db(tmp_path / "new.db", 8)  # another file renamed over it, with the same timestamps
+    os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+    os.replace(replacement, sources[0])
+    assert _marker(local_copy(sources[0], tmp_dir)) == 8
+    assert [_marker(local_copy(p, tmp_dir)) for p in sources] == [8, 2, 3]
+
+
+def test_local_copy_refresh(tmp_path, monkeypatch):
+    """A copy changed behind the stamp's back is reused unless refreshed; a source modified within SETTLED_S is
+    never reused, as its timestamps may not tell versions apart."""
+    tmp_dir = tmp_path / "tmp"
+    source = _marker_db(tmp_path / "goodreads.db", 1)
+    assert _marker(local_copy(source, tmp_dir)) == 1
+    copy = _marker_db(local_copy(source, tmp_dir), 2)  # same size; the source was just written: copied again
+    assert copy.stat().st_size == source.stat().st_size and _marker(local_copy(source, tmp_dir)) == 1
+    monkeypatch.setattr(fileio, "SETTLED_S", 0.0)
+    _marker_db(copy, 2)
+    assert _marker(local_copy(source, tmp_dir)) == 2
+    assert _marker(local_copy(source, tmp_dir, refresh=True)) == 1
+    assert local_copy(source, tmp_dir) == copy and _marker(copy) == 1
 
 
 @pytest.mark.parametrize("category, match", [("no_such_genre", "has no table"), ("x; DROP TABLE y", "invalid")])

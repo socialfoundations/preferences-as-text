@@ -24,19 +24,21 @@ REVIEWS = ("SELECT r.* FROM review r JOIN product p ON r.parent_asin = p.parent_
            "r.title NULLS FIRST, r.text NULLS FIRST, r.asin NULLS FIRST, CAST(r.images AS VARCHAR) NULLS FIRST")
 
 
-def load(db_path: Path | str, category: str, *, tmp_dir: Path | str | None = None) -> SourceTables:
+def load(db_path: Path | str, category: str, *, tmp_dir: Path | str | None = None,
+         refresh_copy: bool = False) -> SourceTables:
     """The products of `category` and their verified-purchase reviews.
 
     Products are ordered by parent_asin, reviews by user_id, parent_asin, timestamp (one per user and product: the
     latest; of several at the latest timestamp, the one with the most helpful votes, then the last by rating, title,
     text, asin and images), with `review_id` = "<user_id>_<parent_asin>". The list and dict fields of the products
     are parsed strictly (`textprefbench.text.amazon`, never split into characters) and checked. With `tmp_dir`, the
-    database is copied there first (DuckDB needs file locks).
+    database is copied there first (DuckDB needs file locks; `llms_for_md.sources.local_copy`; `refresh_copy`: copy it
+    again even when the copy looks current).
     """
     if not isinstance(category, str) or not category.strip():
         raise InputError(f"invalid Amazon category {category!r}: use a main_category such as 'Movies & TV'")
     duckdb = require("duckdb", "link")
-    path = local_copy(db_path, tmp_dir)
+    path = local_copy(db_path, tmp_dir, refresh=refresh_copy)
     key = category.lower().replace("_", " ")
     with duckdb.connect(str(path), read_only=True) as connection:
         products = object_strings(connection.execute(PRODUCTS, [key]).fetchdf())

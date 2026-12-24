@@ -26,17 +26,18 @@ JSON_FIELDS = {"authors_json": "authors", "popular_shelves_json": "popular_shelv
 _CATEGORY = re.compile(r"[A-Za-z0-9_]+")
 
 
-def load(db_path: Path | str, category: str, *, tmp_dir: Path | str | None = None) -> SourceTables:
+def load(db_path: Path | str, category: str, *, tmp_dir: Path | str | None = None,
+         refresh_copy: bool = False) -> SourceTables:
     """Interactions with a book of `category`, those books (with genres), and the authors.
 
     Interactions are ordered by user_id, then book_id; books by book_id. `date_updated` becomes a UTC timestamp
     (from `date_updated`, else `date_updated_dt`; missing when both are empty); JSON columns are parsed into their
     upstream fields (`authors`, `genres`, `popular_shelves`, `similar_books`). With `tmp_dir`, the database is copied
-    there first.
+    there first (`llms_for_md.sources.local_copy`; `refresh_copy`: copy it again even when the copy looks current).
     """
     if not isinstance(category, str) or not _CATEGORY.fullmatch(category):
         raise InputError(f"invalid Goodreads category {category!r}: use a table suffix such as fantasy_paranormal")
-    path = local_copy(db_path, tmp_dir)
+    path = local_copy(db_path, tmp_dir, refresh=refresh_copy)
     interactions_table, books_table = f"reviews_and_interactions_{category}", f"books_{category}"
     with sqlite3.connect(f"{path.resolve().as_uri()}?immutable=1&nolock=1", uri=True) as connection:
         tables = {name for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
