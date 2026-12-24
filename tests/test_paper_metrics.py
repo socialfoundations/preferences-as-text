@@ -175,9 +175,8 @@ def test_per_user_comparisons_refuse_other_candidates(tmp_path):
     """Runs on datasets with other candidate draws (e.g. one profile missing) are not compared per user; the same
     candidates in another row order, and users of one file only, are fine."""
     pytest.importorskip("seaborn")
-    from notebooks import plot_cf_scaling_curve as plot
-
     import multi_llm_winrate_inputs as inputs
+    from notebooks import plot_cf_scaling_curve as plot
 
     rows = [(u, f"i{u}{k}", int(k < 2)) for u in ("a", "b", "c") for k in range(6)]
     cf = _predictions(tmp_path / "cf.csv", rows, 0)
