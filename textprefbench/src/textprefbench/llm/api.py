@@ -32,8 +32,10 @@ After a stop, once the requests in flight are back and returned, `poll` raises R
 from __future__ import annotations
 
 import collections
+import contextlib
 import functools
 import heapq
+import importlib
 import itertools
 import json
 import logging
@@ -361,6 +363,9 @@ class ChatAPIBackend:
         module = require("llm_api_client", "api")
         if (litellm := sys.modules.get("litellm")) is not None:
             litellm.suppress_debug_info = True
+            # LiteLLM's own copy of its token encoding: LiteLLM 1.80 fetches it from the network on a first call
+            with contextlib.suppress(ImportError):
+                importlib.import_module("litellm.litellm_core_utils.default_encoding")
         bound = self._call_kwargs()
         if bound["api_key"] != "EMPTY":
             if not bound["api_key"].isprintable() or any(character.isspace() for character in bound["api_key"]):

@@ -969,6 +969,20 @@ def test_no_cost_map_from_the_network(monkeypatch):
     backend.close()
 
 
+def test_litellm_reads_its_own_token_encoding(monkeypatch, real_litellm):
+    """LiteLLM's copy of its token encoding, which LiteLLM 1.80 would otherwise fetch on a first Anthropic call."""
+    import litellm
+
+    monkeypatch.delenv("TIKTOKEN_CACHE_DIR", raising=False)
+    monkeypatch.delitem(sys.modules, "litellm.litellm_core_utils.default_encoding", raising=False)
+    install_api(monkeypatch, ok())
+    monkeypatch.setitem(sys.modules, "litellm", litellm)
+    backend = ChatAPIBackend(MODEL, options(), base_url=URL)
+    backend.start()
+    backend.close()
+    assert api.os.environ["TIKTOKEN_CACHE_DIR"].startswith(os.path.dirname(litellm.__file__))
+
+
 def test_verbose_litellm_is_refused(monkeypatch):
     """Also with the placeholder key and on the provider's endpoint."""
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(set_verbose=True))
