@@ -223,6 +223,17 @@ def test_an_mlp_refit_of_another_split_than_the_saved_one_is_refused_before_the_
     assert f"--save {path} holds categorical_mlp on amazon_x (train), and a refit on test has other settings" in err
 
 
+def test_a_save_refused_after_scoring_writes_no_export(root, capsys, tmp_path):
+    """The merge into --save is checked whole before any prediction file is replaced."""
+    path, export = tmp_path / "results.json", tmp_path / "scores"
+    path.write_text(json.dumps({"popularity": {"settings": {"amazon_x": {"seed": 8}},
+                                               "results": {"amazon_x": {"train": {"n_users": 1}}}}}))
+    saved = path.read_bytes()
+    code, _, err = textprefbench(capsys, "baselines", "popularity", "--data", root, "--save", path, "--export", export)
+    assert code == 2 and "holds popularity on amazon_x (train) with other settings (seed differ)" in err, err
+    assert path.read_bytes() == saved and not export.exists()
+
+
 def test_matched_rows_never_replace_the_full_ones(root, capsys, tmp_path):
     """--matched rows go to their own file and export folder: saving them over a method's rows of every user is
     refused, and their scores are written to <method>/test-matched/."""

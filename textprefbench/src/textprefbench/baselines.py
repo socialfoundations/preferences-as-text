@@ -296,14 +296,19 @@ def check(bench: Benchmark, keys: Sequence[str] | None = None, datasets: Sequenc
 
 
 def save(path: Path, scored: Sequence[Scored], *, bench: Benchmark | None = None) -> None:
-    """Add summaries to the JSON file `path`, keys sorted: {method: {"settings": {dataset: settings}, "results":
-    {dataset: {split: summary}}}}. This is the shape of the benchmark's baseline_results.json, except that the
-    settings of a fit or run are kept per dataset (as reference_results.json does for clicks_1m and the MLP); file
-    methods have none. A method's rows of the matched users or of a tune study are marked (`"rows": "matched"` or
-    `"study"`), and rows of one kind never replace or join those of another under one method (InputError), nor rows
-    of one split those of another split with other settings (the settings are per dataset). Refuses
-    a path inside the download or the link output of `bench`. One writer at a time: two concurrent saves to one
-    file may lose one's rows."""
+    """Add summaries to the JSON file `path` (`merged`), keys sorted."""
+    fileio.write_json_atomic(Path(path), merged(path, scored, bench=bench))
+
+
+def merged(path: Path, scored: Sequence[Scored], *, bench: Benchmark | None = None) -> dict:
+    """The results file `path` with the summaries of `scored` added, after every check, so that a refused save
+    writes nothing, prediction files included: {method: {"settings": {dataset: settings}, "results": {dataset:
+    {split: summary}}}}. This is the shape of the benchmark's baseline_results.json, except that the settings of a fit
+    or run are kept per dataset (as reference_results.json does for clicks_1m and the MLP); file methods have none. A
+    method's rows of the matched users or of a tune study are marked (`"rows": "matched"` or `"study"`), and rows of
+    one kind never replace or join those of another under one method (InputError), nor rows of one split those of
+    another split with other settings (the settings are per dataset). Refuses a path inside the download or the link
+    output of `bench`. One writer at a time: two concurrent saves to one file may lose one's rows."""
     path = Path(path)
     if bench is not None and (folder := _protected(path, bench)) is not None:
         raise InputError(f"--save {path} is inside {folder}: write the results elsewhere")
@@ -328,7 +333,7 @@ def save(path: Path, scored: Sequence[Scored], *, bench: Benchmark | None = None
         else:
             settings.pop(row.dataset, None)
         entry["results"].setdefault(row.dataset, {})[row.split] = row.result
-    fileio.write_json_atomic(path, json.loads(json.dumps(saved, sort_keys=True)))
+    return json.loads(json.dumps(saved, sort_keys=True))
 
 
 def check_save(path: Path, methods: Sequence[str], rows: Rows = "full", *, split: str | None = None,

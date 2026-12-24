@@ -137,14 +137,15 @@ def _score(args: argparse.Namespace, keys: list[str], options: Options) -> None:
         print("Nothing scored", file=sys.stderr)
         return
     print(_table(scored, names, options))
+    summary = None if args.save is None else methods.merged(args.save, scored, bench=bench)  # refused before exports
     if args.export is not None:
         for row in scored:  # each file whole or not at all, also on SIGTERM
             folder = row.split if row.rows == "full" else f"{row.split}-{row.rows}"  # matched scores apart
             path = args.export / row.method / folder / f"{row.dataset}.parquet"
             frame = row.candidates[PAIR].assign(score=row.scores)
             fileio.write_table_atomic(datasets.to_arrow(frame, where=str(path)), path)
-    if args.save is not None:
-        methods.save(args.save, scored, bench=bench)
+    if summary is not None:
+        fileio.write_json_atomic(args.save, summary)
 
 
 def _scored(args: argparse.Namespace, bench: Benchmark, names: list[str], keys: list[str], split: str,
