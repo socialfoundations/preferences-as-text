@@ -16,7 +16,7 @@ import pandas as pd
 import pytest
 from textprefbench import datasets, fileio, identity, tags, testing
 from textprefbench.data import Benchmark
-from textprefbench.errors import counted
+from textprefbench.errors import InputError, counted
 from textprefbench.llm.backends import estimate_tokens
 from textprefbench.text import prompts
 
@@ -710,6 +710,24 @@ def test_import_paper_profiles(built, tmp_path, capsys):
     assert import_paper_profiles.main([*args, "--profiles", f"train={aliased}"]) == 2
     err = capsys.readouterr().err
     assert "none of the 3 users" in err and "paper-inputs.tar.gz use aliases" in err
+
+
+def test_import_paper_profiles_refuses_tags_that_are_not_lists_of_strings(built, tmp_path, capsys):
+    """A string or an object as an item's or a user's tags would become one tag per character or key."""
+    bench = Benchmark(built["out"])
+    items = bench.items(DATASET).item_id.astype(str).tolist()
+    for n, bad in enumerate(("sixchr", {"history": 1}, ["war", 3])):
+        path = tmp_path / f"tags_{n}.json"
+        path.write_text(json.dumps({items[0]: bad, items[1]: ["war"]}))
+        with pytest.raises(InputError, match=f"tags of item {items[0]} in tags_{n}.json are not a list of strings"):
+            import_paper_profiles.item_tags_table(bench, DATASET, {"train": path, "test": path})
+        user = bench.profiler_inputs(DATASET, "test").index[0]
+        path.write_text(json.dumps({user: {"text_profile": "x", "tags": bad}}))
+        with pytest.raises(InputError, match=f"tags of user {user} in tags_{n}.json are not a list of strings"):
+            import_paper_profiles.profiles_table(bench, DATASET, "test", path)
+    path.write_text(json.dumps({items[0]: None, items[1]: ["war"]}))   # null or missing: no tags
+    tags = import_paper_profiles.item_tags_table(bench, DATASET, {"train": path, "test": path})
+    assert tags.tags.iloc[0] == [] and tags.tags.iloc[1] == ["war"] and tags.tags.iloc[2] == []
 
 
 def test_new_cf_results_feed_the_scaling_figures(built, tmp_path, monkeypatch):

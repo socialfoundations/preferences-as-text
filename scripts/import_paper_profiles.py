@@ -64,6 +64,15 @@ def _read(path: Path) -> dict:
     return data
 
 
+def _tags(value, what: str) -> list[str]:
+    """`value` as a list of tags: a list of strings, or none for a missing or null value."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(tag, str) for tag in value):
+        raise InputError(f"the tags of {what} are not a list of strings: pass the paper's file")
+    return list(value)
+
+
 def profiles_table(bench, dataset: str, split: str, path: Path) -> pd.DataFrame:
     """user_id, profile_text, tags, writer_model of a paper profiles file, users in profiler-input order."""
     data = _read(path)
@@ -80,12 +89,10 @@ def profiles_table(bench, dataset: str, split: str, path: Path) -> pd.DataFrame:
     if not users:
         raise InputError(f"{path.name} holds no profile text of a user of {dataset} ({split}): a table is written "
                          "once, so an empty one is refused; pass the paper's profiles file of this split")
-    bad = [user for user in users if not isinstance(data[user].get("tags") or [], list)]
-    if bad:
-        raise InputError(f"{path.name}: the tags of user {bad[0]} are not a list")
+    tags = [_tags(data[user].get("tags"), f"user {user} in {path.name}") for user in users]
     return pd.DataFrame({"user_id": pd.Series(users, dtype=object),
                          "profile_text": pd.Series([data[u]["text_profile"] for u in users], dtype=object),
-                         "tags": pd.Series([list(data[u].get("tags") or []) for u in users], dtype=object),
+                         "tags": pd.Series(tags, dtype=object),
                          "writer_model": pd.Series([path.stem] * len(users), dtype=object)})
 
 
@@ -104,7 +111,8 @@ def item_tags_table(bench, dataset: str, files: dict[str, Path]) -> pd.DataFrame
             raise InputError(f"{files[split].name} tags none of the items of {dataset}: pass the file of this dataset, "
                              f"keyed by the source's item ids ({ALIASES})")
         frames.append(pd.DataFrame({"item_id": items, "vocabulary": split,
-                                    "tags": pd.Series([list(data.get(i) or []) for i in items], dtype=object)}))
+                                    "tags": pd.Series([_tags(data.get(i), f"item {i} in {files[split].name}")
+                                                       for i in items], dtype=object)}))
     return pd.concat(frames, ignore_index=True)
 
 
