@@ -48,8 +48,20 @@ LEGACY_DEFAULTS = {"scoring": 1, "task": "score", "backend": "vllm", "profiles":
 REQUIRED = ("dataset", "split", "shard", "attempts", "sessions")  # keys of every saved run.json
 ANSWERS, REASONING, LOCK = "answers.jsonl", "reasoning.jsonl", ".lock"
 _NOUN = {"score": "a score", "tags": "a profile"}  # what ends the requests of a key, by done field
-_held: dict[Path, list] = {}  # lock files this process holds -> [token, depth, (pid, thread)]
+_held: dict[Path, list] = {}  # lock files this process holds -> [token, depth, thread]
 _registry = threading.Lock()  # guards _held, and the taking of a lock file, between the threads of this process
+
+
+def _after_fork() -> None:
+    """In a forked child: a new registry (another thread may have held it at the fork) and no held locks (they stay
+    the parent's, whose process still runs)."""
+    global _registry
+    _registry = threading.Lock()
+    _held.clear()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork)
 
 
 def part_name(shard: str) -> str:
@@ -217,7 +229,8 @@ class ShardLock:
     A lock of a process that is gone (same host and PID namespace; pid not running, or running a process started
     at another time) is taken over with a warning; any other lock is refused unless `steal`. The lock is removed on
     exit, also when SystemExit ends the process (the command line turns SIGTERM into one). The lock is re-entrant
-    in the thread that holds it; other threads of the process are refused.
+    in the thread that holds it; other threads of the process are refused, and a forked child holds none of the
+    locks of its parent.
     """
 
     def __init__(self, folder: Path, *, steal: bool = False) -> None:
@@ -230,14 +243,12 @@ class ShardLock:
             return self._enter()
 
     def _enter(self) -> ShardLock:
-        owner = (os.getpid(), threading.get_ident())
+        thread = threading.get_ident()
         if entry := _held.get(self._key):
-            if entry[2] == owner:
-                entry[1] += 1
-                return self
-            if entry[2][0] == owner[0]:
+            if entry[2] != thread:
                 raise InputError(f"{self._shard()} is written by another thread of this process")
-            del _held[self._key]  # inherited from the parent process by fork
+            entry[1] += 1
+            return self
         mine = {**lock_owner(), "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         token = mine["token"]
         if not claim_json(self.path, mine):
@@ -257,12 +268,13 @@ class ShardLock:
                                  "--steal-lock if no other job writes this shard")
         if self._read().get("token") != token:
             raise InputError(f"another job took the lock of {self._shard()} at the same time: rerun later")
-        _held[self._key] = [token, 1, owner]
+        _held[self._key] = [token, 1, thread]
         return self
 
     def __exit__(self, *exc) -> None:
         with _registry:
-            entry = _held[self._key]
+            if (entry := _held.get(self._key)) is None:  # taken by the parent of this forked process
+                return
             entry[1] -= 1
             if entry[1]:
                 return

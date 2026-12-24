@@ -496,6 +496,50 @@ def test_lock_refuses_another_thread(tmp_path):
         pass
 
 
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+@pytest.mark.filterwarnings("ignore:This process .* is multi-threaded")
+def test_a_forked_child_gets_a_free_registry_and_none_of_the_parents_locks(tmp_path, monkeypatch):
+    """A fork while another thread takes a lock (and so holds the registry) must not leave the child blocked; the
+    locks the parent holds stay the parent's: the child neither writes their shards nor removes their lock files."""
+    entered, go = threading.Event(), threading.Event()
+    claim = store.claim_json
+
+    def pause(path, obj):
+        if path.parent == tmp_path / "busy":
+            entered.set()
+            go.wait(10)
+        return claim(path, obj)
+
+    def take():
+        with store.ShardLock(tmp_path / "busy"):
+            pass
+
+    monkeypatch.setattr(store, "claim_json", pause)
+    with store.ShardLock(tmp_path / "held") as held:
+        taker = threading.Thread(target=take)
+        taker.start()
+        assert entered.wait(10)
+        child = os.fork()
+        if child == 0:
+            code = 1
+            try:
+                signal.alarm(10)
+                with store.ShardLock(tmp_path / "free"):
+                    pass
+                try:
+                    store.ShardLock(tmp_path / "held").__enter__()
+                except InputError as error:
+                    held.__exit__(None, None, None)  # the child leaves the block it inherited
+                    code = 0 if f"pid {os.getppid()}" in str(error) else 2
+            finally:
+                os._exit(code)
+        go.set()
+        taker.join()
+        assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+        assert json.loads((tmp_path / "held" / store.LOCK).read_text())["pid"] == os.getpid()
+    assert not list(tmp_path.glob("*/.lock"))
+
+
 def test_lock_is_reentrant_and_kept_if_stolen(tmp_path):
     with store.ShardLock(tmp_path):
         with store.ShardLock(tmp_path):
