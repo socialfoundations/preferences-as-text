@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from textprefbench.errors import InputError, RunStopped, check_int, install_hint, require
 from textprefbench.llm.backends import Chat, ContextTooShort, Reply, Request
-from textprefbench.llm.settings import COMMIT, HUB_ID
+from textprefbench.llm.settings import COMMIT, HUB_ID, checked
 
 if TYPE_CHECKING:
     from textprefbench.llm.settings import Settings
@@ -144,8 +144,9 @@ class VLLMBackend:
 
     def __init__(self, model: str, settings: Settings, *, gpus: int | None = None, seed: int = 0,
                  trust_remote_code: bool = False) -> None:
-        self.model, self.settings, self.gpus, self.seed = model, settings, gpus, seed
-        self.engine = engine_options(settings, trust_remote_code)
+        self.settings = checked(settings, "vllm")  # what is sent: a later change of `settings` changes nothing
+        self.model, self.gpus, self.seed = model, gpus, seed
+        self.engine = engine_options(self.settings, trust_remote_code)
         self.queue_limit = QUEUE_PER_SEQUENCE * self.engine.get("max_num_seqs", DEFAULT_MAX_NUM_SEQS)
         self._llm: Any = None  # vllm.LLM once started
         self._sampling: Any = None  # vllm.SamplingParams

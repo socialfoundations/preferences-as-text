@@ -164,9 +164,10 @@ def run(work: Sequence[tuple[Task, RunFolder]], backend_factory: Callable[[], Ba
     finished meanwhile is left out. The prompts of every shard pass the backend's preflight before any session is
     saved, so that a refused command claims no run and can be repeated with other settings in the same output folder.
     Each shard's lock is released once its keys are done. InputError if a task's prompt limit is not that of
-    `settings` (the run would record a limit it did not apply), or if a run folder is not a place for replies
-    (`RunFolder.check_location`). Shard folders are created 0700 and their reply files 0600: replies may quote
-    private text.
+    `settings` (the run would record a limit it did not apply), if the settings the backend sends (its checked copy,
+    `llm.settings.checked`) are not those a shard folder records (`settings` changed after either was made), or if a
+    run folder is not a place for replies (`RunFolder.check_location`). Shard folders are created 0700 and their reply
+    files 0600: replies may quote private text.
     """
     for task, _ in work:
         if (limit := getattr(task, "max_prompt_tokens", 0)) != settings.max_prompt_tokens:
@@ -193,6 +194,7 @@ def run(work: Sequence[tuple[Task, RunFolder]], backend_factory: Callable[[], Ba
         started = time.time()
         backend = backend_factory()
         stack.callback(backend.close)
+        settings = _sent_settings(backend, settings, [folder for _, folder, _ in locked])
         loaded = backend.start()
         session = {"started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)), "backend": backend.name,
                    **locked[0][1].planned, **loaded, "load_s": round(time.time() - started),
@@ -204,6 +206,15 @@ def run(work: Sequence[tuple[Task, RunFolder]], backend_factory: Callable[[], Ba
             folder.add_session(session)
             execute(task, folder, backend, settings, checked=True)
             lock.close()
+
+
+def _sent_settings(backend: Backend, settings: Settings, folders: Sequence[RunFolder]) -> Settings:
+    """The settings `backend` sends (its checked copy, else `settings`); InputError unless every folder records them."""
+    sent = getattr(backend, "settings", settings)
+    if not all(llm_settings.same(sent, folder.requested) for folder in folders):
+        raise InputError("the settings of the backend are not those of the run folder: make both with the same "
+                         "settings, unchanged after llm.settings.load")
+    return sent
 
 
 def _complete(task: Task, folder: RunFolder) -> bool:

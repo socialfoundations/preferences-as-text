@@ -51,6 +51,7 @@ from urllib.parse import urlsplit
 from textprefbench.errors import InputError, RunStopped, check_int, check_number, counted, require
 from textprefbench.llm import redaction
 from textprefbench.llm.backends import Chat, Reply, Request, estimate_tokens
+from textprefbench.llm.settings import checked
 
 if TYPE_CHECKING:
     from textprefbench.llm.settings import Settings
@@ -308,7 +309,8 @@ class ChatAPIBackend:
         self.endpoint = check_base_url(root)  # requests go to it only
         self._root, self._destination = root, _origin(urlsplit(root))
         self.key_env = api_key_env if base_url is not None else PROVIDERS[self.provider][1]
-        self.model, self.settings, self.base_url, self.api_key_env = model, settings, base_url, api_key_env
+        self.settings = checked(settings, "api")  # what is sent: a later change of `settings` changes nothing
+        self.model, self.base_url, self.api_key_env = model, base_url, api_key_env
         self.ca_bundle = ca_bundle
         self.max_rpm, self.max_tpm, self.workers, self.timeout_s = max_rpm, max_tpm, workers, timeout_s
         self.max_requests, self.max_consecutive_failures = max_requests, max_consecutive_failures

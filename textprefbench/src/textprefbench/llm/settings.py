@@ -165,14 +165,32 @@ def load(model: str, backend: str, file: str | Path | None = None, overrides: Se
         settings.update(values)
         if task == PROFILE:
             settings.update(profile)
-    _refuse_other_backend(settings, backend)
-    for section in ("request", "retry_request"):
-        _check_request(section, getattr(settings, section))
-    _check_vllm(settings)
+    settings = checked(settings, backend)
     if settings.max_prompt_tokens and task != PROFILE:
         raise InputError("max_prompt_tokens applies to `textprefbench profile` only: set it as "
                          f"{PROFILE}.max_prompt_tokens")
     return settings
+
+
+def checked(settings: Settings, backend: str) -> Settings:
+    """A copy of `settings`, with the checks of `load` for `backend`. The backends send the requests of such a copy
+    and the runner records it, so that a later `Settings.update` of the original changes neither, and passes no
+    check by."""
+    if not isinstance(settings, Settings):
+        raise InputError(f"the settings must be a Settings (llm.settings.load), not {type(settings).__name__}")
+    settings = copy.deepcopy(settings)
+    _refuse_unstorable(asdict(settings), "the settings")
+    _refuse_other_backend(settings, backend)
+    for section in ("request", "retry_request"):
+        _check_request(section, getattr(settings, section))
+    _check_vllm(settings)
+    return settings
+
+
+def same(settings: Settings, description: dict) -> bool:
+    """Whether a run description (run.json) records `settings` (`describe`)."""
+    described = describe(settings)
+    return all(description.get(key) == described.get(key) for key in {*asdict(settings), *described} - {"engine"})
 
 
 def _refuse_other_backend(settings: Settings, backend: str) -> None:

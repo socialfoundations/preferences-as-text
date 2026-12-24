@@ -229,9 +229,9 @@ def test_the_queue_is_topped_up_in_key_order(tmp_path, monkeypatch):
 
 
 def test_run_starts_no_backend_when_complete(tmp_path, monkeypatch, capsys):
-    folder, session = planned_run(tmp_path)
+    folder, session = planned_run(tmp_path, answer_after="")
     runner.run([(pair_task(), folder)], StubBackend, settings.Settings())
-    again, _ = planned_run(tmp_path)
+    again, _ = planned_run(tmp_path, answer_after="")
     runner.run([(pair_task(), again)], lambda: pytest.fail("started"), settings.Settings())
     assert "d: already complete (3 pairs)" in capsys.readouterr().out
     run = json.loads((part(tmp_path) / "run.json").read_text())
@@ -242,12 +242,23 @@ def test_run_starts_no_backend_when_complete(tmp_path, monkeypatch, capsys):
 def test_a_shard_finished_by_another_job_meanwhile_is_left_out(tmp_path, capsys):
     """Two jobs read the same empty shard; the first finishes it before the second holds the lock. The second starts
     no backend, and run.json keeps the first job's session."""
-    first, _ = planned_run(tmp_path)
-    second, _ = planned_run(tmp_path)
+    first, _ = planned_run(tmp_path, answer_after="")
+    second, _ = planned_run(tmp_path, answer_after="")
     runner.run([(pair_task(), first)], StubBackend, settings.Settings())
     runner.run([(pair_task(), second)], lambda: pytest.fail("started"), settings.Settings())
     assert "d: already complete (3 pairs)" in capsys.readouterr().out
     assert len(json.loads((part(tmp_path) / "run.json").read_text())["sessions"]) == 1
+
+
+def test_settings_changed_after_the_run_folder_was_made_are_refused(tmp_path, monkeypatch):
+    """A Settings.update between the run folder and the backend would send what run.json does not record."""
+    install_vllm(monkeypatch, lambda text, n: "r</think>[[5]]")
+    changed = settings.Settings(answer_after="</think>")
+    folder, _ = planned_run(tmp_path)
+    changed.update({"sampling": {"temperature": 0.1}})
+    with pytest.raises(InputError, match="the settings of the backend are not those of the run folder"):
+        runner.run([(pair_task(), folder)], lambda: VLLMBackend("org/m", changed), changed)
+    assert not (part(tmp_path) / "run.json").exists()  # no session claimed
 
 
 def test_sessions_saved_meanwhile_are_kept(tmp_path):
@@ -264,8 +275,8 @@ def test_settings_saved_meanwhile_by_another_job_are_compared(tmp_path):
     """A job that made its folder (e.g. waiting at the cost prompt) before another job saved the shard with other
     settings is refused once it holds the lock, before its backend starts; its settings are not run under the
     other job's description."""
-    waiting, _ = planned_run(tmp_path, attempts=5)
-    first, _ = planned_run(tmp_path)
+    waiting, _ = planned_run(tmp_path, attempts=5, answer_after="")
+    first, _ = planned_run(tmp_path, answer_after="")
     runner.run([(pair_task(), first)], StubBackend, settings.Settings())
     with pytest.raises(InputError, match="holds a run with a different attempts"):
         runner.run([(pair_task(), waiting)], lambda: pytest.fail("started"), settings.Settings())
@@ -294,7 +305,7 @@ def test_run_folders_are_private(tmp_path):
     run, direct = clone / "runs" / "r", clone / "runs" / "w"
     previous = os.umask(0o022)
     try:
-        folder, _ = planned_run(run)
+        folder, _ = planned_run(run, answer_after="")
         runner.run([(pair_task(), folder)], StubBackend, settings.Settings())
         with planned_run(direct)[0].writer():
             pass

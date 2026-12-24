@@ -8,7 +8,7 @@ from types import ModuleType, SimpleNamespace
 import fakes
 
 from textprefbench.llm import runner, store, tasks
-from textprefbench.llm.settings import Settings
+from textprefbench.llm.settings import Settings, describe
 
 PAIRS = [("u1", "a"), ("u1", "b"), ("u2", "a")]
 SETTINGS = Settings(answer_after="</think>")
@@ -72,8 +72,9 @@ def planned(session=()) -> dict:
 
 
 def description(**changes) -> dict:
+    """A run.json description of SETTINGS."""
     return {"model": "m", "dataset": "d", "split": "test", "max_users": None, "shard": "0/1", "attempts": 3,
-            "scoring": 2, **changes}
+            **describe(SETTINGS), **changes}
 
 
 def planned_run(out, session=(), pairs=PAIRS, **changes):

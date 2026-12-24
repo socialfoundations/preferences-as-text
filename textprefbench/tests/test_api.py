@@ -200,6 +200,30 @@ def test_other_providers_are_refused(model):
         ChatAPIBackend(model, options(), base_url=URL)
 
 
+@pytest.mark.parametrize("change, message", [
+    ({"request": {"extra_body": {"messages": [{"role": "user", "content": "MARKER"}]}}},
+     "request.extra_body.messages is set by the benchmark's prompts"),
+    ({"request": {"max_retries": 2, "num_retries": 2}}, "the backend sends each request once"),
+    ({"retry_request": {"extra_body": {"routes": [{"headers": {"X-Auth": "MARKER"}}]}}},
+     r"retry_request.extra_body.routes\[0\].headers: settings are saved in run.json"),
+    ({"request": {"deployment_id": "alternate"}}, "request.deployment_id is set by --model")])
+def test_settings_are_checked_and_copied_where_the_backend_sends_them(monkeypatch, change, message):
+    """Settings changed in Python (Settings.update) pass the checks of `settings.load` when the backend is made, and
+    a change after that sends nothing else."""
+    changed = options()
+    changed.update(change)
+    with pytest.raises(InputError, match=message) as raised:
+        ChatAPIBackend(MODEL, changed, base_url=URL)
+    assert "MARKER" not in str(raised.value)
+    later = options()
+    backend, record, _ = started(monkeypatch, ok(), settings=later, workers=1)
+    later.update(change)
+    backend.submit([request("a", attempt=2)])
+    drain(backend)
+    backend.close()
+    assert record.clients[0].requests[0].keys() == {"model", "messages", "temperature"}
+
+
 @pytest.mark.parametrize("url", ["https://api.example.org/v1", "http://localhost:8000/v1", "http://127.0.0.1/v1",
                                  "http://[::1]:9000/v1"])
 def test_base_urls_allowed(url):
