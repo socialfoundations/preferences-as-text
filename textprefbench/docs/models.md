@@ -93,7 +93,8 @@ run at once, within `--max-rpm` (500) and `--max-tpm` (2,000,000); a request tha
 once after 10 s, and two failures of one request or 20 in a row stop the run. A rerun resumes. `--timeout` (600 s)
 bounds one request, `--max-requests` all of them, resends included: LiteLLM and the OpenAI client make no retries or
 fallbacks of their own, and settings that would add them (`max_retries`, `num_retries`, `fallbacks`, ...) are refused,
-as are LiteLLM's `mock_*` options, which answer without sending the request. Models that LiteLLM sends through
+as are LiteLLM's `mock_*` options, which answer without sending the request, options that send it to another model
+or provider than `--model` (`deployment_id`, `custom_llm_provider`), and `stream`. Models that LiteLLM sends through
 OpenAI's Responses API (such as `o1-pro`) are refused.
 Only a reply whose finish reason, as the provider wrote it in the response (`finish_reason` of OpenAI,
 `stop_reason` of Anthropic, `finishReason` of Gemini), is a natural end (`stop`, or a provider's equivalent such as

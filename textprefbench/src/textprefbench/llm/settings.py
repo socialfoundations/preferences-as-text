@@ -29,12 +29,15 @@ KEY = re.compile(r"[\w-]+(\.[\w-]+)*", re.ASCII)  # a dotted settings key, e.g. 
 HUB_ID = re.compile(r"[\w.-]+/[\w.-]+")  # a Hugging Face model id, org/name
 COMMIT = re.compile(r"[0-9a-f]{40}")  # a full commit of a Hub repository
 _DATES = (datetime.date, datetime.time)  # datetime.datetime is a date
-# Request fields the backend sets itself (also in extra_body, which the client merges into the payload), or that
-# would put an endpoint or a credential into run.json.
-_PAYLOAD = {"model": "--model", "messages": "the benchmark's prompts"}
-# Call arguments the backend binds to every call; a request field of the same name would replace them.
+# Request fields the backend sets itself (also in extra_body, which the client merges into the payload).
+_PAYLOAD = {"model": "--model", "messages": "the benchmark's prompts",
+            "stream": "the backend, which reads whole replies"}
+# Call arguments the backend binds to every call (a request field of the same name would replace them), and those
+# that send the request to another model or provider than --model (deployment_id: an Azure deployment).
 _BOUND = {"timeout": "--timeout", "client": "the backend",
-          "logger_fn": "the backend, which reads the provider's finish reason with it"}
+          "logger_fn": "the backend, which reads the provider's finish reason with it",
+          "api_version": "$AZURE_API_VERSION", "deployment_id": "--model", "custom_llm_provider": "--model",
+          "azure": "--model"}
 # Options of LiteLLM and its clients that resend a request or send it to another model; the backend binds no retries
 # to every call, so that one call is one request, counted by --max-requests and the confirmation.
 _RESENDS = re.compile(r"retr(?:y|ies)|fallback|router|^model_list$", re.IGNORECASE)

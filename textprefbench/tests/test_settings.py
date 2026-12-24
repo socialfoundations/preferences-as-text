@@ -195,6 +195,15 @@ def test_sections_of_the_other_backend_are_refused(backend, override, message):
     ("retry_request.client='x'", "retry_request.client is set by the backend"),
     ("request.mock_response='[[9]]'", "request.mock_response: LiteLLM would answer the call itself"),
     ("retry_request.mock_timeout=true", "retry_request.mock_timeout: LiteLLM would answer"),
+    # arguments that send the request to another model or provider than --model
+    ("request.deployment_id='alternate'", "request.deployment_id is set by --model"),
+    ("retry_request.deployment_id='alternate'", "retry_request.deployment_id is set by --model"),
+    ("request.custom_llm_provider='azure'", "request.custom_llm_provider is set by --model"),
+    ("retry_request.azure=true", "retry_request.azure is set by --model"),
+    ("request.api_version='2024-01-01'", r"request.api_version is set by \$AZURE_API_VERSION"),
+    # a streamed reply, which the backend does not read
+    ("request.stream=true", "request.stream is set by the backend, which reads whole replies"),
+    ("retry_request.extra_body={stream=true}", "retry_request.extra_body.stream is set by the backend"),
 ])
 def test_requests_hold_no_credentials_and_no_prompt(override, message):
     """run.json and leaderboard rows keep the request settings: an endpoint or key there would be published, and
