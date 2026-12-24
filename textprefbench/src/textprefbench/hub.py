@@ -40,14 +40,16 @@ _checked: dict[tuple, str] = {}  # fileio.content_key -> sha256 of files checked
 _ERROR_TEXT_CHARS = 300  # error text kept in a RunStopped message
 
 
-def download(*, revision: str = TESTED_REVISION, local_dir: Path | None = None,
+def download(*, revision: str | None = None, local_dir: Path | None = None,
              include: Sequence[str] = ("core",), offline: bool | None = None) -> Path:
-    """Fetch the parts `include` ("core", "baselines", "linking" or "all") at `revision` into the Hugging Face cache
-    or `local_dir`, check every file of those parts against MANIFEST.json, and return the folder.
+    """Fetch the parts `include` ("core", "baselines", "linking" or "all") at `revision` (None: the tested one) into
+    the Hugging Face cache or `local_dir`, check every file of those parts against MANIFEST.json, and return the
+    folder.
 
     A branch or tag is resolved to its commit first, so that all files come from one commit. `local_dir` gets
     `.textprefbench/source.json`; a folder that holds another revision is refused. `offline`: only files already
-    on disk (None means $HF_HUB_OFFLINE).
+    on disk (None means $HF_HUB_OFFLINE); a `local_dir` then holds the commit `folder_commits` finds (none for a
+    dataset directory, which gets no source.json), and a `revision` given must be that commit.
     """
     from huggingface_hub import hf_hub_download, snapshot_download
 
@@ -56,17 +58,15 @@ def download(*, revision: str = TESTED_REVISION, local_dir: Path | None = None,
     patterns = _patterns(parts)
     local = Path(local_dir).resolve() if local_dir is not None else None
     previous = _read_source(local) if local is not None else None
-    commit = _commit(revision, offline, previous)
-    if commit is None and local is not None:
-        raise InputError(f"offline, a new --local-dir needs a commit as --revision, not {revision!r}")
-    if previous is not None and commit is not None and previous["revision"] != commit:
-        raise InputError(f"{local} holds revision {previous['revision'][:7]}, not {commit[:7]}: use another "
-                         "--local-dir")
-    target = commit or revision
+    requested = revision or TESTED_REVISION
+    commit = _requested_commit(requested, offline, local, previous)
+    target = commit or requested
     manifest_path = Path(_hub_call(lambda: hf_hub_download(REPO_ID, "MANIFEST.json", repo_type="dataset",
                                                            revision=target, local_dir=local,
                                                            local_files_only=offline), target, offline))
     manifest = _read_manifest(manifest_path)
+    if offline and local is not None:
+        commit = _offline_commit(local, revision)
     missing = [entry["bytes"] for rel, entry in manifest["files"].items()
                if _selected(rel, patterns) and not (manifest_path.parent / rel).is_file()]
     if missing and not offline:
@@ -76,17 +76,34 @@ def download(*, revision: str = TESTED_REVISION, local_dir: Path | None = None,
     root = Path(_hub_call(lambda: snapshot_download(REPO_ID, repo_type="dataset", revision=target,
                                                     allow_patterns=patterns, local_dir=local,
                                                     local_files_only=offline), target, offline))
-    commit = commit or resolved_revision(root) or revision
-    if local is None and not offline and commit != revision:
-        _record_ref(root, revision, commit)
-    if commit != TESTED_REVISION:
+    if local is None:
+        commit = commit or resolved_revision(root)
+        if not offline and commit is not None and commit != requested:
+            _record_ref(root, requested, commit)
+    if commit is not None and commit != TESTED_REVISION:
         _warn_untested(commit)
     for rel, entry in sorted(manifest["files"].items()):
         if _selected(rel, patterns):
             _check_or_repair(root, rel, entry, commit, local, offline)
-    if local is not None:
+    if local is not None and commit is not None:
         _write_source(local, commit, sorted(set(previous["parts"] if previous is not None else []) | set(parts)))
     return root
+
+
+def _requested_commit(requested: str, offline: bool, local: Path | None, previous: dict | None) -> str | None:
+    """The commit to download `requested` at (`_commit`); offline into a `local_dir`, None: the folder's, once its
+    MANIFEST.json is read (`_offline_commit`). InputError for a branch or tag offline into a `local_dir`, or a commit
+    other than the one the `local_dir` holds."""
+    if offline and local is not None:
+        if not _COMMIT.fullmatch(requested):
+            raise InputError(f"offline, --revision {requested} cannot be resolved to a commit: pass a commit, or "
+                             "leave out --revision")
+        return None
+    commit = _commit(requested, offline)
+    if previous is not None and commit is not None and previous["revision"] != commit:
+        raise InputError(f"{local} holds revision {previous['revision'][:7]}, not {commit[:7]}: use another "
+                         "--local-dir")
+    return commit
 
 
 def _write_source(local: Path, commit: str, parts: list[str]) -> None:
@@ -99,7 +116,8 @@ def _write_source(local: Path, commit: str, parts: list[str]) -> None:
         raise unwritable(error, f"cannot write {local / SOURCE}", "download to another --local-dir") from None
 
 
-def _check_or_repair(root: Path, rel: str, entry: Mapping, commit: str, local: Path | None, offline: bool) -> None:
+def _check_or_repair(root: Path, rel: str, entry: Mapping, commit: str | None, local: Path | None,
+                     offline: bool) -> None:
     """check_file; online, a file that differs is fetched once more first: the Hub client keeps a file already on
     disk without hashing it, so a changed file would otherwise stay."""
     try:
@@ -127,20 +145,23 @@ def _record_ref(snapshot: Path, revision: str, commit: str) -> None:
         pass
 
 
-def locate(data: Path | str | None = None, *, revision: str = TESTED_REVISION, include: Sequence[str] = ("core",),
+def locate(data: Path | str | None = None, *, revision: str | None = None, include: Sequence[str] = ("core",),
            offline: bool | None = None) -> Path:
     """The benchmark folder: `data` (a download or dataset directory) > $TEXTPREFBENCH_DATA > the Hugging Face cache
-    at `revision` (only a commit, or any revision when offline) > a download (printing one line).
+    at `revision` (None: the tested one; only a commit, or any revision when offline) > a download (printing one
+    line).
 
-    `offline` None means $HF_HUB_OFFLINE. Offline and not on disk -> InputError. A `revision` other than the tested
-    one given with a folder must be the folder's (InputError otherwise).
+    `offline` None means $HF_HUB_OFFLINE. Offline and not on disk -> InputError. A `revision` given with a folder
+    must be the folder's (InputError otherwise).
     """
     if data is not None or os.environ.get("TEXTPREFBENCH_DATA"):
         where = "--data" if data is not None else "TEXTPREFBENCH_DATA"
         root = _benchmark_dir(Path(data if data is not None else os.environ["TEXTPREFBENCH_DATA"]), where)
-        if revision != TESTED_REVISION:
+        if revision is not None:
             _check_folder_revision(root, revision, where, is_offline(offline))
         return root
+    again = "" if revision is None else f" --revision {revision}"
+    revision = revision or TESTED_REVISION
     offline = is_offline(offline)
     parts = _parts(include)
     if offline or _COMMIT.fullmatch(revision):
@@ -149,7 +170,6 @@ def locate(data: Path | str | None = None, *, revision: str = TESTED_REVISION, i
                 _warn_untested(held or revision)
             return cached
     if offline:
-        again = "" if revision == TESTED_REVISION else f" --revision {revision}"
         raise InputError(f"the benchmark ({', '.join(parts)} at {revision[:7]}) is not in the Hugging Face "
                          f"cache and the network is off: run `textprefbench download{again}` with network, or pass "
                          "--data with a download")
@@ -157,26 +177,45 @@ def locate(data: Path | str | None = None, *, revision: str = TESTED_REVISION, i
 
 
 def _check_folder_revision(root: Path, revision: str, where: str, offline: bool) -> None:
-    """InputError unless the folder `root` holds `revision`: by its snapshot name or source.json, else, for a plain
-    copy, by the commits that served its MANIFEST.json (resources/known_manifests.json)."""
-    from textprefbench import identity
-
-    held = resolved_revision(root)
-    if held is not None:
-        commits = [held]
-    else:
-        known = identity.known_manifest(fileio.sha256_file(root / "MANIFEST.json"))
-        commits = [commit for commit in (known or {}).get("revisions", []) if commit]
+    """InputError unless the folder `root` holds `revision` (`folder_commits`)."""
+    commits = folder_commits(root)
     if not commits:
         raise InputError(f"--revision {revision} does not apply to {where} {root}, which records no revision: leave "
                          f"out one of them")
     if not _COMMIT.fullmatch(revision) and offline:
         raise InputError(f"offline, --revision {revision} cannot be checked against {where} {root}: pass its commit, "
                          "or leave out one of them")
-    commit = _commit(revision, offline, None)
+    commit = _commit(revision, offline)
     if commit not in commits:
         raise InputError(f"{where} {root} holds revision {commits[-1][:7]}, not {revision}: leave out --revision, or "
                          f"pass a download of {revision}")
+
+
+def folder_commits(root: Path) -> list[str]:
+    """The commits the folder `root` is known to hold: its snapshot name or source.json, else, for a plain copy, the
+    commits that served its MANIFEST.json (resources/known_manifests.json, oldest first); [] for a dataset
+    directory."""
+    from textprefbench import identity
+
+    if (held := resolved_revision(root)) is not None:
+        return [held]
+    known = identity.known_manifest(fileio.sha256_file(Path(root) / "MANIFEST.json"))
+    return [commit for commit in (known or {}).get("revisions", []) if commit]
+
+
+def _offline_commit(local: Path, revision: str | None) -> str | None:
+    """Offline, the commit of the `local_dir` `local` (`folder_commits`: the tested one, else the latest; None for a
+    dataset directory); InputError if `revision` is given and not one of them."""
+    commits = folder_commits(local)
+    if revision is None:
+        return TESTED_REVISION if TESTED_REVISION in commits else (commits[-1] if commits else None)
+    if revision in commits:
+        return revision
+    if commits:
+        raise InputError(f"{local} holds revision {commits[-1][:7]}, not {revision[:7]}: use another --local-dir")
+    raise InputError(f"offline, --revision {revision[:7]} cannot be checked against {local}, which records no "
+                     "revision and whose MANIFEST.json is not a known one: leave out --revision, or download with "
+                     "network")
 
 
 def resolved_revision(root: Path) -> str | None:
@@ -277,13 +316,12 @@ def _selected(rel: str, patterns: Sequence[str]) -> bool:
     return any(fnmatch.fnmatchcase(rel, pattern) for pattern in patterns)
 
 
-def _commit(revision: str, offline: bool, previous: dict | None) -> str | None:
-    """The commit of `revision`: itself if a commit; online, asked from the Hub; offline, the local_dir's (or None:
-    the cache knows it)."""
+def _commit(revision: str, offline: bool) -> str | None:
+    """The commit of `revision`: itself if a commit; online, asked from the Hub; offline, None (the cache knows it)."""
     if _COMMIT.fullmatch(revision):
         return revision
     if offline:
-        return previous["revision"] if previous is not None else None
+        return None
     from huggingface_hub import HfApi
 
     return _hub_call(lambda: HfApi().dataset_info(REPO_ID, revision=revision).sha, revision)

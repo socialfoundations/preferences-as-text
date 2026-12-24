@@ -450,10 +450,9 @@ def _grids(args: argparse.Namespace) -> list:
 def _fit_argv(args: argparse.Namespace, bench: Benchmark, dataset: str, found) -> list[str]:
     """The `textprefbench tune fit` arguments of one dataset and grid, with absolute paths."""
     from textprefbench import tune
-    from textprefbench.hub import TESTED_REVISION
 
     argv = ["textprefbench", "tune", "fit", "--data", str(bench.root)]
-    if args.revision != TESTED_REVISION:  # its commit: the folder's, which also holds offline and after a branch moves
+    if args.revision is not None:  # its commit: the folder's, which also holds offline and after a branch moves
         argv += ["--revision", bench.revision or args.revision]
     if args.offline:
         argv.append("--offline")

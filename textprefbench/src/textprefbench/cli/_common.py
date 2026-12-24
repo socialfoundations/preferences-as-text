@@ -51,14 +51,13 @@ def key_value(text: str) -> str:
 
 def add_data(parser: argparse.ArgumentParser) -> argparse._ArgumentGroup:
     """--data, --revision, --offline."""
-    from textprefbench.hub import TESTED_REVISION
-
     group = parser.add_argument_group("data")
     group.add_argument("--data", type=Path, metavar="PATH",
                        help="benchmark download or dataset directory (default: $TEXTPREFBENCH_DATA, else the "
                             "Hugging Face cache, else download)")
-    group.add_argument("--revision", default=TESTED_REVISION, metavar="REV",
-                       help="benchmark revision on the Hugging Face Hub (default: the tested one)")
+    group.add_argument("--revision", metavar="REV",
+                       help="benchmark revision on the Hugging Face Hub (default: the tested one; with a folder, the "
+                            "folder's)")
     group.add_argument("--offline", action="store_true", help="never use the network (also: HF_HUB_OFFLINE=1)")
     return group
 

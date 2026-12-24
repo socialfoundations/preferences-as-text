@@ -232,13 +232,36 @@ def test_download_offline(fake_hub, tmp_path):
     with pytest.raises(InputError, match="not on disk and the network is off: run `textprefbench download` with "
                                          "network"):
         hub.download(local_dir=local, offline=True)
-    with pytest.raises(InputError, match="offline, a new --local-dir needs a commit as --revision, not 'main'"):
+    with pytest.raises(InputError, match="offline, --revision main cannot be resolved to a commit"):
         hub.download(revision="main", local_dir=local, offline=True)
     hub.download(local_dir=local)
     fake_hub.calls.clear()
-    assert hub.download(revision="main", local_dir=local, offline=True) == local.resolve()
+    assert hub.download(local_dir=local, offline=True) == local.resolve()
+    assert hub.download(revision=hub.TESTED_REVISION, local_dir=local, offline=True) == local.resolve()
     assert all(call[3] for call in fake_hub.calls) and not any(call[0] == "info" for call in fake_hub.calls)
     assert {call[2] for call in fake_hub.calls} == {hub.TESTED_REVISION}  # the commit recorded in source.json
+    with pytest.raises(InputError, match="offline, --revision main cannot be resolved to a commit"):
+        hub.download(revision="main", local_dir=local, offline=True)  # not the recorded commit, which main may leave
+    with pytest.raises(InputError, match=f"{local} holds revision c7834ca, not 2222222: use another --local-dir"):
+        hub.download(revision=OTHER, local_dir=local, offline=True)
+
+
+def test_offline_download_records_only_a_commit_it_can_establish(fake_hub, fake_benchmark_copy, monkeypatch):
+    """Offline, a --local-dir without source.json holds the commit that served its MANIFEST.json, else none (a
+    dataset directory, which gets no source.json): a --revision given must be that commit, the tested one too."""
+    root = fake_benchmark_copy
+    for revision in (OTHER, hub.TESTED_REVISION):
+        with pytest.raises(InputError, match=f"offline, --revision {revision[:7]} cannot be checked against {root}"):
+            hub.download(revision=revision, local_dir=root, offline=True)
+    assert hub.download(local_dir=root, offline=True) == root.resolve()
+    assert not (root / hub.SOURCE).exists() and hub.resolved_revision(root) is None
+    with pytest.raises(InputError, match="does not apply to --data"):
+        hub.locate(root, revision=hub.TESTED_REVISION)  # an explicit pin, as any other revision
+    assert hub.locate(root) == root.resolve()
+    monkeypatch.setattr("textprefbench.identity.known_manifest", lambda digest: {"revisions": [OTHER]})
+    with pytest.raises(InputError, match="holds revision 2222222, not c7834ca: use another --local-dir"):
+        hub.download(revision=hub.TESTED_REVISION, local_dir=root, offline=True)
+    assert hub.download(local_dir=root, offline=True) == root.resolve() and hub.resolved_revision(root) == OTHER
 
 
 def test_download_honours_hf_hub_offline(fake_hub, tmp_path, monkeypatch):
@@ -568,7 +591,9 @@ def test_a_given_revision_must_be_the_folders(fake_hub, fake_benchmark_copy, mon
     monkeypatch.setenv("TEXTPREFBENCH_DATA", str(root))
     with pytest.raises(InputError, match="--revision main does not apply to TEXTPREFBENCH_DATA"):
         hub.locate(revision="main")
-    assert hub.locate() == root.resolve() and hub.locate(revision=hub.TESTED_REVISION) == root.resolve()
+    assert hub.locate() == root.resolve()
+    with pytest.raises(InputError, match=f"--revision {hub.TESTED_REVISION} does not apply to TEXTPREFBENCH_DATA"):
+        hub.locate(revision=hub.TESTED_REVISION)
     fileio.write_json_atomic(root / hub.SOURCE, {"repo": hub.REPO_ID, "revision": OTHER, "parts": ["core"]})
     assert hub.locate(revision=OTHER) == root.resolve()
     assert hub.locate(revision="dev") == root.resolve()  # a branch, resolved online

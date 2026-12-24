@@ -134,7 +134,7 @@ def download(args: argparse.Namespace) -> None:
     root = hub.download(revision=args.revision, local_dir=args.local_dir, include=include,
                         offline=hub.is_offline(offline(args)))
     files = json.loads((root / "MANIFEST.json").read_text(encoding="utf-8"))["files"]
-    print(f"TextPrefBench {hub.resolved_revision(root) or args.revision} in {root}")
+    print(f"TextPrefBench {hub.resolved_revision(root) or '(no revision recorded)'} in {root}")
     for part in PARTS if "all" in include else [part for part in PARTS if part in include]:
         sizes = [int(entry.get("bytes", 0)) for rel, entry in files.items() if hub.part_of(rel) == part]
         listed = " and MANIFEST.json" if part == "core" else ""  # the Hub client's count includes it

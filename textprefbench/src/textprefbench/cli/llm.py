@@ -464,12 +464,11 @@ def _covered(candidates: pd.DataFrame, scores: pd.DataFrame, what: str, *, parti
 def _evaluate_candidates(args: argparse.Namespace) -> None:
     """The benchmark's evaluate.py: a predictions file against a candidates file, nothing else read. Prints the means
     as evaluate.py does; --save writes the summary with 95% intervals, as the other inputs of `evaluate`."""
-    from textprefbench.hub import TESTED_REVISION
     from textprefbench.llm import results
     from textprefbench.metrics import evaluate as metrics_evaluate
     from textprefbench.metrics import read_predictions, summarise
 
-    for flag, given in (("--data", args.data is not None), ("--revision", args.revision != TESTED_REVISION),
+    for flag, given in (("--data", args.data is not None), ("--revision", args.revision is not None),
                         ("--dataset", bool(args.dataset)), ("--split", args.split != "test"),
                         ("--max-users", args.max_users is not None), ("--export", args.export is not None)):
         if given:

@@ -17,8 +17,9 @@ a part that is not on disk are fetched when a command first reads them, unless y
 
 The benchmark folder is found in this order: `--data DIR`, then `$TEXTPREFBENCH_DATA`, then the Hugging Face cache at
 the pinned revision, then a fresh download. With a folder, a `--revision` must be the one the folder holds.
-`--local-dir DIR` downloads into a folder of your choice. With `--offline` or `HF_HUB_OFFLINE=1` no command uses the
-network; a missing file is then an error that names the command to run, and the commands that need the network
+`--local-dir DIR` downloads into a folder of your choice; offline, it checks the files already there, and a
+`--revision` must be the commit the folder was downloaded at (for a copy, one that served its `MANIFEST.json`). With
+`--offline` or `HF_HUB_OFFLINE=1` no command uses the network; a missing file is then an error that names the command to run, and the commands that need the network
 (`link --download`, `run` and `profile` with `--backend api`) refuse to start.
 
 Every file is checked against `MANIFEST.json` before it is read: its size each time, its SHA-256 once per process.

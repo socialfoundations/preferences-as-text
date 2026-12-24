@@ -40,7 +40,7 @@ def test_download_prints_the_parts(root, capsys, monkeypatch, tmp_path):
                       "offline": False}]
     files = json.loads((root / "MANIFEST.json").read_text())["files"]
     lines = out.splitlines()
-    assert lines[0] == f"TextPrefBench main in {root}"
+    assert lines[0] == f"TextPrefBench (no revision recorded) in {root}"  # a folder without source.json
     assert [line.split(":")[0].strip() for line in lines[1:]] == ["core", "baselines"]
     core = [rel for rel in files if hub.part_of(rel) == "core"]
     assert lines[1].startswith(f"  core: {len(core)} files and MANIFEST.json, ")

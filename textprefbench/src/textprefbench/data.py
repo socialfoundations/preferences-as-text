@@ -78,7 +78,7 @@ class Benchmark:
         self._manifest_in: dict | None = None
 
     @classmethod
-    def open(cls, data: Path | str | None = None, *, revision: str = hub.TESTED_REVISION,
+    def open(cls, data: Path | str | None = None, *, revision: str | None = None,
              linked: Path | str | None = None, offline: bool | None = None) -> Benchmark:
         """The benchmark at `data`, $TEXTPREFBENCH_DATA, the Hugging Face cache or a fresh download (`hub.locate`)."""
         bench = cls(hub.locate(data, revision=revision, offline=offline), linked=linked)

@@ -256,7 +256,7 @@ def test_option_groups_defaults():
     for add in (_common.add_data, _common.add_select, _common.add_inputs, _common.add_backend):
         add(parser)
     args = parser.parse_args([])
-    assert (args.data, args.revision, args.offline) == (None, hub.TESTED_REVISION, False)
+    assert (args.data, args.revision, args.offline) == (None, None, False)  # revision None: the tested one
     assert (args.dataset, args.split, args.max_users) == (None, "test", None)
     assert (args.linked, args.profiles) == (None, None)
     assert (args.backend, args.attempts, args.shard, args.overrides, args.steal_lock) == ("vllm", 5, (0, 1), [], False)
