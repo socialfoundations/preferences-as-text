@@ -37,7 +37,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from textprefbench import datasets
+from textprefbench import datasets, fileio
 from textprefbench.errors import InputError, TextPrefBenchError, counted
 
 from llms_for_md import protocol
@@ -205,6 +205,7 @@ def main(argv: list[str] | None = None) -> int:
             raise InputError("--allow-missing-split applies to --profiles-from only")
         if args.out.resolve() == (args.profiles_from.resolve() if args.profiles_from else None):
             raise InputError("--profiles-from needs another directory than --out: build into a new one")
+        fileio.check_private(args.out, "--out", "write it elsewhere")  # before the source loads
         profiles = (earlier_profiles(args.profiles_from, args.dataset, allow_missing_split=args.allow_missing_split)
                     if args.profiles_from else {})
         source = load_source(args)

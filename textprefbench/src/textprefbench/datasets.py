@@ -152,11 +152,15 @@ def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.
     A file that exists with the same content (same Arrow schema and values, whatever library wrote it) is kept with
     its MANIFEST entry, so file digests do not change; one with other content is refused, never overwritten.
     Several processes may write to one `root` at a time: the MANIFEST update is done under the lock file `LOCK`.
+
+    Dataset directories hold source user ids and review text: `root` must be outside a clone of the repository or
+    ignored by git (`fileio.check_private`), and is created 0700.
     """
     import numpy as np
 
     source_of(dataset)
     root = Path(root)
+    fileio.check_private(root, "the dataset directory", "write it elsewhere")
     _read_manifest(root / "MANIFEST.json")  # a foreign MANIFEST.json is refused before any work
     orders = dict(user_order or {})
     if unknown := sorted(set(orders) - {split for table, split in tables if table == "profiles"}):
@@ -168,6 +172,7 @@ def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.
                for table, split in arrows if table == "profiles"}
     written: dict[str, tuple[Path, dict, object]] = {}  # rel: (temporary file, MANIFEST entry, content)
     try:
+        fileio.make_private_dirs(root)
         for (table, split), arrow in arrows.items():
             rel = table_path(dataset, table, split)
             temporary = _partial(root, rel)

@@ -1,6 +1,9 @@
 """The runner loop with the vLLM backend around a stand-in engine: scoring, retries, resuming (ported from the vLLM
 runner prefs-bench, with its messages), and a stub run end to end."""
 import json
+import os
+import shutil
+import stat
 
 import fakes
 import numpy as np
@@ -276,6 +279,26 @@ def test_run_locks_before_the_backend_starts(tmp_path):
     (part(tmp_path) / store.LOCK).write_text(json.dumps({"host": "elsewhere", "pid": 1, "started": "x"}))
     with pytest.raises(InputError, match="--steal-lock"):
         runner.run([(pair_task(), folder)], lambda: pytest.fail("started"), settings.Settings())
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_run_folders_are_private(tmp_path):
+    """In a clone of the repository, a run folder that git does not ignore is refused before the backend starts (the
+    Python API as the command line); the folders of a new shard are 0700 whatever the umask."""
+    clone = fakes.make_clone(tmp_path / "clone", ["/runs/"])
+    folder, _ = planned_run(clone / "study")
+    with pytest.raises(InputError, match="is inside a clone of the textprefbench repository .* not ignored by git"):
+        runner.run([(pair_task(), folder)], lambda: pytest.fail("started"), settings.Settings())
+    assert not (clone / "study").exists()
+    run = clone / "runs" / "r"
+    previous = os.umask(0o022)
+    try:
+        folder, _ = planned_run(run)
+        runner.run([(pair_task(), folder)], StubBackend, settings.Settings())
+    finally:
+        os.umask(previous)
+    for path in (clone / "runs", run, run / "d", run / "d" / "test", part(run)):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o700, path
 
 
 def test_a_finished_shard_is_unlocked_at_once(tmp_path):

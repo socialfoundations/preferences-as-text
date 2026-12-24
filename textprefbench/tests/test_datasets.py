@@ -1,12 +1,15 @@
 import hashlib
 import json
 import os
+import shutil
 import socket
+import stat
 import subprocess
 import sys
 import threading
 import time
 
+import fakes
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
@@ -85,6 +88,22 @@ def test_write_dataset_layout_and_manifest(tmp_path):
     assert files["linking/keys/amazon_x/user_order_test.npy"]["sha256"] == fileio.sha256_file(
         root / "linking/keys/amazon_x/user_order_test.npy")
     assert not list(tmp_path.rglob("*.partial"))
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_dataset_directories_are_private(tmp_path):
+    """Dataset directories hold source ids and review text: refused in a clone of the repository unless git ignores
+    them; a new one is 0700 whatever the umask."""
+    clone = fakes.make_clone(tmp_path / "clone", ["/data/"])
+    with pytest.raises(InputError, match="the dataset directory .* not ignored by git: write it elsewhere or list it"):
+        datasets.write_dataset(clone / "scratch", "amazon_x", {("candidates", "test"): candidates()})
+    assert not (clone / "scratch").exists()
+    previous = os.umask(0o022)
+    try:
+        datasets.write_dataset(clone / "data" / "x", "amazon_x", {("candidates", "test"): candidates()})
+    finally:
+        os.umask(previous)
+    assert stat.S_IMODE((clone / "data" / "x").stat().st_mode) == 0o700
 
 
 @pytest.mark.parametrize("dtype", [object, "string", "str"])

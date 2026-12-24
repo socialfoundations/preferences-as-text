@@ -63,11 +63,12 @@ T/<dataset>/item_tags-<split>.json       profiles digest and writer, embedder, r
                                          table digest, device, dtype
 ```
 
-`--split` derives one vocabulary at a time. A stopped job resumes and a rerun with the same inputs keeps the files
-(a Parquet that is not the table its .json names is derived again, and refused by `--tags`); other inputs or
-settings need another `--out` (both vocabularies need the same `--k`, embedder and batch size). The
-package reads own tags through `--tags T` (`TagSet` in Python); `TagSet(T).table(dataset)` gives both vocabularies
-in the layout of the benchmark's `item_tags` table.
+Tags of own profiles may quote their text: as `run --out`, `T` must be outside a clone of the repository or a folder
+git ignores, and its new folders are readable by you alone. `--split` derives one vocabulary at a time. A stopped job
+resumes and a rerun with the same inputs keeps the files (a Parquet that is not the table its .json names is derived
+again, and refused by `--tags`); other inputs or settings need another `--out` (both vocabularies need the same
+`--k`, embedder and batch size). The package reads own tags through `--tags T` (`TagSet` in Python);
+`TagSet(T).table(dataset)` gives both vocabularies in the layout of the benchmark's `item_tags` table.
 
 With the published profiles, `tags` derives the published vocabularies again, but its item tags are not the
 published ones: those came from the paper's tag files (vocabularies of the paper's parsed tags, then repaired and

@@ -12,6 +12,7 @@ import hashlib
 import io
 import itertools
 import json
+import subprocess
 import zipfile
 import zlib
 from collections import Counter, defaultdict
@@ -73,6 +74,16 @@ def make_dataset_dir(root: Path, *, datasets: Sequence[str] = ("amazon_x", "good
         layout.register_files(root, files)
     if linked:
         _write_linked_marker(out, root)
+    return root
+
+
+def make_clone(root: Path, ignored: Sequence[str] = ()) -> Path:
+    """A git work tree at `root` that passes for a clone of the repository (it holds textprefbench/pyproject.toml),
+    whose .gitignore lists `ignored` (e.g. "/runs/"); returns `root`."""
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / "textprefbench").mkdir(parents=True, exist_ok=True)
+    (root / "textprefbench" / "pyproject.toml").write_text("")
+    (root / ".gitignore").write_text("".join(f"{line}\n" for line in ignored))
     return root
 
 

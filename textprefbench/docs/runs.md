@@ -11,7 +11,8 @@ succeeds.
 
 `--out` holds one run: the same model, settings and benchmark inputs in all its datasets, shards and sessions. It
 must be outside the download, the link output, the Hugging Face cache and the package, and in a clone of the
-repository a folder git ignores (as the README's are).
+repository a folder git ignores (as the README's are); the Python API checks this too. New run folders are readable
+by you alone: replies may quote what the model read.
 Repeat the command to resume an interrupted run; pairs that have a score or no attempts left are not asked again. A
 command whose model, revision, seed, sampling, template, request fields, inputs, `--max-users`, `--attempts` or
 number of shards differ from the saved run is refused. Only the GPUs and the engine options that fit a model to them

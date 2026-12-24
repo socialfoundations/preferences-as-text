@@ -300,10 +300,13 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
     (SHARED_SETTINGS) differ. Item embeddings are checkpointed in `<out>/<ds>/.work`; these files (and the folder,
     if nothing else is in it) are removed once both vocabularies are written, so a stopped job, or the other split's
     derive later, reuses them. One writer per dataset folder (a lock; `steal` takes over the lock of a job that is
-    gone)."""
+    gone). Tags matched to own profiles may quote private text: `out` must be outside a clone of the repository or
+    ignored by git (`fileio.check_private`), and its new folders are created 0700."""
     from textprefbench.llm.store import ShardLock
 
+    fileio.check_private(out)
     folder = Path(out) / dataset
+    fileio.make_private_dirs(folder)
     texts, wanted = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing)
     with ShardLock(folder, steal=steal):
         _check_other_splits(folder, dataset, wanted)

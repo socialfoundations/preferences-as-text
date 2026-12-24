@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from textprefbench import fileio
 from textprefbench.cli import _common, data
 from textprefbench.datasets import SPLITS
 from textprefbench.errors import InputError
@@ -84,6 +85,7 @@ def tags_command(args: argparse.Namespace) -> None:
 
     bench = data.open_benchmark(args, linked=args.linked)
     data.outside(bench, args.out, "--out")
+    fileio.check_private(args.out)  # before the embedder loads: tags of own profiles may quote private text
     profiles = ProfileSet(args.profiles) if args.profiles is not None else None
     names = data.datasets(bench, args.dataset)
     splits = list(dict.fromkeys(args.split or SPLITS))

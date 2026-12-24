@@ -262,6 +262,21 @@ def test_export_needs_a_complete_profile_run(bench, tmp_path, monkeypatch):
         profiles.export(tmp_path, DS, SPLIT, bench=bench)
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_export_writes_only_to_private_folders(bench, tmp_path, monkeypatch):
+    """In a clone of the repository, the Python runner and export refuse a run folder git does not ignore."""
+    out = fakes.make_clone(tmp_path / "clone", ["/runs/"]) / "study"
+    options = settings.load("stub", "stub", task="profile")
+    with pytest.raises(InputError, match="not ignored by git"):
+        task = profiles.profile_task(bench, DS, SPLIT, max_users=2, shard=(0, 1),
+                                     max_prompt_tokens=options.max_prompt_tokens, count=estimate_tokens)
+        run_task(bench, out, DS, SPLIT, task, lambda: pytest.fail("started"), backend="stub", model="stub",
+                 options=options, max_users=2)
+    with pytest.raises(InputError, match="not ignored by git"):
+        profiles.export(out, DS, SPLIT, bench=bench)
+    assert not out.exists()
+
+
 def test_export_refuses_score_runs(bench, tmp_path):
     options = settings.load("stub", "stub")
     task = tasks.score_task(bench, DS, SPLIT, max_users=2, shard=(0, 1), linked=False, own_profiles=None)

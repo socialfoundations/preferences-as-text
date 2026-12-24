@@ -487,7 +487,7 @@ def test_source_clone_is_the_clone_that_holds_the_path(tmp_path):
     (clone / "textprefbench").mkdir(parents=True)
     (clone / "textprefbench" / "pyproject.toml").write_text("")
     (clone / ".git").mkdir()
-    assert tables.source_clone(clone / "runs" / "new") == tables.source_clone(clone) == clone
+    assert fileio.source_clone(clone / "runs" / "new") == fileio.source_clone(clone) == clone
     (clone / "other" / ".git").mkdir(parents=True)
-    assert tables.source_clone(clone / "other" / "runs") is None
-    assert tables.source_clone(tmp_path / "elsewhere") is None
+    assert fileio.source_clone(clone / "other" / "runs") is None
+    assert fileio.source_clone(tmp_path / "elsewhere") is None

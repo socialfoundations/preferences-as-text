@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING
 
+from textprefbench import fileio
 from textprefbench._version import __version__
 from textprefbench.errors import InputError, RunStopped, check_int, counted
 from textprefbench.identity import inputs_sha256
@@ -163,18 +164,22 @@ def run(work: Sequence[tuple[Task, RunFolder]], backend_factory: Callable[[], Ba
     finished meanwhile is left out. The prompts of every shard pass the backend's preflight before any session is
     saved, so that a refused command claims no run and can be repeated with other settings in the same output folder.
     Each shard's lock is released once its keys are done. InputError if a task's prompt limit is not that of
-    `settings` (the run would record a limit it did not apply).
+    `settings` (the run would record a limit it did not apply), or if an output folder is in a clone of the repository
+    and not ignored by git (`fileio.check_private`). Shard folders are created 0700: replies may quote private text.
     """
     for task, _ in work:
         if (limit := getattr(task, "max_prompt_tokens", 0)) != settings.max_prompt_tokens:
             raise InputError(f"the {task.name} task has the prompt limit {limit} and the settings max_prompt_tokens "
                              f"{settings.max_prompt_tokens}: make the task with the settings' max_prompt_tokens")
+    for out in dict.fromkeys(folder.out for _, folder in work):
+        fileio.check_private(out, "the run folder")
     open_work = [(task, folder) for task, folder in work if not _complete(task, folder)]
     if not open_work:
         return
     with contextlib.ExitStack() as stack:
         locked: list[tuple[Task, RunFolder, contextlib.ExitStack]] = []
         for task, folder in open_work:
+            fileio.make_private_dirs(folder.folder)
             lock = stack.enter_context(contextlib.ExitStack())  # closed early once the shard is done
             lock.enter_context(ShardLock(folder.folder, steal=steal_lock))
             folder.reload()  # another job may have written the shard before this one held its lock

@@ -7,6 +7,9 @@ import contextlib
 import hashlib
 import io
 import json
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -437,6 +440,46 @@ def test_a_stopped_llm_eval_exits_with_3(profiled, tmp_path, monkeypatch, capsys
     fake_api(monkeypatch, lambda messages: "[[7]]")
     assert run_eval.main(llm_argv(profiled, tmp_path / "r", tmp_path / "run", "--param", "max_requests=1")) == 3
     assert "--max-requests reached" in capsys.readouterr().err
+
+
+def make_clone(root: Path) -> Path:
+    """A git work tree that passes for a clone of the repository, ignoring data/ and results/ as its .gitignore."""
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / "textprefbench").mkdir(parents=True)
+    (root / "textprefbench" / "pyproject.toml").write_text("")
+    (root / ".gitignore").write_text("/data/\n/results/\n")
+    return root
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_private_outputs_go_only_to_ignored_folders(built, profiled, tmp_path, monkeypatch, capsys):
+    """Dataset directories, run folders, predictions and training pairs hold source ids or text: in a clone of the
+    repository, each script refuses a folder git does not ignore before it loads a source or a model or sends a
+    request."""
+    clone = make_clone(tmp_path / "clone")
+    requests = fake_api(monkeypatch, lambda messages: "[[7]]")
+    monkeypatch.setattr(tags, "load_embedder", lambda *args, **kwargs: pytest.fail("loaded"))
+    shutil.copytree(built["out"], clone / "scratch")
+    users = Benchmark(built["out"]).profiler_inputs(DATASET, "test").index
+    (tmp_path / "profiles.json").write_text(json.dumps({user: {"text_profile": "x\n[war]", "tags": ["war"]}
+                                                        for user in users}))
+    refused = {
+        "build": build(built["db"], clone / "other"),
+        "profiles": profile(clone / "scratch", tmp_path / "run"),
+        "tags": generate_item_tags.main(["--dataset-dir", str(clone / "scratch"), "--dataset", DATASET]),
+        "import": import_paper_profiles.main(["--dataset-dir", str(clone / "scratch"), "--dataset", DATASET,
+                                              "--profiles", f"test={tmp_path / 'profiles.json'}"]),
+        "pairs": pairs(built, clone / "pairs", "--user-source", "validation"),
+        "predictions": run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
+                                      "--results-dir", str(clone / "res"), "--model", "random_baseline"]),
+        "llm run": run_eval.main(llm_argv(profiled, tmp_path / "r", clone / "llm")),
+    }
+    err = capsys.readouterr().err
+    assert refused == dict.fromkeys(refused, 2) and err.count("not ignored by git") == len(refused), err
+    assert requests == [] and not (clone / "other").exists() and not (clone / "pairs").exists()
+    assert not list((clone / "res").glob("*_predictions.csv")) and not (clone / "llm").exists()
+    assert build(built["db"], clone / "data" / "x") == 0   # an ignored folder takes them
+    assert (os.stat(clone / "data" / "x").st_mode & 0o777) == 0o700
 
 
 SIGTERMED = """

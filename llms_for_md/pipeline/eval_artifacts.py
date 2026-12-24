@@ -142,6 +142,7 @@ def save_user_interactions_eval_artifacts(*, candidates: pd.DataFrame, scores: n
         "item_id": candidates.item_id.to_numpy(dtype=object)[valid],
         "label": shown_labels,
     })
+    fileio.check_private(results_dir, "the results directory", "write it elsewhere")  # predictions name users
     results_dir.mkdir(parents=True, exist_ok=True)
     preds_path = results_dir / f"{results_file_prefix}_predictions.csv"
     # through a temporary file: a job killed mid-write leaves no partial file (*eval_stats.json marks a finished run)
@@ -172,6 +173,7 @@ def evaluate(model_name: str, bench: Benchmark, dataset: str, split: str, params
     n_train_users_actual whenever `params["train_users"]` is given (the paper recorded them only for an
     n_train_interactions cap), n_eval_users and eval_users_seed with a subsample. The model's top-level additions
     (`api_stats` of an API LLM) join `extra_eval_stats`."""
+    fileio.check_private(results_dir, "the results directory", "write it elsewhere")  # before any request
     scored = experiments.run(model_name, bench, dataset, split, params, out=out, n_eval_users=n_eval_users,
                              eval_seed=eval_seed, steal_lock=steal_lock)
     candidates = scored.candidates

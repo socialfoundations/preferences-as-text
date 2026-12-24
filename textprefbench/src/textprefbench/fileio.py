@@ -1,5 +1,5 @@
-"""File helpers shared by the run store, the data layer, linking and the paper layer: atomic writes, claims,
-locks and JSON Lines.
+"""File helpers shared by the run store, the data layer, linking and the paper layer: the folders outputs with
+private text may go to, atomic writes, claims, locks and JSON Lines.
 
 JSON Lines files are append-only: a killed writer may leave a partial last line, which readers ignore and only the
 file's single writer cuts. JSON claims are created once by hard link, so of several processes exactly one wins and no
@@ -12,6 +12,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import time
 import uuid
@@ -63,6 +64,59 @@ def _dumps(obj) -> str:
 def _temporary(path: Path) -> Path:
     """A unique name next to `path`, so that concurrent writers never share one."""
     return path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+
+
+# --- outputs with private text --------------------------------------------------------------------------------
+
+
+def source_clone(path: Path) -> Path | None:
+    """The git work tree that `path` lies in if it is a clone of the textprefbench repository (it holds
+    `textprefbench/pyproject.toml`), else None."""
+    tree = next((folder for folder in (path, *path.parents) if (folder / ".git").exists()), None)
+    return tree if tree is not None and (tree / "textprefbench" / "pyproject.toml").is_file() else None
+
+
+NOT_IGNORED = "not ignored by git"
+
+
+def not_ignored(tree: Path, folder: Path) -> str | None:
+    """None if the git work tree `tree` ignores `folder`, else why not: NOT_IGNORED, or why git cannot tell."""
+    try:
+        found = subprocess.run(["git", "-C", str(tree), "check-ignore", "-q", f"{folder}{os.sep}"],
+                               capture_output=True, text=True, errors="replace")
+    except OSError:
+        return "git cannot check whether it is ignored (git not found)"
+    if found.returncode in (0, 1):
+        return None if found.returncode == 0 else NOT_IGNORED
+    reason = next(iter(found.stderr.strip().splitlines()), f"exit {found.returncode}")
+    return f"git cannot check whether it is ignored ({reason})"
+
+
+def check_private(folder: Path, flag: str = "--out", fix: str = "choose a folder outside it") -> Path:
+    """`folder` resolved; InputError if it is in a clone of the textprefbench repository (`source_clone`) and git does
+    not ignore it. Folders that get review text, source user ids, profiles, or a model's replies or tags pass this
+    check first (at each public write boundary, before a model loads or a request is sent), so that a clone of the
+    public repository never commits them; folders outside a clone always pass."""
+    folder = Path(folder).resolve()
+    if (tree := source_clone(folder)) is not None and (why := not_ignored(tree, folder)) is not None:
+        raise InputError(f"{flag} {folder} is inside a clone of the textprefbench repository ({tree}) and {why}: "
+                         f"{fix}{' or list it in .gitignore' if why == NOT_IGNORED else ''}")
+    return folder
+
+
+def make_private_dirs(path: Path) -> None:
+    """Create `path` and its missing parents with mode 0700 (existing folders keep theirs), for outputs with private
+    text."""
+    path = Path(path)
+    missing: list[Path] = []
+    while not path.exists():
+        missing.append(path)
+        path = path.parent
+    for folder in reversed(missing):
+        folder.mkdir(mode=0o700, exist_ok=True)
+
+
+# --- atomic writes --------------------------------------------------------------------------------------------
 
 
 def write_atomic(path: Path, write: Callable[[Path], object]) -> None:

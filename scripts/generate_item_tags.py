@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 import pandas as pd
-from textprefbench import datasets, tags
+from textprefbench import datasets, fileio, tags
 from textprefbench.errors import InputError, TextPrefBenchError
 
 
@@ -70,6 +70,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         bench = Benchmark(args.dataset_dir)
+        fileio.check_private(args.dataset_dir, "--dataset-dir", "write it elsewhere")  # before the model
         if datasets.table_path(args.dataset, "item_tags", "items") in bench.manifest["files"]:  # before the model
             raise InputError(f"{args.dataset_dir} already holds the item tags of {args.dataset}, which are written "
                              "once: build a new directory with scripts/build_dataset.py --profiles-from to tag again")

@@ -20,7 +20,9 @@ export LLMS_FOR_MD_RESULTS_DIR="$PWD/results"
 Build the [databases](data.md) in the first directory. The other two hold generated inputs and model outputs. For
 alternative paths and provider credentials, see [site.example.env](../site.example.env). The job launcher also reads
 `.env`. Keep credentials out of Git. Treat local results as private. They can include filesystem paths, profiles and
-model requests.
+model requests. Dataset directories, run folders, results and training pairs hold source user ids or text: in a clone
+of the repository the scripts write them only to folders git ignores (such as these three) and refuse others before
+loading a source or model or sending a request; new dataset directories are readable by you alone.
 
 ## Dataset directories
 

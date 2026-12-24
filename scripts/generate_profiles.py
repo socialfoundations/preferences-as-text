@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 import pandas as pd
-from textprefbench import datasets
+from textprefbench import datasets, fileio
 from textprefbench.errors import Incomplete, InputError, RunStopped, TextPrefBenchError, counted
 
 from llms_for_md import experiments
@@ -136,6 +136,7 @@ def main(argv: list[str] | None = None) -> int:
         with sigterm_exits():  # SIGTERM exits through `finally` blocks, which remove the run folder's lock
             load_dotenv()
             bench = Benchmark(args.dataset_dir)
+            fileio.check_private(args.dataset_dir, "--dataset-dir", "write it elsewhere")  # before any request
             table, n_fitted = run_profiles(bench, args)
             n_inputs = len(bench.profiler_inputs(args.dataset, args.split))
             n_inputs = n_inputs if args.max_users is None else min(n_inputs, args.max_users)

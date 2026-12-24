@@ -3,6 +3,7 @@ select, collect and the study file, exit codes and refused output folders."""
 import json
 import shlex
 import shutil
+import stat
 
 import fakes
 import pytest
@@ -10,6 +11,8 @@ from cli_fakes import make_download, textprefbench
 
 from textprefbench import datasets, tags, tune
 from textprefbench.data import Benchmark
+from textprefbench.errors import InputError
+from textprefbench.llm.profiles import ProfileSet
 
 SMALL = {"cf": tune.Grid("cf", {"factors": (4, 6), "regularization": (0.01,), "alpha": (1.0,), "iterations": (3,)},
                          {"max_interactions": 120, "seed": 0}),
@@ -178,6 +181,24 @@ def test_collect_marks_selections_by_another_metric_or_partial(root, tmp_path, c
     assert code == 0 and "[by" not in out and "partial" not in out  # a full selection by ndcg@10 has no note
     code, _, err = textprefbench(capsys, "tune", "select", *inputs, *cf)
     assert code == 0 and "replaces" not in err  # the same selection again
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_tags_go_only_to_private_folders(root, tmp_path, capsys, fake_embedder):
+    """Tags of own profiles may quote private text: in a clone of the repository, an --out that git does not ignore
+    is refused before the embedder loads, and by `tags.derive`; new folders are 0700."""
+    clone = fakes.make_clone(tmp_path / "clone", ["/runs/"])
+    linked = fakes.linked_dir(root)
+    profiles = fakes.write_own_profiles(Benchmark(root), tmp_path / "profiles")
+    argv = ["tags", "--data", root, "--linked", linked, "--profiles", profiles, "--dataset", "amazon_x"]
+    code, _, err = textprefbench(capsys, *argv, "--out", clone / "T")
+    assert code == 2 and "not ignored by git" in err and fake_embedder == [] and not (clone / "T").exists()
+    embedder = tags.Embedder(fakes.FakeEmbedder(), "fake/embedder", "r1", "c" * 40)
+    with pytest.raises(InputError, match="not ignored by git"):
+        tags.derive(Benchmark(root, linked=linked), "amazon_x", clone / "T", embedder, profiles=ProfileSet(profiles))
+    code, _, err = textprefbench(capsys, *argv, "--out", clone / "runs" / "T")
+    assert code == 0, err
+    assert stat.S_IMODE((clone / "runs" / "T" / "amazon_x").stat().st_mode) == 0o700
 
 
 def test_grid_checks_profiles_and_tags_before_printing(root, tmp_path, capsys, fake_embedder):

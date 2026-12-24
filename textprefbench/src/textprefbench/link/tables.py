@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -241,30 +240,6 @@ def _difference(path: Path, entry: Mapping, strict: bool) -> str | None:
 # --- output folders ----------------------------------------------------------------------------------------------
 
 
-def source_clone(path: Path) -> Path | None:
-    """The git work tree that `path` lies in if it is a clone of the textprefbench repository (it holds
-    `textprefbench/pyproject.toml`), else None. Link, profile and run outputs hold review text, source user ids or a
-    model's reading of them: in a clone of the public repository, only folders git ignores may hold them."""
-    tree = next((folder for folder in (path, *path.parents) if (folder / ".git").exists()), None)
-    return tree if tree is not None and (tree / "textprefbench" / "pyproject.toml").is_file() else None
-
-
-NOT_IGNORED = "not ignored by git"
-
-
-def not_ignored(tree: Path, folder: Path) -> str | None:
-    """None if the git work tree `tree` ignores `folder`, else why not: NOT_IGNORED, or why git cannot tell."""
-    try:
-        found = subprocess.run(["git", "-C", str(tree), "check-ignore", "-q", f"{folder}{os.sep}"],
-                               capture_output=True, text=True, errors="replace")
-    except OSError:
-        return "git cannot check whether it is ignored (git not found)"
-    if found.returncode in (0, 1):
-        return None if found.returncode == 0 else NOT_IGNORED
-    reason = next(iter(found.stderr.strip().splitlines()), f"exit {found.returncode}")
-    return f"git cannot check whether it is ignored ({reason})"
-
-
 def protected(bench: Benchmark, linked: Path | None = None) -> list[tuple[Path, str]]:
     """The folders no output may be inside, each with what it is: the download, the link output (`linked`, default
     `bench.linked`), the download's folder in a Hugging Face cache, the Hugging Face cache and the installed
@@ -283,7 +258,7 @@ def protected(bench: Benchmark, linked: Path | None = None) -> list[tuple[Path, 
 
 def check_locations(bench: Benchmark, out: Path, raw: Path | None = None) -> None:
     """InputError if `out` or `raw` is inside a `protected` folder or, unless git ignores it, a clone of the
-    repository (`source_clone`), if `out` holds the download, or if `raw` is `out`."""
+    repository (`fileio.check_private`), if `out` holds the download, or if `raw` is `out`."""
     places = protected(bench)
 
     def check(path: Path, flag: str, fix: str) -> Path:
@@ -291,10 +266,7 @@ def check_locations(bench: Benchmark, out: Path, raw: Path | None = None) -> Non
         for place, what in places:
             if path.is_relative_to(place):
                 raise InputError(f"{flag} {path} is inside {what}: {fix}")
-        if (tree := source_clone(path)) is not None and (why := not_ignored(tree, path)) is not None:
-            raise InputError(f"{flag} {path} is inside a clone of the textprefbench repository ({tree}) and {why}: "
-                             f"{fix}{' or list it in .gitignore' if why == NOT_IGNORED else ''}")
-        return path
+        return fileio.check_private(path, flag, fix)
 
     out = check(out, "--out", "choose a folder outside it")
     if bench.root.is_relative_to(out):
@@ -350,17 +322,11 @@ def record(out: Path, reference: Reference) -> None:
 
 
 def make_private_dirs(path: Path) -> None:
-    """Create `path` and its missing parents with mode 0700 (existing folders keep theirs)."""
-    path = Path(path)
-    missing: list[Path] = []
-    while not path.exists():
-        missing.append(path)
-        path = path.parent
-    for folder in reversed(missing):
-        try:
-            folder.mkdir(mode=0o700, exist_ok=True)
-        except OSError as error:
-            raise _unwritable(folder, error) from None
+    """`fileio.make_private_dirs`; a folder that cannot be made is `_unwritable`."""
+    try:
+        fileio.make_private_dirs(path)
+    except OSError as error:
+        raise _unwritable(Path(error.filename or path), error) from None
 
 
 def rels(dataset: str, names: Iterable[tuple[str, str]]) -> list[str]:

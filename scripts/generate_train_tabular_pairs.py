@@ -167,8 +167,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         bench = Benchmark(args.dataset_dir)
-        pairs = make_pairs(bench, args)
         path = args.output_path if args.output_path.suffix == ".parquet" else args.output_path / pairs_name(args)
+        fileio.check_private(path.parent, "--output-path", "write it elsewhere")  # the pairs name users
+        pairs = make_pairs(bench, args)
         n_positive = int(pairs.label.sum())
         record = {"dataset": args.dataset, "dataset_manifest_sha256": bench.manifest_sha256(),
                   "user_source": args.user_source, "no_eval_interactions": args.no_eval_interactions,
