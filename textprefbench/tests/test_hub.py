@@ -132,6 +132,15 @@ def fake_hub(fake_benchmark, tmp_path, monkeypatch):
     return fake
 
 
+def record(root: Path, revision: str) -> None:
+    """The download record `download` writes into a --local-dir, of `revision` and part core, for the folder's
+    MANIFEST.json (a minimal one if it has none)."""
+    if not (Path(root) / "MANIFEST.json").exists():
+        Path(root).mkdir(parents=True, exist_ok=True)
+        (Path(root) / "MANIFEST.json").write_text('{"files": {}}')
+    hub._write_source(Path(root), revision, ["core"])
+
+
 def files_of(root: Path) -> list[str]:
     return sorted(path.relative_to(root).as_posix() for path in root.rglob("*")
                   if path.is_file() and ".textprefbench" not in path.parts)
@@ -146,6 +155,7 @@ def test_download_local_dir(fake_hub, fake_benchmark, tmp_path, capsys):
     assert files_of(root) == expected and not (root / "weights").exists()
     assert json.loads((root / hub.SOURCE).read_text()) == {
         "repo": hub.REPO_ID, "revision": hub.TESTED_REVISION, "parts": ["core"],
+        "manifest_sha256": fileio.sha256_file(root / "MANIFEST.json"),
         "version": __import__("textprefbench").__version__}
     assert hub.resolved_revision(root) == hub.TESTED_REVISION
     err = capsys.readouterr().err
@@ -384,7 +394,7 @@ def test_download_repairs_a_changed_file(fake_hub, tmp_path, local):
     fake_hub.calls.clear()
     assert hub.download(local_dir=local_dir) == root and (root / rel).read_bytes() == good
     assert [call for call in fake_hub.calls if call[-1] == "force"] == [
-        ("file", rel, hub.TESTED_REVISION, False, "force")]
+        ("file", name, hub.TESTED_REVISION, False, "force") for name in ("MANIFEST.json", rel)]
 
 
 @pytest.mark.parametrize("local", [False, True])
@@ -467,9 +477,48 @@ def test_network_failure_stops(fake_hub, tmp_path, monkeypatch, failure):
         with pytest.raises(RunStopped):
             hub.download(local_dir=local)
     root = tmp_path / "copy"
-    fileio.write_json_atomic(root / hub.SOURCE, {"repo": hub.REPO_ID, "revision": hub.TESTED_REVISION, "parts": []})
+    record(root, hub.TESTED_REVISION)
     with pytest.raises(RunStopped):
-        hub.fetch(root, "MANIFEST.json", hub.TESTED_REVISION)
+        hub.fetch(root, "reference_results.json", hub.TESTED_REVISION)
+
+
+def test_a_download_that_cannot_reach_the_hub_records_no_revision(fake_hub, fake_benchmark_copy, monkeypatch):
+    """The Hub client returns the files already in a --local-dir when its lookups fail: the download fetches
+    MANIFEST.json again, so that a folder is recorded as a commit only once the Hub served that commit's
+    MANIFEST.json, against which every file is then checked."""
+    monkeypatch.setattr(hub, "_network_errors", lambda: (OSError, RuntimeError, TransportError))
+    root = fake_benchmark_copy  # every file in place, no record of where they came from
+    fake_hub.fail = TransportError("connection refused")
+    with pytest.raises(RunStopped, match="download from the Hugging Face Hub failed"):
+        hub.download(local_dir=root)
+    assert not (root / hub.SOURCE).exists() and hub.folder_commits(root) == []
+    fake_hub.fail = None
+    assert hub.download(local_dir=root) == root.resolve() and hub.resolved_revision(root) == hub.TESTED_REVISION
+    assert ("file", "MANIFEST.json", hub.TESTED_REVISION, False, "force") in fake_hub.calls
+
+
+def test_a_record_holds_only_for_the_manifest_it_was_written_with(fake_hub, tmp_path):
+    """source.json names the MANIFEST.json the Hub served for its commit: once that file is another (the folder's
+    files replaced by a copy of another revision, say), or for a record without its digest, the folder is refused,
+    not taken for the commit the record names; downloading that commit again repairs the folder."""
+    root = hub.download(local_dir=tmp_path / "local")
+    manifest = root / "MANIFEST.json"
+    record = json.loads((root / hub.SOURCE).read_text())
+    assert record["manifest_sha256"] == fileio.sha256_file(manifest)
+    original = manifest.read_bytes()
+    manifest.write_bytes(original + b"\n")
+    for check in (lambda: hub.resolved_revision(root), lambda: hub.locate(root, revision=hub.TESTED_REVISION),
+                  lambda: hub.download(local_dir=root, offline=True)):
+        with pytest.raises(InputError, match=f"records revision c7834ca for another MANIFEST.json: download it again "
+                                             f"with `textprefbench download --revision {hub.TESTED_REVISION} "
+                                             f"--local-dir {root}`"):
+            check()
+    assert hub.download(local_dir=root) == root and manifest.read_bytes() == original
+    assert hub.resolved_revision(root) == hub.TESTED_REVISION
+    del record["manifest_sha256"]
+    fileio.write_json_atomic(root / hub.SOURCE, record)
+    with pytest.raises(InputError, match="is not a textprefbench download record"):
+        hub.resolved_revision(root)
 
 
 def test_xet_transfer_failure_stops(fake_hub, tmp_path, monkeypatch):
@@ -513,12 +562,16 @@ def _closed_port() -> int:
 
 REAL_HUB_SCRIPT = """
 import json, sys, tempfile, time
+from pathlib import Path
 time.sleep = lambda seconds: None  # huggingface_hub's retries, without the waits
+import fakes
 from textprefbench import hub
 from textprefbench.errors import RunStopped
+full = fakes.make_dataset_dir(Path(tempfile.mkdtemp()) / "data", datasets=["amazon_x"], baselines=False,
+                              linking=False)  # every file on disk, which the Hub client then returns
 results = []
 for revision in ("main", hub.TESTED_REVISION):
-    for local in (None, tempfile.mkdtemp()):
+    for local in (None, tempfile.mkdtemp(), full):
         try:
             hub.download(revision=revision, local_dir=local)
             results.append("no error")
@@ -526,20 +579,21 @@ for revision in ("main", hub.TESTED_REVISION):
             results.append("RunStopped: " + str(error))
         except Exception as error:
             results.append(f"{type(error).__module__}.{type(error).__name__}: {error}")
-print(json.dumps(results))
+print(json.dumps(results + [(full / hub.SOURCE).exists()]))
 """
 
 
 def test_network_failure_with_the_real_huggingface_hub(tmp_path, loopback_only):
     """The installed huggingface_hub, against an endpoint that refuses connections: RunStopped for a branch and a
-    commit, with and without local_dir (in a subprocess: the endpoint is read at import)."""
+    commit, without local_dir and with an empty or a full one, which gets no record (in a subprocess: the endpoint
+    is read at import)."""
     result = run_script(REAL_HUB_SCRIPT, cwd=tmp_path,
                         drop=("HF_HUB_OFFLINE", "TEXTPREFBENCH_DATA", "HF_HUB_CACHE", "HF_DATASETS_CACHE"),
                         HF_HOME=str(tmp_path / "hf"), HF_ENDPOINT=f"http://127.0.0.1:{_closed_port()}",
                         TMPDIR=str(tmp_path), HF_HUB_DISABLE_TELEMETRY="1")
     assert result.returncode == 0, result.stderr[-2000:]
-    results = json.loads(result.stdout.splitlines()[-1])
-    assert len(results) == 4
+    *results, recorded = json.loads(result.stdout.splitlines()[-1])
+    assert len(results) == 6 and not recorded
     for outcome in results:
         assert outcome.startswith("RunStopped: download from the Hugging Face Hub failed ("), outcome
 
@@ -594,7 +648,7 @@ def test_a_given_revision_must_be_the_folders(fake_hub, fake_benchmark_copy, mon
     assert hub.locate() == root.resolve()
     with pytest.raises(InputError, match=f"--revision {hub.TESTED_REVISION} does not apply to TEXTPREFBENCH_DATA"):
         hub.locate(revision=hub.TESTED_REVISION)
-    fileio.write_json_atomic(root / hub.SOURCE, {"repo": hub.REPO_ID, "revision": OTHER, "parts": ["core"]})
+    record(root, OTHER)
     assert hub.locate(revision=OTHER) == root.resolve()
     assert hub.locate(revision="dev") == root.resolve()  # a branch, resolved online
     with pytest.raises(InputError, match="TEXTPREFBENCH_DATA .* holds revision 2222222, not main: leave out "
@@ -615,7 +669,7 @@ def test_resolved_revision(tmp_path):
     other_repo = tmp_path / "datasets--someone--else" / "snapshots" / OTHER
     other_repo.mkdir(parents=True)
     assert hub.resolved_revision(other_repo) is None and hub.resolved_revision(tmp_path) is None
-    fileio.write_json_atomic(tmp_path / hub.SOURCE, {"repo": hub.REPO_ID, "revision": OTHER, "parts": ["core"]})
+    record(tmp_path, OTHER)
     assert hub.resolved_revision(tmp_path) == OTHER
     fileio.write_json_atomic(tmp_path / hub.SOURCE, {"repo": hub.REPO_ID, "revision": "main", "parts": ["core"]})
     with pytest.raises(InputError, match="is not a textprefbench download record"):

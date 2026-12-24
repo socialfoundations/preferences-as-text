@@ -46,7 +46,9 @@ def download(*, revision: str | None = None, local_dir: Path | None = None,
     the Hugging Face cache or `local_dir`, check every file of those parts against MANIFEST.json, and return the
     folder.
 
-    A branch or tag is resolved to its commit first, so that all files come from one commit. `local_dir` gets
+    A branch or tag is resolved to its commit first, so that all files come from one commit. Online, MANIFEST.json
+    is always fetched from the Hub (the Hub client would return a file on disk when it cannot reach the Hub), so a
+    folder is recorded as a commit only after the Hub served that commit's MANIFEST.json. `local_dir` gets
     `.textprefbench/source.json`; a folder that holds another revision is refused. `offline`: only files already
     on disk (None means $HF_HUB_OFFLINE); a `local_dir` then holds the commit `folder_commits` finds (none for a
     dataset directory, which gets no source.json), and a `revision` given must be that commit.
@@ -57,13 +59,16 @@ def download(*, revision: str | None = None, local_dir: Path | None = None,
     parts = _parts(include)
     patterns = _patterns(parts)
     local = Path(local_dir).resolve() if local_dir is not None else None
-    previous = _read_source(local) if local is not None else None
+    previous = _read_source(local, current=False) if local is not None else None  # a download repairs it
     requested = revision or TESTED_REVISION
     commit = _requested_commit(requested, offline, local, previous)
     target = commit or requested
-    manifest_path = Path(_hub_call(lambda: hf_hub_download(REPO_ID, "MANIFEST.json", repo_type="dataset",
-                                                           revision=target, local_dir=local,
-                                                           local_files_only=offline), target, offline))
+
+    def get_manifest() -> str:  # online, fetched again: a Hub client that cannot reach the Hub returns the file on disk
+        return hf_hub_download(REPO_ID, "MANIFEST.json", repo_type="dataset", revision=target, local_dir=local,
+                               local_files_only=offline, force_download=not offline)
+
+    manifest_path = Path(_hub_call(get_manifest, target, offline))
     manifest = _read_manifest(manifest_path)
     if offline and local is not None:
         commit = _offline_commit(local, revision)
@@ -111,6 +116,7 @@ def _write_source(local: Path, commit: str, parts: list[str]) -> None:
 
     try:
         fileio.write_json_atomic(local / SOURCE, {"repo": REPO_ID, "revision": commit, "parts": parts,
+                                                  "manifest_sha256": _manifest_sha256(local),
                                                   "version": __version__})
     except OSError as error:
         raise unwritable(error, f"cannot write {local / SOURCE}", "download to another --local-dir") from None
@@ -377,7 +383,9 @@ def _read_manifest(path: Path) -> dict:
     return parse_manifest(raw, path)
 
 
-def _read_source(root: Path) -> dict | None:
+def _read_source(root: Path, *, current: bool = True) -> dict | None:
+    """The download record of `root`, None if it has none; InputError if it is not one, or, if `current`, if the
+    folder's MANIFEST.json is not the one it was written with (the record no longer says what the folder holds)."""
     path = Path(root) / SOURCE
     if not path.is_file():
         return None
@@ -386,9 +394,22 @@ def _read_source(root: Path) -> dict | None:
     except ValueError:
         source = None
     if (not isinstance(source, dict) or source.get("repo") != REPO_ID or not isinstance(source.get("parts"), list)
-            or not _COMMIT.fullmatch(str(source.get("revision")))):
+            or not _COMMIT.fullmatch(str(source.get("revision")))
+            or not _SHA256.fullmatch(str(source.get("manifest_sha256")))):
         raise InputError(f"{path} is not a textprefbench download record: download to another --local-dir")
+    if current and source["manifest_sha256"] != _manifest_sha256(Path(root)):
+        revision = source["revision"]
+        raise InputError(f"{path} records revision {revision[:7]} for another MANIFEST.json: download it again with "
+                         f"`textprefbench download --revision {revision} --local-dir {root}`, or delete {path} if "
+                         "the folder now holds a copy of another revision")
     return source
+
+
+def _manifest_sha256(root: Path) -> str | None:
+    try:
+        return fileio.sha256_file(root / "MANIFEST.json")
+    except FileNotFoundError:
+        return None
 
 
 def _cache_dir() -> Path:
@@ -415,8 +436,8 @@ def _hub_call(call: Callable[[], T], revision: str, offline: bool = False) -> T:
       this token: HTTP 401/403), offline and not on disk, a folder without write permission -> InputError;
     - a full disk or quota -> RunStopped (the files already fetched are kept);
     - a network or Hub failure (OSError, the transport errors of httpx or httpx2, which are not OSError, other HTTP
-      errors, the RuntimeError of an HTTP client closed after a failure, and that of a failed hf_xet transfer)
-      -> RunStopped, with the error's text.
+      errors, the RuntimeError of an HTTP client closed after a failure, and that of a failed hf_xet transfer;
+      also when a forced download wraps them in a ValueError) -> RunStopped, with the error's text.
     Any other OSError with an errno (a local system error, such as disk I/O) propagates, as does anything else (a
     bug)."""
     from huggingface_hub.utils import (
@@ -428,7 +449,7 @@ def _hub_call(call: Callable[[], T], revision: str, offline: bool = False) -> T:
 
     try:
         with _bars_on_terminals_only(), _hub_offline(offline):
-            return call()
+            return _unwrapped(call)
     except RevisionNotFoundError:
         raise InputError(f"{REPO_ID} has no revision {revision!r}: use a branch, tag or commit of it") from None
     except RepositoryNotFoundError as error:  # also GatedRepoError, and HTTP 401 on repository URLs
@@ -446,6 +467,16 @@ def _hub_call(call: Callable[[], T], revision: str, offline: bool = False) -> T:
         if (failure := _failure(error, revision)) is None:
             raise
         raise failure from None
+
+
+def _unwrapped(call: Callable[[], T]) -> T:
+    """`call()`; the ValueError a forced download raises from a failed lookup is raised as that failure."""
+    try:
+        return call()
+    except ValueError as error:
+        if not isinstance(error.__cause__, _network_errors()):
+            raise
+        raise error.__cause__ from None
 
 
 @contextlib.contextmanager
