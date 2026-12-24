@@ -1,4 +1,6 @@
-"""The stats line of scripts/results/extract_pipeline_stats.py for LLM runs of the paper and of the package."""
+"""The stats line of scripts/results/extract_pipeline_stats.py: interaction counts and LLM usage of selected runs."""
+import json
+
 import extract_pipeline_stats as stats
 
 
@@ -27,3 +29,22 @@ def test_selection_directories_of_the_pipeline_docs(tmp_path, capsys):
     assert found["_test_runs"] == {"LLM (gpt-5)": "r"} and found["test_n_eval_samples"] == 5300
     assert stats._extract_dataset(tmp_path, "user_wise_ndcg_at_10")["_test_runs"] == {}
     assert f"no selection directory all-selected-models_sel-ndcg-at-10; found {variant}" in capsys.readouterr().err
+
+
+def test_cf_train_interactions_of_a_capped_run(tmp_path):
+    """A selected CF run with a train cap reports its own training pool, plus the profile interactions of the split;
+    a run on the whole pool, the pool of the step-0 log."""
+    splits = {"train": {"interactions_total": 416}, "test": {"interactions_profile": 12},
+              "validation": {"interactions_profile": 10, "interactions_total": 30}}
+    (tmp_path / "step0").mkdir()
+    (tmp_path / "step0" / "log.1.0.out").write_text(json.dumps({"dataset": "d", "eval_split": {"splits": splits}}))
+    for split, actual in (("test", 63), ("validation", None)):
+        folder = tmp_path / split / "all-selected-models-cf-train-interactions-60_sel-ndcg-at-10"
+        (folder / "r").mkdir(parents=True)
+        (folder / "SUMMARY.md").write_text("## Run Directories\n\n| Model | Validation | Test |\n| --- | --- | --- |\n"
+                                           "| Collaborative Filtering | `r` | `r` |\n")
+        details = {"n_eval_samples": 50} if actual is None else {"n_eval_samples": 50, "n_train_interactions": 60,
+                                                                 "n_train_interactions_actual": actual}
+        (folder / "r" / "x_eval_stats.json").write_text(json.dumps({"data_details": details}))
+    found = stats._extract_dataset(tmp_path, "user_wise_ndcg_at_10", "all-selected-models-cf-train-interactions-60")
+    assert (found["cf_train_test"], found["cf_train_val"]) == (63 + 12, 416 + 10)
