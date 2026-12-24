@@ -68,7 +68,7 @@ Repeat the preview with the relevant JSON filename. Use `$LLMS_FOR_MD_RESULTS_DI
 | 0 | `0-print-eval-data-split-stats.json` | Split sizes (optional) |
 | 1 | `1-generate-user-profiles_*` | Profiles and user tags of each split (paid API calls) |
 | 1.1 | `1.1-build-dataset-profiled-users.json` | Dataset directory under `data/datasets/` for every later step, with the texts of every catalogue item (`--catalogue-texts`) |
-| 1.5 | `1.5-*` | Positive and negative MLP training pairs, without the evaluated users' candidates as negatives (`--exclude-eval-candidates`; the step-3 and step-4 MLP jobs train on these). The paper's Table 1 MLP runs trained on pairs made without the flag: drop it to reproduce them (see [paper reproduction](paper_reproduction.md)) |
+| 1.5 | `1.5-*` | Positive and negative MLP training pairs, without the evaluated users' candidates as negatives (`--exclude-eval-candidates`; the step-3 and step-4 MLP jobs train on these). The paper's Table 1 MLP runs trained on pairs made without the flag: to reproduce them, drop it and remove `_no-eval-candidates` from the `train_pairs` of the step-3 and step-4 MLP jobs (`sed -i 's/_no-eval-candidates//' scripts/jobs/$ds/[34]-*mlp*.json`; see [paper reproduction](paper_reproduction.md)) |
 | 2 | `2-generate-item-tags.json` | Item tags of both splits (GPU) for every catalogue item (`--catalogue`; the MLP's training pairs draw from the catalogue): the 5 most similar profile tags per item, from the item text with five reviews (Goodreads) or the concise text with three (Amazon), as in the paper |
 | 2 | `2-cluster_*` | Tag clusters (an ablation; no reported model uses them) |
 | 3 | `3-*` | Validation predictions and metrics |

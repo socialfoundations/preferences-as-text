@@ -4,7 +4,7 @@ For the supplementary plot, use the [archived win rates](reproduce.md).
 
 ## New runs
 
-Repeat [steps 0 to 4](../pipeline.md#job-order) for Movies & TV. Start with `scripts/jobs/amazon_Movies_TV_gpt-5/`. Set `model` in the profile and text-model jobs and give each model its own dataset directories and run folders (`dataset_dir`, `out`, `profiles_from`, `run_dir`): a directory holds one set of profiles, and a run folder the answers of one model. Each model needs a separate results directory.
+Repeat [steps 0 to 4](../pipeline.md#job-order) for Movies & TV. Start with `scripts/jobs/amazon_Movies_TV_gpt-5/`. Set `model` in the profile and text-model jobs and give each model its own dataset directories, run folders and MLP pair folder (`dataset_dir`, `out`, `profiles_from`, `run_dir`, and the step-1.5 `output_path` with the folder of the MLP jobs' `train_pairs`): a directory holds one set of profiles, a run folder the answers of one model, and a pair folder the pairs of one set of tags. Each model needs a separate results directory.
 
 | LLM | Tree | `model` |
 |---|---|---|

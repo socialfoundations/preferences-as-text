@@ -139,18 +139,22 @@ def test_mlp_trains_on_the_pairs_of_the_pair_jobs(folder: Path):
     """The MLP jobs train on files the pair jobs write: profile-only validation pairs for the train split,
     validation-and-test pairs for the test split, both without the evaluated split's candidates as negatives."""
     pairs = _script(str(ROOT / "scripts" / "generate_train_tabular_pairs.py"))
-    written = set()
+    written, table1 = set(), set()
     for job in combinations(folder / "1.5-generate-tabular-train-pairs.json"):
         job.pop("script_path")
         args = pairs.build_parser().parse_args(_argv(job))
         assert args.exclude_eval_candidates
         written.add(str(args.output_path / pairs.pairs_name(args)))
+        args.exclude_eval_candidates = False   # the Table 1 pairs (docs/pipeline.md, step 1.5)
+        table1.add(str(args.output_path / pairs.pairs_name(args)))
     used = 0
+    assert sorted(folder.glob("*unclustered-mlp*.json")) == sorted(folder.glob("[34]-*mlp*.json"))
     for path in folder.glob("*unclustered-mlp*.json"):
         for job in combinations(path):
             train_pairs = job["param"]["train_pairs"]
             name = Path(train_pairs).name
             assert train_pairs in written, train_pairs
+            assert train_pairs.replace("_no-eval-candidates", "") in table1   # the documented sed
             assert name.endswith("_no-eval-candidates.parquet")
             if job["split"] == "train":
                 assert name.startswith("val_pairs_") and "_profile-only" in name
