@@ -43,9 +43,10 @@ LLM_CLASS_NAME = "UserItemInteractionLLMClassifier"
 @dataclass(frozen=True)
 class Scored:
     """`scores`: one per candidate row, in order (the dtype of the paper's model: float32 for popularity, CF and the
-    MLP, float64 for random and LLM scores). `details`: eval_stats.json "classifier_details". `data_details`: what
-    the model adds to "data_details" (the training users of a train cap, the eval-user subsample). `stats`: more
-    top-level eval_stats.json keys (`api_stats` of an API LLM). `candidates`: the scored rows (`run` sets it)."""
+    MLP, float64 for random scores; LLM scores are float64, float32 at the tag). `details`: eval_stats.json
+    "classifier_details". `data_details`: what the model adds to "data_details" (the training users of a train cap,
+    the eval-user subsample). `stats`: more top-level eval_stats.json keys (`api_stats` of an API LLM).
+    `candidates`: the scored rows (`run` sets it)."""
     scores: np.ndarray
     details: dict
     data_details: dict = field(default_factory=dict)

@@ -407,6 +407,21 @@ def test_llm_scripts_take_over_a_lock_with_steal_lock(built, profiled, tmp_path,
     assert profile(built["out"], tmp_path / "profiles", "--max-users", "2", "--steal-lock") == 0
 
 
+def test_the_requests_of_an_llm_eval_can_be_rebuilt(profiled, tmp_path, monkeypatch):
+    """answers.jsonl keeps no messages: the recipe of docs/paper_reproduction.md renders the ones sent."""
+    from textprefbench.llm import tasks
+
+    requests = fake_api(monkeypatch, lambda messages: "[[7]]")
+    assert run_eval.main(llm_argv(profiled, tmp_path / "r", tmp_path / "run")) == 0
+    rows = fileio.read_jsonl(tmp_path / "run" / profiled[1] / "test" / "part-0-of-1" / "answers.jsonl")
+    assert not any("messages" in row for row in rows)
+    sent = {json.dumps(request["messages"]) for request in requests}
+    for row in rows[:3]:
+        task = tasks.score_task(Benchmark(profiled[0]), profiled[1], "test", max_users=None, shard=(0, 1),
+                                linked=True, own_profiles=None, pairs=[(row["user_id"], row["item_id"])])
+        assert json.dumps(task.chat(task.keys()[0])) in sent
+
+
 def test_a_stopped_llm_eval_exits_with_3(profiled, tmp_path, monkeypatch, capsys):
     """--param max_requests stops the run: a resumable stop (3), not an input error (2)."""
     fake_api(monkeypatch, lambda messages: "[[7]]")

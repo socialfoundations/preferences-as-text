@@ -24,10 +24,12 @@ rebuilds Table 1 (168 cells) and the full appendix table (264 cells) and compare
 label, and the LaTeX, with the paper's; it also compares the 12 plot PDFs byte for byte after masking their creation
 times. The same command works on `main`.
 
-The paper's runs wrote pickles and hash-named files (eval points, serialized profiles, tag files, training pairs),
-which only the code of the tag reads. The Zenodo archive `paper-inputs.tar.gz` holds JSON and Parquet exports of
-the profiles, tags, candidates and training pairs, for inspection. Their ids are dataset-specific aliases, so
-neither the tag nor `main` can add them to a dataset directory built from the source databases.
+The paper's runs wrote pickles and hash-named files (eval points, serialized profiles, tag files, training pairs).
+Only the code of the tag reads the pickles (eval points, training pairs). `main` reads the runs' profile and item-tag
+JSON files, which are keyed by the source's ids: `scripts/import_paper_profiles.py` adds them to a dataset
+directory. The Zenodo archive `paper-inputs.tar.gz` holds JSON and Parquet exports of the profiles, tags, candidates
+and training pairs, for inspection. Their ids are dataset-specific aliases, so neither the tag nor `main` can add
+them to a dataset directory built from the source databases.
 
 ## Order of tied scores
 
@@ -149,9 +151,16 @@ those of Table 1, are the paper's row for row (checked against the stored `val_t
 files of Goodreads History and Movies & TV). Uniform draws, and pairs made with `--exclude-eval-candidates` (which
 never draws an excluded candidate instead of drawing again), have the paper's counts but other draws.
 
+### Text-model scores
+
+A score of n becomes the probability n / 10. The tag stored it as float32 (0.699999988079071 for 7), `main` as
+float64 (0.7). The order and the ties of a user's scores are the same, and so are the ranking metrics; the score
+column of the predictions and the probability metrics (`avg_confidence`, `cross_entropy`, calibration) differ from
+about the eighth digit.
+
 ### Fields of `eval_stats.json`
 
-Fields that change (every metric and prediction stays the same):
+Fields that change (their values change only as described on this page):
 - `user_profiles_path` and `eval_points_path` are gone; `dataset_dir` is new.
 - `data_details` describes the dataset directory (`dataset`, `candidates_digest`, and `db_hash` and `user_ids_hash`
   from its tables) instead of the old split object (`class`, `prompting_params`, the split settings, id hashes and
@@ -165,8 +174,18 @@ Fields that change (every metric and prediction stays the same):
   (`scripts/results/summarize_best_results.py` reads both).
 - The run log is `<prefix>_eval.log`.
 - API models: `api_stats.total_cost` is null (the run folder keeps no prices: price the token totals beside it);
-  `api_history_path` and `_api_request_history.json` are gone, the requests and replies are in the run folder's
-  `answers.jsonl`.
+  `api_history_path` and `_api_request_history.json` are gone. The run folder's `answers.jsonl` holds the replies
+  (key, answer, finish reason, token counts) and `reasoning.jsonl` their reasoning, but not the requests. To rebuild
+  the messages sent for a pair, render them from the dataset directory of the run:
+
+  ```python
+  from textprefbench.data import Benchmark
+  from textprefbench.llm import tasks
+
+  task = tasks.score_task(Benchmark("<dataset dir>"), "<dataset>", "<split>", max_users=None, shard=(0, 1),
+                          linked=True, own_profiles=None, pairs=[("<user_id>", "<item_id>")])
+  messages = task.chat(task.keys()[0])   # [system, user]
+  ```
 
 ### Collaborative filtering threads
 

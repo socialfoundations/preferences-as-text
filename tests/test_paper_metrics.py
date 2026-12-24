@@ -203,3 +203,16 @@ def test_multi_llm_metrics_take_cf_from_the_tree_of_the_figures():
 
     assert multi_llm_metrics.cf_tree_of("amazon_Movies_TV_gpt-6-luna") == figures.SOL_TREE
     assert multi_llm_metrics.cf_tree_of(figures.PAPER_TREE) == figures.PAPER_TREE
+
+
+def test_text_model_scores_rank_alike_in_float32_and_float64():
+    """The tag stored n / 10 as float32, main as float64 (docs/paper_reproduction.md): same order and ties, so the
+    same per-user ranking metrics."""
+    rng = np.random.default_rng(0)
+    labels = (rng.random(50) < 0.2).astype(float)
+    labels[:2] = 1, 0
+    scores = rng.integers(0, 21, 50) / 20
+    old = scores.astype(np.float32).astype(np.float64)
+    assert not np.array_equal(old, scores)
+    names = ("auc", "ndcg@10", "mrr", "precision@10", "recall@10")
+    assert paper_user_metrics(labels, old, names) == paper_user_metrics(labels, scores, names)
