@@ -1,0 +1,155 @@
+{
+ "format": 1,
+ "case": "prompts",
+ "source": "tag paper-reproduction (tests/equivalence/equivalence_cases.py)",
+ "outcome": {
+  "goodreads": {
+   "system": "9c31d75f47f6d9e6",
+   "empty_reviews": 2,
+   "splits": {
+    "test": [
+     {
+      "user": "df3c6ecc3336fd230a18315cbb3fc6d6",
+      "items": "f8bdc37ceed1bb82",
+      "labels": "1b8e7ccb3029a9f3",
+      "frame": "93c8006d69123a52",
+      "item": "698f54b12749c654",
+      "reviews": "043eeb7fb8e4262b",
+      "rewritten": []
+     },
+     {
+      "user": "3a2b1469893be8da4ae29c91803851de",
+      "items": "9493eecdffc69cc1",
+      "labels": "1fb7fde343166d47",
+      "frame": "db9d985599a377d4",
+      "item": "962ecaba44db6715",
+      "reviews": "e31e8a7dbb3cf613",
+      "rewritten": []
+     },
+     {
+      "user": "40ca09790c31c57ae9b468903f6cd580",
+      "items": "43a4d70471452c36",
+      "labels": "5ff801c407a83851",
+      "frame": "fc88c8529b4bb1b8",
+      "item": "2d01d188ed15d183",
+      "reviews": "5979fec674c1ab63",
+      "rewritten": []
+     },
+     {
+      "user": "a6e3db594a11c15c50cd27d518202c88",
+      "items": "037a25e78f1c0d08",
+      "labels": "8c71dd7b01e2bdba",
+      "frame": "c90414a62cde0bba",
+      "item": "9919e007f6aac559",
+      "reviews": "9dad1fce030559f6",
+      "rewritten": []
+     }
+    ],
+    "validation": [
+     {
+      "user": "ca20996be248d8075f0a21a6bb54c333",
+      "items": "589b14b5dae716c7",
+      "labels": "98e128baf7387134",
+      "frame": "d082cb49f268a459",
+      "item": "431c66b6ec75e17e",
+      "reviews": "2e6d093da6f24056",
+      "rewritten": []
+     },
+     {
+      "user": "03b39f7ab9f3c79fe9312517e9b69da3",
+      "items": "a2474f0b04a988ec",
+      "labels": "599464df2a76110a",
+      "frame": "3da3ef434ae2a22b",
+      "item": "a0e86b99a9f9210f",
+      "reviews": "5b3b75631179e702",
+      "rewritten": []
+     },
+     {
+      "user": "3ff24f8223a7fed336132bb25ec3313e",
+      "items": "8009119125c60c3b",
+      "labels": "0d0ad8d9280e1116",
+      "frame": "281903549ace66fb",
+      "item": "0bff50466d0157a3",
+      "reviews": "e296b71a3cb353e6",
+      "rewritten": []
+     },
+     {
+      "user": "523d9e315b8afbee39be392d0cffd8b3",
+      "items": "dcce06f7d0a24a47",
+      "labels": "e91decd515a212ee",
+      "frame": "6c3cddc05e1ae3e0",
+      "item": "0dcfb11d45b5f4ac",
+      "reviews": "2e8147c9fe2420d3",
+      "rewritten": []
+     }
+    ]
+   }
+  },
+  "amazon": {
+   "system": "e4fcf5910720ce12",
+   "empty_reviews": 0,
+   "splits": {
+    "test": [
+     {
+      "user": "TESTUSER0011",
+      "items": "15a55ff09dae5a69",
+      "labels": "2f8ceeaf0235bec4",
+      "frame": "df39e08250122ef8",
+      "item": "6e8ef2010c84a437",
+      "reviews": "a40cc85d1476dbff",
+      "rewritten": []
+     },
+     {
+      "user": "TESTUSER0009",
+      "items": "db62d2ef43b6421a",
+      "labels": "76b464884d3c52d3",
+      "frame": "19d7521d5a0e7d4f",
+      "item": "68b7c3fd4e4e7123",
+      "reviews": "68a596267e74c396",
+      "rewritten": []
+     },
+     {
+      "user": "TESTUSER0006",
+      "items": "7f1c61cf61d2c13c",
+      "labels": "5326432af2ced59a",
+      "frame": "4114a9eab7bab775",
+      "item": "223c6d6d7bda1d47",
+      "reviews": "730e26ecd29042b0",
+      "rewritten": [
+       "TESTITEM0063"
+      ]
+     }
+    ],
+    "validation": [
+     {
+      "user": "TESTUSER0013",
+      "items": "9dc295d588ace291",
+      "labels": "2f8ceeaf0235bec4",
+      "frame": "6ec9738aa0e2f65c",
+      "item": "04050352b280efd3",
+      "reviews": "754d1b9d1ddc8fba",
+      "rewritten": []
+     },
+     {
+      "user": "TESTUSER0003",
+      "items": "291d2fc06e4439ff",
+      "labels": "9cd41a8795753e5a",
+      "frame": "2dc84d23d62ec149",
+      "item": "392ec35d3a76b448",
+      "reviews": "a72ecda9f2d2bcbb",
+      "rewritten": []
+     },
+     {
+      "user": "TESTUSER0001",
+      "items": "27f4ea4d8c92f7a1",
+      "labels": "e0b80b55c2ea82c7",
+      "frame": "7b97f4da79775452",
+      "item": "f32cc88d243145aa",
+      "reviews": "712b81b6c4a58e52",
+      "rewritten": []
+     }
+    ]
+   }
+  }
+ }
+}

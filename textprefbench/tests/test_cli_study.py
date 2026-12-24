@@ -1,0 +1,309 @@
+"""`tags` and `tune` on a fake download: item tags with a fake embedder, the printed fit commands run as given,
+select, collect and the study file, exit codes and refused output folders."""
+import json
+import shlex
+import shutil
+
+import fakes
+import pytest
+from cli_fakes import make_download, textprefbench
+
+from textprefbench import datasets, tags, tune
+from textprefbench.data import Benchmark
+
+SMALL = {"cf": tune.Grid("cf", {"factors": (4, 6), "regularization": (0.01,), "alpha": (1.0,), "iterations": (3,)},
+                         {"max_interactions": 120, "seed": 0}),
+         "mlp": tune.Grid("mlp", {"hidden": ((8,),), "alpha": (1e-3,), "negatives_per_positive": (2,),
+                                  "sampling": ("popularity", "random")}, {"seed": 0})}
+
+
+@pytest.fixture
+def root(tmp_path):
+    return make_download(tmp_path / "bench")
+
+
+@pytest.fixture
+def fake_embedder(monkeypatch):
+    models = []
+
+    def load(name, *, revision=None, device=None):
+        models.append((name, revision, device))
+        return fakes.FakeEmbedder()
+
+    monkeypatch.setattr(tags, "load_embedder", load)
+    return models
+
+
+@pytest.fixture
+def baselines_extra():
+    """The fits of `tune` need the [baselines] extra: skip in a core install."""
+    for module in ("scipy", "implicit", "sklearn"):
+        pytest.importorskip(module)
+
+
+@pytest.fixture
+def small_grids(monkeypatch):
+    grid = tune.grid
+
+    def small(method, *, max_interactions=1_000_000, seed=0):
+        if method == "cf":
+            return tune.Grid("cf", SMALL["cf"].axes, {"max_interactions": max_interactions, "seed": seed})
+        if method == "mlp":
+            return tune.Grid("mlp", SMALL["mlp"].axes, {"seed": seed})
+        return grid(method, max_interactions=max_interactions, seed=seed)
+
+    monkeypatch.setattr(tune, "grid", small)
+
+
+def test_tags_writes_the_tag_sets(root, tmp_path, capsys, fake_embedder):
+    linked = fakes.linked_dir(root)
+    profiles = fakes.write_own_profiles(Benchmark(root), tmp_path / "profiles")
+    argv = ["tags", "--data", root, "--linked", linked, "--profiles", profiles, "--out", tmp_path / "tags"]
+    code, out, err = textprefbench(capsys, *argv, "--batch-size", "16")
+    assert code == 0, err
+    assert fake_embedder == [(tags.EMBEDDER, tags.EMBEDDER_REVISION, None)]
+    assert out.count("item tags in") == 4
+    found = tags.TagSet(tmp_path / "tags")
+    assert found.provenance("amazon_x", "test")["batch_size"] == 16
+    code, _, err = textprefbench(capsys, *argv, "--k", "3")
+    assert code == 2 and "use another --out" in err
+    assert len(fake_embedder) == 1  # the identity of the files there is checked before the load
+    code, out, err = textprefbench(capsys, *argv, "--batch-size", "16")
+    assert code == 0 and out.count("item tags in") == 4 and len(fake_embedder) == 1  # all kept: no load
+    # A derive stopped between the Parquet and its .json is made again in the same folder.
+    tags.tags_path(tmp_path / "tags", "amazon_x", "train").with_suffix(".json").unlink()
+    code, out, err = textprefbench(capsys, *argv, "--batch-size", "16")
+    assert code == 0 and "incomplete" in err and len(fake_embedder) == 2
+    assert found.provenance("amazon_x", "train")["batch_size"] == 16
+    fewer = fakes.write_own_profiles(Benchmark(root), tmp_path / "fewer", drop=1)
+    code, _, err = textprefbench(capsys, "tags", "--data", root, "--linked", linked, "--profiles", fewer, "--out",
+                                 tmp_path / "tags2")
+    assert code == 2 and "own profiles cover 11 of 12 users" in err and len(fake_embedder) == 2  # before the load
+    for place in (root / "x", linked / "x"):
+        code, _, err = textprefbench(capsys, "tags", "--data", root, "--linked", linked, "--out", place)
+        assert code == 2 and "write it elsewhere" in err
+
+
+def test_another_embedder_gets_its_own_revision(root, tmp_path, capsys, fake_embedder):
+    """The default revision is the one of the default embedder only; another Hub model gets its latest, or the
+    revision given."""
+    linked = fakes.linked_dir(root)
+    profiles = fakes.write_own_profiles(Benchmark(root), tmp_path / "profiles")
+    argv = ["tags", "--data", root, "--linked", linked, "--profiles", profiles, "--dataset", "amazon_x", "--split",
+            "test", "--embedder", "org/other"]
+    code, _, err = textprefbench(capsys, *argv, "--out", tmp_path / "a")
+    assert code == 0, err
+    assert fake_embedder == [("org/other", None, None)]
+    assert tags.TagSet(tmp_path / "a").provenance("amazon_x", "test")["embedder_revision"] is None
+    code, _, err = textprefbench(capsys, *argv, "--embedder-revision", "abc123", "--out", tmp_path / "b")
+    assert code == 0 and fake_embedder[-1] == ("org/other", "abc123", None), err
+    code, _, err = textprefbench(capsys, *argv, "--embedder-revision", tags.EMBEDDER_REVISION, "--out", tmp_path / "c")
+    assert code == 2 and f"is the one of {tags.EMBEDDER}, not of org/other" in err and len(fake_embedder) == 2
+
+
+def test_tune_flow(root, tmp_path, capsys, fake_embedder, small_grids, baselines_extra):
+    linked = fakes.linked_dir(root)
+    profiles = fakes.write_own_profiles(Benchmark(root), tmp_path / "profiles")
+    assert textprefbench(capsys, "tags", "--data", root, "--linked", linked, "--profiles", profiles, "--out",
+                         tmp_path / "tags")[0] == 0
+    inputs = ["--data", root, "--linked", linked, "--profiles", profiles, "--tags", tmp_path / "tags", "--out",
+              tmp_path / "study"]
+    grids = ["--method", "cf", "--method", "cf_default", "--method", "mlp", "--method", "popularity",
+             "--method", "tag_overlap", "--max-interactions", "120"]
+    code, out, err = textprefbench(capsys, "tune", "grid", *inputs, *grids)
+    assert code == 0, err
+    lines = out.splitlines()
+    assert len(lines) == 2 * (2 + 1 + 2 + 1 + 1)  # per dataset: cf 2, cf_default 1, mlp 2, popularity, tag_overlap
+    assert "cf-120: 4 commands" in err and "mlp: 4 commands" in err
+    code, parts, _ = textprefbench(capsys, "tune", "grid", *inputs, *grids, "--parts", "2", "--json")
+    rows = [json.loads(line) for line in parts.splitlines()]
+    assert {row["part"] for row in rows if row["grid"] == "cf-120"} == {"0/2", "1/2"}
+    assert {row["part"] for row in rows if row["grid"] == "popularity"} == {"0/1"}  # never more parts than configs
+    for line in lines:  # each line runs as printed (a cluster job each)
+        argv = shlex.split(line)
+        assert argv[:3] == ["textprefbench", "tune", "fit"] and str(tmp_path / "study") in argv
+        code, _, err = textprefbench(capsys, *argv[1:])
+        assert code == 0, err
+    code, out, err = textprefbench(capsys, "tune", "select", *inputs, *grids)
+    assert code == 0, err
+    assert out.count("ndcg@10 train") == 10
+    code, out, err = textprefbench(capsys, "tune", "collect", "--data", root, "--out", tmp_path / "study", "--save",
+                                   tmp_path / "study.json")
+    assert code == 0, err
+    assert "Recall@10 (test; train in brackets)" in out and "| mlp |" in out
+    saved = json.loads((tmp_path / "study.json").read_text())
+    assert set(saved) == {"cf-120", "cf_default-120", "mlp", "popularity", "tag_overlap"}
+    assert saved["mlp"]["settings"]["amazon_x"]["profiles"]["train"]["writer_model"] == "fake/own-writer"
+    # A part runs the configs with index % n == i.
+    code, out, _ = textprefbench(capsys, "tune", "fit", *inputs, "--method", "cf", "--max-interactions", "120",
+                                 "--part", "1/2", "--dataset", "amazon_x")
+    assert code == 0 and len(out.splitlines()) == 1 and SMALL["cf"].configs()[1].id in out
+
+
+def test_selections_of_two_seeds_are_both_kept(root, tmp_path, capsys, small_grids, baselines_extra):
+    """Grids of another seed have another name: `tune select` of seed 1 does not replace the selection of seed 0."""
+    common = ["--data", root, "--linked", fakes.linked_dir(root), "--out", tmp_path / "study", "--dataset",
+              "amazon_x", "--method", "cf", "--max-interactions", "120"]
+    for seed in ("0", "1"):
+        assert textprefbench(capsys, "tune", "fit", *common, "--seed", seed, "--all")[0] == 0
+        code, _, err = textprefbench(capsys, "tune", "select", *common, "--seed", seed)
+        assert code == 0 and "replaces" not in err, err
+    for name, seed in (("cf-120", 0), ("cf-120-seed1", 1)):
+        selected = json.loads((tmp_path / "study" / name / "amazon_x" / "selected.json").read_text())
+        assert selected["grid"] == name and selected["selected"]["config"]["seed"] == seed
+    code, out, err = textprefbench(capsys, "tune", "collect", "--data", root, "--out", tmp_path / "study")
+    assert code == 0 and "| cf-120 |" in out and "| cf-120-seed1 |" in out, err
+
+
+def test_collect_marks_selections_by_another_metric_or_partial(root, tmp_path, capsys, small_grids,
+                                                               baselines_extra):
+    linked = fakes.linked_dir(root)
+    inputs = ["--data", root, "--linked", linked, "--out", tmp_path / "study", "--dataset", "amazon_x"]
+    cf = ["--method", "cf", "--max-interactions", "120"]
+    first = SMALL["cf"].configs()[0].id
+    assert textprefbench(capsys, "tune", "fit", *inputs, *cf, "--config", first)[0] == 0
+    code, _, err = textprefbench(capsys, "tune", "select", *inputs, *cf, "--partial", "--metric", "auc")
+    assert code == 0 and "replaces" not in err  # nothing selected before
+    code, out, err = textprefbench(capsys, "tune", "collect", "--data", root, "--out", tmp_path / "study", "--save",
+                                   tmp_path / "study.json")
+    assert code == 0, err
+    assert out.count("[by auc, partial 1/2]") == 4 and "tune select --partial" in out
+    selection = json.loads((tmp_path / "study.json").read_text())["cf-120"]["settings"]["amazon_x"]["selection"]
+    assert selection["metric"] == "auc" and selection["partial"] and selection["n_configs"] == 2
+    assert textprefbench(capsys, "tune", "fit", *inputs, *cf, "--all")[0] == 0
+    code, _, err = textprefbench(capsys, "tune", "select", *inputs, *cf)
+    assert code == 0 and ("this selection (by ndcg@10, 2 of 2 configs) replaces the earlier one (by auc, 1 of 2 "
+                          "configs)") in err
+    code, out, _ = textprefbench(capsys, "tune", "collect", "--data", root, "--out", tmp_path / "study")
+    assert code == 0 and "[by" not in out and "partial" not in out  # a full selection by ndcg@10 has no note
+    code, _, err = textprefbench(capsys, "tune", "select", *inputs, *cf)
+    assert code == 0 and "replaces" not in err  # the same selection again
+
+
+def test_grid_checks_profiles_and_tags_before_printing(root, tmp_path, capsys, fake_embedder):
+    """Tags of other profiles, and own profiles that miss users, are refused by `grid` as `fit` would refuse them."""
+    linked, bench = fakes.linked_dir(root), Benchmark(root)
+    own, fewer = (fakes.write_own_profiles(bench, tmp_path / "own"),
+                  fakes.write_own_profiles(bench, tmp_path / "fewer", drop=1))
+    for name, profiles in (("published", None), ("fewer", fewer)):
+        extra = [] if profiles is None else ["--profiles", profiles, "--allow-missing-profiles"]
+        assert textprefbench(capsys, "tags", "--data", root, "--linked", linked, *extra, "--out",
+                             tmp_path / name)[0] == 0
+    base = ["tune", "grid", "--data", root, "--out", tmp_path / "study"]
+    for method in ("mlp", "tag_overlap"):
+        code, out, err = textprefbench(capsys, *base, "--profiles", own, "--tags", tmp_path / "published",
+                                       "--method", method)
+        assert code == 2 and out == "" and "were derived from other profiles than own profiles" in err
+        code, out, err = textprefbench(capsys, *base, "--profiles", fewer, "--tags", tmp_path / "fewer",
+                                       "--method", method)
+        assert code == 2 and out == "" and "own profiles cover" in err and "--allow-missing-profiles" in err
+        code, out, err = textprefbench(capsys, *base, "--profiles", fewer, "--tags", tmp_path / "fewer",
+                                       "--method", method, "--allow-missing-profiles")
+        assert code == 0 and all("--allow-missing-profiles" in line for line in out.splitlines()), err
+    code, out, err = textprefbench(capsys, *base, "--tags", tmp_path / "fewer", "--method", "mlp")
+    assert code == 2 and out == "" and "other profiles than the published profiles" in err
+
+
+def test_train_tuning_needs_the_train_tags_only(root, tmp_path, capsys, fake_embedder):
+    """`tags --split train` is enough for `tune grid` and `tune fit`, which fit on train; `tune select`, which fits
+    on test, asks for the test tags."""
+    linked, bench = fakes.linked_dir(root), Benchmark(root)
+    own = fakes.write_own_profiles(bench, tmp_path / "own")
+    assert textprefbench(capsys, "tags", "--data", root, "--linked", linked, "--profiles", own, "--out",
+                         tmp_path / "tags", "--split", "train", "--dataset", "amazon_x")[0] == 0
+    inputs = ["--data", root, "--profiles", own, "--tags", tmp_path / "tags", "--out", tmp_path / "study",
+              "--dataset", "amazon_x"]
+    code, out, err = textprefbench(capsys, "tune", "grid", *inputs, "--method", "tag_overlap")
+    assert code == 0 and len(out.splitlines()) == 1, err
+    code, out, err = textprefbench(capsys, "tune", "fit", *inputs, "--method", "tag_overlap", "--all")
+    assert code == 0 and out.startswith("amazon_x tag_overlap "), err
+    code, out, err = textprefbench(capsys, "tune", "select", *inputs, "--method", "tag_overlap")
+    assert code == 2 and "item_tags-test" in err and "--split test" in err, err
+
+
+def test_fit_commands_name_the_commit_of_a_branch(root, tmp_path, capsys):
+    """A grid of --revision main prints the commit it found, which an offline job can check against --data."""
+    import argparse
+
+    from textprefbench.cli import study
+
+    args = argparse.Namespace(revision="main", offline=True, linked=None, profiles=None, tags=None,
+                              out=tmp_path / "o", allow_missing_profiles=False, seed=0, threads=0, ties="average",
+                              save_predictions=False)
+    bench = argparse.Namespace(root=root, revision="a" * 40)
+    argv = study._fit_argv(args, bench, "amazon_x", tune.grid("popularity"))
+    assert argv[argv.index("--revision") + 1] == "a" * 40 and "--offline" in argv
+
+
+def test_collect_names_the_users_of_a_sampled_run():
+    """A text run made with --max-users is summarised over its sample: its cells say how many users that is."""
+    from textprefbench.baselines import Scored
+    from textprefbench.cli import study
+
+    def row(method, n_users, mean):
+        result = {"n_users": n_users, **{metric: {"mean": mean} for metric in tune.REPORT_METRICS}}
+        return Scored(method, "amazon_x", "test", None, None, {}, result)
+
+    table = study._table([row("cf-120", 500, 0.5), row("text_mine", 100, 0.6)], ["amazon_x"])
+    assert "| cf-120 | 0.5000 |" in table and "| text_mine | 0.6000 (100 users) |" in table
+    assert "(N users): a mean over fewer users" in table
+    assert "users" not in study._table([row("cf-120", 500, 0.5)], ["amazon_x"])
+
+
+def test_tune_refusals(root, tmp_path, capsys, small_grids):
+    profiles = fakes.write_own_profiles(Benchmark(root), tmp_path / "profiles")
+    code, _, err = textprefbench(capsys, "tune", "grid", "--data", root, "--profiles", profiles, "--out",
+                                 tmp_path / "o", "--method", "mlp")
+    assert code == 2 and "needs own item tags" in err
+    # cf grids train on the pool of a link output: refused before any command is printed
+    for methods in ([], ["--method", "popularity", "--method", "cf_default"]):
+        code, out, err = textprefbench(capsys, "tune", "grid", "--data", root, "--out", tmp_path / "o", "--parts",
+                                       "2", *methods)
+        assert code == 2 and out == "" and "link rebuild amazon_x --raw RAW --out DIR`" in err and "--linked DIR" in err
+    code, out, _ = textprefbench(capsys, "tune", "grid", "--data", root, "--out", tmp_path / "o", "--method",
+                                 "popularity")
+    assert code == 0 and out.count("--method popularity") == 2
+    partial = tmp_path / "partial"
+    shutil.copytree(fakes.linked_dir(root), partial)
+    (partial / datasets.table_path("amazon_x", "interactions", "pool")).unlink()  # a link output without the pool
+    code, out, err = textprefbench(capsys, "tune", "grid", "--data", root, "--linked", partial, "--out",
+                                   tmp_path / "o", "--method", "cf")
+    assert code == 2 and out == "" and f"has no {datasets.table_path('amazon_x', 'interactions', 'pool')}" in err
+    code, _, err = textprefbench(capsys, "tune", "fit", "--data", root, "--out", root / "o", "--method",
+                                 "popularity", "--all")
+    assert code == 2 and "inside the benchmark download" in err
+
+
+@pytest.mark.parametrize("argv, code, message", [
+    (["fit", "--method", "popularity", "--all", "--threads", "-1"], 2, "integer >= 0"),
+    (["select", "--method", "popularity", "--threads", "-1"], 2, "integer >= 0"),
+    (["fit", "--method", "cf", "--all"], 2, "link rebuild"),  # cf reads the pool of a link output
+    (["fit", "--method", "popularity", "--config", "popularity-0"], 2, "has no config"),
+    (["fit", "--method", "popularity"], 2, "one of the arguments --config --part --all is required"),
+    (["select", "--method", "popularity"], 2, "1 of 1 configs of popularity on amazon_x have no train result"),
+    (["collect"], 1, "nothing selected"),
+    (["fit", "--method", "popularity", "--all", "--allow-missing-profiles"], 2, "is for own profiles"),
+])
+def test_tune_step_refusals(root, tmp_path, capsys, small_grids, argv, code, message):
+    found, _, err = textprefbench(capsys, "tune", argv[0], "--data", root, "--out", tmp_path / "o", *argv[1:])
+    assert found == code and message in err, err
+
+
+def test_select_with_default_caps_after_a_fit_with_the_default_cap(root, tmp_path, capsys, baselines_extra):
+    """`tune fit` fits one cap (1000000 by default) and `tune select` defaults to both Table 1 caps: a cap without
+    any train result is skipped with a note while another cap of the method has some; with none, the error names
+    --max-interactions."""
+    inputs = ["--data", root, "--linked", fakes.linked_dir(root), "--out", tmp_path / "study", "--dataset",
+              "amazon_x", "--method", "cf_default"]
+    code, _, err = textprefbench(capsys, "tune", "select", *inputs)
+    assert code == 2 and "1 of 1 configs of cf_default-100000 on amazon_x have no train result" in err
+    assert "or pass --partial, or choose the training caps to select with --max-interactions" in err
+    code, _, err = textprefbench(capsys, "tune", "select", *inputs, "--partial")
+    assert code == 2 and "no config of cf_default-100000 on amazon_x has a train result" in err
+    assert "--max-interactions (this grid's: 100000)" in err
+    assert textprefbench(capsys, "tune", "fit", *inputs, "--all")[0] == 0
+    code, out, err = textprefbench(capsys, "tune", "select", *inputs)
+    assert code == 0, err
+    assert "amazon_x cf_default-100000: no train result, skipped" in err and "amazon_x cf_default-1000000:" in out
+    code, _, err = textprefbench(capsys, "tune", "select", *inputs, "--max-interactions", "100000")
+    assert code == 2 and "1 of 1 configs of cf_default-100000 on amazon_x have no train result" in err

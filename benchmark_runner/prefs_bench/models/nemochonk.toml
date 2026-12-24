@@ -1,6 +1,0 @@
-# NemoChonk Nano (Mistral 5 preview). Always reasons; we use effort "high". Sampling from the model card.
-# Needs a vLLM with https://github.com/vllm-project/vllm/pull/75326 (see the README). Speculative decoding (MTP) was slower in batches.
-answer_after = "[/THINK]"
-template = { reasoning_effort = "high" }
-sampling = { temperature = 1.0, top_p = 1.0, min_p = 0.005 }
-engine = { tokenizer_mode = "mistral", config_format = "mistral", load_format = "mistral", language_model_only = true }

@@ -1,0 +1,4 @@
+# GPT-6 Luna, as in the published rows: seed 0 and the provider's default reasoning effort (none sent).
+# The Hub rows also limited the completion: --set request.max_completion_tokens=1024 --set
+# retry_request.max_completion_tokens=4096. The row on linked text sent no limit.
+request = { seed = 0 }

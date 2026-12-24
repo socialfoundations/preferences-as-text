@@ -1,0 +1,96 @@
+# Runs
+
+`textprefbench run` asks a model for a score from 0 to 10 for every candidate pair of the sampled users: the user's
+text profile and the item's description go into the benchmark's scoring prompt (`textprefbench preview` prints it).
+The score is the first `[[n]]` of the answer, divided by 10; the answer is the text after the model's last
+end-of-reasoning marker ([models](models.md)), or the whole reply for a model without one. A reply cut at the token
+limit gets no score; a pair without a score is asked again, up to `--attempts` times (5), and counts as 0.5 if none
+succeeds.
+
+## One folder per run
+
+`--out` holds one run: the same model, settings and benchmark inputs in all its datasets, shards and sessions. It
+must be outside the download, the link output, the Hugging Face cache and the package, and in a clone of the
+repository a folder git ignores (as the README's are).
+Repeat the command to resume an interrupted run; pairs that have a score or no attempts left are not asked again. A
+command whose model, revision, seed, sampling, template, request fields, inputs, `--max-users`, `--attempts` or
+number of shards differ from the saved run is refused. Only the GPUs and the engine options that fit a model to them
+(`max_num_seqs`, `max_num_batched_tokens`, `gpu_memory_utilization`, `kv_cache_memory_bytes`, `cpu_offload_gb`,
+`pipeline_parallel_size`) may change between sessions. For a model given by Hub id, the revision counts by the commit
+it loads: pin it from the first session with `--set engine.revision=<commit>`, or, if the branch moved during a run,
+pin the `model_commit` of its sessions to finish it.
+
+Run datasets in parallel as separate jobs with `--dataset`, and split one further with `--shard i/n`; give all of them
+the same `--out`. A shard holds whole users: numbered from 0 in the order they first appear in the candidates, user
+k goes to shard k mod n, so n can be at most the number of sampled users.
+Each shard has one writer at a time: a second job on the same shard stops at once with the host and process that
+hold it. If that job is gone, the lock is taken over automatically on the same host and PID namespace; elsewhere, pass
+`--steal-lock`. The file system of `--out` must support hard links. `run` stops cleanly on Ctrl-C and on SIGTERM
+(`condor_rm`, eviction), and when the disk or quota of `--out` fills; the saved replies are kept.
+Exit codes: 2 an error in the input (fix the command); 3 stopped (rerun to resume); 74 an operating-system error,
+such as disk I/O (fix its cause and rerun); 70 a bug (please report it); 1 nothing done: a `--check` difference,
+nothing complete to evaluate or selected, or API requests declined; 141 a closed output pipe.
+
+## Files
+
+```
+<out>/run-<split>.json                          settings of the first job of the run
+<out>/<dataset>/<split>/run.json                settings of the first job of the dataset
+<out>/<dataset>/<split>/part-<i>-of-<n>/
+    run.json        description and sessions
+    answers.jsonl   one row per request
+    reasoning.jsonl the reasoning of each request
+```
+
+`run.json` holds the model, dataset, split, `max_users`, shard, attempts, item text, settings (`answer_after`,
+`template`, `sampling`, and for API runs `request` and `retry_request`), the scoring rule, the input digests (`inputs`,
+`inputs_sha256`) and the benchmark revision. A profile run records `task` instead of the item text, and its prompt limit
+`max_prompt_tokens` (for API runs with `token_estimate`, how tokens were counted). Each session adds when it started,
+the model path, the engine options and seed (vLLM), the GPUs, the context length the engine used (`max_model_len`: with
+`engine.max_model_len = -1`, the model's own or what fits in GPU memory), the effective sampling, the weights' commit
+(`model_commit`, for a model given by Hub id), the endpoint host (API) and the package versions.
+
+A row of `answers.jsonl` holds `user_id`, `item_id`, `attempt`, `score` (0 to 1, or null), `answer`, `finish_reason`
+and the token counts `prompt_tokens` (of which `cached_tokens`) and `output_tokens` (of which `reasoning_tokens`).
+A profile run's row holds `tags` (the parsed tag list, or null) instead of `item_id` and `score`. For a user whose
+profiler input was shortened ([long profiler inputs](profiles.md#long-profiler-inputs)) it also holds `fitted`: the
+prompt's tokens before and after (`tokens`, `fitted_tokens`), the last step reached (`stage`: reviews, details,
+short_reviews or ratings_only) and the lengths the review texts and item details were cut to (`review_chars`,
+`detail_chars`; null if none of that kind was cut).
+`reasoning.jsonl` holds the reasoning of the same request, written first; an API run adds the model the endpoint
+named. Both files only grow: a line cut off by a killed job is removed by the next writer and ignored by readers.
+
+## Evaluate
+
+```bash
+textprefbench evaluate runs/my-model                       # test split, every dataset of the run
+textprefbench evaluate runs/my-model --max-users 100       # the first 100 of the run's users
+textprefbench evaluate runs/my-model --save metrics.json --export scores/ --per-user users.csv
+```
+
+`evaluate` prints NDCG@10, AUC, MRR, the unscored pairs and the mean output tokens per dataset, then their mean. It
+names and leaves out datasets with pairs still to ask or shards not started, and labels the mean as partial. It stops
+at files one run cannot have written (repeated attempts, scores outside 0 to 1, pairs outside the shard) and at a run
+made with other candidates or another sampling order than `--data`. It reads stored scores only and never parses a
+reply again.
+
+`--save` writes the metrics with 95% intervals and the counts, `--export DIR` writes `<dataset>.parquet` with the
+scores used (unscored pairs as 0.5), and `--per-user` writes one CSV row per dataset and user. `--ties`, `--metrics`:
+see [metrics](metrics.md). `evaluate FILE --candidates CANDIDATES` reads only these two files, prints the means as the
+benchmark's former `evaluate.py` did, and saves the same summary with `--save`.
+
+## Runs of prefs-bench
+
+Folders written by `prefs-bench` 0.1 to 0.3, the runner this package replaces, evaluate as they are: their `run.json`
+names the SHA-256 of the `MANIFEST.json` they ran with, and the package knows every published one plus the
+unpublished one of the leaderboard's open-weight runs. Runs scored by the first scoring rule (prefs-bench 0.1 and
+0.2; no `scoring` key in `run.json`) evaluate but do not resume: start them again in another `--out`. prefs-bench 0.3
+is in `benchmark_runner/` at the tag `paper-reproduction` of this repository.
+
+## Leaderboard rows
+
+`textprefbench.llm.results.leaderboard_entry(bench, out)` returns the row of a complete run in the shape of
+`reference_results.json`: results per dataset, and the settings the leaderboard shows (model and revision, sampling,
+reasoning, attempts, requests, truncated requests, unscored pairs, token counts). For a vLLM run on a local folder,
+pass the weights' commit as `revision`. To add the row to the leaderboard, see the repository's
+`docs/leaderboard.md`.

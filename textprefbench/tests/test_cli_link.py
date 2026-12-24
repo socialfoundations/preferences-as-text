@@ -1,0 +1,332 @@
+"""`link` on a synthetic download and its fake upstream files (the fixtures of link_fixtures.py, whose expected
+tables are built independently of link/)."""
+import errno
+import os
+import re
+import shutil
+import sys
+import urllib.error
+
+import pyarrow.parquet as pq
+import pytest
+from cli_fakes import textprefbench
+from link_fixtures import DATASETS, with_review_reference
+
+from textprefbench import datasets, fileio, identity, sources
+from textprefbench.data import Benchmark
+from textprefbench.link import rebuild, tables
+
+
+def test_sources_lists_the_files_of_a_task(linking, capsys):
+    bench = Benchmark(linking.root)
+    found = sources.Sources(bench)
+    code, out, err = textprefbench(capsys, "link", "sources", "--data", linking.root)
+    files = {f.name: f for dataset in DATASETS for f in found.files_for(dataset, "rebuild")}
+    assert code == 0 and out.splitlines() == [found.url(files[name]) for name in sorted(files)]
+    assert err.startswith(f"{len(files)} files: ") and "to download" in err and "uncompressed" in err
+    code, out, err = textprefbench(capsys, "link", "sources", "goodreads_x", "--task", "reviews", "--split", "test",
+                                   "--mirror", "hub", "--data", linking.root)
+    files = found.files_for("goodreads_x", "reviews", "test")
+    assert code == 0 and out.splitlines() == [found.url(f, "hub") for f in files]
+    assert len(files) == 1 and err.startswith("1 file: ")
+    code, _, err = textprefbench(capsys, "link", "sources", "goodread_x", "--data", linking.root)
+    assert code == 2 and "did you mean goodreads_x?" in err
+    code, _, err = textprefbench(capsys, "link", "sources", "--task", "items", "--split", "test", "--data",
+                                 linking.root)
+    assert code == 2 and "--split applies to reviews and profiler-inputs" in err
+
+
+def test_rebuild_all_then_verify(linking, tmp_path, capsys, monkeypatch):
+    pytest.importorskip("duckdb")
+    monkeypatch.setattr(rebuild, "_said_private", False)  # said once per process: also after other link tests
+    out = tmp_path / "full"
+    code, _, err = textprefbench(capsys, "link", "rebuild", "all", "--raw", linking.raw, "--out", out, "--data",
+                                 linking.root)
+    assert code == 0 and err.count("Local use only: keep the reconstructed files private.") == 1
+    for rel, table in linking.expected.items():
+        assert identity.table_digest(out / rel) == identity.table_digest(table), rel
+    code, text, _ = textprefbench(capsys, "link", "verify", "--out", out, "--data", linking.root)
+    rows = sum(table.num_rows for table in linking.expected.values())
+    assert code == 0 and text == f"Verified 32 tables ({rows:,} rows) by content digest.\n"
+    rel = datasets.table_path("amazon_x", "item_text", "items")
+    table = pq.read_table(out / rel)
+    (out / rel).unlink()
+    pq.write_table(table.slice(1), out / rel)
+    code, _, err = textprefbench(capsys, "link", "verify", "amazon_x", "--out", out, "--data", linking.root)
+    assert code == 2 and "has 79 rows, the reference 80" in err
+
+
+def test_rebuild_checks_the_extra_before_any_download(linking, tmp_path, capsys, monkeypatch):
+    """Without DuckDB, `link rebuild` stops before it opens the benchmark or touches an upstream file."""
+    monkeypatch.setitem(sys.modules, "duckdb", None)  # as in a core install
+    with monkeypatch.context() as patch:
+        patch.setattr(sources.Sources, "prepare", lambda *args, **kw: pytest.fail("prepared an upstream file"))
+        code, _, err = textprefbench(capsys, "link", "rebuild", "all", "--raw", tmp_path / "raw", "--out",
+                                     tmp_path / "out", "--data", tmp_path / "no-benchmark", "--download")
+    assert code == 2 and "duckdb is not installed: pip install './textprefbench[link]'" in err
+    assert not (tmp_path / "out").exists()
+    code, _, err = textprefbench(capsys, "link", "items", "goodreads_x", "--raw", linking.raw, "--out",
+                                 tmp_path / "items", "--data", linking.root)
+    assert code == 0, err  # the other tasks do not need DuckDB
+
+
+def test_items_then_profiler_inputs_skips_the_item_files(linking, tmp_path, capsys, monkeypatch):
+    out, raw = tmp_path / "out", shutil.copytree(linking.raw, tmp_path / "raw")
+    argv = ["--raw", raw, "--out", out, "--data", linking.root]
+    code, _, err = textprefbench(capsys, "link", "items", "goodreads_x", *argv)
+    assert code == 0 and "Verified the catalogue and community reviews for goodreads_x." in err
+    code, text, _ = textprefbench(capsys, "link", "verify", "goodreads_x", "--out", out, "--data", linking.root)
+    assert code == 0 and text.startswith("Verified 2 tables") and "14 linked tables are not in" in text
+    listed = sources.Sources(Benchmark(linking.root))
+    only_items = ({f.name for f in listed.files_for("goodreads_x", "items")}
+                  - {f.name for f in listed.files_for("goodreads_x", "reviews")})
+    assert only_items
+    for name in only_items:
+        (raw / "goodreads" / name).unlink()
+    code, _, err = textprefbench(capsys, "link", "profiler-inputs", "goodreads_x", "--split", "train", *argv)
+    assert code == 0 and "Verified the profiler inputs for goodreads_x (train)." in err
+    linked = Benchmark(linking.root, linked=out)
+    assert list(linked.profiler_inputs("goodreads_x", "train").index) == list(linked.user_order("goodreads_x",
+                                                                                                "train"))
+
+
+def test_tables_left_by_killed_link_tasks_are_removed_or_named(linking, tmp_path, capsys):
+    """The next link command on --out removes the temporary table a killed task of this host left, and names those
+    of another host or of an older version (no host and pid in the name)."""
+    import subprocess
+
+    from textprefbench import fileio
+
+    out = tmp_path / "out"
+    argv = ["goodreads_x", "--raw", linking.raw, "--out", out, "--data", linking.root]
+    assert textprefbench(capsys, "link", "items", *argv)[0] == 0
+    table = out / datasets.table_path("goodreads_x", "item_text", "items")
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    dead = table.with_name(f"{table.name}.{fileio.host_tag()}-{gone.pid}-0123abcd{tables.PARTIAL}")
+    live = fileio.own_temporary(table, tables.PARTIAL)
+    others = [table.with_name(f"{table.name}.ffffffff-1-0123abcd.partial"),
+              table.with_name(f"{table.name}.ede138cf3df1.partial")]
+    for path in (dead, live, *others):
+        path.write_bytes(b"partial")
+    code, _, err = textprefbench(capsys, "link", "items", *argv)
+    assert code == 0 and not dead.exists() and live.exists() and all(path.exists() for path in others)
+    assert f"Removed {dead}, left by a link task that no longer runs" in err
+    assert all(f"warning: {path} is left by a link task of another host" in err for path in others)
+    code, _, err = textprefbench(capsys, "link", "verify", "goodreads_x", "--out", out, "--data", linking.root)
+    assert code == 0 and "is left by a link task" not in err  # named once per process
+
+
+def test_options_reach_the_source_files(linking, tmp_path, capsys, monkeypatch):
+    seen = []
+    prepare = sources.Sources.prepare
+
+    def recording(self, raw, f, *, download, mirror, recheck=False):
+        seen.append((f.name, download, mirror, recheck))
+        return prepare(self, raw, f, download=download, mirror=mirror, recheck=recheck)
+
+    monkeypatch.setattr(sources.Sources, "prepare", recording)
+    code, _, _ = textprefbench(capsys, "link", "items", "amazon_x", "--raw", linking.raw, "--out", tmp_path / "out",
+                               "--download", "--mirror", "hub", "--recheck", "--data", linking.root)
+    expected = [f.name for f in sources.Sources(Benchmark(linking.root)).files_for("amazon_x", "items")]
+    assert code == 0 and seen[:len(expected)] == [(name, True, "hub", True) for name in expected]
+    assert all(not download for _, download, _, _ in seen[len(expected):])  # the task reads them: no download
+
+
+def test_reviews_need_a_reference_before_any_download(linking, review_digests, tmp_path, capsys,
+                                                      monkeypatch):
+    monkeypatch.setattr(sources.Sources, "prepare", lambda *args, **kwargs: pytest.fail("prepared a source file"))
+    argv = ["link", "reviews", "amazon_x", "--raw", linking.raw, "--out", tmp_path / "out", "--download", "--data",
+            linking.root]
+    code, _, err = textprefbench(capsys, *argv)
+    assert code == 2 and "has no reference for this benchmark revision: upgrade it, or use --strict" in err
+    assert not (tmp_path / "out").exists()
+    monkeypatch.undo()
+    with_review_reference(monkeypatch, linking, review_digests)
+    code, _, err = textprefbench(capsys, *argv[:-3], "--split", "test", "--data", linking.root)
+    assert code == 0 and (tmp_path / "out" / "amazon_x-test-reviews.parquet").is_file()
+
+
+def test_link_output_has_no_review_text_or_source_ids(linking, review_digests, tmp_path, capsys,
+                                                      monkeypatch):
+    from textprefbench.link import reviews
+
+    with_review_reference(monkeypatch, linking, review_digests)
+    code, out, err = textprefbench(capsys, "link", "reviews", "goodreads_x", "--raw", linking.raw, "--out",
+                                   tmp_path / "out", "--data", linking.root)
+    assert code == 0
+    table = reviews.profile_reviews(Benchmark(linking.root), "goodreads_x", linking.raw)
+    secrets = {*table.column("source_user_id").to_pylist(), *table.column("review_text").to_pylist()} - {"", None}
+    assert secrets and not [value for value in secrets if value in out + err]
+
+
+def test_strict_is_refused_outside_the_pinned_environment_before_any_work(linking, tmp_path, capsys,
+                                                                          monkeypatch):
+    monkeypatch.setattr(tables, "check_strict_environment", lambda bench: ["pandas 3.1.2 (needs 2.3.3)"])
+    monkeypatch.setattr(rebuild, "require_extra", lambda: None)  # also in a core install (checked first)
+    monkeypatch.setattr(sources.Sources, "prepare", lambda *args, **kwargs: pytest.fail("prepared a source file"))
+    for task in ("items", "reviews", "profiler-inputs", "rebuild"):
+        code, _, err = textprefbench(capsys, "link", task, "amazon_x", "--raw", tmp_path / "raw", "--out",
+                                     tmp_path / "out", "--strict", "--download", "--data", linking.root)
+        assert code == 2 and "--strict needs the pinned environment (pandas 3.1.2 (needs 2.3.3))" in err, task
+    code, _, err = textprefbench(capsys, "link", "verify", "--out", tmp_path / "out", "--strict", "--data",
+                                 linking.root)
+    assert code == 2 and "--strict needs the pinned environment" in err
+    assert not (tmp_path / "out").exists() and not (tmp_path / "raw").exists()
+
+
+@pytest.fixture(autouse=True)
+def online(monkeypatch):
+    """The tests of --download start online whatever the caller's environment says."""
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+
+
+def test_download_is_refused_offline(linking, tmp_path, capsys, monkeypatch):
+    """--download needs the network, so --offline or HF_HUB_OFFLINE=1 stops it before any work."""
+    monkeypatch.setattr(sources.Sources, "prepare", lambda *args, **kwargs: pytest.fail("prepared a source file"))
+    argv = ["link", "items", "amazon_x", "--raw", tmp_path / "raw", "--out", tmp_path / "out", "--download", "--data",
+            linking.root]
+    code, _, err = textprefbench(capsys, *argv, "--offline")
+    assert code == 2 and err == "textprefbench: error: --download fetches the upstream files over the network: " \
+                                "leave out --offline\n"
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    code, _, err = textprefbench(capsys, *argv)
+    assert code == 2 and "and HF_HUB_OFFLINE is set: unset it for this command" in err
+    assert not (tmp_path / "out").exists() and not (tmp_path / "raw").exists()
+
+
+def test_folder_refusals(linking, tmp_path, capsys):
+    for raw, out, message in [(linking.raw, linking.root / "out", "--out .* is inside the benchmark download"),
+                              (linking.root / "raw", tmp_path / "out", "--raw .* is inside the benchmark download"),
+                              (tmp_path / "same", tmp_path / "same", "--raw and --out are the same folder")]:
+        code, _, err = textprefbench(capsys, "link", "items", "amazon_x", "--raw", raw, "--out", out, "--data",
+                                     linking.root)
+        assert code == 2 and re.search(message, err), err
+    assert not (linking.root / "out").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
+                    reason="needs POSIX permissions that apply to this user")
+def test_an_unwritable_out_is_an_input_error(linking, tmp_path, capsys):
+    """A file system error on the output (no permission here) is the user's to fix (exit 2)."""
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    os.chmod(locked, 0o500)
+    try:
+        code, _, err = textprefbench(capsys, "link", "items", "amazon_x", "--raw", linking.raw, "--out",
+                                     locked / "out", "--data", linking.root)
+    finally:
+        os.chmod(locked, 0o700)
+    assert code == 2 and f"cannot write {locked / 'out'} (" in err and "choose an --out you can write" in err
+
+
+def test_an_io_error_on_the_out_is_a_system_error(linking, tmp_path, capsys, monkeypatch):
+    """Other file system errors than a folder this process may not write, such as disk I/O, exit 74."""
+    def failing(*args, **kwargs):
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(pq, "write_table", failing)
+    code, _, err = textprefbench(capsys, "link", "items", "amazon_x", "--raw", linking.raw, "--out", tmp_path / "out",
+                                 "--data", linking.root)
+    assert code == 74 and f"textprefbench: system error: [Errno 5] cannot write {tmp_path / 'out'}/" in err
+    assert "(Input/output error); fix its cause and rerun the command" in err, err
+
+
+def test_a_cut_download_or_a_full_disk_stops_the_task(linking, tmp_path, capsys, monkeypatch):
+    """A network failure of --download, and a full disk, stop the task (exit 3): a rerun resumes."""
+    def timed_out(request):
+        raise urllib.error.URLError(TimeoutError("timed out"))
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(sources, "_open", timed_out)
+    code, _, err = textprefbench(capsys, "link", "items", "amazon_x", "--raw", tmp_path / "raw", "--out",
+                                 tmp_path / "out", "--download", "--data", linking.root)
+    assert code == 3 and err.endswith("timed out>): rerun the command to resume\n"), err
+    monkeypatch.setattr(pq, "write_table", full)
+    code, _, err = textprefbench(capsys, "link", "items", "amazon_x", "--raw", linking.raw, "--out", tmp_path / "out",
+                                 "--data", linking.root)
+    assert code == 3 and "No space left on device): free some space, then rerun the command to resume" in err, err
+
+
+@pytest.mark.parametrize("where", ["LINKED.json", "download lock"])
+def test_a_full_disk_while_recording_or_downloading_stops_the_task(linking, tmp_path, capsys, monkeypatch, where):
+    def full(*args, **kwargs):
+        raise OSError(errno.EDQUOT, "Disk quota exceeded")
+
+    real_open = os.open
+    if where == "LINKED.json":
+        monkeypatch.setattr(fileio, "write_json_atomic", full)
+    else:
+        monkeypatch.setattr(os, "open", lambda path, *args: (full if str(path).endswith(".lock") else real_open)(
+            path, *args))
+    code, _, err = textprefbench(capsys, "link", "items", "amazon_x", "--raw", tmp_path / "raw", "--out",
+                                 tmp_path / "out", "--download", "--data", linking.root)
+    assert code == 3 and "Disk quota exceeded): free some space, then rerun the command to resume" in err, err
+
+
+def test_out_on_a_file_system_without_hard_links(linking, tmp_path, capsys, monkeypatch):
+    """The tables are moved into place instead, as the extracted upstream files are."""
+    def no_link(*args, **kwargs):
+        raise OSError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(os, "link", no_link)
+    out = tmp_path / "out"
+    code, _, err = textprefbench(capsys, "link", "items", "amazon_x", "--raw", linking.raw, "--out", out, "--data",
+                                 linking.root)
+    assert code == 0, err
+    assert list(out.rglob("*.parquet")) and not list(out.rglob("*.partial"))
+    code, text, err = textprefbench(capsys, "link", "verify", "amazon_x", "--out", out, "--data", linking.root)
+    assert code == 0 and text.startswith("Verified 2 tables"), err
+
+
+def test_missing_files_of_any_dataset_stop_before_the_first_is_linked(linking, tmp_path, capsys):
+    """Without --download, `link <task> all` names every missing upstream file before it reads any, so a file
+    missing for a later dataset does not cost the work on the earlier ones."""
+    bench = Benchmark(linking.root)
+    found = sources.Sources(bench)
+    first = {f.name for f in found.files_for(bench.datasets[0], "items")}
+    later = [f for f in found.files_for(bench.datasets[1], "items") if f.name not in first]
+    raw = shutil.copytree(linking.raw, tmp_path / "raw")
+    (raw / found.source_of(later[0]) / later[0].name).unlink()
+    out = tmp_path / "out"
+    code, _, err = textprefbench(capsys, "link", "items", "all", "--raw", raw, "--out", out, "--data", linking.root)
+    assert code == 2 and f"1 upstream file is missing from {raw}: {found.source_of(later[0])}/{later[0].name}; " in err
+    assert "or rerun with --download" in err and not list(out.rglob("*.parquet"))
+
+
+def test_verify_checks_the_outputs_of_link_reviews(linking, review_digests, tmp_path, capsys,
+                                                   monkeypatch):
+    """A folder of `link reviews` outputs only is checkable, and a changed reviews file is found."""
+    with_review_reference(monkeypatch, linking, review_digests)
+    out = tmp_path / "out"
+    code, _, err = textprefbench(capsys, "link", "reviews", "goodreads_x", "--raw", linking.raw, "--out", out,
+                                 "--data", linking.root)
+    assert code == 0, err
+    path = out / "goodreads_x-both-reviews.parquet"
+    rows = pq.ParquetFile(path).metadata.num_rows
+    code, text, err = textprefbench(capsys, "link", "verify", "--out", out, "--data", linking.root)
+    assert code == 0 and text.startswith(f"Verified 1 table ({rows:,} rows) by content digest."), err
+    table = pq.read_table(path)
+    pq.write_table(table.slice(1), path)
+    code, _, err = textprefbench(capsys, "link", "verify", "--out", out, "--data", linking.root)
+    assert code == 2 and f"{path} differs from the reference (rows or content digest)" in err
+
+
+def test_a_rerun_on_a_damaged_reviews_file_says_to_delete_it(linking, review_digests, tmp_path, capsys,
+                                                             monkeypatch):
+    """A reviews output cut short (a full disk, a killed copy) is reported by a rerun as by `verify`, before the
+    upstream files are read."""
+    with_review_reference(monkeypatch, linking, review_digests)
+    out = tmp_path / "out"
+    args = ["link", "reviews", "goodreads_x", "--raw", linking.raw, "--out", out, "--data", linking.root]
+    assert textprefbench(capsys, *args)[0] == 0
+    path = out / "goodreads_x-both-reviews.parquet"
+    data = path.read_bytes()
+    path.chmod(0o600)
+    path.write_bytes(data[:len(data) // 2])
+    monkeypatch.setattr(rebuild.review_tables, "profile_reviews", lambda *a: pytest.fail("read the upstream files"))
+    code, _, err = textprefbench(capsys, *args)
+    assert code == 2 and f"{path} is not a readable table (" in err, err
+    assert "delete it and rerun `textprefbench link reviews`" in err

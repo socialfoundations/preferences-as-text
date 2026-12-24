@@ -1,0 +1,200 @@
+import hashlib
+import json
+import os
+import socket
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from textprefbench import fileio
+
+
+def test_sha256_file_streams_large_files(tmp_path):
+    data = bytes(range(256)) * (3 * fileio.BLOCK // 256 + 7)
+    path = tmp_path / "f.bin"
+    path.write_bytes(data)
+    assert fileio.sha256_file(path) == hashlib.sha256(data).hexdigest()
+
+
+def test_write_json_atomic_format_and_replace(tmp_path):
+    path = tmp_path / "sub" / "run.json"
+    fileio.write_json_atomic(path, {"b": 1, "a": [1, 2]})
+    assert path.read_text() == '{\n "b": 1,\n "a": [\n  1,\n  2\n ]\n}\n'
+    fileio.write_json_atomic(path, {"c": "é"})
+    assert json.loads(path.read_text()) == {"c": "é"}
+    assert [p.name for p in path.parent.iterdir()] == ["run.json"]  # no temporary left
+
+
+def test_write_json_atomic_keeps_old_content_on_failure(tmp_path):
+    path = tmp_path / "run.json"
+    fileio.write_json_atomic(path, {"a": 1})
+    with pytest.raises(TypeError):
+        fileio.write_json_atomic(path, {"a": object()})
+    assert json.loads(path.read_text()) == {"a": 1}
+    assert [p.name for p in tmp_path.iterdir()] == ["run.json"]
+
+
+def test_claim_json_creates_once(tmp_path):
+    path = tmp_path / "a" / "claim.json"
+    assert fileio.claim_json(path, {"n": 1}) is True
+    assert fileio.claim_json(path, {"n": 2}) is False
+    assert json.loads(path.read_text()) == {"n": 1}
+    assert [p.name for p in path.parent.iterdir()] == ["claim.json"]
+
+
+def test_claim_json_one_winner_among_concurrent_claims(tmp_path):
+    path = tmp_path / "claim.json"
+    with ThreadPoolExecutor(16) as pool:
+        won = list(pool.map(lambda n: fileio.claim_json(path, {"n": n}), range(64)))
+    assert won.count(True) == 1
+    assert json.loads(path.read_text()) == {"n": won.index(True)}
+    assert [p.name for p in tmp_path.iterdir()] == ["claim.json"]
+
+
+def test_read_jsonl_ignores_partial_last_line(tmp_path):
+    path = tmp_path / "answers.jsonl"
+    assert fileio.read_jsonl(path) == []
+    path.write_text('{"a": 1}\n{"a": 2}\n{"a": ')
+    assert fileio.read_jsonl(path) == [{"a": 1}, {"a": 2}]
+    path.write_text('{"a": 1}\n')
+    assert fileio.read_jsonl(path) == [{"a": 1}]
+    path.write_text('{"a": 1}')
+    assert fileio.read_jsonl(path) == []
+
+
+@pytest.mark.parametrize("content, expected", [
+    (b'{"a": 1}\n{"a": 2', b'{"a": 1}\n'),
+    (b'{"a": 1}\n', b'{"a": 1}\n'),
+    (b'{"a": ', b""),
+    (b"", b""),
+])
+def test_cut_incomplete_line(tmp_path, content, expected):
+    path = tmp_path / "answers.jsonl"
+    path.write_bytes(content)
+    fileio.cut_incomplete_line(path)
+    assert path.read_bytes() == expected
+
+
+def test_cut_incomplete_line_spanning_blocks(tmp_path):
+    path = tmp_path / "answers.jsonl"
+    complete = b'{"a": 1}\n' * 1000
+    path.write_bytes(complete + b"x" * (2 * fileio.BLOCK + 5))
+    fileio.cut_incomplete_line(path)
+    assert path.read_bytes() == complete
+
+
+def test_cut_incomplete_line_missing_file(tmp_path):
+    fileio.cut_incomplete_line(tmp_path / "none.jsonl")
+    assert not (tmp_path / "none.jsonl").exists()
+
+
+def test_take_over_replaces_a_stale_lock_once(tmp_path):
+    """Of processes that found the same stale lock, one replaces it; the others leave the new lock alone, also one
+    that read the stale lock before the winner replaced it."""
+    lock = tmp_path / "LOCK"
+    stale = {"host": "h", "pid": 1, "token": "dead"}
+    fileio.claim_json(lock, stale)
+    start = threading.Barrier(8)
+
+    def take(n):
+        start.wait()
+        return fileio.take_over(lock, stale, {"host": "h", "pid": 2, "token": f"t{n}"})
+
+    with ThreadPoolExecutor(8) as pool:
+        won = list(pool.map(take, range(8)))
+    assert won.count(True) == 1
+    assert json.loads(lock.read_text())["token"] == f"t{won.index(True)}"
+    assert not fileio.take_over(lock, stale, {"token": "late"})  # read the stale holder before the takeover
+    assert json.loads(lock.read_text())["token"] == f"t{won.index(True)}"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["LOCK"]  # no marker left
+    lock.unlink()
+    assert not fileio.take_over(lock, stale, {"token": "gone"}) and not lock.exists()  # released: nothing to replace
+
+
+def _dead_pid() -> int:
+    import subprocess
+    import sys
+
+    process = subprocess.Popen([sys.executable, "-c", ""])
+    process.wait()
+    return process.pid
+
+
+def marker_of(lock, held):
+    """The first takeover marker of the lock file `lock` read as `held` (the name is a protocol between processes)."""
+    digest = hashlib.sha256(json.dumps(held, sort_keys=True).encode()).hexdigest()[:16]
+    return lock.with_name(f"{lock.name}.taken-{digest}")
+
+
+def test_take_over_passes_a_marker_left_by_a_killed_takeover(tmp_path):
+    """A process killed during its takeover leaves its marker. Once that marker is old and its process gone, the
+    next process takes the lock over (with the next marker) instead of waiting for the lock's timeout; a marker of a
+    running process, or a recent one, still stops it."""
+    lock = tmp_path / "LOCK"
+    stale = {"host": "h", "pid": 1, "token": "dead"}
+    fileio.claim_json(lock, stale)
+    marker = marker_of(lock, stale)
+    old = time.time() - 2 * fileio.MARKER_STALE_S
+    for content, mtime in ((str(os.getpid()), old), (str(_dead_pid()), time.time())):
+        marker.write_text(content)
+        os.utime(marker, (mtime, mtime))
+        assert not fileio.take_over(lock, stale, {"token": "mine"})
+    os.utime(marker, (old, old))
+    (tmp_path / f"{marker.name}.1").write_text("")  # a second takeover killed before it wrote its process id
+    os.utime(tmp_path / f"{marker.name}.1", (old, old))
+    assert fileio.take_over(lock, stale, {"token": "mine"})
+    assert json.loads(lock.read_text()) == {"token": "mine"}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["LOCK"]  # the markers left behind are removed too
+
+
+def test_manifest_lock_of_a_killed_takeover_is_taken_over(tmp_path):
+    """The case of a writer killed while it took over a dead writer's MANIFEST lock: the next writer gets the lock
+    at once."""
+    from textprefbench import datasets
+
+    held = {"host": socket.gethostname(), "pid": _dead_pid(), "token": "dead", "pid_namespace": fileio.pid_namespace()}
+    fileio.claim_json(tmp_path / datasets.LOCK, held)
+    marker = marker_of(tmp_path / datasets.LOCK, held)
+    marker.write_text(str(held["pid"]))
+    old = time.time() - 2 * fileio.MARKER_STALE_S
+    os.utime(marker, (old, old))
+    start = time.monotonic()
+    with datasets._manifest_lock(tmp_path, timeout=5):
+        assert json.loads((tmp_path / datasets.LOCK).read_text())["pid"] == os.getpid()
+    assert time.monotonic() - start < 2 and sorted(p.name for p in tmp_path.iterdir()) == []
+
+
+def test_holder_gone_only_in_this_host_and_pid_namespace():
+    """A dead pid means a gone holder only on this host and in this PID namespace: in a container or batch job of
+    the same host name, another namespace's pids mean nothing here. A live pid that a later process took (another
+    start time) is gone too."""
+    here = {"host": socket.gethostname(), "pid_namespace": fileio.pid_namespace()}
+    assert fileio.holder_gone(here | {"pid": _dead_pid()})
+    assert not fileio.holder_gone(here | {"pid": os.getpid()})
+    assert not fileio.holder_gone(fileio.lock_owner())
+    assert not fileio.holder_gone(here | {"pid": _dead_pid(), "host": "elsewhere"})
+    for pid in ("1", True, 0, -5, None):
+        assert not fileio.holder_gone(here | {"pid": pid})
+    if fileio.pid_namespace() is not None:
+        assert not fileio.holder_gone(here | {"pid": _dead_pid(), "pid_namespace": "pid:[1]"})
+        assert not fileio.holder_gone({"host": socket.gethostname(), "pid": _dead_pid()})  # names no namespace
+    if fileio.process_start(os.getpid()) is not None:
+        assert fileio.holder_gone(here | {"pid": os.getpid(), "process_start": fileio.process_start(os.getpid()) + 1})
+
+
+def test_content_key_waits_until_a_file_is_settled(tmp_path):
+    """No key while the timestamp of a just-written file may still be shared by its next version; afterwards one
+    that changes with the size, mtime, inode or ctime."""
+    path = tmp_path / "f"
+    path.write_bytes(b"abc")
+    assert fileio.content_key(path, path.stat()) is None
+    os.utime(path, (time.time() - 60,) * 2)
+    key = fileio.content_key(path, path.stat())
+    assert key == fileio.content_key(path, path.stat()) and key[:2] == (str(path), 3)
+    replacement = tmp_path / "g"
+    replacement.write_bytes(b"abd")
+    os.utime(replacement, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns))
+    os.replace(replacement, path)  # an atomic replace with the same size and mtime: another inode
+    assert fileio.content_key(path, path.stat()) != key

@@ -1,0 +1,111 @@
+# Models
+
+## Settings
+
+Settings are small TOML files in the package (`textprefbench/llm/models/`), chosen by the model's name: the longest
+file name contained in the name of `--model` applies, after `default.toml`. They say how to switch reasoning on,
+after which marker the answer starts, and which sampling and vLLM options to use. A model without a file uses
+`default.toml`, its own chat template and its own generation config, which is often enough. `run` prints the file it
+used and the resulting settings.
+
+| Section | What it sets | Backend |
+|---|---|---|
+| `answer_after` | the end-of-reasoning marker; `""` for a model that does not reason | all |
+| `template` | arguments of the chat template, such as `reasoning_effort` or `enable_thinking` | vllm |
+| `sampling` | vLLM `SamplingParams`, such as `max_tokens` or `temperature` | vllm |
+| `engine` | vLLM `LLM(...)` options, such as `max_model_len` or `kv_cache_dtype` | vllm |
+| `request` | Chat Completions fields of every request, such as `seed` or `max_completion_tokens` | api |
+| `retry_request` | fields merged over `request` from the second attempt on | api |
+| `max_prompt_tokens` | `profile` only: longer prompts are shortened ([long inputs](profiles.md#long-profiler-inputs)); 0: no limit; in a file `run` also reads, set it under `[profile]` | all |
+| `profile` | tables of the sections above that apply to `textprefbench profile` only ([own profiles](profiles.md#prompt-length)) | all |
+
+Change single values with `--set`, or put them in a file and pass `--settings my-model.toml`. Such a file replaces
+the package's file for the model (`default.toml` still applies first): to change one value of a model the package has
+a file for, use `--set`, or copy its file from `textprefbench/llm/models/` and edit the copy. A key of a nested table
+replaces only itself: `--set engine.compilation_config.cudagraph_mode=NONE` keeps the other values of the file's
+`compilation_config`; a list or any other value replaces the old one. A TOML date or time cannot be stored in
+`run.json`: quote it in a file (`current_date = "2026-12-23"`); `--set` keeps it as text. `nan` and `inf` are
+refused.
+
+```bash
+textprefbench run ... --set template.reasoning_effort=high --set answer_after="[/THINK]" --set sampling.max_tokens=8192
+```
+
+`answer_after` matters most. Models often quote "[[10]]" from the instructions while they reason, so a score counts
+only after the last marker in the reply. A marker directly between quotes or backticks is ignored, and a reply cut at
+the token limit gets no score. A marker the model mentions without quotes can still be mistaken for the real one. If
+200 replies (or one per open pair or user, if fewer) have ended on their own and none contains the marker, `run` and
+`profile` stop and ask you to set `answer_after`; if most of them were cut at the token limit, they ask for a larger
+`sampling.max_tokens`. Use `--set answer_after=` for a model that does not reason.
+
+Some models, such as MiMo-V2.6, bring their own Python code. It runs only with `--trust-remote-code`; read the code
+first, and pin its version with `--set engine.revision=<commit>` and `--set engine.code_revision=<commit>`. Settings
+cannot hold credentials or endpoints, because `run.json` keeps them: give a Hugging Face token with `HF_TOKEN`, an
+API endpoint with `--base-url` and the name of its key variable with `--api-key-env`.
+
+## vLLM
+
+`--backend vllm` (the default) needs the extra `vllm` ([install](../README.md#install)): vLLM 0.22 or later, which
+pins torch and transformers itself. The model is split over all visible GPUs, or `--gpus N`; `--seed` seeds the engine
+(0). Runs are not exactly reproducible across sessions even with the same seed, because they sample with the model's
+generation config and vLLM's batching is not batch-invariant (two runs of the quick start: mean NDCG@10 0.2906 and
+0.2846). The options of the other backend are refused (`--workers` with `--backend vllm`, `--seed` with `--backend api`);
+an API request takes its seed from `--set request.seed=N`. Before the first request, prompts longer than
+`engine.max_model_len` minus `sampling.max_tokens` are refused with their count and the `engine.max_model_len` they
+need (`profile` checks its prompts once shortened to `max_prompt_tokens`). Settings vLLM refuses when it builds the
+engine (such as a `max_model_len` above the model's) stop the command with vLLM's message. Replies are saved as they
+finish.
+
+The open-weight rows of `reference_results.json` ran on these builds:
+
+| Model | vLLM | transformers |
+|---|---|---|
+| DeepSeek-V4-Flash, DeepSeek-V4.1-Flash, GLM-5.3-Flash, MiMo-V2.6-Flash, MiniMax-M3.1-Flash, Mistral-Small-4, Nemotron-3.5-Super, Qwen3.5-122B, Muse-Glimmer-1.5, GLM-5.3, Step-5-Preview | 0.34.0 | 5.22.2 |
+| Inkling-Small | 0.34.0 with the fix [#51951](https://github.com/vllm-project/vllm/pull/51951) applied | 5.22.2 |
+| Qwen3.8-Flash-Next | 0.34.0 with the fix [#66461](https://github.com/vllm-project/vllm/pull/66461) applied | 5.22.2 |
+| Mistral-5-Nano, Mistral-5-Flash (`mistralai/NemoChonk-*-Preview`), Inkling-2-Small, Muse-Spark-Open, Hy4, Ergo | 0.36.0rc1.dev322+g254f5daec with [#75326](https://github.com/vllm-project/vllm/pull/75326) applied | 5.27.1 |
+| ERNIE-5.5-Flash-Preview | 0.32.0 with Baidu's plugin [vLLM-ERNIE](https://github.com/baidu/vLLM-ERNIE) at `ba322a56` and its fix [#28](https://github.com/baidu/vLLM-ERNIE/pull/28) | 5.19.0 |
+
+MiMo-V2.6-Pro, whose settings file ships too, ran on 0.34.0 as well but has no row there.
+
+A 119B model on one 180 GB GPU took 1 to 2 hours per dataset, at about 1,000 output tokens per request.
+
+## API endpoints
+
+`--backend api` needs the extra `api` ([install](../README.md#install)) and sends each request through
+[LiteLLM](https://docs.litellm.ai/docs/providers): `--model` is a LiteLLM model id (`openai/<name>` for an
+OpenAI-compatible server). With `--base-url`, the key is read from `$TEXTPREFBENCH_API_KEY` (or `--api-key-env NAME`);
+the URL must be https, or http on localhost. Without it, LiteLLM uses the provider's own endpoint and key variable
+(such as `OPENAI_API_KEY`), and `--api-key-env` is refused. The key never enters `run.json` or the logs. LiteLLM
+sends requests to a local server through `http_proxy` too, unless `no_proxy` lists it (`no_proxy=localhost,127.0.0.1`).
+
+Settings for API models live in `textprefbench/llm/models/api/`. `default.toml` sends temperature 1.0 and reads the
+whole reply as the answer (providers return the reasoning apart, or not at all). The client sends each request as
+configured: it drops no parameter and cuts no prompt (`profile` shortens profiler inputs over `max_prompt_tokens`,
+100,000, before they reach it: [long profiler inputs](profiles.md#long-profiler-inputs)). `--workers` (16) requests
+run at once, within `--max-rpm` (500) and `--max-tpm` (2,000,000); a request that fails in transport is sent again
+once after 10 s, and two failures of one request or 20 in a row stop the run. A rerun resumes. `--timeout` (600 s)
+bounds one request, `--max-requests` all of them.
+
+Before the first request, `run` and `profile` print the most requests they can send (open pairs or users times the
+attempts left, and at most twice as many calls with the resends after transport failures, or `--max-requests`) and
+the endpoint's host, and say when the prompts hold community reviews or the users' own reviews.
+On a terminal they ask before sending; otherwise they need `--yes`. The endpoint may charge for every request,
+including those cut off when a run stops.
+
+The published GPT-6 rows used these settings:
+
+| Row | Command options |
+|---|---|
+| GPT-6 Luna, Hub descriptions | `--model <luna id> --set request.max_completion_tokens=1024 --set retry_request.max_completion_tokens=4096` (5 attempts) |
+| GPT-6 Luna, with reviews | `--model <luna id> --linked DIR` (no token limit) |
+| GPT-6.3 Astra, Hub descriptions | `--model <astra id> --set request.seed=0 --set request.max_completion_tokens=1024 --set retry_request.max_completion_tokens=4096 --attempts 8` |
+
+All three rows sent seed 0 (`gpt-6-luna.toml` sets it for Luna), temperature 1 and the provider's default reasoning, on
+the first 100 test users (`--max-users 100`). Fresh outputs can vary; `textprefbench baselines --check` checks the
+saved ones.
+
+## Stub
+
+`--backend stub` answers every request offline with a score derived from the SHA-256 of its prompt, the rule of the
+benchmark's former `text_llm.py --stub`. Use it to try the commands and the run folder without a model.

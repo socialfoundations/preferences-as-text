@@ -1,0 +1,334 @@
+"""File helpers shared by the run store, the data layer, linking and the paper layer: atomic writes, claims,
+locks and JSON Lines.
+
+JSON Lines files are append-only: a killed writer may leave a partial last line, which readers ignore and only the
+file's single writer cuts. JSON claims are created once by hard link, so of several processes exactly one wins and no
+process ever sees a partial file, also on file systems without locks.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import socket
+import sys
+import time
+import uuid
+from collections.abc import Callable, Iterable, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from textprefbench.errors import InputError
+
+if TYPE_CHECKING:
+    import pyarrow as pa
+
+BLOCK = 1 << 20  # bytes read at a time when hashing
+SETTLED_S = 3.0  # a file modified longer ago than this has a timestamp that tells its versions apart
+MARKER_STALE_S = 30.0  # a takeover holds its marker for milliseconds
+_TEMPORARY_TAG = re.compile(r"(?:([0-9a-f]{8})-(\d+)-)?[0-9a-f]+")  # of `own_temporary`, or of a name without owner
+_named: set[Path] = set()  # temporaries of other hosts already named in a warning
+
+
+def content_key(path: Path, stat: os.stat_result) -> tuple | None:
+    """A key for caching what a file holds while it stays the same file: (path, size, mtime, inode, ctime). None
+    while the file was modified less than SETTLED_S ago: file systems with coarse timestamps (1 s on Lustre, 2 s
+    on FAT) give a file rewritten within that time the same mtime, so it must be read again."""
+    if time.time() - stat.st_mtime < SETTLED_S:
+        return None
+    return str(path), stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns
+
+
+def sha256_file(path: Path) -> str:
+    """Hex SHA-256 of a file, read in 1 MiB blocks."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        while block := file.read(BLOCK):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def outside_paths(files) -> list[str]:
+    """The names among `files` (MANIFEST.json keys, "/"-separated) that leave the folder: empty, absolute, with a
+    `..` part or a backslash."""
+    return [rel for rel in files if not rel or rel.startswith("/") or "\\" in rel or ".." in rel.split("/")
+            or Path(rel).is_absolute()]
+
+
+def _dumps(obj) -> str:
+    return json.dumps(obj, indent=1) + "\n"
+
+
+def _temporary(path: Path) -> Path:
+    """A unique name next to `path`, so that concurrent writers never share one."""
+    return path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+
+
+def write_atomic(path: Path, write: Callable[[Path], object]) -> None:
+    """`write(temporary path)` in the same folder, then os.replace to `path`: readers see the old or the new file,
+    never a part, and a writer killed meanwhile leaves no file at `path`."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = _temporary(path)
+    try:
+        write(temporary)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def write_json_atomic(path: Path, obj) -> None:
+    """Write `obj` as JSON (indent 1, trailing newline) with `write_atomic`."""
+    write_atomic(path, lambda temporary: temporary.write_text(_dumps(obj), encoding="utf-8"))
+
+
+def write_table_atomic(arrow: pa.Table, path: Path) -> None:
+    """Write an Arrow table as Parquet (`datasets.write_parquet`) with `write_atomic`."""
+    from textprefbench import datasets
+
+    write_atomic(path, lambda temporary: datasets.write_parquet(arrow, temporary))
+
+
+def claim_json(path: Path, obj) -> bool:
+    """Create the JSON file `path` unless it exists; True if this call created it.
+
+    The content is written to a temporary file first and hard-linked into place in one step.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = _temporary(path)
+    try:
+        temporary.write_text(_dumps(obj), encoding="utf-8")
+        os.link(temporary, path)
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def link_new(temporary: Path, path: Path) -> bool:
+    """Give `temporary` the name `path` unless `path` exists (False): by hard link, else, on a file system without
+    hard links, by a move. Other OSErrors propagate."""
+    try:
+        os.link(temporary, path)
+        return True
+    except FileExistsError:
+        return False
+    except OSError:  # a file system without hard links
+        pass
+    if path.exists():
+        return False
+    os.replace(temporary, path)
+    return True
+
+
+def pid_namespace() -> str | None:
+    """The PID namespace of this process ("pid:[4026531836]"), or None where /proc does not show it."""
+    try:
+        return os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return None
+
+
+def process_start(pid: int) -> int | None:
+    """The start time of a process in clock ticks after boot (field 22 of /proc/<pid>/stat), or None."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        return int(stat[stat.rindex(")") + 2:].split()[19])  # after the command name, which may hold spaces
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def lock_owner() -> dict:
+    """What a lock file names of the process that holds it: host, pid, PID namespace, start time and a token."""
+    return {"host": socket.gethostname(), "pid": os.getpid(), "pid_namespace": pid_namespace(),
+            "process_start": process_start(os.getpid()), "token": uuid.uuid4().hex}
+
+
+def process_gone(pid: int) -> bool:
+    """Whether no process has id `pid`."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:  # e.g. PermissionError: a process of another user runs
+        pass
+    return False
+
+
+def host_tag() -> str:
+    """A short tag of this host and PID namespace for file names (host names may hold dots): processes of one host
+    name in other namespaces (containers, batch jobs) have pids that mean nothing here (`holder_gone`)."""
+    return hashlib.sha256(f"{socket.gethostname()} {pid_namespace()}".encode()).hexdigest()[:8]
+
+
+def own_temporary(path: Path, suffix: str) -> Path:
+    """A temporary file name of this process next to `path`: `<name>.<host tag>-<pid>-<token><suffix>`, which
+    `remove_orphans` removes once the process is gone."""
+    return path.with_name(f"{path.name}.{host_tag()}-{os.getpid()}-{uuid.uuid4().hex[:8]}{suffix}")
+
+
+def remove_orphans(paths: Iterable[Path], suffix: str, what: str) -> None:
+    """Of the temporaries `paths` (`own_temporary` names ending in `suffix`): remove those that a killed process of
+    this host and PID namespace left; name, once, those that no process of this host and namespace owns (another
+    host or container, or a name without host and pid). `what` names the writer in messages, e.g. "an extraction"."""
+    for path in sorted(paths):
+        tag = path.name[:-len(suffix)].rpartition(".")[2] if path.name.endswith(suffix) else ""
+        if not (found := _TEMPORARY_TAG.fullmatch(tag)):
+            continue
+        host, pid = found.groups()
+        if host == host_tag() and int(pid) > 0 and process_gone(int(pid)):
+            try:
+                path.unlink(missing_ok=True)
+                print(f"Removed {path}, left by {what} that no longer runs", file=sys.stderr, flush=True)
+            except OSError:
+                pass
+        elif host != host_tag() and path not in _named:
+            _named.add(path)
+            print(f"textprefbench: warning: {path} is left by {what} of another host, container or an earlier "
+                  "version: delete it if no such process runs", file=sys.stderr, flush=True)
+
+
+def holder_gone(holder: dict) -> bool:
+    """Whether the `lock_owner` of a lock file is a process of this host and PID namespace that no longer runs: its
+    pid is unused, or used by a process that started at another time.
+
+    Containers and batch jobs (HTCondor with PID namespaces) on one host may share its name but have their own PID
+    namespace, where another one's pid means nothing: a holder of another namespace, or one that does not name its
+    namespace where this process's is known, is never gone, nor is a holder without a valid pid.
+    """
+    pid = holder.get("pid")
+    if (holder.get("host") != socket.gethostname() or isinstance(pid, bool) or not isinstance(pid, int)
+            or pid <= 0 or holder.get("pid_namespace") != pid_namespace()):  # both None without /proc
+        return False
+    if process_gone(pid):
+        return True
+    # the pid is in use, maybe by another process: compare start times
+    started, found = holder.get("process_start"), process_start(pid)
+    return isinstance(started, int) and found is not None and found != started
+
+
+def take_over(path: Path, held: dict, mine: dict) -> bool:
+    """Replace the JSON lock file `path`, read as `held` (a holder that is gone), by `mine`; True if this call did.
+
+    Processes that find the same stale lock at once must not each remove it, or one would remove the lock another
+    has just written. So each first creates a marker named after the stale content, which only one can do; the
+    winner checks that the lock still holds `held` and replaces it in one step. Only a marker holder replaces a lock,
+    so it cannot change in between. The marker is removed afterwards: a process that tries later sees another
+    content and leaves the lock alone. Hard links are not needed.
+
+    A marker holds its creator's process id. One left by a process killed during its takeover (older than
+    MARKER_STALE_S, its process gone) is passed over: the next marker, `<marker>.1` and so on, takes its place, so
+    again only one process can win, and no marker is ever removed while another process may hold it.
+    """
+    path = Path(path)
+    digest = hashlib.sha256(json.dumps(held, sort_keys=True).encode()).hexdigest()[:16]
+    first = path.with_name(f"{path.name}.taken-{digest}")
+    passed = []
+    while True:
+        marker = first.with_name(f"{first.name}.{len(passed)}") if passed else first
+        try:
+            descriptor = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            if not _stale_marker(marker):
+                return False
+            passed.append(marker)
+            continue
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            file.write(str(os.getpid()))
+        break
+    try:
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if current != held:
+            return False
+        write_json_atomic(path, mine)
+        for left in passed:  # the lock is replaced: nobody takes over `held` any more
+            left.unlink(missing_ok=True)
+        return True
+    finally:
+        marker.unlink(missing_ok=True)
+
+
+def _stale_marker(marker: Path) -> bool:
+    """Whether a takeover marker was left by a process that is gone (it is older than MARKER_STALE_S and its
+    process id, if written, no longer runs: lock takeovers happen on the lock holder's host and in its PID namespace
+    only, `holder_gone`, and the marker's name holds the lock's content)."""
+    try:
+        if time.time() - marker.stat().st_mtime < MARKER_STALE_S:
+            return False
+        text = marker.read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):  # also removed meanwhile: by a winner, after it replaced the lock
+        return False
+    # without a process id: killed before writing it
+    return not text.isdigit() or process_gone(int(text))
+
+
+def read_json(path: Path) -> object | None:
+    """The JSON value of `path`; None if the file is missing or not JSON."""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def package_versions(names) -> dict[str, str | None]:
+    """name -> the installed version of each distribution in `names` (None when it is not installed)."""
+    from importlib import metadata
+
+    found: dict[str, str | None] = {}
+    for name in names:
+        try:
+            found[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            found[name] = None
+    return found
+
+
+def iter_jsonl(path: Path) -> Iterator[dict]:
+    """Rows of a JSON Lines file one at a time, in constant memory, without an incomplete last line; none if the file
+    does not exist."""
+    try:
+        file = open(path, "rb")
+    except FileNotFoundError:
+        return
+    with file:
+        for number, line in enumerate(file, 1):
+            if not line.endswith(b"\n"):
+                return  # being written, or cut off by a killed writer
+            if line.strip():
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    raise InputError(f"{path}:{number} is not a JSON row: restore the file, or start again in "
+                                     "another run folder") from None
+                yield row
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    """Rows of a JSON Lines file in file order (`iter_jsonl`)."""
+    return list(iter_jsonl(path))
+
+
+def cut_incomplete_line(path: Path) -> None:
+    """Remove the partial last line a killed writer leaves behind. Only for the file's single writer."""
+    try:
+        file = open(path, "r+b")
+    except FileNotFoundError:
+        return
+    with file:
+        end = position = file.seek(0, os.SEEK_END)
+        while position > 0:  # search backwards, one block at a time: answer files can be large
+            start = max(0, position - BLOCK)
+            file.seek(start)
+            newline = file.read(position - start).rfind(b"\n")
+            if newline >= 0:
+                position = start + newline + 1
+                break
+            position = start
+        if position != end:
+            file.truncate(position)

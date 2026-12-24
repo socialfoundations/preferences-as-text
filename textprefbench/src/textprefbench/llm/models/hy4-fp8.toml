@@ -1,0 +1,13 @@
+# Hy4, the FP8 release. Reasons at "high" by default; the only other level is "no_think". Temperature 0.9 and top_p 1.0
+# come from its generation config. Needs vLLM 0.35.0 or newer.
+answer_after = "</think:opensource>"
+template = { reasoning_effort = "high" }
+sampling = { max_tokens = 32768 }
+
+[engine]                                  # on 8 GPUs with 180 GB
+max_model_len = 49152
+max_num_seqs = 128
+max_num_batched_tokens = 8192             # this and the next two lines: vLLM's recipe
+dtype = "bfloat16"
+attention_backend = "FLASHMLA_SPARSE"
+language_model_only = true

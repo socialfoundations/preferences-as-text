@@ -1,0 +1,108 @@
+"""The tag MLP of the benchmark (`categorical_mlp`) and the paper: scikit-learn's MLPClassifier on the pair features
+[u * v, |u - v|], Adam with early stopping on a 10% validation subset, both classes weighted the same in total
+([baselines] extra).
+
+Fits reproduce only with one thread and the same BLAS (the reduction order changes the floating-point results).
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pandas as pd
+
+from textprefbench import datasets
+from textprefbench.errors import InputError, check_int, check_number, check_seed, require
+from textprefbench.models import tag_features
+from textprefbench.models.matrix import positions, threadpool_limits
+from textprefbench.models.sampling import Sampling, benchmark_training_pairs
+
+if TYPE_CHECKING:
+    from scipy.sparse import csr_matrix
+    from sklearn.neural_network import MLPClassifier
+
+    from textprefbench.data import Benchmark
+    from textprefbench.llm.profiles import ProfileSet
+    from textprefbench.tags import TagSet
+
+# L2 penalty and negatives per positive, selected on validation NDCG@10 in the paper.
+PAPER_SETTINGS: Mapping[str, tuple[float, float]] = MappingProxyType({
+    "amazon_movies_tv": (0.001, 5),
+    "amazon_toys_games": (0.0001, 10),
+    "amazon_digital_music": (0.01, 20),
+    "goodreads_fantasy_paranormal": (0.01, 10),
+    "goodreads_history_biography": (0.0001, 5),
+    "goodreads_mystery_thriller_crime": (0.0001, 5),
+})
+
+
+def fit(X: csr_matrix, y: np.ndarray, *, hidden: tuple[int, ...] = (128,), alpha: float = 1e-4,
+        learning_rate_init: float = 1e-3, max_iter: int = 500, validation_fraction: float = 0.1,
+        balanced: bool = True, seed: int = 0, threads: int = 1) -> MLPClassifier:
+    """Fit an MLPClassifier (early stopping) on features `X` and 0/1 labels `y`; `balanced`: sample weights
+    len(y) / (2 * count of the label), float64. Runs inside `threadpool_limits(threads)`."""
+    neural = require("sklearn.neural_network", "baselines")
+    y = np.asarray(y)
+    if y.ndim != 1 or len(y) != X.shape[0] or not np.isin(y, (0, 1)).all():
+        raise InputError(f"y must hold one label 0 or 1 per row of X ({X.shape[0]} rows)")
+    counts = np.bincount(y.astype(np.intp), minlength=2)
+    if (counts == 0).any():
+        raise InputError("y needs both labels 0 and 1 to fit the MLP")
+    hidden = tuple(check_int(size, "hidden layer size", minimum=1) for size in hidden)
+    model = neural.MLPClassifier(hidden_layer_sizes=hidden, alpha=check_number(alpha, "alpha", positive=False),
+                                 learning_rate_init=check_number(learning_rate_init, "learning_rate_init"),
+                                 max_iter=check_int(max_iter, "max_iter", minimum=1), early_stopping=True,
+                                 validation_fraction=check_number(validation_fraction, "validation_fraction"),
+                                 random_state=check_seed(seed))
+    weights = (len(y) / (2.0 * counts))[y.astype(np.intp)] if balanced else None
+    with threadpool_limits(check_int(threads, "threads", minimum=1)):
+        model.fit(X, y, sample_weight=weights)
+    return model
+
+
+def predict(model: MLPClassifier, X: csr_matrix, *, threads: int = 1) -> np.ndarray:
+    """P(label 1) per row of `X`, float64, inside `threadpool_limits(threads)`."""
+    with threadpool_limits(check_int(threads, "threads", minimum=1)):
+        return model.predict_proba(X)[:, 1].astype(np.float64)
+
+
+def benchmark_mlp(bench: Benchmark, dataset: str, split: str = "test", *, alpha: float | None = None,
+                  negatives_per_positive: float | None = None, hidden: tuple[int, ...] = (128,),
+                  seed: int = 0, sampling: Sampling = "popularity", profiles: ProfileSet | None = None,
+                  tags: TagSet | None = None, allow_missing: bool = False) -> tuple[pd.DataFrame, np.ndarray, dict]:
+    """Fit on the benchmark's training pairs and score the split's candidates (HF categorical_mlp.fit_and_score):
+    (candidates in file order, float64 scores aligned with them, fit settings). `alpha` and
+    `negatives_per_positive` default to PAPER_SETTINGS (needed for other datasets); `sampling` of the negatives
+    (`sampling.benchmark_training_pairs`; the settings name it only when it is "random"). One thread. Features from
+    the published profiles and item tags, or own `profiles` and `tags` (`tag_features.benchmark_features`).
+
+    Training pairs: `sampling.benchmark_training_pairs` (test labels are never read). Predictions are made in
+    `user_order` batch order (as the reference run), then returned in file order.
+    """
+    datasets.check_split(split)
+    paper = PAPER_SETTINGS.get(dataset)
+    if paper is None and (alpha is None or negatives_per_positive is None):
+        raise InputError(f"{dataset} has no paper settings: pass alpha and negatives_per_positive")
+    alpha = paper[0] if alpha is None else alpha
+    negatives_per_positive = paper[1] if negatives_per_positive is None else negatives_per_positive
+    hidden = tuple(hidden)
+    space, users, items = tag_features.benchmark_features(bench, dataset, split, profiles=profiles, tags=tags,
+                                                          allow_missing=allow_missing)
+    pairs = benchmark_training_pairs(bench, dataset, split, negatives_per_positive, seed, sampling=sampling)
+    y = pairs.label.to_numpy()
+    with threadpool_limits(1):
+        model = fit(tag_features.pair_features(users, items, pairs), y, hidden=hidden, alpha=alpha, seed=seed)
+        candidates = bench.candidates(dataset, split)
+        position = positions(pd.Index(bench.user_order(dataset, split), dtype=object), candidates.user_id, "user")
+        order = np.argsort(position, kind="stable")
+        ordered = predict(model, tag_features.pair_features(users, items, candidates.iloc[order]))
+    scores = np.empty_like(ordered)
+    scores[order] = ordered
+    settings = {"split": split, "alpha": alpha, "negatives_per_positive": negatives_per_positive,
+                "hidden": list(hidden), "seed": seed, "n_pairs": len(y), "n_positive": int(y.sum()),
+                "n_tags": len(space.tags), "epochs": int(model.n_iter_)}
+    if sampling != "popularity":  # the published rows (HF categorical_mlp) have no sampling key
+        settings = {**settings, "sampling": sampling}
+    return candidates, scores, settings

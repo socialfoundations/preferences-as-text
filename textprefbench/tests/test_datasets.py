@@ -1,0 +1,391 @@
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+import numpy as np
+import pandas as pd
+import pyarrow.parquet as pq
+import pytest
+
+from textprefbench import datasets, fileio
+from textprefbench.errors import InputError
+
+
+def profiles(n=3):
+    return pd.DataFrame({"user_id": [f"u{k}" for k in range(n)], "profile_text": ["likes x"] * n,
+                         "tags": [["x", "y"]] * n, "writer_model": ["m"] * n})
+
+
+def candidates():
+    return pd.DataFrame({"user_id": ["u0", "u0", "u1", "u1"], "item_id": ["a1", "a2", "a1", "a3"],
+                         "label": [1, 0, 0, 1]})
+
+
+def manifest(root):
+    return json.loads((root / "MANIFEST.json").read_text())["files"]
+
+
+def test_source_of():
+    assert datasets.source_of("amazon_movies_tv") == "amazon"
+    assert datasets.source_of("goodreads_x") == "goodreads"
+    with pytest.raises(InputError, match="did you mean amazon_movies_tv"):
+        datasets.source_of("amazom_movies_tv")
+    for name in ("yelp_x", "amazon", "amazon_", "Amazon_X", "amazon_x/../y"):
+        with pytest.raises(InputError, match="unknown dataset"):
+            datasets.source_of(name)
+
+
+def test_table_path_layers():
+    assert datasets.table_path("amazon_x", "candidates", "test") == "data/core/amazon_x/candidates/test.parquet"
+    assert datasets.table_path("amazon_x", "item_text", "items") == "data/review_text/amazon_x/item_text/items.parquet"
+    assert (datasets.table_path("amazon_x", "profiler_inputs", "train")
+            == "data/review_text/amazon_x/profiler_inputs/train.parquet")
+    assert (datasets.table_path("amazon_x", "item_metadata", "items")
+            == "data/item_metadata/amazon_x/item_metadata/items.parquet")
+    assert datasets.user_order_path("amazon_x", "test") == "linking/keys/amazon_x/user_order_test.npy"
+    for parts in (("../x", "candidates", "test"), ("amazon_x", "a/b", "test"), ("amazon_x", "candidates", "")):
+        with pytest.raises(InputError, match="invalid name"):
+            datasets.table_path(*parts)
+
+
+def test_link_command_is_a_complete_command(tmp_path):
+    """The `textprefbench link` command that messages name has every required option."""
+    import shlex
+
+    from textprefbench import cli
+    from textprefbench.sources import TASKS
+
+    for task in TASKS:
+        line = datasets.link_command(task, "amazon_x", tmp_path / "out").strip("`").replace("RAW", str(tmp_path))
+        args = cli.build_parser("link").parse_args(shlex.split(line)[1:])
+        assert (args.task, args.dataset, args.raw, args.out) == (task, "amazon_x", tmp_path, tmp_path / "out")
+
+
+def test_write_dataset_layout_and_manifest(tmp_path):
+    root = datasets.write_dataset(tmp_path, "amazon_x", {("candidates", "test"): candidates(),
+                                                         ("profiles", "test"): profiles()})
+    files = manifest(root)
+    assert list(files) == sorted(files)
+    entry = files["data/core/amazon_x/candidates/test.parquet"]
+    path = root / "data/core/amazon_x/candidates/test.parquet"
+    assert entry == {"bytes": path.stat().st_size, "sha256": fileio.sha256_file(path), "rows": 4,
+                     "columns": {"user_id": "string", "item_id": "string", "label": "int8"},
+                     "dataset": "amazon_x", "table": "candidates", "split": "test"}
+    assert files["data/core/amazon_x/profiles/test.parquet"]["columns"]["tags"] == "list<element: string>"
+    parquet = pq.ParquetFile(path)
+    assert parquet.schema_arrow.metadata is None  # no pandas metadata
+    assert parquet.metadata.row_group(0).column(0).compression == "ZSTD"
+    order = np.load(root / "linking/keys/amazon_x/user_order_test.npy")
+    assert order.dtype == np.uint16 and order.tolist() == [0, 1, 2]
+    assert files["linking/keys/amazon_x/user_order_test.npy"]["sha256"] == fileio.sha256_file(
+        root / "linking/keys/amazon_x/user_order_test.npy")
+    assert not list(tmp_path.rglob("*.partial"))
+
+
+@pytest.mark.parametrize("dtype", [object, "string", "str"])
+def test_bytes_do_not_depend_on_string_dtype(tmp_path, dtype):
+    frame = candidates().astype({"user_id": dtype, "item_id": dtype})
+    reference = datasets.write_dataset(tmp_path / "ref", "amazon_x", {("candidates", "test"): candidates()})
+    other = datasets.write_dataset(tmp_path / "other", "amazon_x", {("candidates", "test"): frame})
+    assert manifest(reference) == manifest(other)
+
+
+def test_declared_types_are_cast_or_refused(tmp_path):
+    wide = candidates().astype({"label": "int64"})
+    datasets.write_dataset(tmp_path / "a", "amazon_x", {("candidates", "test"): wide})
+    assert manifest(tmp_path / "a")["data/core/amazon_x/candidates/test.parquet"]["columns"]["label"] == "int8"
+    with pytest.raises(InputError, match="column label does not fit int8"):
+        datasets.write_dataset(tmp_path / "b", "amazon_x",
+                               {("candidates", "test"): candidates().assign(label=[1, 0, 300, 1])})
+    with pytest.raises(InputError, match="column label must be int8, not double"):
+        datasets.write_dataset(tmp_path / "c", "amazon_x",
+                               {("candidates", "test"): candidates().astype({"label": float})})
+    with pytest.raises(InputError, match="needs the columns label"):
+        datasets.write_dataset(tmp_path / "d", "amazon_x", {("candidates", "test"): candidates().drop(columns="label")})
+    empty = pd.DataFrame({"user_id": pd.Series([], dtype=object), "item_id": pd.Series([], dtype=object)})
+    datasets.write_dataset(tmp_path / "e", "amazon_x", {("history", "test"): empty})
+    assert manifest(tmp_path / "e")["data/core/amazon_x/history/test.parquet"]["columns"] == {
+        "user_id": "string", "item_id": "string"}
+    with pytest.raises(InputError, match="only missing values"):
+        datasets.write_dataset(tmp_path / "f", "amazon_x", {("extra", "test"): pd.DataFrame({"x": [None, None]})})
+    for path in ("b", "c", "d", "f"):
+        assert not (tmp_path / path).exists() or not list((tmp_path / path).rglob("*"))
+
+
+def test_columns_without_values_take_the_declared_type(tmp_path):
+    no_tags = profiles().assign(tags=[[], [], []])
+    datasets.write_dataset(tmp_path / "a", "amazon_x", {("profiles", "test"): no_tags})
+    assert manifest(tmp_path / "a")["data/core/amazon_x/profiles/test.parquet"]["columns"]["tags"] == (
+        "list<element: string>")
+    assert pd.read_parquet(tmp_path / "a/data/core/amazon_x/profiles/test.parquet").tags.map(len).tolist() == [0] * 3
+    missing = profiles().assign(tags=[None, [], None], profile_text=[None] * 3)
+    arrow = datasets.to_arrow(missing, "profiles")
+    assert str(arrow.schema.field("tags").type) == "list<element: string>" and arrow["tags"].null_count == 2
+    assert str(arrow.schema.field("profile_text").type) == "string"
+    with pytest.raises(InputError, match="only missing values"):  # an undeclared column still needs a dtype
+        datasets.to_arrow(profiles().assign(extra=[[], [], []]), "profiles")
+
+
+@pytest.mark.parametrize("column, values", [("item_id", ["a1", 2, "a1", "a3"]),
+                                            ("label", [[1], 0, 0, 1]),
+                                            ("extra", [["a", 1], ["b"], [], ["c"]])])
+def test_conversion_errors_name_the_table(tmp_path, column, values):
+    with pytest.raises(InputError, match=rf"data/core/amazon_x/candidates/test.parquet: .*{column}"):
+        datasets.write_dataset(tmp_path, "amazon_x", {("candidates", "test"): candidates().assign(**{column: values})})
+    assert not list(tmp_path.rglob("*.parquet"))
+
+
+def test_extra_tables_and_columns_keep_their_types(tmp_path):
+    items = pd.DataFrame({"item_id": ["a1", "a2"], "rating_count": np.array([3, 0], dtype=np.int64),
+                          "rating_mean": [4.5, np.nan]})
+    pool = pd.DataFrame({"user_id": ["p1"], "item_id": ["a1"], "rating": np.array([4.0], dtype=np.float32)})
+    datasets.write_dataset(tmp_path, "goodreads_x", {("items", "items"): items, ("interactions", "pool"): pool})
+    files = manifest(tmp_path)
+    assert files["data/core/goodreads_x/items/items.parquet"]["columns"] == {
+        "item_id": "string", "rating_count": "int32", "rating_mean": "double"}
+    assert files["data/core/goodreads_x/interactions/pool.parquet"]["columns"]["rating"] == "float"
+
+
+def test_user_order(tmp_path):
+    datasets.write_dataset(tmp_path, "amazon_x", {("profiles", "train"): profiles()},
+                           user_order={"train": np.array([2, 0, 1], dtype=np.int64)})
+    assert np.load(tmp_path / "linking/keys/amazon_x/user_order_train.npy").tolist() == [2, 0, 1]
+    for order in ([0, 0, 1], [0, 1], [[0, 1, 2]], [0.0, 1.0, 2.0]):
+        with pytest.raises(InputError, match="permutation of range"):
+            datasets.write_dataset(tmp_path / "x", "amazon_x", {("profiles", "train"): profiles()},
+                                   user_order={"train": np.array(order)})
+    with pytest.raises(InputError, match="needs the profiles table"):
+        datasets.write_dataset(tmp_path / "y", "amazon_x", {("candidates", "test"): candidates()},
+                               user_order={"test": [0, 1]})
+
+
+def test_rewrite_same_content_and_refuse_other_content(tmp_path):
+    tables = {("candidates", "test"): candidates(), ("profiles", "test"): profiles()}
+    datasets.write_dataset(tmp_path, "amazon_x", tables)
+    before = manifest(tmp_path)
+    datasets.write_dataset(tmp_path, "amazon_x", tables)
+    assert manifest(tmp_path) == before
+    changed = {("candidates", "test"): candidates().assign(label=[0, 1, 0, 1]), ("profiles", "test"): profiles()}
+    with pytest.raises(InputError, match="exists with other content"):
+        datasets.write_dataset(tmp_path, "amazon_x", changed)
+    assert manifest(tmp_path) == before
+    path = tmp_path / "data/core/amazon_x/candidates/test.parquet"
+    assert fileio.sha256_file(path) == before["data/core/amazon_x/candidates/test.parquet"]["sha256"]
+    assert not list(tmp_path.rglob("*.partial"))
+
+
+def test_datasets_share_one_manifest(tmp_path):
+    datasets.write_dataset(tmp_path, "amazon_x", {("candidates", "test"): candidates()})
+    datasets.write_dataset(tmp_path, "goodreads_x", {("candidates", "test"): candidates()})
+    assert {entry["dataset"] for entry in manifest(tmp_path).values()} == {"amazon_x", "goodreads_x"}
+
+
+@pytest.mark.parametrize("text", ["[]", "not json", '{"files": {"../x": {}}}', '{"files": {"/x": {}}}'])
+def test_refuses_foreign_manifest(tmp_path, text):
+    (tmp_path / "MANIFEST.json").write_text(text)
+    with pytest.raises(InputError, match="not a benchmark MANIFEST.json"):
+        datasets.write_dataset(tmp_path, "amazon_x", {("candidates", "test"): candidates()})
+    with pytest.raises(InputError, match="not a benchmark MANIFEST.json"):
+        datasets.register_files(tmp_path, [])
+
+
+def test_refuses_bad_names(tmp_path):
+    with pytest.raises(InputError, match="unknown dataset"):
+        datasets.write_dataset(tmp_path / "z", "movies", {("candidates", "test"): candidates()})
+    with pytest.raises(InputError, match="unique strings"):
+        datasets.write_dataset(tmp_path / "z", "amazon_x", {("x", "y"): pd.DataFrame([[1, 2]], columns=["a", "a"])})
+
+
+def test_register_files(tmp_path):
+    (tmp_path / "weights").mkdir()
+    (tmp_path / "weights" / "w.npz").write_bytes(b"abc")
+    datasets.register_files(tmp_path, ["weights/w.npz"])
+    assert manifest(tmp_path) == {"weights/w.npz": {"bytes": 3, "sha256": hashlib.sha256(b"abc").hexdigest()}}
+    for rel in ("weights/none.npz", "../outside", "weights"):
+        with pytest.raises(InputError, match="is not a file inside"):
+            datasets.register_files(tmp_path, [rel])
+
+
+def rewrite_bytes(root, rel, **options):
+    """Rewrite a table file with other writer settings (as another pyarrow or zstd build would) and record it in
+    MANIFEST.json as that writer would have; returns the new entry."""
+    path = root / rel
+    pq.write_table(pq.read_table(path), path, **options)
+    files = manifest(root)
+    files[rel] |= {"bytes": path.stat().st_size, "sha256": fileio.sha256_file(path)}
+    fileio.write_json_atomic(root / "MANIFEST.json", {"files": files})
+    return files[rel]
+
+
+def test_rewrite_keeps_a_file_with_the_same_content_and_other_bytes(tmp_path):
+    items = pd.DataFrame({"item_id": ["a1", "a2"], "rating_count": [3, 0], "rating_mean": [4.5, np.nan],
+                          "scores": [[1.0, np.nan], []]})
+    tables = {("candidates", "test"): candidates(), ("profiles", "test"): profiles(), ("items", "items"): items}
+    datasets.write_dataset(tmp_path, "amazon_x", tables)
+    rels = ["data/core/amazon_x/candidates/test.parquet", "data/core/amazon_x/items/items.parquet"]
+    before = {rel: fileio.sha256_file(tmp_path / rel) for rel in rels}
+    for rel in rels:
+        rewrite_bytes(tmp_path, rel, compression="snappy", row_group_size=1)
+    after = manifest(tmp_path)
+    assert all(after[rel]["sha256"] != before[rel] for rel in rels)
+    datasets.write_dataset(tmp_path, "amazon_x", tables)
+    assert manifest(tmp_path) == after  # file digests, and so run identities, do not change
+    assert all(fileio.sha256_file(tmp_path / rel) == after[rel]["sha256"] for rel in rels)
+    assert not list(tmp_path.rglob("*.partial")) and not (tmp_path / datasets.LOCK).exists()
+
+
+def test_rewrite_records_the_file_on_disk(tmp_path):
+    tables = {("candidates", "test"): candidates()}
+    datasets.write_dataset(tmp_path, "amazon_x", tables)
+    rel = "data/core/amazon_x/candidates/test.parquet"
+    pq.write_table(pq.read_table(tmp_path / rel), tmp_path / rel, compression="snappy")
+    (tmp_path / "MANIFEST.json").unlink()  # e.g. a directory whose MANIFEST.json was lost
+    datasets.write_dataset(tmp_path, "amazon_x", tables)
+    entry = manifest(tmp_path)[rel]
+    assert entry["sha256"] == fileio.sha256_file(tmp_path / rel)
+    assert entry["rows"] == 4 and entry["table"] == "candidates"
+
+
+@pytest.mark.parametrize("table, frame, match", [
+    ("candidates", candidates().assign(label=[0, 1, 0, 1]), r"candidates table \(test\) of amazon_x"),
+    ("candidates", candidates().astype({"label": "int8"}).assign(extra=1), r"candidates table \(test\) of amazon_x"),
+    ("profiles", profiles().assign(tags=[["x"]] * 3), r"profiles table \(test\) of amazon_x"),
+])
+def test_rewrite_refuses_other_content_and_names_the_table(tmp_path, table, frame, match):
+    tables = {("candidates", "test"): candidates(), ("profiles", "test"): profiles()}
+    datasets.write_dataset(tmp_path, "amazon_x", tables)
+    rewrite_bytes(tmp_path, datasets.table_path("amazon_x", table, "test"), compression="snappy")
+    before = manifest(tmp_path)
+    with pytest.raises(InputError, match=rf"\(the {match}\) exists with other content"):
+        datasets.write_dataset(tmp_path, "amazon_x", tables | {(table, "test"): frame})
+    assert manifest(tmp_path) == before and not list(tmp_path.rglob("*.partial"))
+
+
+def test_rewrite_compares_the_user_order(tmp_path):
+    datasets.write_dataset(tmp_path, "amazon_x", {("profiles", "test"): profiles()}, user_order={"test": [2, 0, 1]})
+    before = manifest(tmp_path)
+    datasets.write_dataset(tmp_path, "amazon_x", {("profiles", "test"): profiles()}, user_order={"test": [2, 0, 1]})
+    assert manifest(tmp_path) == before
+    with pytest.raises(InputError, match=r"\(the user_order \(test\) of amazon_x\) exists with other content"):
+        datasets.write_dataset(tmp_path, "amazon_x", {("profiles", "test"): profiles()}, user_order={"test": [1, 0, 2]})
+    assert np.load(tmp_path / "linking/keys/amazon_x/user_order_test.npy").tolist() == [2, 0, 1]
+
+
+WRITER = """
+import sys
+from pathlib import Path
+import pandas as pd
+from textprefbench import datasets
+root, names = Path(sys.argv[1]), sys.argv[2:]
+for name in names:
+    frame = pd.DataFrame({"user_id": [f"u{k}" for k in range(50)], "item_id": [name] * 50, "label": [0, 1] * 25})
+    datasets.write_dataset(root, name, {("candidates", "test"): frame, ("history", "test"): frame[["user_id"]]
+                                        .assign(item_id=name)})
+"""
+
+
+def writer(root, *names):
+    env = os.environ | {"PYTHONPATH": os.pathsep.join(sys.path)}
+    return subprocess.Popen([sys.executable, "-c", WRITER, str(root), *names], env=env)
+
+
+def test_concurrent_writers_keep_every_manifest_entry(tmp_path):
+    names = [[f"amazon_p{process}_{k}" for k in range(8)] for process in range(4)]
+    processes = [writer(tmp_path, *group) for group in names]
+    assert [process.wait(timeout=120) for process in processes] == [0] * 4
+    files = manifest(tmp_path)
+    on_disk = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*.parquet"))
+    assert sorted(files) == on_disk and len(on_disk) == 2 * 32
+    assert not (tmp_path / datasets.LOCK).exists()
+
+
+def test_a_writer_waits_for_the_lock(tmp_path):
+    datasets.write_dataset(tmp_path, "goodreads_x", {("candidates", "test"): candidates()})
+    with datasets._manifest_lock(tmp_path):
+        process = writer(tmp_path, "amazon_w")
+        time.sleep(3)  # long enough for the writer to reach the lock
+        assert process.poll() is None and "data/core/amazon_w/candidates/test.parquet" not in manifest(tmp_path)
+    assert process.wait(timeout=120) == 0
+    assert {entry.get("dataset") for entry in manifest(tmp_path).values()} == {"goodreads_x", "amazon_w"}
+
+
+def claim_dead_lock(root):
+    """A MANIFEST lock of a process of this host and PID namespace that has exited."""
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    fileio.claim_json(root / datasets.LOCK, {"host": socket.gethostname(), "pid": dead.pid, "token": "x",
+                                             "pid_namespace": fileio.pid_namespace()})
+
+
+def test_lock_of_a_dead_process_is_taken_over(tmp_path):
+    claim_dead_lock(tmp_path)
+    datasets.write_dataset(tmp_path, "amazon_x", {("candidates", "test"): candidates()})
+    assert "data/core/amazon_x/candidates/test.parquet" in manifest(tmp_path)
+    assert not (tmp_path / datasets.LOCK).exists()
+
+
+def test_one_writer_takes_over_a_dead_lock(tmp_path):
+    """Writers that find the same dead lock at once: only one enters, the others wait for it (no manifest entry is
+    lost to two read-modify-writes at a time)."""
+    claim_dead_lock(tmp_path)
+    start, inside, most = threading.Barrier(12), [0], [0]
+    guard = threading.Lock()
+
+    def enter():
+        start.wait()
+        with datasets._manifest_lock(tmp_path):
+            with guard:
+                inside[0] += 1
+                most[0] = max(most[0], inside[0])
+            time.sleep(0.05)
+            with guard:
+                inside[0] -= 1
+
+    threads = [threading.Thread(target=enter) for _ in range(12)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert most == [1] and not (tmp_path / datasets.LOCK).exists()
+    assert [p.name for p in tmp_path.iterdir()] == []
+
+
+def test_lock_held_elsewhere_times_out(tmp_path, monkeypatch):
+    monkeypatch.setattr(datasets, "LOCK_TIMEOUT", 0.2)
+    fileio.claim_json(tmp_path / datasets.LOCK, {"host": "elsewhere", "pid": 1, "token": "x"})
+    with pytest.raises(InputError, match="is held by process 1 on elsewhere: wait for that writer"):
+        datasets.write_dataset(tmp_path, "amazon_x", {("candidates", "test"): candidates()})
+    assert not (tmp_path / "data/core/amazon_x/candidates/test.parquet").exists()
+    assert not list(tmp_path.rglob("*.partial"))
+    (tmp_path / datasets.LOCK).write_text("not json")
+    with pytest.raises(InputError, match="is held by process None"):
+        datasets.register_files(tmp_path, [])
+
+
+@pytest.mark.benchmark
+def test_real_core_tables_round_trip(benchmark_root, tmp_path):
+    """write_dataset on one dataset's real core tables and user_order gives the benchmark's tables, schemas,
+    MANIFEST columns and rows, and user_order bytes."""
+    dataset = "goodreads_history_biography"
+    reference = manifest(benchmark_root)
+    rels = sorted(rel for rel, entry in reference.items()
+                  if entry.get("dataset") == dataset and rel.startswith("data/core/"))
+    assert len(rels) == 10
+    tables = {(reference[rel]["table"], reference[rel]["split"]): pd.read_parquet(benchmark_root / rel) for rel in rels}
+    orders = {split: np.load(benchmark_root / datasets.user_order_path(dataset, split)) for split in datasets.SPLITS}
+    datasets.write_dataset(tmp_path, dataset, tables, user_order=orders)
+    written = manifest(tmp_path)
+    for rel in rels:
+        mine, theirs = pq.read_table(tmp_path / rel), pq.read_table(benchmark_root / rel)
+        assert mine.schema.remove_metadata().equals(theirs.schema.remove_metadata()), rel
+        assert mine.equals(theirs), rel
+        assert {key: written[rel][key] for key in ("rows", "columns", "dataset", "table", "split")} == {
+            key: reference[rel][key] for key in ("rows", "columns", "dataset", "table", "split")}, rel
+    for split in datasets.SPLITS:
+        rel = datasets.user_order_path(dataset, split)
+        assert (tmp_path / rel).read_bytes() == (benchmark_root / rel).read_bytes()

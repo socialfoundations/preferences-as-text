@@ -1,0 +1,7 @@
+# The sdist holds the package, its docs and its changelog. The tests are not in it: they need the repository (shared
+# fixtures, goldens, and for some the paper layer or the tag paper-reproduction), so run them from a clone.
+include CHANGELOG.md
+graft docs
+prune tests
+prune tools
+global-exclude __pycache__ *.py[cod] .DS_Store

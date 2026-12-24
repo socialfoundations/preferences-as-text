@@ -1,0 +1,49 @@
+{
+ "model": "thinkingmachines--Inkling-Small",
+ "dataset": "amazon_digital_music",
+ "split": "test",
+ "max_users": null,
+ "shard": "0/1",
+ "attempts": 5,
+ "items": "public descriptions",
+ "benchmark_manifest_sha256": "677b0c15bae8c976cc83db88ce29add6e69fe59fbd013998edd836d96e6bcd24",
+ "answer_after": "<|content_text|>",
+ "template": {
+  "reasoning_effort": 0.9
+ },
+ "sampling": {
+  "max_tokens": 16384,
+  "temperature": 0.6,
+  "top_p": 0.95,
+  "top_k": 20,
+  "stop_token_ids": [
+   200006
+  ]
+ },
+ "sessions": [
+  {
+   "started": "2026-12-18T15:29:03Z",
+   "model_path": "/models/thinkingmachines--Inkling-Small",
+   "gpus": "4 x NVIDIA B200",
+   "engine": {
+    "max_model_len": 32768,
+    "max_num_seqs": 256,
+    "max_num_batched_tokens": 16384,
+    "gpu_memory_utilization": 0.9,
+    "enable_prefix_caching": true,
+    "kernel_config": {
+     "moe_backend": "triton"
+    }
+   },
+   "seed": 0,
+   "sampling": "SamplingParams(n=1, presence_penalty=0.0, frequency_penalty=0.0, repetition_penalty=1.0, temperature=0.6, watermarking=None, top_p=0.95, top_k=20, min_p=0.0, seed=None, stop=[], stop_token_ids=[200006], bad_words=[], thinking_token_budget=None, include_stop_str_in_output=False, ignore_eos=False, max_tokens=16384, min_tokens=0, logprobs=None, prompt_logprobs=None, skip_special_tokens=False, spaces_between_special_tokens=True, structured_outputs=None, extra_args=None)",
+   "load_s": 582,
+   "versions": {
+    "prefs-bench": "0.1.0",
+    "vllm": "0.34.0",
+    "torch": "2.14.0",
+    "transformers": "5.22.2"
+   }
+  }
+ ]
+}
