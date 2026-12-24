@@ -307,8 +307,9 @@ def merged(path: Path, scored: Sequence[Scored], *, bench: Benchmark | None = No
     or run are kept per dataset (as reference_results.json does for clicks_1m and the MLP); file methods have none. A
     method's rows of the matched users or of a tune study are marked (`"rows": "matched"` or `"study"`), and rows of
     one kind never replace or join those of another under one method (InputError), nor rows of one split those of
-    another split with other settings (the settings are per dataset). Refuses a path inside the download or the link
-    output of `bench`. One writer at a time: two concurrent saves to one file may lose one's rows."""
+    another split with other settings (the settings are per dataset); the study rows of a file, those saved before
+    included, use one tie mode. Refuses a path inside the download or the link output of `bench`. One writer at a
+    time: two concurrent saves to one file may lose one's rows."""
     path = Path(path)
     if bench is not None and (folder := _protected(path, bench)) is not None:
         raise InputError(f"--save {path} is inside {folder}: write the results elsewhere")
@@ -333,6 +334,11 @@ def merged(path: Path, scored: Sequence[Scored], *, bench: Benchmark | None = No
         else:
             settings.pop(row.dataset, None)
         entry["results"].setdefault(row.dataset, {})[row.split] = row.result
+    modes = sorted({str(settings.get("ties")) for entry in saved.values() if entry.get("rows") == "study"
+                    for settings in entry["settings"].values() if isinstance(settings, dict)})
+    if len(modes) > 1:
+        raise InputError(f"--save {path} would hold study rows of the tie modes {', '.join(modes)}: save the study "
+                         "rows of each tie mode to another file")
     return json.loads(json.dumps(saved, sort_keys=True))
 
 

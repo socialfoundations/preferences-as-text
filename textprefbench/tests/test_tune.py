@@ -406,3 +406,19 @@ def test_collect_scores_text_runs_with_the_tie_mode_of_the_selections(bench, tmp
     tune.select(bench, other, "amazon_x", out)
     with pytest.raises(InputError, match=r"use different tie modes \(average, numpy-2.3.5\)"):
         tune.collect(bench, out)
+
+
+def test_study_rows_saved_in_two_calls_keep_one_tie_mode(bench, tmp_path):
+    """The study rows a file holds already count: rows of another tie mode are refused, the file left as it was."""
+    path = tmp_path / "study.json"
+    for ties, method in (("average", "popularity"), ("numpy-2.3.5", "tag_overlap")):
+        out = tmp_path / ties
+        point = tune.grid(method)
+        tune.fit(bench, point, point.configs()[0], "amazon_x", out, ties=ties)
+        tune.select(bench, point, "amazon_x", out)
+        if ties == "average":
+            baselines.save(path, tune.collect(bench, out))
+    saved = path.read_bytes()
+    with pytest.raises(InputError, match=r"would hold study rows of the tie modes average, numpy-2.3.5"):
+        baselines.save(path, tune.collect(bench, out))
+    assert path.read_bytes() == saved
