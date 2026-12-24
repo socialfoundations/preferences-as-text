@@ -239,16 +239,34 @@ def test_derive_resumes_from_its_chunks(linked_bench, tmp_path, monkeypatch):
     assert [call for call in other.model.calls if call[1] is not None] == [] and not work.exists()
 
 
-def test_derive_removes_only_its_checkpoints(linked_bench, tmp_path):
+def test_derive_removes_only_its_checkpoints(linked_bench, tmp_path, monkeypatch):
+    """Only files named as the chunks of `embed_items` and their temporaries are removed, by the derive that completes
+    both vocabularies; a derive with nothing to do removes nothing, and a link as .work is refused."""
+    monkeypatch.setattr(tags, "CHUNK", 20)
     out = tmp_path / "tags"
-    tags.derive(linked_bench, "amazon_x", out, embedder(), batch_size=10)
     work = out / "amazon_x" / ".work"
-    work.mkdir()
-    chunk, temporary, other = work / "emb-0123456789abcdef-0.npy", work / ".emb-0-0.npy.ab12.tmp", work / "notes.txt"
-    for path in (chunk, temporary, other):
+    stale = [work / "emb-0123456789abcdef-0.npy", work / f".emb-0123456789abcdef-0.npy.{'ab' * 16}.tmp"]
+    others = [work / name for name in ("notes.txt", "emb-project.npy", ".emb-debug.npy.manual.tmp",
+                                       ".emb-0-0.npy.ab12.tmp")]
+    work.mkdir(parents=True)
+    for path in (*stale, *others):
         path.write_bytes(b"x")
-    tags.derive(linked_bench, "amazon_x", out, embedder(), batch_size=10)  # nothing to derive
-    assert not chunk.exists() and not temporary.exists() and other.read_bytes() == b"x"
+    tags.derive(linked_bench, "amazon_x", out, embedder(), batch_size=10, splits=["train"])
+    assert not any(path.exists() for path in stale) and len(tags._checkpoints(work)) == 4  # this derive's chunks
+    tags.derive(linked_bench, "amazon_x", out, embedder(), batch_size=10, splits=["test"])
+    assert tags._checkpoints(work) == set() and all(path.read_bytes() == b"x" for path in others)
+    for path in stale:
+        path.write_bytes(b"x")
+    tags.derive(linked_bench, "amazon_x", out, embedder(), batch_size=10)  # nothing to derive: nothing removed
+    assert all(path.read_bytes() == b"x" for path in (*stale, *others))
+    elsewhere = tmp_path / "elsewhere"
+    work.rename(elsewhere)
+    work.symlink_to(elsewhere, target_is_directory=True)
+    path = tags.tags_path(out, "amazon_x", "test")
+    path.unlink()
+    with pytest.raises(InputError, match=r"\.work is a link: the checkpoints of a derive go in a folder of its own"):
+        tags.derive(linked_bench, "amazon_x", out, embedder(), batch_size=10)
+    assert all((elsewhere / path.name).read_bytes() == b"x" for path in (*stale, *others))
 
 
 def test_provenance_is_bound_to_its_table(linked_bench, tmp_path, monkeypatch):

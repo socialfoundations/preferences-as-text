@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sys
 import time
 from collections.abc import Sequence
@@ -47,6 +48,8 @@ _PROVENANCE_ONLY = ("version", "versions", "device", "dtype", "seconds")  # not 
 SHARED_SETTINGS = ("format", "k", "n_items", "embedder", "embedder_revision", "embedder_commit", "batch_size",
                    "encode_batch", "query_prompt", "item_text")
 _WORK = ".work"
+# The exact names of embed_items' chunk files and of their temporaries (fileio.write_atomic): only these are removed.
+_CHECKPOINT = re.compile(r"emb-[0-9a-f]{16}-\d+\.npy|\.emb-[0-9a-f]{16}-\d+\.npy\.[0-9a-f]{32}\.tmp")
 COLUMNS = ("item_id", "vocabulary", "tags")  # of an item tags table and of its digest
 _VERSIONS = ("torch", "transformers", "sentence-transformers", "numpy")  # recorded in a derive's provenance
 
@@ -242,7 +245,7 @@ def embed_items(embedder: Embedder, texts: Sequence[str], *, prompt: str, batch_
 
     With `work`, blocks are saved in chunk files of whole blocks (`emb-<key>-<n>.npy`), so a job stopped half-way
     resumes from the last chunk. A chunk's key covers the embedder, its commit, device and dtype, the prompt, the
-    block sizes and the chunk's texts; files of other keys are removed."""
+    block sizes and the chunk's texts; chunk files of other keys are removed, and no other file (`_CHECKPOINT`)."""
     texts = list(texts)
     batch_size = check_int(batch_size, "batch_size", minimum=1)
     per_chunk = max(1, CHUNK // batch_size) * batch_size
@@ -253,8 +256,11 @@ def embed_items(embedder: Embedder, texts: Sequence[str], *, prompt: str, batch_
     files = [None if work is None else Path(work) / f"emb-{_key(base, texts[start:start + per_chunk])}-{n}.npy"
              for n, start in enumerate(starts)]
     if work is not None:
+        if Path(work).is_symlink():
+            raise InputError(f"{work} is a link: the checkpoints of a derive go in a folder of its own; remove the "
+                             "link")
         Path(work).mkdir(parents=True, exist_ok=True)
-        for stale in set(Path(work).glob("emb-*.npy")) - set(files):
+        for stale in _checkpoints(Path(work)) - set(files):
             stale.unlink(missing_ok=True)
     out = []
     for start, path in zip(starts, files):
@@ -298,11 +304,12 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
 
     A split whose files exist with the same identity (inputs, embedder, k, batch size) is kept; with another identity
     it is an InputError ("use another --out"), as is a split of the folder not written now whose settings
-    (SHARED_SETTINGS) differ. Item embeddings are checkpointed in `<out>/<ds>/.work`; these files (and the folder,
-    if nothing else is in it) are removed once both vocabularies are written, so a stopped job, or the other split's
-    derive later, reuses them. One writer per dataset folder (a lock; `steal` takes over the lock of a job that is
-    gone). Tags matched to own profiles may quote private text: `out` must be outside a clone of the repository or
-    ignored by git (`fileio.check_private`), and its new folders are created 0700."""
+    (SHARED_SETTINGS) differ. Item embeddings are checkpointed in `<out>/<ds>/.work` (a folder, not a link); these
+    files (and the folder, if nothing else is in it) are removed by the derive that completes both vocabularies, so
+    a stopped job, or the other split's derive later, reuses them. One writer per dataset folder (a lock; `steal`
+    takes over the lock of a job that is gone). Tags matched to own profiles may quote private text: `out` must be
+    outside a clone of the repository or ignored by git (`fileio.check_private`), and its new folders are created
+    0700."""
     from textprefbench.llm.store import ShardLock
 
     fileio.check_private(out)
@@ -325,8 +332,8 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
                     **wanted[split], "table": identity.table_digest(arrow), "version": __version__,
                     "versions": fileio.package_versions(_VERSIONS), "device": embedder.device,
                     "dtype": embedder.dtype, "seconds": round(time.monotonic() - started, 1)})
-        if all(tags_path(out, dataset, split).is_file() for split in datasets.SPLITS):
-            _remove_checkpoints(folder / _WORK)
+            if all(tags_path(out, dataset, split).is_file() for split in datasets.SPLITS):
+                _remove_checkpoints(folder / _WORK)
     return [tags_path(out, dataset, split) for split in wanted]
 
 
@@ -587,9 +594,14 @@ def _file_digest(path: Path, split: str) -> str | None:
         return None
 
 
+def _checkpoints(work: Path) -> set[Path]:
+    """The chunk files of `embed_items` in `work`, and their temporaries."""
+    return {path for path in work.iterdir() if _CHECKPOINT.fullmatch(path.name)}
+
+
 def _remove_checkpoints(work: Path) -> None:
     """Remove the chunk files of `embed_items` (and their temporaries) from `work`, then `work` if it is empty."""
-    for path in [*work.glob("emb-*.npy"), *work.glob(".emb-*.npy.*.tmp")]:
+    for path in _checkpoints(work):
         path.unlink(missing_ok=True)
     try:
         work.rmdir()
