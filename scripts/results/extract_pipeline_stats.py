@@ -2,8 +2,9 @@
 """Extract per-dataset pipeline statistics (interaction counts, API cost of the selected runs) from ``results/``.
 
 Pure read-only helper: walks
-``results/<dataset>/{test,validation}/all-selected-models_sel-<slug>/`` (the
-selection-metric-stamped symlinks dir written by summarize_best_results.py)
+``results/<dataset>/{test,validation}/<symlinks-dir>_sel-<slug>/`` (the
+selection-metric-stamped symlinks dir written by summarize_best_results.py; ``--symlinks-dir``, default
+``all-selected-models``)
 and matching step-0 split-stats JSON logs, then emits per-dataset italic stat lines.
 
 Numbers collected per dataset:
@@ -25,6 +26,8 @@ Usage
 -----
     python scripts/results/extract_pipeline_stats.py --all
     python scripts/results/extract_pipeline_stats.py --dataset-dir results/amazon_Digital_Music_gpt-5
+    python scripts/results/extract_pipeline_stats.py --all --selection-metric user_wise_ndcg_at_10 \
+        --symlinks-dir all-selected-models-cf-train-interactions-1M
 """
 from __future__ import annotations
 
@@ -153,13 +156,17 @@ def _model_label(model_name: str) -> str:
     return model_name
 
 
-def _extract_dataset(dataset_root: Path,
-                     selection_metric: str = "user_wise_auc") -> dict[str, Any]:
+def _extract_dataset(dataset_root: Path, selection_metric: str = "user_wise_auc",
+                     symlinks_dir: str = "all-selected-models") -> dict[str, Any]:
     """Collect all stats for a single dataset and return a dict."""
     out: dict[str, Any] = {"dataset": dataset_root.name}
 
-    variant = selected_models_dirname("all-selected-models", selection_metric)
+    variant = selected_models_dirname(symlinks_dir, selection_metric)
     test_root = dataset_root / "test" / variant
+    if not test_root.is_dir():
+        found = sorted(p.name for p in (dataset_root / "test").glob("all-selected-models*_sel-*") if p.is_dir())
+        print(f"WARNING: {dataset_root.name}: no selection directory {variant}; found {', '.join(found) or 'none'} "
+              "(pass --symlinks-dir and --selection-metric)", file=sys.stderr)
     val_root = dataset_root / "validation" / variant
     test_summary = test_root / "SUMMARY.md"
     val_summary = val_root / "SUMMARY.md"
@@ -373,9 +380,12 @@ def main() -> None:
         choices=["user_wise_auc", "user_wise_mrr", "user_wise_ndcg_at_10"],
         help=("Selection metric used to pick the on-disk SUMMARY.md "
               "(default: user_wise_auc). The variant dir name is auto-derived "
-              "as `all-selected-models_sel-<slug>` to match the convention "
+              "as `<symlinks-dir>_sel-<slug>` to match the convention "
               "written by summarize_best_results.py."),
     )
+    parser.add_argument("--symlinks-dir", default="all-selected-models",
+                        help="--symlinks-dir of summarize_best_results.py, e.g. "
+                             "all-selected-models-cf-train-interactions-1M (default: all-selected-models)")
     args = parser.parse_args()
 
     if args.all:
@@ -391,7 +401,7 @@ def main() -> None:
         if not d.exists():
             print(f"WARNING: dataset dir not found: {d}", file=sys.stderr)
             continue
-        stats = _extract_dataset(d, args.selection_metric)
+        stats = _extract_dataset(d, args.selection_metric, args.symlinks_dir)
         results.append(stats)
 
     if args.format == "json":

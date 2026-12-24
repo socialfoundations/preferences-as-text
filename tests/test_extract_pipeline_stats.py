@@ -12,3 +12,18 @@ def test_runs_without_a_cost_show_their_calls_and_tokens():
                     "recorded).*")
     paper = stats._render_line({"llm_test_model": "gpt-5", "llm_test_cost": 0.0})
     assert paper == "*Pipeline stats: test LLM (gpt-5) " + stats._fmt_cost(0.0) + " (0 API calls, cached).*"
+
+
+def test_selection_directories_of_the_pipeline_docs(tmp_path, capsys):
+    """docs/pipeline.md selects into all-selected-models-cf-train-interactions-<cap>: --symlinks-dir reads them, and
+    a missing default directory names the selection directories that exist."""
+    variant = "all-selected-models-cf-train-interactions-1M_sel-ndcg-at-10"
+    folder = tmp_path / "test" / variant
+    (folder / "r").mkdir(parents=True)
+    (folder / "SUMMARY.md").write_text("## Run Directories\n\n| Model | Validation | Test |\n| --- | --- | --- |\n"
+                                       "| LLM (gpt-5) | - | `r` |\n")
+    (folder / "r" / "x_eval_stats.json").write_text('{"data_details": {"n_eval_samples": 5300}}')
+    found = stats._extract_dataset(tmp_path, "user_wise_ndcg_at_10", "all-selected-models-cf-train-interactions-1M")
+    assert found["_test_runs"] == {"LLM (gpt-5)": "r"} and found["test_n_eval_samples"] == 5300
+    assert stats._extract_dataset(tmp_path, "user_wise_ndcg_at_10")["_test_runs"] == {}
+    assert f"no selection directory all-selected-models_sel-ndcg-at-10; found {variant}" in capsys.readouterr().err
