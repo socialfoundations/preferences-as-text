@@ -25,7 +25,7 @@ TYPO_CUTOFF = 0.9  # `preview --template` takes a name this close to a benchmark
 
 def configure(command: str, parser: argparse.ArgumentParser) -> None:
     """Add the arguments of `command` and set its `handler`."""
-    _common.add_data(parser)
+    _common.add_data(parser, folder=command != "download")  # download: --local-dir
     if command == "download":
         parser.add_argument("--include", action="append", choices=(*PARTS, "all"), metavar="PART",
                             help="part to fetch: core (the tables, ~66 MB), baselines (ALS weights and prediction "

@@ -48,6 +48,8 @@ def test_download_prints_the_parts(root, capsys, monkeypatch, tmp_path):
     assert code == 0 and calls[-1]["include"] == ["all"] and len(out.splitlines()) == 4
     assert textprefbench(capsys, "download")[0] == 0 and calls[-1]["include"] == ["core"]
     assert textprefbench(capsys, "download", "--include", "weights")[0] == 2
+    code, _, err = textprefbench(capsys, "download", "--data", tmp_path / "local")  # not a destination
+    assert code == 2 and "unrecognized arguments: --data" in err and len(calls) == 3
 
 
 def test_preview_shows_the_first_chat(root, capsys):

@@ -49,12 +49,13 @@ def key_value(text: str) -> str:
     return text
 
 
-def add_data(parser: argparse.ArgumentParser) -> argparse._ArgumentGroup:
-    """--data, --revision, --offline."""
+def add_data(parser: argparse.ArgumentParser, *, folder: bool = True) -> argparse._ArgumentGroup:
+    """--data (with `folder`), --revision, --offline."""
     group = parser.add_argument_group("data")
-    group.add_argument("--data", type=Path, metavar="PATH",
-                       help="benchmark download or dataset directory (default: $TEXTPREFBENCH_DATA, else the "
-                            "Hugging Face cache, else download)")
+    if folder:
+        group.add_argument("--data", type=Path, metavar="PATH",
+                           help="benchmark download or dataset directory (default: $TEXTPREFBENCH_DATA, else the "
+                                "Hugging Face cache, else download)")
     group.add_argument("--revision", metavar="REV",
                        help="benchmark revision on the Hugging Face Hub (default: the tested one; with a folder, the "
                             "folder's)")
