@@ -371,6 +371,10 @@ def test_collect_scores_text_runs_with_the_report_metrics(bench, tmp_path):
     rows = tune.collect(data.Benchmark(bench.root), out, runs={"text_mine": tmp_path / "run"})
     assert [(row.method, row.dataset) for row in rows] == [("text_mine", "amazon_x")]
     assert rows[0].result == metrics.summarise(candidates, np.array(values), metrics=tune.REPORT_METRICS)
+    for wrong in (tmp_path / "run" / "amazon_x", tmp_path / "empty"):  # one level too deep; no test split
+        (tmp_path / "empty" / "amazon_x" / "train").mkdir(parents=True, exist_ok=True)
+        with pytest.raises(InputError, match=rf"--runs text_mine={wrong} holds no <dataset>/test folder"):
+            tune.collect(data.Benchmark(bench.root), out, runs={"text_mine": wrong})
 
 
 def test_collect_scores_text_runs_with_the_tie_mode_of_the_selections(bench, tmp_path):

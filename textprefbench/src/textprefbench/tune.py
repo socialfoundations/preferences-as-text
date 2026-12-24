@@ -355,7 +355,8 @@ def collect(bench: Benchmark, out: Path, *, runs: Mapping[str, Path] | None = No
     """The selected test rows of every `<out>/<grid>/<dataset>/selected.json` (method key = grid name), each
     checked against its predictions file and the current candidates (IntegrityError if the file or the summary
     differs), plus the runs of `runs` (text_<name> -> run folder, scored by `baselines.score`) on the datasets they
-    hold, with the tie mode of the selections (InputError if they use several); every summary has REPORT_METRICS.
+    hold (InputError for a folder that holds none), with the tie mode of the selections (InputError if they use
+    several); every summary has REPORT_METRICS.
     Settings per row: grid, config, config id, inputs, profiles, tags, ties, the train summary and the selection
     (`selection`: metric, n_configs, missing, partial, train inputs_sha256); a run's settings get its tie mode.
     Every row is a study row (`rows="study"`)."""
@@ -369,12 +370,15 @@ def collect(bench: Benchmark, out: Path, *, runs: Mapping[str, Path] | None = No
     ties = modes[0] if modes else "average"
     options = baselines.Options(runs=dict(runs or {}))
     for key, folder in options.runs.items():
-        for dataset in bench.datasets:
-            if (folder / dataset / "test").is_dir():
-                found = baselines.score(bench, key, dataset, "test", options=options)
-                summary = metrics.summarise(found.candidates, found.scores, metrics=REPORT_METRICS, ties=ties)
-                rows.append(dataclasses.replace(found, settings={**found.settings, "ties": ties}, result=summary,
-                                                rows="study"))
+        held = [dataset for dataset in bench.datasets if (folder / dataset / "test").is_dir()]
+        if not held:
+            raise InputError(f"--runs {key}={folder} holds no <dataset>/test folder of a dataset of {bench.root}: "
+                             "pass the --out folder of a `textprefbench run` on the test split")
+        for dataset in held:
+            found = baselines.score(bench, key, dataset, "test", options=options)
+            summary = metrics.summarise(found.candidates, found.scores, metrics=REPORT_METRICS, ties=ties)
+            rows.append(dataclasses.replace(found, settings={**found.settings, "ties": ties}, result=summary,
+                                            rows="study"))
     return rows
 
 
