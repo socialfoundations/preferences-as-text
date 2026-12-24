@@ -279,13 +279,19 @@ def _sampling_values(effective: str) -> dict:
     return found
 
 
-def _optional(bench: Benchmark, runs: dict[Path, dict], run: dict, api: bool) -> dict:
-    """The settings a leaderboard row has only for some runs: retry_request, profiles, model_returned."""
-    found = {}
+def _optional(bench: Benchmark, runs: dict[Path, dict], first: dict[str, dict], names: Sequence[str],
+              api: bool) -> dict:
+    """The settings a leaderboard row has only for some runs: retry_request, profiles (the writer of each dataset's
+    own profiles, by dataset if they differ), model_returned. `first`: a run of each dataset, `names` in row order."""
+    found, run = {}, first[names[0]]
     if run.get("retry_request"):
         found["retry_request"] = run["retry_request"]
     if run.get("profiles", "benchmark") == "own":
-        found["profiles"] = "own, written by " + str(identity.resolve_inputs(run, bench).get("profiles_writer"))
+        writers = {name: str(identity.resolve_inputs(first[name], bench).get("profiles_writer")) for name in names}
+        if len(set(writers.values())) == 1:
+            found["profiles"] = "own, written by " + writers[names[0]]
+        else:
+            found["profiles"] = "own, written by " + ", ".join(f"{writer} ({name})" for name, writer in writers.items())
     if api:
         returned = {row["model"] for part in runs for row in iter_jsonl(part / REASONING) if row.get("model")}
         if returned:
@@ -333,6 +339,6 @@ def leaderboard_entry(bench: Benchmark, out: Path, split: str = "test", *, revis
     elif not api:
         print(f"textprefbench: warning: {out} records no revision of the model (model_commit): the row has none; "
               "give the commit of the weights as revision", file=sys.stderr, flush=True)
-    settings |= _optional(bench, runs, run, api)
+    settings |= _optional(bench, runs, first, names, api)
     return {"results": {name: {split: {key: row[key] for key in LEADERBOARD_METRICS}} for name, row in rows.items()},
             "settings": dict(sorted(settings.items()))}

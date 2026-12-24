@@ -378,6 +378,19 @@ def test_profile_export_and_run_with_own_profiles(root, tmp_path, capsys, monkey
     assert code == 0 and exported.profile_text.iloc[0] in text
 
 
+def test_the_leaderboard_names_the_writer_of_each_dataset(root, tmp_path, capsys):
+    bench = Benchmark(root)
+    for dataset in bench.datasets:
+        fakes.write_own_profiles(bench, tmp_path / "own", datasets=[dataset], writer=f"writer/{dataset}")
+    base = ["--data", root, "--max-users", 3, "--backend", "stub", "--profiles", tmp_path / "own"]
+    assert textprefbench(capsys, "run", *base, "--out", tmp_path / "scores")[0] == 0
+    assert results.leaderboard_entry(bench, tmp_path / "scores")["settings"]["profiles"] == (
+        "own, written by writer/amazon_x (amazon_x), writer/goodreads_x (goodreads_x)")
+    assert textprefbench(capsys, "run", *base, "--dataset", "amazon_x", "--out", tmp_path / "one")[0] == 0
+    assert results.leaderboard_entry(bench, tmp_path / "one")["settings"]["profiles"] == (
+        "own, written by writer/amazon_x")
+
+
 def test_a_dataset_that_cannot_be_exported_does_not_stop_the_others(root, tmp_path, capsys, monkeypatch):
     from textprefbench.errors import InputError
     from textprefbench.llm import profiles
