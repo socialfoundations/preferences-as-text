@@ -4,6 +4,7 @@ from __future__ import annotations
 import multiprocessing
 import os
 import sqlite3
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -74,12 +75,13 @@ def _copy_and_size(args) -> int:
     return local_copy(db, tmp_dir).stat().st_size
 
 
-def test_local_copy_whole_under_concurrent_copies(tmp_path, db):
+def test_local_copy_whole_under_concurrent_copies(tmp_path, db, monkeypatch):
     """Processes copying one database into one directory each get a whole copy; no partial file is left."""
     tmp_dir = tmp_path / "shared"
     with multiprocessing.get_context("spawn").Pool(4) as pool:
         sizes = pool.map(_copy_and_size, [(db, tmp_dir)] * 8)
     assert sizes == [db.stat().st_size] * 8
+    monkeypatch.setattr(fileio, "SETTLED_S", 0.0)  # stamp the copy of the database just written
     copy = local_copy(db, tmp_dir)
     assert sorted(p.name for p in tmp_dir.iterdir()) == sorted([copy.name, copy.name + ".lock", copy.name + ".source"])
     assert copy.read_bytes() == db.read_bytes()
@@ -128,18 +130,36 @@ def test_local_copy_never_reads_another_database(tmp_path, monkeypatch):
 
 
 def test_local_copy_refresh(tmp_path, monkeypatch):
-    """A copy changed behind the stamp's back is reused unless refreshed; a source modified within SETTLED_S is
-    never reused, as its timestamps may not tell versions apart."""
+    """A copy changed behind the stamp's back is reused unless refreshed; a copy of a source modified within
+    SETTLED_S before the copy began is never reused, as its timestamps may not tell versions apart."""
     tmp_dir = tmp_path / "tmp"
     source = _marker_db(tmp_path / "goodreads.db", 1)
     assert _marker(local_copy(source, tmp_dir)) == 1
     copy = _marker_db(local_copy(source, tmp_dir), 2)  # same size; the source was just written: copied again
     assert copy.stat().st_size == source.stat().st_size and _marker(local_copy(source, tmp_dir)) == 1
     monkeypatch.setattr(fileio, "SETTLED_S", 0.0)
-    _marker_db(copy, 2)
+    _marker_db(local_copy(source, tmp_dir), 2)
     assert _marker(local_copy(source, tmp_dir)) == 2
     assert _marker(local_copy(source, tmp_dir, refresh=True)) == 1
     assert local_copy(source, tmp_dir) == copy and _marker(copy) == 1
+
+
+def test_local_copy_of_a_source_changed_at_once_is_not_reused(tmp_path, monkeypatch):
+    """A source rewritten in place right after its copy, keeping size and timestamps (as within one tick of a
+    file system that counts whole seconds), is copied again once it has settled; a source with a modification time
+    set back but a recent change time is not taken as settled."""
+    tmp_dir = tmp_path / "tmp"
+    source = _marker_db(tmp_path / "goodreads.db", 1)
+    assert _marker(local_copy(source, tmp_dir)) == 1  # the source was just written: the copy has no stamp
+    before = source.stat()
+    _marker_db(source, 2)
+    os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+    with monkeypatch.context() as m:
+        m.setattr(fileio, "SETTLED_S", 0.0)  # it has settled since
+        assert _marker(local_copy(source, tmp_dir)) == 2 and list(tmp_dir.glob("*.source"))
+    _marker_db(source, 3)
+    os.utime(source, (time.time() - 60,) * 2)
+    assert _marker(local_copy(source, tmp_dir)) == 3 and not list(tmp_dir.glob("*.source"))
 
 
 @pytest.mark.parametrize("category, match", [("no_such_genre", "has no table"), ("x; DROP TABLE y", "invalid")])

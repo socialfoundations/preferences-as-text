@@ -11,15 +11,16 @@ import hashlib
 import os
 import shutil
 import tempfile
+import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from textprefbench import fileio
 from textprefbench.datasets import SOURCES
 from textprefbench.errors import InputError
-from textprefbench.fileio import content_key
 from textprefbench.text.render import REVIEW_COLUMNS
 
 
@@ -97,12 +98,13 @@ def _require_columns(frame: pd.DataFrame, columns, what: str) -> None:
 
 def local_copy(db_path: Path | str, tmp_dir: Path | str | None, *, refresh: bool = False) -> Path:
     """`db_path`, or its copy in `tmp_dir`, for file systems without locks. The copy is named after the source's
-    resolved path and reused only while the source keeps its size, modification time, inode and change time
-    (recorded next to the copy in `<copy>.source`) and was last modified long enough ago for its timestamps to tell
-    versions apart (`textprefbench.fileio.content_key`), so another database of the same name, or a changed one, is
-    never read in its place. `refresh`: copy again in any case. The copy is written to a temporary file and renamed
-    when complete, so a reader never sees a partial copy; processes copying the same database into one `tmp_dir`
-    take turns (lock file `<copy>.lock`, where locks work)."""
+    resolved path and reused while the source keeps the size, modification time, inode and change time recorded
+    next to the copy in `<copy>.source`, so another database of the same name, or a changed one, is never read in its
+    place. The record is written only for a source last modified or changed `textprefbench.fileio.SETTLED_S` before
+    the copy began: a later change then gets other timestamps even where they count whole seconds. A copy of a source
+    modified more recently serves this call only. `refresh`: copy again in any case. The copy is written to a
+    temporary file and renamed when complete, so a reader never sees a partial copy; processes copying the same
+    database into one `tmp_dir` take turns (lock file `<copy>.lock`, where locks work)."""
     db_path = Path(db_path).expanduser()
     if not db_path.is_file():
         raise InputError(f"{db_path} is not a database file: pass the path of the source database")
@@ -119,8 +121,7 @@ def local_copy(db_path: Path | str, tmp_dir: Path | str | None, *, refresh: bool
     def reusable() -> bool:  # the copy is whole and of the source as it is now
         with contextlib.suppress(OSError):
             stat = source.stat()
-            return (not refresh and content_key(source, stat) is not None and stamp.read_text() == version(stat)
-                    and copy.stat().st_size == stat.st_size)
+            return not refresh and stamp.read_text() == version(stat) and copy.stat().st_size == stat.st_size
         return False
 
     if reusable():
@@ -133,14 +134,15 @@ def local_copy(db_path: Path | str, tmp_dir: Path | str | None, *, refresh: bool
         os.close(handle)
         try:
             stamp.unlink(missing_ok=True)
-            before = source.stat()
+            before, start = source.stat(), time.time()
             shutil.copyfile(source, partial)
             after = source.stat()
             if version(after) != version(before) or os.stat(partial).st_size != after.st_size:
                 raise InputError(f"{db_path} changed while it was copied to {copy.parent}, or the copy is short: "
                                  "check the free space there and run again")
             os.replace(partial, copy)
-            stamp.write_text(version(after))
+            if start - max(after.st_mtime, after.st_ctime) >= fileio.SETTLED_S:
+                stamp.write_text(version(after))
         finally:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(partial)

@@ -58,8 +58,9 @@ python scripts/submit_htcondor_jobs.py --dry-run \
 - Each JSON file can expand to many commands. Check the command count and API costs first.
 - Jobs with `--use-tmp-dir` copy the database to the temporary folder (`TMPDIR`). Allow enough space for the copy.
   Jobs on one machine share the copy of a database path. It is copied again when the database's size,
-  modification time, inode or change time differ from those recorded with the copy. Add `--refresh-tmp-copy`
-  to copy it again in any case.
+  modification time, inode or change time differ from those recorded with the copy. A database modified in the
+  3 seconds before it was copied is copied again by every job, since a second change within its timestamps'
+  resolution would go unseen. Add `--refresh-tmp-copy` to copy it again in any case.
 
 ## Job order
 
