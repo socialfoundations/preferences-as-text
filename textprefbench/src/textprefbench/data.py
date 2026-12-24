@@ -311,7 +311,8 @@ class Benchmark:
         profiles_writer), items (descriptions, or "linked:" + item text digest), prompt. profile: user_order,
         profiles (they decide the users), profiler_inputs, prompt; with `users` "profiler_inputs" (the users of the
         profiler inputs in file order, as `llm.profiles.profile_task` takes them) profiles is None, and user_order
-        too unless the profiler inputs come from a link output (`identity.uses_user_order`).
+        too unless the profiler inputs come from a link output (`identity.uses_user_order`). The rows of a link
+        output are the users profiles.user_id[user_order]: without profiles, public_users records those ids.
         """
         from textprefbench.text import prompts
 
@@ -328,9 +329,12 @@ class Benchmark:
             if linked_items or own_profiles is not None:
                 raise InputError("the profile task reads profiler inputs: it takes neither linked items nor own "
                                  "profiles")
-            return {"user_order": user_order, "profiles": profiles,
-                    "profiler_inputs": self._linked_input(dataset, "profiler_inputs", split)[1],
-                    "prompt": prompts.prompts_sha256(source, "profile")}
+            found = {"user_order": user_order, "profiles": profiles,
+                     "profiler_inputs": self._linked_input(dataset, "profiler_inputs", split)[1],
+                     "prompt": prompts.prompts_sha256(source, "profile")}
+            if by_file and self.linked is not None:
+                found["public_users"] = identity.ids_digest(self.user_order(dataset, split))
+            return found
         if task != "score":
             raise InputError(f"unknown task {task!r}: use score or profile")
         inputs = {"candidates": self._sha256(datasets.table_path(dataset, "candidates", split)),

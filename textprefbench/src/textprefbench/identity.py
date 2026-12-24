@@ -62,6 +62,11 @@ def saved_uses_user_order(run: dict, inputs: Mapping) -> bool:
                            str(inputs.get("profiler_inputs")).startswith("linked:"))
 
 
+def ids_digest(ids: Iterable[str]) -> str:
+    """"ids:" + the hex SHA-256 of the canonical JSON of a list of ids, in order (names no id)."""
+    return "ids:" + hashlib.sha256(canonical_json([str(value) for value in ids])).hexdigest()
+
+
 def inputs_sha256(inputs: Mapping) -> str:
     """Hex SHA-256 of the canonical JSON of a run's inputs."""
     return hashlib.sha256(canonical_json(dict(inputs))).hexdigest()

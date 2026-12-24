@@ -166,7 +166,8 @@ def test_users_of_the_profiler_inputs(bench, tmp_path, monkeypatch):
     options = settings.load(MODEL, "api")
     folder = shard_folder(bench, tmp_path, DS, SPLIT, task, backend="api", model=MODEL, options=options, max_users=3,
                           attempts=2, users="profiler_inputs")
-    assert folder.description["inputs"] == {**bench.inputs(DS, SPLIT, task="profile"), "profiles": None}
+    assert folder.description["inputs"] == {**bench.inputs(DS, SPLIT, task="profile"), "profiles": None,
+                                            "public_users": identity.ids_digest(bench.user_order(DS, SPLIT))}
     assert folder.description["inputs"]["user_order"] == bench.input_digest(DS, "user_order", SPLIT)
     install_api(monkeypatch, writer(bench, failing={order[1]}))
     runner.run([(task, folder)], lambda: ChatAPIBackend(MODEL, options), options)
@@ -182,6 +183,33 @@ def test_users_of_the_profiler_inputs(bench, tmp_path, monkeypatch):
         profiles.profile_task(bench, DS, SPLIT, max_users=3, shard=(0, 1), users="all")
     with pytest.raises(InputError, match="profiler_inputs for the profile task"):
         bench.inputs(DS, SPLIT, users="profiler_inputs")
+
+
+def test_profiler_inputs_of_a_link_output_bind_the_public_users_they_map_to(bench, tmp_path):
+    """A link output's row k is the public user profiles.user_id[user_order[k]]: a run of its profiler inputs in
+    file order records those ids (the published profiles are not its input), so that profile rows in another order
+    with the same user_order do not resume the old answers under other users."""
+    def run():
+        options = settings.load("stub", "stub", task="profile")
+        task = profiles.profile_task(bench, DS, SPLIT, max_users=None, shard=(0, 1), users="profiler_inputs",
+                                     max_prompt_tokens=options.max_prompt_tokens, count=estimate_tokens)
+        folder = shard_folder(bench, tmp_path / "run", DS, SPLIT, task, backend="stub", model="stub",
+                              options=options, max_users=None, attempts=2, users="profiler_inputs")
+        runner.run([(task, folder)], StubBackend, options)
+        return folder.description["inputs"]
+
+    before = run()
+    rel = datasets.table_path(DS, "profiles", SPLIT)
+    rows = pq.read_table(bench.root / rel)
+    pq.write_table(rows.take([*range(1, rows.num_rows), 0]), bench.root / rel)
+    datasets.register_files(bench.root, [rel])
+    bench = data.Benchmark(bench.root, linked=bench.linked)
+    with pytest.raises(InputError, match="public_users"):
+        run()
+    changed = bench.inputs(DS, SPLIT, task="profile", users="profiler_inputs")
+    assert identity.differing(before, changed) == ["public_users"] and changed["profiles"] is None
+    assert changed["public_users"] == identity.ids_digest(bench.user_order(DS, SPLIT))
+    assert "public_users" not in bench.inputs(DS, SPLIT, task="profile")  # the profiles, an input, bind them
 
 
 def test_a_profile_run_of_all_users_is_bound_to_the_user_order(bench, tmp_path, monkeypatch):
