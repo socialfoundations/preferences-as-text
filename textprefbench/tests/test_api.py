@@ -78,6 +78,19 @@ def test_client_limits_and_session(monkeypatch):
     backend.close()
 
 
+def test_the_settings_sent_are_a_copy(monkeypatch):
+    """The backend sends the settings it was made with, checked: changing `backend.settings` changes nothing."""
+    backend, record, _ = started(monkeypatch, ok(), workers=1)
+    backend.settings.update({"request": {"extra_body": {"messages": [{"role": "user", "content": "other"}]},
+                                         "num_retries": 3}})
+    backend.settings.request["temperature"] = 0.0
+    backend.submit([request("a")])
+    drain(backend)
+    backend.close()
+    assert record.clients[0].requests[0] == {"model": MODEL, "messages": request("a").chat, "temperature": 1.0}
+    assert backend.settings == options()
+
+
 def test_payload_and_retry_request(monkeypatch):
     found = options("request.max_completion_tokens=1024", "retry_request.max_completion_tokens=4096")
     backend, record, _ = started(monkeypatch, ok(), settings=found)

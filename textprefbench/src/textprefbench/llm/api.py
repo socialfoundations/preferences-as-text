@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import copy
 import functools
 import heapq
 import importlib
@@ -353,7 +354,7 @@ class ChatAPIBackend:
         self.endpoint = check_base_url(root)  # requests go to it only
         self._root, self._destination = root, _origin(urlsplit(root))
         self.key_env = api_key_env if base_url is not None else PROVIDERS[self.provider][1]
-        self.settings = checked(settings, "api")  # what is sent: a later change of `settings` changes nothing
+        self._settings = checked(settings, "api")  # what is sent: a later change of `settings` changes nothing
         self.model, self.base_url, self.api_key_env = model, base_url, api_key_env
         self.ca_bundle = ca_bundle
         self.max_rpm, self.max_tpm, self.workers, self.timeout_s = max_rpm, max_tpm, workers, timeout_s
@@ -379,6 +380,11 @@ class ChatAPIBackend:
         self._call_threads: dict[int, int] = {}  # id(messages) -> ident of the client thread running that call
         self._stopped: str | None = None  # why no further request is sent
         self._closed = False
+
+    @property
+    def settings(self) -> Settings:
+        """A copy of the settings the backend sends, as `settings.load` checks them: changing it changes nothing."""
+        return copy.deepcopy(self._settings)
 
     def start(self) -> dict:
         """Make the client (one rate limit for all workers) and start the workers; the session fields: the endpoint
@@ -677,8 +683,8 @@ class ChatAPIBackend:
         if client is None:  # closed meanwhile
             return None, None, _UNREAD
         messages = list(request.chat)  # its own list: the id that finds the call's error
-        payload = {"model": self.model, "messages": messages, **self.settings.request,
-                   **(self.settings.retry_request if request.attempt > 1 else {})}
+        payload = {"model": self.model, "messages": messages, **self._settings.request,
+                   **(self._settings.retry_request if request.attempt > 1 else {})}
         try:
             response = client.make_requests([payload], sanitize=False)[0]
         except Exception as raised:  # the client returns None for a failed call; anything it raises is a failure too
@@ -696,10 +702,10 @@ class ChatAPIBackend:
     def _settle(self, request: Request, response, error, finish=_UNREAD) -> None:
         """Keep the reply of a call, or the refusal, or send a failed request again later, or stop (the caller holds
         the lock)."""
-        retry = request.attempt > 1 and bool(self.settings.retry_request)
+        retry = request.attempt > 1 and bool(self._settings.retry_request)
         ident = (request.key, request.attempt)
         try:
-            reply = None if response is None else to_reply(request, response, self.settings.answer_after, finish)
+            reply = None if response is None else to_reply(request, response, self._settings.answer_after, finish)
         except Exception as raised:  # a response object whose fields raise
             reply, response, error = None, None, _Failure(f"a response that cannot be read: {type(raised).__name__}",
                                                           None, "failed")
