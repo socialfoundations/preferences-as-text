@@ -22,7 +22,7 @@ CHAR_SPLIT = "['"   # a list field rendered as its Python repr: the garbled Amaz
 def dataset_dir(tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("amazon")
     out = amazon_dataset(root, "--train-cap", "n_train_users=3")
-    assert (root / "tmp" / "amazon.db").is_file()
+    assert len(list((root / "tmp").glob("amazon-*.db"))) == 1   # local_copy keys the copy by the source path
     return out
 
 
