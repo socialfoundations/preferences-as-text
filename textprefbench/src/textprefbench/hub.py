@@ -1,8 +1,8 @@
 """Where the benchmark lives on the Hugging Face Hub, its download, and the check of files against MANIFEST.json.
 
 A download is a folder holding MANIFEST.json ({"files": {path: {bytes, sha256, …}}}) and the files of some parts.
-Every file is checked once per process (size and SHA-256 against MANIFEST.json) before it is read. Nothing is ever
-imported or run from a download.
+Every file is checked against MANIFEST.json before it is read: its size each time, its SHA-256 once per process.
+Nothing is ever imported or run from a download.
 """
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ SOURCE = ".textprefbench/source.json"  # what `download(local_dir=…)` fetched:
 CACHE_FOLDER = "datasets--" + REPO_ID.replace("/", "--")  # the repo's folder in the Hugging Face cache
 T = TypeVar("T")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 _SOCKET_ERRORS = (ConnectionError, TimeoutError, socket.gaierror, ssl.SSLError)  # network errors with an errno
 _UNREACHABLE = frozenset({errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN, errno.EHOSTDOWN})
 _checked: dict[tuple, str] = {}  # fileio.content_key -> sha256 of files checked by this process
@@ -66,7 +67,7 @@ def download(*, revision: str = TESTED_REVISION, local_dir: Path | None = None,
                                                            revision=target, local_dir=local,
                                                            local_files_only=offline), target, offline))
     manifest = _read_manifest(manifest_path)
-    missing = [int(entry.get("bytes", 0)) for rel, entry in manifest["files"].items()
+    missing = [entry["bytes"] for rel, entry in manifest["files"].items()
                if _selected(rel, patterns) and not (manifest_path.parent / rel).is_file()]
     if missing and not offline:
         where = local if local is not None else _cache_dir()
@@ -207,13 +208,15 @@ def check_file(root: Path, rel: str, entry: Mapping, *, revision: str | None = N
     except FileNotFoundError:
         raise InputError(f"{rel} is missing from {root}: download the part that holds it "
                          f"(`textprefbench download --include {part_of(rel) or 'all'}`)") from None
-    key = fileio.content_key(path, stat)
-    sha256 = _checked.get(key) if key is not None else None
-    if sha256 is None and stat.st_size == entry.get("bytes"):
-        sha256 = fileio.sha256_file(path)
-        if key is not None:
-            _checked[key] = sha256
-    if sha256 != entry.get("sha256"):
+    sha256 = None
+    if stat.st_size == entry.get("bytes"):  # on every call: a digest checked before may be another entry's
+        key = fileio.content_key(path, stat)
+        sha256 = _checked.get(key) if key is not None else None
+        if sha256 is None:
+            sha256 = fileio.sha256_file(path)
+            if key is not None:
+                _checked[key] = sha256
+    if sha256 is None or sha256 != entry.get("sha256"):
         raise IntegrityError(f"{rel} differs from MANIFEST.json: {_repair(Path(root), rel, revision, local_dir)}")
     return path
 
@@ -309,8 +312,8 @@ def _benchmark_dir(path: Path, where: str) -> Path:
 
 
 def parse_manifest(raw: bytes, path: Path) -> dict:
-    """The MANIFEST.json `path` read as `raw`, checked: a "files" mapping of paths inside its folder, else
-    IntegrityError."""
+    """The MANIFEST.json `path` read as `raw`, checked: a "files" mapping of paths inside its folder to entries with
+    a byte count and a SHA-256, else IntegrityError."""
     try:
         manifest = json.loads(raw)
     except ValueError:
@@ -320,6 +323,11 @@ def parse_manifest(raw: bytes, path: Path) -> dict:
     if bad := fileio.outside_paths(manifest["files"]):
         raise IntegrityError(f"{path} lists {bad[0]!r}, a path outside its folder: it is not a benchmark "
                              "MANIFEST.json")
+    for rel, entry in manifest["files"].items():
+        if not (isinstance(entry, dict) and type(entry.get("bytes")) is int and entry["bytes"] >= 0
+                and isinstance(entry.get("sha256"), str) and _SHA256.fullmatch(entry["sha256"])):
+            raise IntegrityError(f"{path} lists {rel!r} without its size in bytes and SHA-256: it is not a "
+                                 "benchmark MANIFEST.json")
     return manifest
 
 

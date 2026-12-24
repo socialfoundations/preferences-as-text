@@ -207,6 +207,26 @@ def test_manifest_paths_outside_the_folder_are_refused(fake_hub, fake_benchmark_
         data.Benchmark(fake_benchmark_copy)
 
 
+@pytest.mark.parametrize("entry", [{}, {"bytes": 3}, {"sha256": "0" * 64}, {"bytes": -1, "sha256": "0" * 64},
+                                   {"bytes": True, "sha256": "0" * 64}, {"bytes": "3", "sha256": "0" * 64},
+                                   {"bytes": 3, "sha256": "0" * 63}, {"bytes": 3, "sha256": "A" * 64}, None])
+def test_manifest_entries_need_a_size_and_sha256(fake_hub, fake_benchmark_copy, tmp_path, entry):
+    """An entry that cannot check its file is refused, by Benchmark and by a download offline or online."""
+    from textprefbench import data
+
+    manifest = json.loads((fake_benchmark_copy / "MANIFEST.json").read_text())
+    manifest["files"]["data/core/amazon_x/history/test.parquet"] = entry
+    (fake_benchmark_copy / "MANIFEST.json").write_text(json.dumps(manifest))
+    message = "lists 'data/core/amazon_x/history/test.parquet' without its size in bytes and SHA-256"
+    with pytest.raises(IntegrityError, match=message):
+        data.Benchmark(fake_benchmark_copy)
+    with pytest.raises(IntegrityError, match=message):
+        hub.download(local_dir=fake_benchmark_copy, offline=True)
+    fake_hub.remote = fake_benchmark_copy
+    with pytest.raises(IntegrityError, match=message):
+        hub.download(local_dir=tmp_path / "local")
+
+
 def test_download_offline(fake_hub, tmp_path):
     local = tmp_path / "local"
     with pytest.raises(InputError, match="not on disk and the network is off: run `textprefbench download` with "
@@ -601,6 +621,19 @@ def test_check_file_hashes_once(tmp_path, monkeypatch):
     assert len(hashed) == 2  # a size mismatch needs no hashing
     with pytest.raises(InputError, match="b.bin is missing from"):
         hub.check_file(tmp_path, "b.bin", entry)
+
+
+def test_check_file_compares_the_size_at_every_call(tmp_path):
+    """A digest checked before is the file's, not the entry's: a size or digest the entry lacks or contradicts is
+    refused also once the file has been hashed."""
+    path = tmp_path / "a.bin"
+    path.write_bytes(b"abc")
+    os.utime(path, (time.time() - 60,) * 2)  # settled: its digest is kept
+    entry = {"bytes": 3, "sha256": fileio.sha256_file(path)}
+    assert hub.check_file(tmp_path, "a.bin", entry) == path
+    for other in ({**entry, "bytes": 7}, {"sha256": entry["sha256"]}, {"bytes": 3}, {}):
+        with pytest.raises(IntegrityError, match="a.bin differs from MANIFEST.json"):
+            hub.check_file(tmp_path, "a.bin", other)
 
 
 def test_check_file_sees_a_rewrite_with_the_same_mtime(tmp_path):

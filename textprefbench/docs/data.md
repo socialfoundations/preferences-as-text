@@ -21,8 +21,8 @@ the pinned revision, then a fresh download. With a folder, a `--revision` must b
 network; a missing file is then an error that names the command to run, and the commands that need the network
 (`link --download`, `run` and `profile` with `--backend api`) refuse to start.
 
-Every file is checked against `MANIFEST.json` (size and SHA-256) the first time a process reads it. Nothing is
-imported or run from a download.
+Every file is checked against `MANIFEST.json` before it is read: its size each time, its SHA-256 once per process.
+Nothing is imported or run from a download.
 
 ## Tables
 
