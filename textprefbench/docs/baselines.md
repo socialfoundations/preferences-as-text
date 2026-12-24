@@ -43,7 +43,7 @@ items from own profiles ([full study](study.md)).
 fit or run, one per dataset. A split whose settings differ from those of the split already saved goes to another file:
 the MLP refitted on each split (refused before the fit) and a run's splits (the settings hold per-split counts).
 `--export DIR` writes the scores, `<DIR>/<method>/<split>/<dataset>.parquet`, which `textprefbench evaluate` reads;
-in a clone of the repository `DIR` must be a folder git ignores. With `--matched` the scores go to
+in a clone of the repository `DIR` must be a folder git ignores (the files are readable by you alone). With `--matched` the scores go to
 `<DIR>/<method>/test-matched/`, and `--save` refuses a file that holds the method's rows of all users (or
 `textprefbench tune collect` rows): save matched rows to their own file, as the benchmark keeps
 `matched_results.json`.

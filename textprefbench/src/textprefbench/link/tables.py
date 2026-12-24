@@ -179,20 +179,22 @@ def save(out: Path, rel: str, table: pa.Table, *, strict: bool, reference: Refer
         if problem := _difference(partial, entry, strict):
             raise IntegrityError(f"the rebuilt {rel} {problem}: check the upstream files with --recheck")
 
-    if not write_new(path, table, compression_level=COMPRESSION_LEVEL.get(name, 9), verify=checked):
+    if not write_new(path, table, compression_level=COMPRESSION_LEVEL.get(name, 9), verify=checked, within=out):
         check(path, rel, strict=strict, reference=reference)  # written meanwhile by another process
     return path
 
 
 def write_new(path: Path, table: pa.Table, *, compression_level: int | None,
-              row_group_size: int | None = ROW_GROUP_SIZE, verify: Callable[[Path], None] | None = None) -> bool:
+              row_group_size: int | None = ROW_GROUP_SIZE, verify: Callable[[Path], None] | None = None,
+              within: Path | None = None) -> bool:
     """Write `table` (zstd; None: pyarrow's default level or row groups) to `path` unless it exists: to a private
     temporary file (created 0600, so no other user can read it at any time), checked by `verify`, then hard-linked
     into place (moved, on a file system without hard links). False if `path` existed (nothing written). A file system
-    error is `errors.unwritable`."""
+    error is `errors.unwritable`; `path` is checked first as `fileio.check_private` checks a file (in `within`)."""
     import pyarrow.parquet as pq
 
     path = Path(path)
+    fileio.check_private(path, "", "choose another --out", file=True, within=within)
     make_private_dirs(path.parent)
     partial = fileio.own_temporary(path, PARTIAL)
     try:
@@ -256,21 +258,21 @@ def protected(bench: Benchmark, linked: Path | None = None) -> list[tuple[Path, 
             (Path(__file__).resolve().parents[1], "the textprefbench package")]
 
 
-def check_locations(bench: Benchmark, out: Path, raw: Path | None = None) -> None:
-    """InputError if `out` or `raw` is inside a `protected` folder or, unless git ignores it, a clone of the
-    repository (`fileio.check_private`), if `out` holds the download, or if `raw` is `out`."""
+def check_locations(bench: Benchmark, out: Path, raw: Path | None = None, *, flag: str = "--out") -> None:
+    """InputError if `out` (named `flag` in messages) or `raw` is inside a `protected` folder or, unless git ignores
+    it, a clone of the repository (`fileio.check_private`), if `out` holds the download, or if `raw` is `out`."""
     places = protected(bench)
 
     def check(path: Path, flag: str, fix: str) -> Path:
-        path = Path(path).resolve()
+        path = fileio.resolved(path, flag)
         for place, what in places:
             if path.is_relative_to(place):
                 raise InputError(f"{flag} {path} is inside {what}: {fix}")
         return fileio.check_private(path, flag, fix)
 
-    out = check(out, "--out", "choose a folder outside it")
+    out = check(out, flag, "choose a folder outside it")
     if bench.root.is_relative_to(out):
-        raise InputError(f"--out {out} holds the benchmark download: choose a folder outside it")
+        raise InputError(f"{flag} {out} holds the benchmark download: choose a folder outside it")
     if raw is not None:
         raw = check(raw, "--raw", "keep the upstream files outside it")
         if raw == out:

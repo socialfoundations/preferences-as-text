@@ -105,18 +105,23 @@ from textprefbench.llm.profiles import ProfileSet
 
 profiles = ProfileSet("profiles")
 embedder = tags.open_embedder()                          # Qwen/Qwen3-Embedding-8B at the benchmark's revision
-tags.derive(bench, "amazon_movies_tv", "tags", embedder, profiles=profiles)   # item_tags-<split>.parquet and .json
-own = tags.TagSet("tags")
+tags.derive(bench, "amazon_movies_tv", "out/tags", embedder, profiles=profiles)   # item_tags-<split>.parquet, .json
+own = tags.TagSet("out/tags")
 own.item_tags("amazon_movies_tv", "test")                # item_id -> five tags of the own test vocabulary
 
 grid = tune.grid("cf", max_interactions=1_000_000)       # also cf_default, mlp, popularity, tag_overlap
 for config in grid.configs():                            # independent: one process per config is fine
-    tune.fit(bench, grid, config, "amazon_movies_tv", "study", profiles=profiles, tags=own)
-selected = tune.select(bench, grid, "amazon_movies_tv", "study", profiles=profiles, tags=own)
-rows = tune.collect(bench, "study")                      # baselines.Scored rows; baselines.save writes them
+    tune.fit(bench, grid, config, "amazon_movies_tv", "out/study", profiles=profiles, tags=own)
+selected = tune.select(bench, grid, "amazon_movies_tv", "out/study", profiles=profiles, tags=own)
+rows = tune.collect(bench, "out/study")                  # baselines.Scored rows; baselines.save writes them
 ```
 
 `tags.vocabulary`, `tags.tag_texts` and `tags.item_tag_table` are the parts of `derive`; `tags.pending` with
 `tags.describe_embedder()` runs its checks and lists the splits still to write without loading the model, as the
 `tags` command does before the load. `tune.score` scores one config on one split, `tune.inputs` names what it reads.
 `bench` needs a link output with the pool for the CF grids.
+
+The writers of user ids, profiles, replies and tags (run folders, `results.evaluate(export=...)`, `tags.derive`,
+`tune` predictions, `profiles.export`, `datasets.write_dataset`) check each file they write as the commands do: in
+a clone of the repository only where git ignores it, never through a link out of the folder they were given; new
+folders are 0700 and the files 0600.

@@ -1,14 +1,19 @@
+import errno
 import hashlib
 import json
 import os
+import shutil
 import socket
+import stat
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import fakes
 import pytest
 
 from textprefbench import fileio
+from textprefbench.errors import InputError, RunStopped
 
 
 def test_sha256_file_streams_large_files(tmp_path):
@@ -198,3 +203,67 @@ def test_content_key_waits_until_a_file_is_settled(tmp_path):
     os.utime(replacement, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns))
     os.replace(replacement, path)  # an atomic replace with the same size and mtime: another inode
     assert fileio.content_key(path, path.stat()) != key
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_private_writes_check_the_file_itself(tmp_path):
+    """In a clone, a private file goes only where git ignores the file itself: not to a file named as an ignored
+    folder (`/scores/`), not through a final link into an ignored folder (an atomic replace writes the link's own
+    name), and not through a link inside the folder `within` that leads out of it."""
+    clone = fakes.make_clone(tmp_path / "clone", ["/scores/"])
+    write = lambda path: path.write_text("u1,0.5\n")  # noqa: E731
+    with pytest.raises(InputError, match="not ignored by git"):
+        fileio.write_private(clone / "scores", write)
+    (clone / "scores").mkdir()
+    (clone / "alias.csv").symlink_to(clone / "scores" / "inside.csv")
+    with pytest.raises(InputError, match="alias.csv is inside a clone .* not ignored by git"):
+        fileio.write_private(clone / "alias.csv", write)
+    (clone / "visible").mkdir()
+    (clone / "scores" / "d").symlink_to(clone / "visible", target_is_directory=True)
+    for path in (clone / "scores" / "d" / "x.csv", clone / "scores" / "d"):
+        with pytest.raises(InputError, match="leads out of .* through a symbolic link"):
+            fileio.check_private(path, file=path.name == "x.csv", within=clone / "scores")
+    with pytest.raises(InputError, match="leads out of"):
+        fileio.open_private(clone / "scores" / "d" / "x.jsonl", within=clone / "scores")
+    assert sorted(os.listdir(clone / "visible")) == [] and not (clone / "scores" / "inside.csv").exists()
+    fileio.write_private(clone / "scores" / "users.csv", write, within=clone / "scores")
+    assert (clone / "scores" / "users.csv").read_text() == "u1,0.5\n"
+
+
+def test_private_files_are_0600_also_in_folders_that_exist(tmp_path):
+    previous = os.umask(0o022)
+    try:
+        (tmp_path / "shared").mkdir(mode=0o755)
+        fileio.write_private(tmp_path / "shared" / "a.csv", lambda path: path.write_text("x"))
+        fileio.write_private(tmp_path / "new" / "b.csv", lambda path: path.write_text("x"))
+        with fileio.open_private(tmp_path / "shared" / "c.jsonl") as file:
+            file.write("{}\n")
+    finally:
+        os.umask(previous)
+    for path in (tmp_path / "shared" / "a.csv", tmp_path / "new" / "b.csv", tmp_path / "shared" / "c.jsonl"):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600, path
+    assert stat.S_IMODE((tmp_path / "new").stat().st_mode) == 0o700
+    assert stat.S_IMODE((tmp_path / "shared").stat().st_mode) == 0o755  # a folder that existed keeps its mode
+
+
+def test_private_write_errors_name_the_destination(tmp_path):
+    """A library that names no file (PyArrow: PermissionError 13 without a filename) still gives an input error
+    for the destination; a full disk stops (3), other system errors stay OSErrors (74). A loop of links is not a
+    valid path."""
+    def failing(number):
+        def write(path):
+            raise OSError(number, os.strerror(number))
+        return write
+
+    target = tmp_path / "out" / "x.parquet"
+    with pytest.raises(InputError, match=f"cannot write {target} .*Permission denied"):
+        fileio.write_private(target, failing(errno.EACCES))
+    with pytest.raises(RunStopped, match="free some space"):
+        fileio.write_private(target, failing(errno.ENOSPC))
+    with pytest.raises(OSError) as raised:
+        fileio.write_private(target, failing(errno.EIO))
+    assert raised.value.errno == errno.EIO and not isinstance(raised.value, InputError)
+    assert os.listdir(tmp_path / "out") == []
+    (tmp_path / "loop").symlink_to(tmp_path / "loop")
+    with pytest.raises(InputError, match="is not a valid path"):
+        fileio.write_private(tmp_path / "loop" / "x.csv", failing(errno.EIO))

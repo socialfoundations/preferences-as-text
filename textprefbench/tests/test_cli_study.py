@@ -198,9 +198,28 @@ def test_tags_go_only_to_private_folders(root, tmp_path, capsys, fake_embedder):
     embedder = tags.Embedder(fakes.FakeEmbedder(), "fake/embedder", "r1", "c" * 40)
     with pytest.raises(InputError, match="not ignored by git"):
         tags.derive(Benchmark(root, linked=linked), "amazon_x", clone / "T", embedder, profiles=ProfileSet(profiles))
+    (clone / "visible").mkdir()
+    (clone / "runs" / "L").mkdir(parents=True)
+    (clone / "runs" / "L" / "amazon_x").symlink_to(clone / "visible", target_is_directory=True)
+    code, _, err = textprefbench(capsys, *argv, "--out", clone / "runs" / "L")
+    assert code == 2 and "leads out of" in err and fake_embedder == [] and os.listdir(clone / "visible") == [], err
     code, _, err = textprefbench(capsys, *argv, "--out", clone / "runs" / "T")
     assert code == 0, err
     assert stat.S_IMODE((clone / "runs" / "T" / "amazon_x").stat().st_mode) == 0o700
+    assert stat.S_IMODE(tags.tags_path(clone / "runs" / "T", "amazon_x", "test").stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_tune_predictions_go_only_to_private_folders(root, tmp_path, capsys):
+    """`tune fit --save-predictions` and `tune select` write predictions (user ids): in a clone of the repository
+    only where git ignores, checked before the fit."""
+    clone = fakes.make_clone(tmp_path / "clone", ["/runs/"])
+    argv = ["--data", root, "--method", "popularity", "--dataset", "amazon_x", "--out", clone / "study"]
+    for command in (["fit", "--all", "--save-predictions"], ["select"]):
+        code, _, err = textprefbench(capsys, "tune", *command, *argv)
+        assert code == 2 and "not ignored by git" in err and not (clone / "study").exists(), err
+    code, _, err = textprefbench(capsys, "tune", "fit", "--all", *argv)
+    assert code == 0, err  # without predictions: results only
 
 
 def test_grid_checks_profiles_and_tags_before_printing(root, tmp_path, capsys, fake_embedder):

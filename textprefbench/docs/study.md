@@ -64,7 +64,7 @@ T/<dataset>/item_tags-<split>.json       profiles digest and writer, embedder, r
 ```
 
 Tags of own profiles may quote their text: as `run --out`, `T` must be outside a clone of the repository or a folder
-git ignores, and its new folders are readable by you alone. `--split` derives one vocabulary at a time. A stopped job
+git ignores, and its new folders and tag tables are readable by you alone. `--split` derives one vocabulary at a time. A stopped job
 resumes and a rerun with the same inputs keeps the files (a Parquet that is not the table its .json names is derived
 again, and refused by `--tags` and `TagSet`); other inputs or settings need another `--out` (both vocabularies need the
 same `--k`, embedder and batch size). The package reads own tags through `--tags T` (`TagSet` in Python);
@@ -126,7 +126,9 @@ O/<grid>/<dataset>/test/<config id>.json    the chosen config on the test split,
 ```
 
 `<grid>` is the method, the training cap for CF (`cf-1000000`, `cf-all`) and a `--seed` other than 0
-(`mlp-seed123`), so that the grids of each seed keep their own selection in one `--out`.
+(`mlp-seed123`), so that the grids of each seed keep their own selection in one `--out`. The predictions name users:
+with them (`--save-predictions`, `select`), `O` must be outside a clone of the repository or a folder git ignores,
+and they are readable by you alone.
 
 A result file names its grid point (`config`, `config_id`, `grid_index`, `grid_sha256`), the digest of every table
 it read (`inputs`, own profiles and tags as `own:` digests), the profiles' writer model and the tags' embedder, the

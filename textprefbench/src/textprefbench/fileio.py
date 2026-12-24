@@ -19,9 +19,9 @@ import uuid
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from stat import S_ISDIR
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TextIO
 
-from textprefbench.errors import InputError
+from textprefbench.errors import InputError, unwritable
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -79,6 +79,18 @@ def _temporary(path: Path) -> Path:
 # --- outputs with private text --------------------------------------------------------------------------------
 
 
+def resolved(path: Path, flag: str = "") -> Path:
+    """`path` resolved; InputError if it is not a valid path (a loop of symbolic links)."""
+    try:
+        return Path(path).resolve()
+    except (RuntimeError, OSError) as error:  # a loop: RuntimeError before Python 3.13
+        raise InputError(f"{_label(flag, path)} is not a valid path ({error}): write it elsewhere") from None
+
+
+def _label(flag: str, path: Path) -> str:
+    return f"{flag} {path}" if flag else str(path)
+
+
 def source_clone(path: Path) -> Path | None:
     """The git work tree that `path` lies in if it is a clone of the textprefbench repository (it holds
     `textprefbench/pyproject.toml`), else None."""
@@ -89,10 +101,12 @@ def source_clone(path: Path) -> Path | None:
 NOT_IGNORED = "not ignored by git"
 
 
-def not_ignored(tree: Path, folder: Path) -> str | None:
-    """None if the git work tree `tree` ignores `folder`, else why not: NOT_IGNORED, or why git cannot tell."""
+def not_ignored(tree: Path, path: Path, *, folder: bool = True) -> str | None:
+    """None if the git work tree `tree` ignores `path`, else why not: NOT_IGNORED, or why git cannot tell. `folder`:
+    `path` is (or will be) a folder; else it is checked as the file of that name, which a folder pattern such as
+    `/scores/` does not match. A tracked file is never ignored."""
     try:
-        found = subprocess.run(["git", "-C", str(tree), "check-ignore", "-q", f"{folder}{os.sep}"],
+        found = subprocess.run(["git", "-C", str(tree), "check-ignore", "-q", f"{path}{os.sep if folder else ''}"],
                                capture_output=True, text=True, errors="replace")
     except OSError:
         return "git cannot check whether it is ignored (git not found)"
@@ -102,16 +116,29 @@ def not_ignored(tree: Path, folder: Path) -> str | None:
     return f"git cannot check whether it is ignored ({reason})"
 
 
-def check_private(folder: Path, flag: str = "--out", fix: str = "choose a folder outside it") -> Path:
-    """`folder` resolved; InputError if it is in a clone of the textprefbench repository (`source_clone`) and git does
-    not ignore it. Folders that get review text, source user ids, profiles, or a model's replies or tags pass this
-    check first (at each public write boundary, before a model loads or a request is sent), so that a clone of the
-    public repository never commits them; folders outside a clone always pass."""
-    folder = Path(folder).resolve()
-    if (tree := source_clone(folder)) is not None and (why := not_ignored(tree, folder)) is not None:
-        raise InputError(f"{flag} {folder} is inside a clone of the textprefbench repository ({tree}) and {why}: "
-                         f"{fix}{' or list it in .gitignore' if why == NOT_IGNORED else ''}")
-    return folder
+def check_private(path: Path, flag: str = "--out", fix: str = "choose a folder outside it", *, file: bool = False,
+                  within: Path | None = None) -> Path:
+    """`path` resolved, checked as a place for review text, source user ids, profiles, or a model's replies or tags:
+    InputError if it leads out of the folder `within` through a symbolic link, or if it is in a clone of the
+    textprefbench repository (`source_clone`) and git does not ignore it, so that a clone of the public repository
+    never commits such outputs; outside a clone it passes. A folder (`file` False) must not be a file. A file is
+    checked where a write through a final link lands and at the link's own name, which an atomic replace turns into
+    a file.
+
+    Every writer of such outputs checks its folders before a model loads or a request is sent, and each file as it
+    writes it (`write_private`, `open_private`)."""
+    path = Path(path)
+    real = resolved(path, flag)
+    places = dict.fromkeys([real, resolved(path.parent, flag) / path.name] if file else [real])
+    if within is not None and not all(place.is_relative_to(resolved(within)) for place in places):
+        raise InputError(f"{_label(flag, path)} leads out of {within} through a symbolic link: remove the link")
+    if not file and real.exists() and not real.is_dir():
+        raise InputError(f"{_label(flag, path)} is a file: choose a folder")
+    for place in places:
+        if (tree := source_clone(place)) is not None and (why := not_ignored(tree, place, folder=not file)):
+            raise InputError(f"{_label(flag, path)} is inside a clone of the textprefbench repository ({tree}) and "
+                             f"{why}: {fix}{' or list it in .gitignore' if why == NOT_IGNORED else ''}")
+    return real
 
 
 def make_private_dirs(path: Path) -> None:
@@ -124,6 +151,41 @@ def make_private_dirs(path: Path) -> None:
         path = path.parent
     for folder in reversed(missing):
         folder.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(folder, 0o700)  # the umask may have removed the owner's bits
+
+
+def create_private(path: Path) -> None:
+    """Create the empty file `path` with mode 0600; writers that open it again keep that mode."""
+    os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    os.chmod(path, 0o600)
+
+
+def write_private(path: Path, write: Callable[[Path], object], *, within: Path | None = None) -> None:
+    """`write_atomic` of a file with private text: `check_private` of the file (in `within`, if given), missing
+    folders created 0700 and the file 0600, also in a folder that existed. An OSError, also of a library that names
+    no file, is `errors.unwritable` for `path`: InputError for a destination that cannot be written, RunStopped for
+    a full disk or quota."""
+    path = Path(path)
+    check_private(path, "", "write it elsewhere", file=True, within=within)
+    try:
+        make_private_dirs(path.parent)
+        write_atomic(path, lambda temporary: (create_private(temporary), write(temporary)))
+    except OSError as error:
+        raise unwritable(error, f"cannot write {path}", "choose a destination you can write") from None
+
+
+def open_private(path: Path, *, within: Path | None = None) -> TextIO:
+    """`path` opened to append lines (line-buffered UTF-8) after `check_private` of the file (in `within`), created
+    0600 or made 0600."""
+    path = Path(path)
+    check_private(path, "", "write it elsewhere", file=True, within=within)
+    descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        os.chmod(path, 0o600)
+        return os.fdopen(descriptor, "a", buffering=1, encoding="utf-8")
+    except BaseException:
+        os.close(descriptor)
+        raise
 
 
 # --- atomic writes --------------------------------------------------------------------------------------------
@@ -147,11 +209,12 @@ def write_json_atomic(path: Path, obj) -> None:
     write_atomic(path, lambda temporary: temporary.write_text(_dumps(obj), encoding="utf-8"))
 
 
-def write_table_atomic(arrow: pa.Table, path: Path) -> None:
-    """Write an Arrow table as Parquet (`datasets.write_parquet`) with `write_atomic`."""
+def write_table_private(arrow: pa.Table, path: Path, *, within: Path | None = None) -> None:
+    """Write an Arrow table with private text or user ids as Parquet (`datasets.write_parquet`) with
+    `write_private`."""
     from textprefbench import datasets
 
-    write_atomic(path, lambda temporary: datasets.write_parquet(arrow, temporary))
+    write_private(path, lambda temporary: datasets.write_parquet(arrow, temporary), within=within)
 
 
 def claim_json(path: Path, obj) -> bool:

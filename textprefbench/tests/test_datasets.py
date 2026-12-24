@@ -105,6 +105,14 @@ def test_dataset_directories_are_private(tmp_path):
     finally:
         os.umask(previous)
     assert stat.S_IMODE((clone / "data" / "x").stat().st_mode) == 0o700
+    written = clone / "data" / "x" / datasets.table_path("amazon_x", "candidates", "test")
+    assert stat.S_IMODE(written.stat().st_mode) == 0o600 and stat.S_IMODE(written.parent.stat().st_mode) == 0o700
+    (clone / "visible").mkdir()
+    (clone / "data" / "y" / "data").mkdir(parents=True)
+    (clone / "data" / "y" / "data" / "core").symlink_to(clone / "visible", target_is_directory=True)
+    with pytest.raises(InputError, match="leads out of .* through a symbolic link"):
+        datasets.write_dataset(clone / "data" / "y", "amazon_x", {("candidates", "test"): candidates()})
+    assert os.listdir(clone / "visible") == []
 
 
 @pytest.mark.parametrize("code, error", [(errno.ENOSPC, RunStopped), (errno.EDQUOT, RunStopped),

@@ -27,6 +27,12 @@ DS, SPLIT, MODEL = "goodreads_x", "train", "openai/writer"
 
 
 @pytest.fixture
+def out(tmp_path):
+    """A run folder next to the download (`bench` is in `tmp_path`): never one that holds it."""
+    return tmp_path / "run"
+
+
+@pytest.fixture
 def bench(fake_benchmark_copy):
     """The fake download with references for the linked users and profiler inputs, opened with its link output."""
     root = fake_benchmark_copy
@@ -152,7 +158,7 @@ def test_read_profile():
     assert (row["tags"], reasoning) == (["b"], "apart [a]")
 
 
-def test_users_of_the_profiler_inputs(bench, tmp_path, monkeypatch):
+def test_users_of_the_profiler_inputs(bench, out, monkeypatch):
     """`users="profiler_inputs"` asks the users of the profiler inputs in file order (a dataset directory has no
     sampling order before its profiles); the run records that rule as inputs without profiles (user_order stays, as
     it maps the link output's rows to public users), and `profile_frame` gives the table of the users that got a
@@ -164,7 +170,7 @@ def test_users_of_the_profiler_inputs(bench, tmp_path, monkeypatch):
     assert profiles.profile_task(bench, DS, SPLIT, max_users=np.int64(3), shard=(0, 1),
                                  users="profiler_inputs").keys() == task.keys()  # as bench.sample_users takes it
     options = settings.load(MODEL, "api")
-    folder = shard_folder(bench, tmp_path, DS, SPLIT, task, backend="api", model=MODEL, options=options, max_users=3,
+    folder = shard_folder(bench, out, DS, SPLIT, task, backend="api", model=MODEL, options=options, max_users=3,
                           attempts=2, users="profiler_inputs")
     assert folder.description["inputs"] == {**bench.inputs(DS, SPLIT, task="profile"), "profiles": None,
                                             "public_users": identity.ids_digest(bench.user_order(DS, SPLIT))}
@@ -185,7 +191,7 @@ def test_users_of_the_profiler_inputs(bench, tmp_path, monkeypatch):
         bench.inputs(DS, SPLIT, users="profiler_inputs")
 
 
-def test_profiler_inputs_of_a_link_output_bind_the_public_users_they_map_to(bench, tmp_path):
+def test_profiler_inputs_of_a_link_output_bind_the_public_users_they_map_to(bench, out):
     """A link output's row k is the public user profiles.user_id[user_order[k]]: a run of its profiler inputs in
     file order records those ids (the published profiles are not its input), so that profile rows in another order
     with the same user_order do not resume the old answers under other users."""
@@ -193,7 +199,7 @@ def test_profiler_inputs_of_a_link_output_bind_the_public_users_they_map_to(benc
         options = settings.load("stub", "stub", task="profile")
         task = profiles.profile_task(bench, DS, SPLIT, max_users=None, shard=(0, 1), users="profiler_inputs",
                                      max_prompt_tokens=options.max_prompt_tokens, count=estimate_tokens)
-        folder = shard_folder(bench, tmp_path / "run", DS, SPLIT, task, backend="stub", model="stub",
+        folder = shard_folder(bench, out, DS, SPLIT, task, backend="stub", model="stub",
                               options=options, max_users=None, attempts=2, users="profiler_inputs")
         runner.run([(task, folder)], StubBackend, options)
         return folder.description["inputs"]
@@ -212,20 +218,20 @@ def test_profiler_inputs_of_a_link_output_bind_the_public_users_they_map_to(benc
     assert "public_users" not in bench.inputs(DS, SPLIT, task="profile")  # the profiles, an input, bind them
 
 
-def test_a_profile_run_of_all_users_is_bound_to_the_user_order(bench, tmp_path, monkeypatch):
+def test_a_profile_run_of_all_users_is_bound_to_the_user_order(bench, out, monkeypatch):
     """Without --max-users the user order still maps the link output's profiler inputs to public users and orders
     the shards: another order is refused on resume and on export, not given the old profiles."""
-    profile_run(bench, tmp_path, max_users=None, shards=2, monkeypatch=monkeypatch)
+    profile_run(bench, out, max_users=None, shards=2, monkeypatch=monkeypatch)
     rel = datasets.user_order_path(DS, SPLIT)
     np.save(bench.root / rel, np.roll(np.load(bench.root / rel), 1), allow_pickle=False)
     datasets.register_files(bench.root, [rel])
     moved = data.Benchmark(bench.root, linked=bench.linked)
     with pytest.raises(InputError, match="other user_order"):
-        shard_folder(moved, tmp_path, DS, SPLIT, profiles.profile_task(moved, DS, SPLIT, max_users=None, shard=(0, 2)),
+        shard_folder(moved, out, DS, SPLIT, profiles.profile_task(moved, DS, SPLIT, max_users=None, shard=(0, 2)),
                      backend="api", model=MODEL, options=settings.load(MODEL, "api"), max_users=None, shard=(0, 2),
                      attempts=2)
     with pytest.raises(InputError, match=r"another version of the benchmark than --data \(user_order of"):
-        profiles.export(tmp_path, DS, SPLIT, bench=moved)
+        profiles.export(out, DS, SPLIT, bench=moved)
 
 
 def test_description_of_a_profile_run(bench):
@@ -244,12 +250,12 @@ def test_description_of_a_profile_run(bench):
     assert found["max_prompt_tokens"] == 100000 and "token_estimate" not in found
 
 
-def test_export(bench, tmp_path, monkeypatch):
+def test_export(bench, out, monkeypatch):
     sampled = bench.sample_users(DS, SPLIT, 5).tolist()
-    profile_run(bench, tmp_path, shards=2, monkeypatch=monkeypatch, failing={sampled[1]})
-    path = profiles.export(tmp_path, DS, SPLIT, bench=bench)
-    assert path == tmp_path / DS / f"profiles-{SPLIT}.parquet"
-    frame = ProfileSet(tmp_path).table(DS, SPLIT)
+    profile_run(bench, out, shards=2, monkeypatch=monkeypatch, failing={sampled[1]})
+    path = profiles.export(out, DS, SPLIT, bench=bench)
+    assert path == out / DS / f"profiles-{SPLIT}.parquet"
+    frame = ProfileSet(out).table(DS, SPLIT)
     users = [user for user in sampled if user != sampled[1]]
     assert frame.user_id.tolist() == users and list(frame.columns) == list(profiles.COLUMNS)
     assert frame.tags.tolist() == [["mystery", user[:6], "noir"] for user in users]
@@ -264,30 +270,30 @@ def test_export(bench, tmp_path, monkeypatch):
                        "prompt": prompts.prompts_sha256("goodreads", "profile"),
                        "profiler_inputs": bench.inputs(DS, SPLIT, task="profile", max_users=5)["profiler_inputs"],
                        "n_users": 5, "n_failed": 1, "n_fitted": 0, "fitted": {}, "version": profiles.__version__}
-    reasoning = fileio.read_jsonl(tmp_path / DS / SPLIT / "part-0-of-2" / store.REASONING)
+    reasoning = fileio.read_jsonl(out / DS / SPLIT / "part-0-of-2" / store.REASONING)
     assert {row["reasoning"] for row in reasoning} == {"thinking"} and {row["model"] for row in reasoning} == {
         "fake/model"}
     with pytest.raises(InputError, match="profiles for 4 of 5 sampled users: profile again with more --attempts"):
-        tasks.score_task(bench, DS, SPLIT, max_users=5, shard=(0, 1), linked=False, own_profiles=ProfileSet(tmp_path))
+        tasks.score_task(bench, DS, SPLIT, max_users=5, shard=(0, 1), linked=False, own_profiles=ProfileSet(out))
 
 
-def test_export_needs_a_complete_profile_run(bench, tmp_path, monkeypatch):
+def test_export_needs_a_complete_profile_run(bench, out, monkeypatch):
     with pytest.raises(Incomplete, match="not started"):
-        profiles.export(tmp_path, DS, SPLIT, bench=bench)
+        profiles.export(out, DS, SPLIT, bench=bench)
     install_api(monkeypatch, writer(bench))
     options = settings.load(MODEL, "api")
     task = profiles.profile_task(bench, DS, SPLIT, max_users=4, shard=(0, 2))
-    run_task(bench, tmp_path, DS, SPLIT, task, lambda: ChatAPIBackend(MODEL, options), backend="api", model=MODEL,
+    run_task(bench, out, DS, SPLIT, task, lambda: ChatAPIBackend(MODEL, options), backend="api", model=MODEL,
              options=options, max_users=4, shard=(0, 2))
     with pytest.raises(Incomplete, match="shard 1/2 not started"):
-        profiles.export(tmp_path, DS, SPLIT, bench=bench)
+        profiles.export(out, DS, SPLIT, bench=bench)
     other = profiles.profile_task(bench, DS, SPLIT, max_users=4, shard=(1, 2))
-    folder = shard_folder(bench, tmp_path, DS, SPLIT, other, backend="api", model=MODEL, options=options, max_users=4,
+    folder = shard_folder(bench, out, DS, SPLIT, other, backend="api", model=MODEL, options=options, max_users=4,
                           shard=(1, 2))
     folder.add_session({"started": "now", "backend": "api", "model_path": MODEL})
     with pytest.raises(Incomplete, match=r"incomplete: 2 of 4 users still need a profile; rerun `textprefbench "
                                          r"profile` to finish"):
-        profiles.export(tmp_path, DS, SPLIT, bench=bench)
+        profiles.export(out, DS, SPLIT, bench=bench)
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
@@ -305,13 +311,13 @@ def test_export_writes_only_to_private_folders(bench, tmp_path, monkeypatch):
     assert not out.exists()
 
 
-def test_export_refuses_score_runs(bench, tmp_path):
+def test_export_refuses_score_runs(bench, out):
     options = settings.load("stub", "stub")
     task = tasks.score_task(bench, DS, SPLIT, max_users=2, shard=(0, 1), linked=False, own_profiles=None)
-    run_task(bench, tmp_path, DS, SPLIT, task, StubBackend, backend="stub", model="stub", options=options,
+    run_task(bench, out, DS, SPLIT, task, StubBackend, backend="stub", model="stub", options=options,
              max_users=2)
     with pytest.raises(InputError, match="holds a score run: export takes profile runs"):
-        profiles.export(tmp_path, DS, SPLIT, bench=bench)
+        profiles.export(out, DS, SPLIT, bench=bench)
 
 
 def test_own_profiles_end_to_end(bench, tmp_path, monkeypatch):
@@ -338,10 +344,10 @@ def test_own_profiles_end_to_end(bench, tmp_path, monkeypatch):
     assert len(requests) == 5
 
 
-def test_evaluate_refuses_profile_runs(bench, tmp_path, monkeypatch):
-    profile_run(bench, tmp_path, max_users=2, monkeypatch=monkeypatch)
+def test_evaluate_refuses_profile_runs(bench, out, monkeypatch):
+    profile_run(bench, out, max_users=2, monkeypatch=monkeypatch)
     with pytest.raises(InputError, match="holds a profile run"):
-        results.evaluate(bench, tmp_path, SPLIT, [DS])
+        results.evaluate(bench, out, SPLIT, [DS])
 
 
 def write(path, frame, **kw):
@@ -404,13 +410,13 @@ def test_profile_set_missing_files(tmp_path):
         ProfileSet(tmp_path).table(DS, SPLIT)
 
 
-def test_export_refuses_a_run_without_any_profile(bench, tmp_path, monkeypatch):
+def test_export_refuses_a_run_without_any_profile(bench, out, monkeypatch):
     """No file ProfileSet would refuse: export fails when every user failed."""
     sampled = bench.sample_users(DS, SPLIT, 3).tolist()
-    profile_run(bench, tmp_path, max_users=3, monkeypatch=monkeypatch, failing=set(sampled))
+    profile_run(bench, out, max_users=3, monkeypatch=monkeypatch, failing=set(sampled))
     with pytest.raises(InputError, match="no profile for any of 3 users"):
-        profiles.export(tmp_path, DS, SPLIT, bench=bench)
-    assert not profiles.profiles_path(tmp_path, DS, SPLIT).exists()
+        profiles.export(out, DS, SPLIT, bench=bench)
+    assert not profiles.profiles_path(out, DS, SPLIT).exists()
 
 
 def test_export_names_answer_after_when_no_reply_reached_it(tmp_path):
@@ -428,19 +434,19 @@ def test_export_names_answer_after_when_no_reply_reached_it(tmp_path):
         profiles.profile_frame({tmp_path: run}, ["u1", "u2"], tmp_path)
 
 
-def test_export_strips_the_answer_and_records_the_commit(bench, tmp_path, monkeypatch):
+def test_export_strips_the_answer_and_records_the_commit(bench, out, monkeypatch):
     """A reasoning writer's answer starts with blank lines after the marker: profile_text has none. A vLLM
     writer's weights commit is recorded."""
     install_api(monkeypatch, lambda kwargs: testing.fake_completion("<think>hmm</think>\n\n Likes noir.\n[noir, x]\n"))
     options = settings.load(MODEL, "api", overrides=['answer_after="</think>"'])
     task = profiles.profile_task(bench, DS, SPLIT, max_users=2, shard=(0, 1))
-    folder = run_task(bench, tmp_path, DS, SPLIT, task, lambda: ChatAPIBackend(MODEL, options), backend="api",
+    folder = run_task(bench, out, DS, SPLIT, task, lambda: ChatAPIBackend(MODEL, options), backend="api",
                       model=MODEL, options=options, max_users=2)
     run = json.loads((folder.folder / "run.json").read_text())
     run["sessions"][0]["model_commit"] = "0123abcd"
     (folder.folder / "run.json").write_text(json.dumps(run))
-    path = profiles.export(tmp_path, DS, SPLIT, bench=bench)
-    assert ProfileSet(tmp_path).table(DS, SPLIT).profile_text.tolist() == ["Likes noir.\n[noir, x]"] * 2
+    path = profiles.export(out, DS, SPLIT, bench=bench)
+    assert ProfileSet(out).table(DS, SPLIT).profile_text.tolist() == ["Likes noir.\n[noir, x]"] * 2
     assert json.loads(path.with_suffix(".json").read_text())["model_commit"] == "0123abcd"
 
 

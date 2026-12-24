@@ -169,7 +169,7 @@ def test_an_out_that_is_a_file_is_an_input_error(root, tmp_path, capsys):
     (tmp_path / "file").write_text("x")
     code, _, err = textprefbench(capsys, "run", "--data", root, "--backend", "stub", "--out", tmp_path / "file",
                                  "--max-users", 1, "--dataset", "amazon_x")
-    assert code == 2 and f"cannot write {tmp_path / 'file'}" in err and "choose a destination you can write" in err
+    assert code == 2 and f"--out {tmp_path / 'file'} is a file: choose a folder" in err, err
 
 
 def test_an_out_without_hard_links_is_an_input_error(root, tmp_path, capsys, monkeypatch):

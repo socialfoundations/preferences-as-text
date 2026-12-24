@@ -16,7 +16,7 @@ import pandas as pd
 
 from textprefbench import identity
 from textprefbench.errors import Incomplete, InputError, counted
-from textprefbench.fileio import iter_jsonl, write_atomic, write_json_atomic
+from textprefbench.fileio import check_private, iter_jsonl, write_json_atomic, write_private
 from textprefbench.llm.settings import HUB_ID
 from textprefbench.llm.store import ANSWERS, REASONING, Attempts, load_runs
 from textprefbench.metrics import DEFAULT_METRICS, TieMode, summarise
@@ -147,9 +147,12 @@ def evaluate(bench: Benchmark, out: Path, split: str, datasets: Sequence[str], *
     `max_users` defaults to the run's; a smaller number evaluates the first users of the run's sample. The run's
     candidates and sampling order must equal the download's (`identity.PAIR_INPUTS`). Prints why a dataset is left
     out; raises InputError for answers that one run cannot have written. `export`: also writes the scores used,
-    `<export>/<dataset>.parquet` (user_id, item_id, score; candidate order).
+    `<export>/<dataset>.parquet` (user_id, item_id, score; candidate order); they name users, so `export` is checked
+    before anything is read, as each file is (`fileio.check_private`).
     """
     out = Path(out)
+    if export is not None:
+        check_private(export, "export", "write it elsewhere")
     runs = _first_runs(load_runs(out, split, bench=bench))
     results = {}
     for dataset in datasets:
@@ -164,7 +167,8 @@ def evaluate(bench: Benchmark, out: Path, split: str, datasets: Sequence[str], *
         results[dataset] = row
         if export is not None:  # through a temporary file: a failed write keeps the file that was there
             frame = candidates[PAIR].assign(score=scores.fillna(UNSCORED).to_numpy())
-            write_atomic(Path(export) / f"{dataset}.parquet", lambda path: frame.to_parquet(path, index=False))
+            write_private(Path(export) / f"{dataset}.parquet", lambda path: frame.to_parquet(path, index=False),
+                          within=export)
     return results
 
 

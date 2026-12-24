@@ -455,7 +455,7 @@ def _fit_split(bench: Benchmark, grid: Grid, config: Config, dataset: str, split
     if save_predictions:
         target = path.with_suffix(".parquet")
         frame = candidates[["user_id", "item_id"]].assign(score=np.asarray(scores, dtype=np.float64))
-        fileio.write_table_atomic(datasets.to_arrow(frame, where=str(target)), target)
+        fileio.write_table_private(datasets.to_arrow(frame, where=str(target)), target, within=out)
         predictions = {"file": target.name, "sha256": fileio.sha256_file(target)}
     found_profiles, found_tags = _sources(bench, config, dataset, split, profiles, tags, allow_missing)
     fileio.write_json_atomic(path, {

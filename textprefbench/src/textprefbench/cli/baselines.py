@@ -143,7 +143,7 @@ def _score(args: argparse.Namespace, keys: list[str], options: Options) -> None:
             folder = row.split if row.rows == "full" else f"{row.split}-{row.rows}"  # matched scores apart
             path = args.export / row.method / folder / f"{row.dataset}.parquet"
             frame = row.candidates[PAIR].assign(score=row.scores)
-            fileio.write_table_atomic(datasets.to_arrow(frame, where=str(path)), path)
+            fileio.write_table_private(datasets.to_arrow(frame, where=str(path)), path, within=args.export)
     if summary is not None:
         fileio.write_json_atomic(args.save, summary)
 

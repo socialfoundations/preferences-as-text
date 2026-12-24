@@ -262,6 +262,19 @@ def test_files_private_while_written(linking, bench, tmp_path, monkeypatch):
     assert stat.S_IMODE(out.stat().st_mode) == 0o700
 
 
+def test_tables_never_leave_the_output_through_a_link(linking, bench, tmp_path):
+    """A link inside --out that leads out of it is refused before a table is written there."""
+    out, elsewhere = tmp_path / "out", tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    rebuild.items(bench, "amazon_x", linking.raw, out)
+    folder = out / datasets.table_path("goodreads_x", "item_text", "items")
+    folder.parent.parent.mkdir(parents=True, exist_ok=True)
+    folder.parent.symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(InputError, match="leads out of .* through a symbolic link"):
+        rebuild.items(bench, "goodreads_x", linking.raw, out)
+    assert not list(elsewhere.iterdir())
+
+
 # --- content and strict checks ---------------------------------------------------------------------------------
 
 

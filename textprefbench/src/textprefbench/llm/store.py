@@ -23,11 +23,14 @@ from typing import TYPE_CHECKING
 from textprefbench import identity as inputs_identity
 from textprefbench.errors import InputError, counted
 from textprefbench.fileio import (
+    check_private,
     claim_json,
     cut_incomplete_line,
     holder_gone,
     iter_jsonl,
     lock_owner,
+    make_private_dirs,
+    open_private,
     pid_namespace,
     take_over,
     write_json_atomic,
@@ -365,23 +368,37 @@ class RunFolder:
         self.sessions.append(session)
         write_json_atomic(self.folder / "run.json", {**self.description, "sessions": self.sessions})
 
+    def check_location(self) -> None:
+        """InputError unless the run folder may hold replies, which may quote private text: outside the benchmark
+        download, its link output, a cache and the package (if `bench` is given), in a clone of the repository only
+        where git ignores it, and with no link from the shard folder out of it (`fileio.check_private`)."""
+        if self.bench is not None:
+            from textprefbench.link.tables import check_locations
+
+            check_locations(self.bench, self.out, flag="the run folder")
+        else:
+            check_private(self.out, "the run folder")
+        check_private(self.folder, "the run folder", within=self.out)
+
     @contextlib.contextmanager
     def writer(self) -> Iterator[Callable[..., None]]:
         """Hold the shard's lock and yield `write(row, reasoning, model=None)`, which checks a reply row with
-        `attempts` and appends its reasoning row, then the row itself, each as one line.
+        `attempts` and appends its reasoning row, then the row itself, each as one line (`check_location` first;
+        the files are 0600).
 
         On entry, the partial last lines a killed writer left are cut and the saved rows are read again, so rows
         written before this process held the lock are counted.
         """
+        self.check_location()
         with ShardLock(self.folder):
-            self.folder.mkdir(parents=True, exist_ok=True)
+            make_private_dirs(self.folder)
             answers, reasoning = self.folder / ANSWERS, self.folder / REASONING
             for path in (answers, reasoning):
                 cut_incomplete_line(path)
             self._read_answers()
             fields = self.attempts.key_fields
-            with (answers.open("a", buffering=1, encoding="utf-8") as answer_file,
-                  reasoning.open("a", buffering=1, encoding="utf-8") as reasoning_file):
+            with (open_private(answers, within=self.out) as answer_file,
+                  open_private(reasoning, within=self.out) as reasoning_file):
                 def write(row: dict, reasoning_text: str | None, model: str | None = None) -> None:
                     self._count(row)
                     request = {**{name: row[name] for name in fields}, "attempt": row["attempt"]}

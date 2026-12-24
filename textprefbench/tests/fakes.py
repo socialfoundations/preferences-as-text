@@ -132,7 +132,7 @@ def write_own_profiles(bench, root: Path, *, datasets: Sequence[str] | None = No
                                    for n, user in enumerate(users)], dtype=object),
                 "writer_model": pd.Series([writer] * len(users), dtype=object)})
             path = root / dataset / f"profiles-{split}.parquet"
-            fileio.write_table_atomic(layout.to_arrow(frame, "profiles", where=str(path)), path)
+            fileio.write_table_private(layout.to_arrow(frame, "profiles", where=str(path)), path)
     return root
 
 

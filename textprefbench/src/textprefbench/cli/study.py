@@ -88,6 +88,8 @@ def tags_command(args: argparse.Namespace) -> None:
     fileio.check_private(args.out)  # before the embedder loads: tags of own profiles may quote private text
     profiles = ProfileSet(args.profiles) if args.profiles is not None else None
     names = data.datasets(bench, args.dataset)
+    for dataset in names:
+        fileio.check_private(args.out / dataset, "--out", within=args.out)
     splits = list(dict.fromkeys(args.split or SPLITS))
     if args.embedder_revision is None:
         revision = tags.DEFAULT
@@ -255,6 +257,8 @@ def fit_command(args: argparse.Namespace) -> None:
     from textprefbench import tune
 
     bench, profiles, tags = _open(args)
+    if args.save_predictions:  # they name users
+        fileio.check_private(args.out)
     names = data.datasets(bench, args.dataset)
     found = tune.grid(args.method, max_interactions=args.max_interactions, seed=args.seed)
     _check_method_inputs(bench, names, found.method, profiles, tags, args.allow_missing_profiles, ("train",))
@@ -278,6 +282,7 @@ def select_command(args: argparse.Namespace) -> None:
     from textprefbench import tune
 
     bench, profiles, tags = _open(args)
+    fileio.check_private(args.out)  # the test predictions name users
     names = data.datasets(bench, args.dataset)
     grids = _grids(args)
     for found in grids:

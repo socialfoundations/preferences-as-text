@@ -162,7 +162,8 @@ def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.
     Several processes may write to one `root` at a time: the MANIFEST update is done under the lock file `LOCK`.
 
     Dataset directories hold source user ids and review text: `root` must be outside a clone of the repository or
-    ignored by git (`fileio.check_private`), and is created 0700. A failed write leaves no temporary file and is
+    ignored by git (`fileio.check_private`, also each file, with no link out of `root`); new folders are created
+    0700 and new files 0600. A failed write leaves no temporary file and is
     `errors.unwritable` (RunStopped for a full disk or quota).
     """
     import numpy as np
@@ -179,6 +180,7 @@ def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.
               for (table, split), frame in sorted(tables.items())}
     checked = {split: _check_order(orders.get(split), arrows[table, split].num_rows, dataset, split)
                for table, split in arrows if table == "profiles"}
+    _check_files(root, [table_path(dataset, *key) for key in arrows] + [user_order_path(dataset, s) for s in checked])
     written: dict[str, tuple[Path, dict, object]] = {}  # rel: (temporary file, MANIFEST entry, content)
     temporaries: list[Path] = []  # each one before it is written, so that a failed write leaves none
     try:
@@ -339,10 +341,17 @@ def _read_manifest(path: Path) -> dict:
     return manifest
 
 
+def _check_files(root: Path, rels: Iterable[str]) -> None:
+    """`fileio.check_private` of each file of a write, before the first is written: they hold source ids or text."""
+    for rel in rels:
+        fileio.check_private(root / rel, "", "write it elsewhere", file=True, within=root)
+
+
 def _partial(root: Path, rel: str) -> Path:
     """A temporary name next to `rel`, unique so that concurrent writers never share one."""
     path = root / f"{rel}.{uuid.uuid4().hex[:12]}.partial"
-    path.parent.mkdir(parents=True, exist_ok=True)
+    fileio.make_private_dirs(path.parent)
+    fileio.create_private(path)
     return path
 
 

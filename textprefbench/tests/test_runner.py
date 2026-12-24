@@ -299,6 +299,37 @@ def test_run_folders_are_private(tmp_path):
         os.umask(previous)
     for path in (clone / "runs", run, run / "d", run / "d" / "test", part(run)):
         assert stat.S_IMODE(path.stat().st_mode) == 0o700, path
+    for path in (part(run) / store.ANSWERS, part(run) / store.REASONING):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600, path
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_replies_never_leave_the_run_folder(tmp_path):
+    """A link in an ignored run folder that leads to a place git sees, and a direct `RunFolder.writer` in a folder
+    git sees, are refused before anything is written; with the benchmark known, so is a run folder inside the
+    download or the link output (the Python API as the command line)."""
+    clone = fakes.make_clone(tmp_path / "clone", ["/runs/"])
+    (clone / "visible").mkdir()
+    (clone / "runs" / "r").mkdir(parents=True)
+    (clone / "runs" / "r" / "d").symlink_to(clone / "visible", target_is_directory=True)
+    folder, _ = planned_run(clone / "runs" / "r")
+    with pytest.raises(InputError, match="leads out of .* through a symbolic link"):
+        runner.run([(pair_task(), folder)], lambda: pytest.fail("started"), settings.Settings())
+    folder, session = planned_run(clone / "seen")
+    with pytest.raises(InputError, match="not ignored by git"):
+        with folder.writer():
+            pytest.fail("opened")
+    assert os.listdir(clone / "visible") == [] and not (clone / "seen").exists()
+    root = fakes.make_dataset_dir(tmp_path / "bench", n_users=2, baselines=False, linked=True)
+    bench = Benchmark(root, linked=fakes.linked_dir(root))
+    options = settings.load("", "stub")
+    task = tasks.score_task(bench, "amazon_x", "test", max_users=1, shard=(0, 1), linked=False, own_profiles=None)
+    for out, what in ((root / "run", "the benchmark download"), (fakes.linked_dir(root) / "run", "the link output")):
+        work = [(task, shard_folder(bench, out, "amazon_x", "test", task, backend="stub", model="stub",
+                                    options=options, max_users=1))]
+        with pytest.raises(InputError, match=f"the run folder .* is inside {what}"):
+            runner.run(work, lambda: pytest.fail("started"), options)
+        assert not out.exists()
 
 
 def test_a_finished_shard_is_unlocked_at_once(tmp_path):

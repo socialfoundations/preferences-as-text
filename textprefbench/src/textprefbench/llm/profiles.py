@@ -16,7 +16,7 @@ from textprefbench import datasets as layout
 from textprefbench import fileio, identity
 from textprefbench._version import __version__
 from textprefbench.errors import Incomplete, InputError, IntegrityError, check_int, counted
-from textprefbench.fileio import iter_jsonl, write_json_atomic, write_table_atomic
+from textprefbench.fileio import iter_jsonl, write_json_atomic, write_table_private
 from textprefbench.llm.store import ANSWERS, Attempts
 from textprefbench.llm.tasks import Task, check_shard, split_answer, usage
 from textprefbench.text import fit, parse, prompts
@@ -299,7 +299,7 @@ def export(out: Path, dataset: str, split: str, *, bench: Benchmark) -> Path:
     path = profiles_path(out, dataset, split)
     arrow = layout.to_arrow(frame, "profiles", where=str(path))
     _check_profiles(arrow, path)
-    write_table_atomic(arrow, path)
+    write_table_private(arrow, path, within=out)
     fitted = _fitted(runs, sampled)
     write_json_atomic(path.with_suffix(".json"), {
         "writer_model": frame.writer_model.iloc[0], "model_commit": recorded_commit(run_sessions(runs)),

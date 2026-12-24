@@ -60,7 +60,7 @@ def reviews(bench: Benchmark, dataset: str, raw: Path, out: Path, *, split: str 
     if expected and (table.num_rows != expected.get("rows") or digest != expected.get("digest")):
         raise IntegrityError(f"the linked reviews of {dataset} ({part}) differ from the reference: check the upstream "
                              "files with --recheck")
-    written = tables.write_new(path, table, compression_level=None, row_group_size=None)  # pyarrow defaults
+    written = tables.write_new(path, table, compression_level=None, row_group_size=None, within=out)  # pyarrow defaults
     if not written and (existing or _reviews_digest(path)[1]) != digest:
         raise IntegrityError(f"{path} holds other reviews: delete it, or choose a new --out")
     tables.record(out, reference)
