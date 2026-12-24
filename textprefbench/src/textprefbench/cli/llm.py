@@ -339,9 +339,9 @@ def evaluate(args: argparse.Namespace) -> int | None:
         raise InputError(f"{path}: no such run folder or predictions file")
     run = path.is_dir() and (any(path.glob("run-*.json")) or any(path.glob("*/*/part-*-of-*")))
     _check_outputs(args, run)
-    for flag, value in (("--per-user", args.per_user), ("--export", args.export)):
+    for flag, value, file in (("--per-user", args.per_user, True), ("--export", args.export, False)):
         if value is not None:  # they name users, which in a dataset directory are source ids
-            fileio.check_private(value, flag, "write it elsewhere")
+            fileio.check_private(value, flag, "write it elsewhere", file=file)
     if args.candidates is not None:
         return _evaluate_candidates(args)
     bench = data.open_benchmark(args)
@@ -355,16 +355,20 @@ def evaluate(args: argparse.Namespace) -> int | None:
     return _evaluate_predictions(args, bench)
 
 
-def _check_outputs(args: argparse.Namespace, run: bool) -> None:
+def _check_outputs(args: argparse.Namespace, run: bool, exported: Sequence[str] = ()) -> None:
     """InputError if an output of `evaluate` (--save, --per-user, --export) would overwrite what it reads or another
-    output: PATH or --candidates (also through a symlink or a hard link), a file of the run folder PATH, or a file
-    of predictions (.parquet, .csv, .csv.gz) in the folder PATH."""
+    output: PATH or --candidates (also through a symlink or a hard link), a file of the run folder PATH, a file of
+    predictions (.parquet, .csv, .csv.gz) in the folder PATH, or the file --export writes for a dataset of
+    `exported`."""
     named = (("--save", args.save), ("--per-user", args.per_user), ("--export", args.export))
-    outputs = [(flag, Path(value)) for flag, value in named if value is not None]
+    outputs = [(flag, Path(value)) for flag, value in named if value is not None and flag != "--export"]
+    if args.export is not None:
+        outputs[:0] = [("--export", args.export), *((f"--export ({name})", args.export / f"{name}.parquet")
+                                                    for name in exported)]
     inputs = [("the input", args.path), *([("--candidates", args.candidates)] if args.candidates is not None else [])]
     folder = args.path.resolve() if args.path.is_dir() else None
     for n, (flag, output) in enumerate(outputs):
-        resolved = output.resolve()
+        resolved = fileio.resolved(output, flag)
         if folder is not None and folder in resolved.parents and (run or resolved.name.endswith(PREDICTION_SUFFIXES)):
             raise InputError(f"{flag} {output} is inside {'the run folder' if run else 'the predictions folder'} "
                              f"{args.path}: write it elsewhere")
@@ -384,6 +388,7 @@ def _evaluate_run(args: argparse.Namespace, bench: Benchmark) -> int | None:
     if not names:
         print(f"No {args.split} run under {args.path}", file=sys.stderr)
         return 1
+    _check_outputs(args, True, names)
     with tempfile.TemporaryDirectory(prefix="textprefbench-scores-") as scratch:
         export = args.export or (Path(scratch) if args.per_user is not None else None)
         found = results.evaluate(bench, args.path, args.split, names, max_users=args.max_users, ties=args.ties,
@@ -503,7 +508,7 @@ def _evaluate_candidates(args: argparse.Namespace) -> None:
                                   partial=args.partial, hint="pass --partial")
     per_user, means = metrics_evaluate(candidates, scores, metrics=args.metrics, ties=args.ties)
     if args.per_user is not None:
-        fileio.write_atomic(args.per_user, per_user.to_csv)
+        _write_csv(args.per_user, per_user.reset_index())
     for name, value in means.items():
         print(f"{name}: {value:.6f}" if name != "n_users" else f"{name}: {value}")
     if args.save is not None:
@@ -543,4 +548,14 @@ def _write_per_user(args: argparse.Namespace, tables: dict[str, tuple[pd.DataFra
     frames = [per_user(candidates, scores, metrics=args.metrics, ties=args.ties).reset_index()
               .assign(dataset=dataset) for dataset, (candidates, scores) in tables.items()]
     table = pd.concat(frames, ignore_index=True)
-    fileio.write_atomic(args.per_user, lambda path: table[["dataset", *table.columns[:-1]]].to_csv(path, index=False))
+    _write_csv(args.per_user, table[["dataset", *table.columns[:-1]]])
+
+
+COMPRESSION = {".gz": "gzip", ".bz2": "bz2", ".xz": "xz", ".zst": "zstd", ".zip": "zip"}  # as pandas infers
+
+
+def _write_csv(path: Path, frame: pd.DataFrame) -> None:
+    """Write `frame` as CSV, compressed as the extension of `path` says (`.csv.gz`), through `fileio.write_private`:
+    the rows name users."""
+    compression = COMPRESSION.get(path.suffix.lower())
+    fileio.write_private(path, lambda temporary: frame.to_csv(temporary, index=False, compression=compression))

@@ -82,8 +82,9 @@ scores used (unscored pairs as 0.5), and `--per-user` writes one CSV row per dat
 see [metrics](metrics.md). `evaluate FILE --candidates CANDIDATES` reads only these two files, prints the means as the
 benchmark's former `evaluate.py` did, and saves the same summary with `--save`. Outputs are written through a
 temporary file, and one that is an input (also through a link), inside the run folder or a predictions file of the
-folder evaluated is refused. `--export` and `--per-user` name users: in a clone of the repository they go only to
-places git ignores.
+folder evaluated, or a file that `--export` writes, is refused. `--export` and `--per-user` name users: in a clone of
+the repository they go only to places git ignores (each file is checked, and a link out of `--export` is refused),
+readable by you alone. `--per-user users.csv.gz` is compressed as its name says.
 
 ## Runs of prefs-bench
 

@@ -19,6 +19,7 @@ from test_fit import goodreads_user
 from textprefbench import metrics, testing
 from textprefbench.data import Benchmark
 from textprefbench.datasets import table_path
+from textprefbench.errors import InputError
 from textprefbench.llm import backends, results
 from textprefbench.llm.store import ANSWERS, iter_jsonl
 from textprefbench.llm.vllm import chat_tokens
@@ -680,6 +681,60 @@ def test_evaluate_outputs_follow_the_exit_contract(predictions, root, tmp_path, 
     monkeypatch.setattr(Path, "write_text", full)
     code, _, err = textprefbench(capsys, *argv, "--save", saved)
     assert code == 3 and "free some space, then rerun the command" in err and saved.read_bytes() == before, err
+
+
+def test_evaluate_per_user_keeps_the_compression_of_its_name(root, stub_run, predictions, tmp_path, capsys):
+    """--per-user users.csv.gz is gzipped, written through a temporary file, from a run and with --candidates."""
+    candidates = tmp_path / "c.parquet"
+    Benchmark(root).candidates("amazon_x", "test", max_users=5).to_parquet(candidates)
+    for argv in ([stub_run, "--data", root], [predictions / "amazon_x.parquet", "--candidates", candidates]):
+        path = tmp_path / f"{len(argv)}" / "users.csv.gz"
+        code, _, err = textprefbench(capsys, "evaluate", *argv, "--per-user", path)
+        assert code == 0 and path.read_bytes()[:2] == b"\x1f\x8b", err
+        assert len(pd.read_csv(path)) >= 5 and os.listdir(path.parent) == ["users.csv.gz"]
+
+
+def test_evaluate_outputs_never_overwrite_an_export(root, stub_run, tmp_path, capsys):
+    """--save or --per-user on a file that --export writes is refused before anything is written; another file in
+    the export folder is not."""
+    exports = tmp_path / "exports"
+    for flag in ("--save", "--per-user"):
+        code, _, err = textprefbench(capsys, "evaluate", stub_run, "--data", root, "--export", exports, flag,
+                                     exports / "amazon_x.parquet")
+        assert code == 2 and "is the same file as --export (amazon_x)" in err and not exports.exists(), err
+    code, _, err = textprefbench(capsys, "evaluate", stub_run, "--data", root, "--export", exports, "--per-user",
+                                 exports / "users.csv", "--save", exports / "m.json")
+    assert code == 0 and (exports / "amazon_x.parquet").read_bytes()[:4] == b"PAR1", err
+
+
+def test_evaluate_unwritable_destinations_are_input_errors(root, stub_run, tmp_path, capsys):
+    """An --export folder that cannot be written (PyArrow names no file) and a --save through a loop of links exit
+    2, naming the destination."""
+    (tmp_path / "loop").symlink_to(tmp_path / "loop")
+    code, _, err = textprefbench(capsys, "evaluate", stub_run, "--data", root, "--save", tmp_path / "loop" / "m.json")
+    assert code == 2 and "is not a valid path" in err, err
+    folder = tmp_path / "ro"
+    folder.mkdir(mode=0o555)
+    try:
+        if not os.access(folder, os.W_OK):
+            code, _, err = textprefbench(capsys, "evaluate", stub_run, "--data", root, "--export", folder)
+            assert code == 2 and f"cannot write {folder / 'amazon_x.parquet'}" in err, err
+    finally:
+        folder.chmod(0o755)
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_python_evaluate_exports_only_where_git_ignores(root, stub_run, tmp_path):
+    clone = fakes.make_clone(tmp_path / "clone", ["/scores/"])
+    bench = Benchmark(root)
+    with pytest.raises(InputError, match="not ignored by git"):
+        results.evaluate(bench, stub_run, "test", ["amazon_x"], export=clone / "raw")
+    (clone / "visible").mkdir()
+    (clone / "scores").mkdir()
+    (clone / "scores" / "amazon_x.parquet").symlink_to(clone / "visible" / "amazon_x.parquet")
+    with pytest.raises(InputError, match="leads out of"):
+        results.evaluate(bench, stub_run, "test", ["amazon_x"], export=clone / "scores")
+    assert not (clone / "raw").exists() and os.listdir(clone / "visible") == []
 
 
 def test_evaluate_reads_literal_na_ids_from_csv(tmp_path, capsys):
