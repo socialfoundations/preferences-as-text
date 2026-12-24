@@ -110,7 +110,7 @@ last exports.
 ## Scoring with own profiles
 
 `run --profiles DIR` reads `<dataset>/profiles-<split>.parquet` from a profile run folder or any folder of such
-files (columns `user_id`, `profile_text`, `tags`, `writer_model`). Each `tags` list must be as the released tag rule
+files (columns `user_id`, `profile_text`, `tags`, `writer_model`; other columns are ignored). Each `tags` list must be as the released tag rule
 writes it (`textprefbench.text.parse.normalise_tag_list`: invisible characters removed, stripped, no empty tags or
 repeats), as in the published and exported profiles; other lists are refused. Every sampled user needs a profile: use
 the same `--split` and a `--max-users` no larger than the profile run's. The run records the table's content digest

@@ -309,15 +309,18 @@ GOOD = pd.DataFrame({"user_id": ["u1", "u2"], "profile_text": ["likes a", "likes
 
 
 def test_profile_set_of_any_folder(tmp_path):
-    write(tmp_path / DS / f"profiles-{SPLIT}.parquet", GOOD.assign(extra=[1, 2]))
+    """Other columns (of any type) are left out of the table and its digest."""
+    created = pd.to_datetime(["2026-01-01", "2026-01-02"]).as_unit("ms")
+    write(tmp_path / DS / f"profiles-{SPLIT}.parquet", GOOD.assign(extra=[1, 2], created=created))
     found = ProfileSet(tmp_path)
-    assert found.table(DS, SPLIT).drop(columns="extra").astype(object).equals(GOOD.astype(object))
+    assert found.table(DS, SPLIT).astype(object).equals(GOOD.astype(object))
     assert found.writer_model(DS, SPLIT) == "me/m"
-    assert found.digest(DS, SPLIT) == identity.table_digest(tmp_path / DS / f"profiles-{SPLIT}.parquet")
+    write(tmp_path / "good" / DS / f"profiles-{SPLIT}.parquet", GOOD)
+    assert found.digest(DS, SPLIT) == identity.table_digest(tmp_path / "good" / DS / f"profiles-{SPLIT}.parquet")
     other = tmp_path / "other"
-    write(other / DS / f"profiles-{SPLIT}.parquet", GOOD.assign(extra=[1, 2]), compression="gzip", row_group_size=1)
+    write(other / DS / f"profiles-{SPLIT}.parquet", GOOD.assign(extra=[1, 3]), compression="gzip", row_group_size=1)
     assert ProfileSet(other).digest(DS, SPLIT) == found.digest(DS, SPLIT)
-    write(tmp_path / DS / f"profiles-{SPLIT}.parquet", GOOD.assign(extra=[1, 3]))
+    write(tmp_path / DS / f"profiles-{SPLIT}.parquet", GOOD.assign(tags=[["b"], []]))
     assert found.digest(DS, SPLIT) != ProfileSet(other).digest(DS, SPLIT)  # read again after a change
 
 

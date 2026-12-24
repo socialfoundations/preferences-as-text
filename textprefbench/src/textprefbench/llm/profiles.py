@@ -149,8 +149,8 @@ def profiles_path(root: Path, dataset: str, split: str) -> Path:
 class ProfileSet:
     """Profiles to score with instead of the published ones: a profile run folder (`textprefbench profile --out`,
     once exported) or any folder of `<dataset>/profiles-<split>.parquet` with the columns user_id (unique),
-    profile_text (non-empty), tags (lists of text) and writer_model (one value). Files are read once while they stay
-    the same (`fileio.content_key`)."""
+    profile_text (non-empty), tags (lists of text) and writer_model (one value); other columns are left out, of the
+    table and of its digest. Files are read once while they stay the same (`fileio.content_key`)."""
 
     def __init__(self, root: Path | str) -> None:
         self.root = Path(root)
@@ -163,14 +163,15 @@ class ProfileSet:
         return f"ProfileSet({str(self.root)!r})"
 
     def table(self, dataset: str, split: str) -> pd.DataFrame:
-        """user_id, profile_text, tags, writer_model (and any other columns of the file), in file order."""
+        """user_id, profile_text, tags, writer_model, in the file's row and column order."""
         arrow, _ = self._load(dataset, split)
         frame = arrow.drop_columns(["tags"]).to_pandas()
         frame.insert(arrow.column_names.index("tags"), "tags", arrow.column("tags").to_pylist())
         return frame
 
     def digest(self, dataset: str, split: str) -> str:
-        """The table digest of the file (`identity.table_digest`): what a score run records as its profiles."""
+        """The table digest (`identity.table_digest`) of the profile columns: what a score run records as its
+        profiles."""
         return self._load(dataset, split)[1]
 
     def writer_model(self, dataset: str, split: str) -> str:
@@ -194,6 +195,7 @@ class ProfileSet:
                 raise InputError(f"{path} is not a Parquet table ({error}): export it again") from None
             arrow = layout.without_string_view(arrow)
             _check_profiles(arrow, path)
+            arrow = arrow.select([name for name in arrow.column_names if name in COLUMNS])
             found = self._read[dataset, split] = version, arrow, identity.table_digest(arrow)
         return found[1], found[2]
 
