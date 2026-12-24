@@ -248,14 +248,24 @@ def test_multi_llm_metrics_refuse_runs_on_other_candidates(tmp_path, monkeypatch
             metrics.selected_runs("m", mine, theirs, "test", "sel", "sel")
 
 
-def test_text_model_scores_rank_alike_in_float32_and_float64():
-    """The tag stored n / 10 as float32, main as float64 (docs/paper_reproduction.md): same order and ties, so the
-    same per-user ranking metrics."""
+def test_text_model_scores_in_float32_and_float64():
+    """The tag stored n / 10 as float32, main as float64 (docs/paper_reproduction.md, text-model scores): integer
+    scores keep their order and ties, so the per-user ranking metrics; nearby decimal scores and the calibration error
+    can change."""
     rng = np.random.default_rng(0)
     labels = (rng.random(50) < 0.2).astype(float)
     labels[:2] = 1, 0
-    scores = rng.integers(0, 21, 50) / 20
-    old = scores.astype(np.float32).astype(np.float64)
-    assert not np.array_equal(old, scores)
+    scores = rng.integers(0, 11, 50) / 10
+
+    def tag(values):
+        return np.asarray(values, dtype=np.float32).astype(np.float64)
+
+    assert not np.array_equal(tag(scores), scores)
     names = ("auc", "ndcg@10", "mrr", "precision@10", "recall@10")
-    assert paper_user_metrics(labels, old, names) == paper_user_metrics(labels, scores, names)
+    assert paper_user_metrics(labels, tag(scores), names) == paper_user_metrics(labels, scores, names)
+    near = np.array([0.7, 0.70000001])  # 7 and 7.0000001: one float32 value
+    assert paper_user_metrics(np.array([1.0, 0.0]), tag(near), ("auc",)) == {"auc": 0.5}
+    assert paper_user_metrics(np.array([1.0, 0.0]), near, ("auc",)) == {"auc": 0.0}
+    edge = pd.DataFrame({"label": [1, 0], "score": [0.3, 0.2]})
+    assert expected_calibration_error(edge.assign(score=tag(edge.score))) == pytest.approx(0.45)
+    assert expected_calibration_error(edge) == pytest.approx(0.25)

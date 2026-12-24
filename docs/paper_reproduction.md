@@ -110,7 +110,7 @@ Outputs that change on `main`, by component.
 | Profile tags | the first bracketed line of the reply, split on commas | the last bracketed list, unquoted and normalised (the benchmark's rule) |
 | Profile text | the whole reply | the reply with invisible characters removed and a final JSON-quoted tag list written plainly |
 | Profile failures | 4 requests, then the user was skipped without a count | the same 4 requests (`--attempts`); the users without a profile are reported |
-| Scores | float32 probabilities | float64 (scores are tenths: the ranking is the same) |
+| Scores | float32 probabilities | float64: the same ranking for integer scores, other calibration bins at times (see [text-model scores](#text-model-scores)) |
 | Goodreads item text | not normalised (see [clean item text](#clean-item-text)) | the benchmark's clean text rules |
 | Amazon item text | lists parsed whole, no clean text rules (the published runs: garbled lists, see [Amazon product metadata](#amazon-product-metadata)) | the benchmark's clean text rules on every field (see [clean item text](#clean-item-text)) |
 | Amazon reviews at one timestamp | the review kept could change between builds (see below) | a fixed order: the same review in every build |
@@ -154,9 +154,12 @@ never draws an excluded candidate instead of drawing again), have the paper's co
 ### Text-model scores
 
 A score of n becomes the probability n / 10. The tag stored it as float32 (0.699999988079071 for 7), `main` as
-float64 (0.7). The order and the ties of a user's scores are the same, and so are the ranking metrics; the score
-column of the predictions and the probability metrics (`avg_confidence`, `cross_entropy`, calibration) differ from
-about the eighth digit.
+float64 (0.7). For integer scores (the prompt asks for an integer from 0 to 10) the order and the ties of a user's
+scores are the same, and so are the ranking metrics. The parser also accepts decimals: float32 gives 7 and 7.0000001
+the same value, a tie, while float64 keeps them apart, so their ranking metrics can differ. `avg_confidence` and
+`cross_entropy` differ from about the eighth digit. The expected calibration error can change by more: a score on the
+edge of a calibration bin can fall into the next bin (for labels 1 and 0 with scores 0.3 and 0.2, the error is 0.45
+with the tag's float32 scores and 0.25 with float64).
 
 ### Fields of `eval_stats.json`
 
