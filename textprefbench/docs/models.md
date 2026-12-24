@@ -95,9 +95,10 @@ bounds one request, `--max-requests` all of them, resends included: LiteLLM and 
 fallbacks of their own, and settings that would add them (`max_retries`, `num_retries`, `fallbacks`, ...) are refused,
 as are LiteLLM's `mock_*` options, which answer without sending the request. Models that LiteLLM sends through
 OpenAI's Responses API (such as `o1-pro`) are refused.
-Only a reply whose finish reason, as the provider sent it, is a natural end (`stop`, or a provider's equivalent such as
-`end_turn`) is scored; `length` or `error` is not, even though LiteLLM reports some of these as `stop`. A missing or
-null reason is caught in OpenAI-compatible replies only: from other providers' own formats it is scored as `stop`.
+Only a reply whose finish reason, as the provider wrote it in the response (`finish_reason` of OpenAI,
+`stop_reason` of Anthropic, `finishReason` of Gemini), is a natural end (`stop`, or a provider's equivalent such as
+`end_turn`) is scored or gives tags; `length`, `error`, or a missing or null reason is not, even though LiteLLM reports
+some of these as `stop`.
 
 Before the first request, `run` and `profile` print the most requests they can send (open pairs or users times the
 attempts left, and at most twice as many calls with the resends after transport failures, or `--max-requests`) and

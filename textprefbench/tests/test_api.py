@@ -1184,17 +1184,64 @@ def test_real_client_scores_only_a_natural_finish(monkeypatch, loopback_only, re
     assert profiles.read_profile(reply, options(), backend)[0]["tags"] == (["tag"] if natural else None)
 
 
-def test_native_finish_reasons_that_litellm_maps_to_stop():
-    """Without the response body, LiteLLM's record of the provider's own reason decides."""
-    def choice(native=None):
-        fields = None if native is None else {"native_finish_reason": native}
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="[[6]]"), finish_reason="stop",
-                                                        provider_specific_fields=fields)])
+def test_finish_reasons_of_response_bodies():
+    """The provider's own reason, from the body of OpenAI, Anthropic and Gemini responses, decides LiteLLM's "stop";
+    without a body of a known shape the reason is unknown (None), and no reply is scored."""
+    def finish(body, mapped="stop"):
+        choice = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="[[6]]"),
+                                                          finish_reason=mapped)])
+        return api.to_reply(request("a"), choice, raw_finish=api._native_finish(body)).finish_reason
 
-    found = {native: api.to_reply(request("a"), choice(native)).finish_reason
-             for native in (None, "end_turn", "eos", "network_error", "MALFORMED_RESPONSE")}
-    assert found == {None: "stop", "end_turn": "stop", "eos": "stop", "network_error": "network_error",
-                     "MALFORMED_RESPONSE": "MALFORMED_RESPONSE"}
+    gemini = NATIVE["gemini"]["candidates"][0]
+    assert [finish({**NATIVE["anthropic"], "stop_reason": reason}) for reason in ("end_turn", "error", None)] == \
+        ["stop", "error", None]
+    assert [finish({"candidates": [{**gemini, "finishReason": reason}]}) for reason in ("STOP", "MALFORMED", None)] \
+        == ["stop", "MALFORMED", None]
+    assert finish({"candidates": [{key: value for key, value in gemini.items() if key != "finishReason"}]}) is None
+    assert [finish(body) for body in ({"choices": []}, {"choices": [{}]}, {"other": 1}, "text", None)] == [None] * 5
+    assert finish({"candidates": [{**gemini, "finishReason": "MAX_TOKENS"}]}, mapped="length") == "length"
+
+
+def _native(model, reason):
+    """The body of a reply "[[6]]" and tags, with the finish reason `reason` ("omitted": none) of `model`'s provider."""
+    provider = model.partition("/")[0]
+    body = json.loads(json.dumps(NATIVE[provider]))
+    text = "[[6]]\n[noir, x]"
+    if provider == "anthropic":
+        owner, field = body, "stop_reason"
+        body["content"][0]["text"] = text
+    elif provider == "gemini":
+        owner, field = body["candidates"][0], "finishReason"
+        owner["content"]["parts"][0]["text"] = text
+    else:
+        owner, field = body["choices"][0], "finish_reason"
+        owner["message"]["content"] = text
+    owner.pop(field)
+    if reason != "omitted":
+        owner[field] = reason
+    return body
+
+
+@pytest.mark.parametrize("model, reason, natural", [
+    ("openai/gpt-4o", "stop", True), ("openai/gpt-4o", None, False), ("openai/gpt-4o", "omitted", False),
+    ("openai/gpt-4o", "error", False), ("openai/gpt-4o", "length", False),
+    ("anthropic/test-model", "end_turn", True), ("anthropic/test-model", None, False),
+    ("anthropic/test-model", "error", False),
+    ("anthropic/test-model", "max_tokens", False),
+    ("gemini/gemini-2.0-flash", "STOP", True), ("gemini/gemini-2.0-flash", None, False),
+    ("gemini/gemini-2.0-flash", "omitted", False), ("gemini/gemini-2.0-flash", "MALFORMED_RESPONSE", False),
+    ("gemini/gemini-2.0-flash", "MAX_TOKENS", False)])
+def test_only_a_natural_end_of_a_native_reply_is_scored(sends, model, reason, natural):
+    """Through LiteLLM's deserializers of each provider's own format: a reply gets a score and tags only if the body
+    says it ended on its own."""
+    sends.respond = lambda request: _response(request, 200, _native(model, reason))
+    backend = _start(sends, model)
+    backend.submit([request("a")])
+    reply, = drain(backend)
+    backend.close()
+    score = tasks.read_score(reply, backend.settings, backend)[0]["score"]
+    tags = profiles.read_profile(reply, backend.settings, backend)[0]["tags"]
+    assert (score, tags) == ((0.6, ["noir", "x"]) if natural else (None, None))
 
 
 @pytest.mark.parametrize("level", [logging.WARNING, logging.DEBUG])

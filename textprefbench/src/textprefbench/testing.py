@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import threading
 from collections.abc import Callable
@@ -13,7 +14,8 @@ class FakeAPIClient:
 
     `make_requests` calls `self.api_call(**request)` for each request, as the real client does, so a backend that
     wraps `api_call` with `functools.partial` reaches `replies` with the wrapped kwargs too. `replies(kwargs)` returns
-    a response (see `fake_completion`) or None; None or an exception is a failed request (None in the result).
+    a response (see `fake_completion`) or None; None or an exception is a failed request (None in the result). As
+    LiteLLM, it passes the response body (the response as `model_dump()`, in JSON) to a `logger_fn` of the call.
     Like the real client it logs each request dict at DEBUG and appends to `history` one dict per request: the
     request, the response as `model_dump()`, its `content` and `created_at` (all None for a failed request).
     Records: `requests` (every request dict, in call order) and `calls` (the arguments of each make_requests call).
@@ -52,7 +54,10 @@ class FakeAPIClient:
         return responses
 
     def _call(self, **kwargs) -> object | None:
-        return self.replies(kwargs)
+        response = self.replies(kwargs)
+        if callable(log := kwargs.get("logger_fn")) and hasattr(response, "model_dump"):
+            log({"log_event_type": "post_api_call", "original_response": json.dumps(response.model_dump())})
+        return response
 
 
 def _history_entry(request: dict, response) -> dict:

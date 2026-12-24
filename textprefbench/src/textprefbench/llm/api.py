@@ -84,11 +84,10 @@ _PORTS = {"https": 443, "http": 80}
 # Bound to every call: LiteLLM's retries (num_retries) and the OpenAI client's (max_retries) would send a failed
 # request again within the call, past --max-requests.
 ONCE = {"max_retries": 0, "num_retries": 0}
-# Finish reasons of a reply that ended on its own, as providers write them (LiteLLM maps them to "stop"; it also maps
-# a missing or null one, "error" and others to "stop", which give no score here: a missing or null one only in an
-# OpenAI-shaped body, the only one whose reason is read as sent).
+# Finish reasons of a reply that ended on its own, as providers write them in the response body (`_native_finish`).
+# LiteLLM maps them to "stop", but also a missing or null one, "error" and others, which give no score here.
 NATURAL_FINISH = ("stop", "end_turn", "stop_sequence", "STOP", "STOP_SEQUENCE", "COMPLETE", "eos", "eos_token")
-_UNREAD = object()  # the finish reason of a response body that was not read
+_UNREAD = object()  # the finish reason of a response body not read, or of a shape `_native_finish` does not know
 _BODY = threading.local()  # .finish: the finish reason in the body of the response of this thread's call
 # The call this thread runs (`_recording`): .backend (None: no call), .sent (its request went out), .refused (why the
 # backend's HTTP client refused a request of the call: (what, HTTP status or None), or None)
@@ -134,7 +133,7 @@ def to_reply(request: Request, response, answer_after: str = "", raw_finish=_UNR
     """The Reply of a Chat Completions response (LiteLLM's shape); None if it holds no choice (a failure).
 
     Its finish_reason is LiteLLM's, unless LiteLLM made "stop" of another reason: then the provider's own, from
-    `raw_finish` (the response body's: None if missing) or else from LiteLLM's record of it (`_finish`).
+    `raw_finish` (the response body's: None if missing), or None if the body was not read (`_finish`).
 
     The content and the reasoning the provider returns apart (`reasoning_content`) are kept only as text; token
     counts only as integers. With `answer_after` (a model that writes an end-of-reasoning marker), the reasoning is
@@ -161,27 +160,37 @@ def to_reply(request: Request, response, answer_after: str = "", raw_finish=_UNR
 
 
 def _finish(choice, raw):
-    """The finish reason of a choice: "stop" only if the provider's own reason is a natural end (NATURAL_FINISH)."""
+    """The finish reason of a choice: "stop" only if the provider's own reason in the response body is a natural end
+    (NATURAL_FINISH); None for LiteLLM's "stop" of a body that was not read, whose reason is unknown."""
     mapped = _text(getattr(choice, "finish_reason", None))
-    if raw is _UNREAD:
-        fields = getattr(choice, "provider_specific_fields", None)
-        raw = fields.get("native_finish_reason", mapped) if isinstance(fields, dict) else mapped
     if mapped == "stop" and raw not in NATURAL_FINISH:
-        return _text(raw)
+        return None if raw is _UNREAD else _text(raw)
     return mapped
 
 
 def _keep_finish(details) -> None:
-    """LiteLLM's `logger_fn`, bound to every call: after the call, keeps in `_BODY` the finish reason of the first
-    choice of an OpenAI-shaped response body as sent (None if missing), before LiteLLM maps it."""
+    """LiteLLM's `logger_fn`, bound to every call: after the call, keeps in `_BODY` the finish reason of the response
+    body as sent (`_native_finish`), before LiteLLM maps it."""
     if not isinstance(details, dict) or details.get("log_event_type") != "post_api_call":
         return
     body = details.get("original_response")
     try:
-        choice = (json.loads(body) if isinstance(body, (str, bytes)) else body)["choices"][0]
-        _BODY.finish = choice.get("finish_reason")
-    except Exception:  # not that shape: LiteLLM's record of the reason is used
+        _BODY.finish = _native_finish(json.loads(body) if isinstance(body, (str, bytes)) else body)
+    except ValueError:  # not JSON: the reason is unknown
         pass
+
+
+def _native_finish(body):
+    """The finish reason of a response body as the provider wrote it, None if missing: `choices[0].finish_reason`
+    (OpenAI), `stop_reason` (an Anthropic message), `candidates[0].finishReason` (Gemini); _UNREAD for another
+    shape."""
+    if not isinstance(body, dict):
+        return _UNREAD
+    for list_name, field in (("choices", "finish_reason"), ("candidates", "finishReason")):
+        if isinstance(found := body.get(list_name), list):
+            first = found[0] if found else None
+            return first.get(field) if isinstance(first, dict) else None
+    return body.get("stop_reason") if body.get("type") == "message" else _UNREAD
 
 
 def _text(value) -> str | None:
