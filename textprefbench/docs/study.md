@@ -59,11 +59,13 @@ Output, per dataset and split:
 ```
 T/<dataset>/item_tags-<split>.parquet    item_id, vocabulary, tags: the benchmark's item_tags columns
 T/<dataset>/item_tags-<split>.json       profiles digest and writer, embedder, revision and snapshot commit, k,
-                                         batch size, item text digests, vocabulary size and digest, device, dtype
+                                         batch size, item text digests, vocabulary size and digest, the Parquet's
+                                         table digest, device, dtype
 ```
 
-`--split` derives one vocabulary at a time. A stopped job resumes and a rerun with the same inputs keeps the files;
-other inputs or settings need another `--out` (both vocabularies need the same `--k`, embedder and batch size). The
+`--split` derives one vocabulary at a time. A stopped job resumes and a rerun with the same inputs keeps the files
+(a Parquet that is not the table its .json names is derived again, and refused by `--tags`); other inputs or
+settings need another `--out` (both vocabularies need the same `--k`, embedder and batch size). The
 package reads own tags through `--tags T` (`TagSet` in Python); `TagSet(T).table(dataset)` gives both vocabularies
 in the layout of the benchmark's `item_tags` table.
 

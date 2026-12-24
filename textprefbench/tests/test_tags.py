@@ -11,7 +11,7 @@ import pyarrow.parquet as pq
 import pytest
 from fakes import FakeEmbedder
 
-from textprefbench import data, datasets, tags
+from textprefbench import data, datasets, fileio, tags
 from textprefbench.errors import InputError, MissingExtra
 from textprefbench.llm.profiles import ProfileSet
 from textprefbench.text import prompts, render
@@ -249,6 +249,28 @@ def test_derive_removes_only_its_checkpoints(linked_bench, tmp_path):
         path.write_bytes(b"x")
     tags.derive(linked_bench, "amazon_x", out, embedder(), batch_size=10)  # nothing to derive
     assert not chunk.exists() and not temporary.exists() and other.read_bytes() == b"x"
+
+
+def test_provenance_is_bound_to_its_table(linked_bench, tmp_path, monkeypatch):
+    own = ProfileSet(fakes.write_own_profiles(linked_bench, tmp_path / "profiles"))
+    out, other = tmp_path / "tags", tmp_path / "other"
+    tags.derive(linked_bench, "amazon_x", out, embedder(), batch_size=9)
+    tags.derive(linked_bench, "amazon_x", other, embedder(), profiles=own, batch_size=9)
+    path = tags.tags_path(out, "amazon_x", "test")
+    path.write_bytes(tags.tags_path(other, "amazon_x", "test").read_bytes())  # the table of other profiles
+    assert tags.pending(linked_bench, "amazon_x", out, described(), batch_size=9) == ["test"]
+    with pytest.raises(InputError, match="describes another table than item_tags-test.parquet"):
+        tags.TagSet(out).provenance("amazon_x", "test")
+    # A replacement stopped after the new table, before its .json: the old .json no longer vouches for it.
+    path.unlink()
+
+    def stop(*args):
+        raise OSError("stopped")
+
+    monkeypatch.setattr(fileio, "write_json_atomic", stop)
+    with pytest.raises(OSError, match="stopped"):
+        tags.derive(linked_bench, "amazon_x", out, embedder(), profiles=own, batch_size=9, splits=["test"])
+    assert path.is_file() and not path.with_suffix(".json").exists()
 
 
 def test_pending_checks_before_the_load_and_redoes_a_stopped_write(linked_bench, tmp_path, capsys):

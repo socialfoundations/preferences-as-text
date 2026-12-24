@@ -293,7 +293,7 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
            splits: Sequence[str] = datasets.SPLITS, k: int = K, batch_size: int = BATCH_SIZE,
            allow_missing: bool = False, steal: bool = False) -> list[Path]:
     """Write the item tags of `splits` under `out`: `<out>/<ds>/item_tags-<split>.parquet` (item_id, vocabulary,
-    tags) and `item_tags-<split>.json` (provenance); returns the Parquet paths.
+    tags) and `item_tags-<split>.json` (provenance, with the Parquet's `table` digest); returns the Parquet paths.
 
     A split whose files exist with the same identity (inputs, embedder, k, batch size) is kept; with another identity
     it is an InputError ("use another --out"), as is a split of the folder not written now whose settings
@@ -314,11 +314,13 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
                                     batch_size=batch_size, work=folder / _WORK, allow_missing=allow_missing)
             for split, frame in tables.items():
                 path = tags_path(out, dataset, split)
-                fileio.write_table_atomic(datasets.to_arrow(frame, "item_tags", where=str(path)), path)
+                arrow = datasets.to_arrow(frame, "item_tags", where=str(path))
+                path.with_suffix(".json").unlink(missing_ok=True)  # never left describing another table
+                fileio.write_table_atomic(arrow, path)
                 fileio.write_json_atomic(path.with_suffix(".json"), {
-                    **wanted[split], "version": __version__, "versions": fileio.package_versions(_VERSIONS),
-                    "device": embedder.device, "dtype": embedder.dtype,
-                    "seconds": round(time.monotonic() - started, 1)})
+                    **wanted[split], "table": identity.table_digest(arrow), "version": __version__,
+                    "versions": fileio.package_versions(_VERSIONS), "device": embedder.device,
+                    "dtype": embedder.dtype, "seconds": round(time.monotonic() - started, 1)})
         if all(tags_path(out, dataset, split).is_file() for split in datasets.SPLITS):
             _remove_checkpoints(folder / _WORK)
     return [tags_path(out, dataset, split) for split in wanted]
@@ -395,13 +397,17 @@ class TagSet:
         return self._load(dataset, vocabulary)[1]
 
     def provenance(self, dataset: str, vocabulary: str) -> dict:
-        """item_tags-<split>.json: the inputs, the embedder and the settings of the derive."""
+        """item_tags-<split>.json: the inputs, the embedder and the settings of the derive; InputError unless it
+        describes the Parquet (its `table` digest)."""
         self._load(dataset, vocabulary)
         path = tags_path(self.root, dataset, vocabulary).with_suffix(".json")
         found = fileio.read_json(path)
         if not isinstance(found, dict) or found.get("dataset") != dataset or found.get("split") != vocabulary:
             raise InputError(f"{path} is missing or is not the provenance of these tags: derive them again with "
                              "`textprefbench tags`")
+        if found.get("table") != self.digest(dataset, vocabulary):
+            raise InputError(f"{path} describes another table than {path.with_suffix('.parquet').name}: derive them "
+                             "again with `textprefbench tags`")
         return found
 
     def mixed_settings(self, dataset: str) -> list[str]:
@@ -538,7 +544,7 @@ def _kept(folder: Path, dataset: str, split: str, wanted: dict, *, unknown: Sequ
     """True if the split's files exist with the identity `wanted`; InputError if they exist with another (keys in
     `unknown` differing alone give False: not known yet). False if they are missing or incomplete: both files are
     written atomically, the Parquet first, so a Parquet without a readable .json is a derive stopped between the two
-    writes, and it is made again."""
+    writes, and it is made again; so is a Parquet that is not the `table` of its .json."""
     path = tags_path(folder.parent, dataset, split)
     meta = path.with_suffix(".json")
     saved = fileio.read_json(meta)
@@ -547,8 +553,12 @@ def _kept(folder: Path, dataset: str, split: str, wanted: dict, *, unknown: Sequ
             _say(f"{dataset} ({split}): {path} or its .json is incomplete (a job stopped while writing): deriving "
                  "it again")
         return False
-    found = {key: value for key, value in saved.items() if key not in _PROVENANCE_ONLY}
+    found = {key: value for key, value in saved.items() if key not in (*_PROVENANCE_ONLY, "table")}
     if found == wanted:
+        if saved.get("table") != _file_digest(path):
+            if not quiet:
+                _say(f"{dataset} ({split}): {path} is not the table its .json describes: deriving it again")
+            return False
         if not quiet:
             _say(f"{dataset} ({split}): item tags already in {path}")
         return True
@@ -557,6 +567,14 @@ def _kept(folder: Path, dataset: str, split: str, wanted: dict, *, unknown: Sequ
         return False
     raise InputError(f"{path} holds item tags of other inputs or settings ({', '.join(differ)} differ): use another "
                      "--out")
+
+
+def _file_digest(path: Path) -> str | None:
+    """The table digest of a Parquet file; None if it is not a readable table of digestible columns."""
+    try:
+        return identity.table_digest(path)
+    except (OSError, ValueError, TypeError):
+        return None
 
 
 def _remove_checkpoints(work: Path) -> None:
