@@ -16,7 +16,7 @@ import pandas as pd
 
 from textprefbench import identity
 from textprefbench.errors import Incomplete, InputError, counted
-from textprefbench.fileio import iter_jsonl, write_json_atomic
+from textprefbench.fileio import iter_jsonl, write_atomic, write_json_atomic
 from textprefbench.llm.settings import HUB_ID
 from textprefbench.llm.store import ANSWERS, REASONING, Attempts, load_runs
 from textprefbench.metrics import DEFAULT_METRICS, TieMode, summarise
@@ -162,10 +162,9 @@ def evaluate(bench: Benchmark, out: Path, split: str, datasets: Sequence[str], *
             print(f"{dataset}: {reason}")
             continue
         results[dataset] = row
-        if export is not None:
-            Path(export).mkdir(parents=True, exist_ok=True)
-            candidates[PAIR].assign(score=scores.fillna(UNSCORED).to_numpy()).to_parquet(
-                Path(export) / f"{dataset}.parquet", index=False)
+        if export is not None:  # through a temporary file: a failed write keeps the file that was there
+            frame = candidates[PAIR].assign(score=scores.fillna(UNSCORED).to_numpy())
+            write_atomic(Path(export) / f"{dataset}.parquet", lambda path: frame.to_parquet(path, index=False))
     return results
 
 

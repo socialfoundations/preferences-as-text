@@ -22,7 +22,7 @@ alternative paths and provider credentials, see [site.example.env](../site.examp
 `.env`. Keep credentials out of Git. Treat local results as private. They can include filesystem paths, profiles and
 model requests. Dataset directories, run folders, results and training pairs hold source user ids or text: in a clone
 of the repository the scripts write them only to folders git ignores (such as these three) and refuse others before
-loading a source or model or sending a request; new dataset directories are readable by you alone.
+loading a source or model or sending a request; their new folders are readable by you alone.
 
 ## Dataset directories
 

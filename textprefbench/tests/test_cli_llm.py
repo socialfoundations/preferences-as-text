@@ -633,6 +633,21 @@ def test_evaluate_never_writes_over_what_it_reads(root, stub_run, predictions, t
     assert code == 0 and (copy / "m.json").is_file(), err   # not a predictions file: a summary may go next to them
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_evaluate_outputs_that_name_users_go_where_git_ignores(root, stub_run, predictions, tmp_path, capsys):
+    """In a clone of the repository, --per-user and --export (user ids: source ids in a dataset directory) go only to
+    places git ignores; --save (no ids) may go anywhere."""
+    clone = fakes.make_clone(tmp_path / "clone", ["/scores/"])
+    for argv, flag in [([predictions, "--per-user", clone / "users.csv"], "--per-user"),
+                       ([stub_run, "--export", clone / "out"], "--export")]:
+        code, _, err = textprefbench(capsys, "evaluate", *argv, "--data", root, "--max-users", 5)
+        assert code == 2 and f"{flag} {argv[-1]} is inside a clone" in err and "not ignored by git" in err, err
+    assert sorted(path.name for path in clone.iterdir()) == [".git", ".gitignore", "textprefbench"]
+    code, _, err = textprefbench(capsys, "evaluate", stub_run, "--data", root, "--export", clone / "scores",
+                                 "--per-user", clone / "scores" / "users.csv", "--save", clone / "m.json")
+    assert code == 0 and (clone / "scores" / "users.csv").is_file() and (clone / "m.json").is_file(), err
+
+
 def test_evaluate_outputs_follow_the_exit_contract(predictions, root, tmp_path, capsys, monkeypatch):
     """A folder that cannot be written or a file where a folder is needed is an input error (2), a full disk a stop
     (3) that keeps the file there; missing parents are made, also with --candidates."""

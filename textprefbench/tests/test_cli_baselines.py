@@ -67,6 +67,16 @@ def test_an_export_stopped_while_written_leaves_no_partial_file(root, capsys, tm
     assert [path for path in (tmp_path / "scores").rglob("*") if path.is_file()] == []
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_an_export_in_a_clone_goes_where_git_ignores(root, capsys, tmp_path):
+    """The scores name users (source ids in a dataset directory): in a clone, --export must be ignored by git."""
+    clone = fakes.make_clone(tmp_path / "clone", ["/scores/"])
+    code, _, err = textprefbench(capsys, "baselines", "random", "--data", root, "--export", clone / "out")
+    assert code == 2 and "--export" in err and "not ignored by git" in err and not (clone / "out").exists(), err
+    code, _, err = textprefbench(capsys, "baselines", "random", "--data", root, "--export", clone / "scores")
+    assert code == 0 and any((clone / "scores").rglob("*.parquet")), err
+
+
 def test_score_the_file_methods(root, capsys, tmp_path):
     bench = Benchmark(root)
     code, out, err = textprefbench(capsys, "baselines", "--data", root, "--export", tmp_path / "scores", "--save",

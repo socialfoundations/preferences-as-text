@@ -341,6 +341,7 @@ def test_derive_needs_complete_own_profiles(linked_bench, tmp_path):
                                          "them again with `textprefbench profile --split test` and more "
                                          "--attempts .* into a new --out"):
         tags.derive(linked_bench, "amazon_x", tmp_path / "tags", embedder(), profiles=own)
+    assert not (tmp_path / "tags").exists()  # a refused derive leaves no folder
     tags.derive(linked_bench, "amazon_x", tmp_path / "tags", embedder(), profiles=own, allow_missing=True)
     assert tags.TagSet(tmp_path / "tags").provenance("amazon_x", "test")["missing_profiles"] == 2
 

@@ -22,6 +22,7 @@ import logging
 import sys
 from pathlib import Path
 
+from textprefbench import fileio
 from textprefbench.errors import Incomplete, InputError, RunStopped, TextPrefBenchError
 
 from llms_for_md import experiments, protocol
@@ -89,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
 
     prefix = eval_artifacts.results_file_prefix(args.model, args.split)
     handlers = logging.getLogger().handlers[:]
+    fileio.make_private_dirs(args.results_dir)  # the predictions name users
     setup_log_file(logger_name=None, file_path=args.results_dir / f"{prefix}_eval.log",
                    console_level=getattr(logging, args.log_level), file_level=logging.INFO)
     try:

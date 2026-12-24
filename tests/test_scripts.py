@@ -474,13 +474,19 @@ def test_private_outputs_go_only_to_ignored_folders(built, profiled, tmp_path, m
         "predictions": run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
                                       "--results-dir", str(clone / "res"), "--model", "random_baseline"]),
         "llm run": run_eval.main(llm_argv(profiled, tmp_path / "r", clone / "llm")),
+        "clusters": cluster_user_tags_validation_fit.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET,
+                                                           "--n-clusters", "2", "--out-dir", str(clone / "clusters")]),
     }
     err = capsys.readouterr().err
     assert refused == dict.fromkeys(refused, 2) and err.count("not ignored by git") == len(refused), err
     assert requests == [] and not (clone / "other").exists() and not (clone / "pairs").exists()
     assert not list((clone / "res").glob("*_predictions.csv")) and not (clone / "llm").exists()
+    assert not (clone / "clusters").exists()
     assert build(built["db"], clone / "data" / "x") == 0   # an ignored folder takes them
-    assert (os.stat(clone / "data" / "x").st_mode & 0o777) == 0o700
+    assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
+                          "--results-dir", str(clone / "results" / "r"), "--model", "random_baseline"]) == 0
+    for folder in (clone / "data" / "x", clone / "results" / "r"):  # readable by the owner alone
+        assert (os.stat(folder).st_mode & 0o777) == 0o700, folder
 
 
 def test_a_failed_dataset_write_leaves_no_partial_file(built, tmp_path, monkeypatch, capsys):
@@ -727,10 +733,11 @@ def test_cluster_tags(built, tmp_path, monkeypatch):
 
     monkeypatch.setattr(cluster_user_tags_validation_fit.tags, "load_embedder", load)
     assert cluster_user_tags_validation_fit.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET,
-                                                  "--n-clusters", "2", "--out-dir", str(tmp_path),
+                                                  "--n-clusters", "2", "--out-dir", str(tmp_path / "clusters"),
                                                   "--log-level", "WARNING"]) == 0
     assert loaded == [(tags.EMBEDDER, tags.EMBEDDER_REVISION)]  # pinned, as the item tags
-    (path,) = tmp_path.glob("tag_clusters.*.2.json")
+    assert (os.stat(tmp_path / "clusters").st_mode & 0o777) == 0o700
+    (path,) = (tmp_path / "clusters").glob("tag_clusters.*.2.json")
     clusters = json.loads(path.read_text())
     assert set(clusters) == {"train", "test", "merged"}
     assert set(clusters["merged"]) == set(clusters["train"]) | set(clusters["test"])

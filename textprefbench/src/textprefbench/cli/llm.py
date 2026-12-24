@@ -339,6 +339,9 @@ def evaluate(args: argparse.Namespace) -> int | None:
         raise InputError(f"{path}: no such run folder or predictions file")
     run = path.is_dir() and (any(path.glob("run-*.json")) or any(path.glob("*/*/part-*-of-*")))
     _check_outputs(args, run)
+    for flag, value in (("--per-user", args.per_user), ("--export", args.export)):
+        if value is not None:  # they name users, which in a dataset directory are source ids
+            fileio.check_private(value, flag, "write it elsewhere")
     if args.candidates is not None:
         return _evaluate_candidates(args)
     bench = data.open_benchmark(args)

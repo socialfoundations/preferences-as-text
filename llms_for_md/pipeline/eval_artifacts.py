@@ -143,7 +143,7 @@ def save_user_interactions_eval_artifacts(*, candidates: pd.DataFrame, scores: n
         "label": shown_labels,
     })
     fileio.check_private(results_dir, "the results directory", "write it elsewhere")  # predictions name users
-    results_dir.mkdir(parents=True, exist_ok=True)
+    fileio.make_private_dirs(results_dir)
     preds_path = results_dir / f"{results_file_prefix}_predictions.csv"
     # through a temporary file: a job killed mid-write leaves no partial file (*eval_stats.json marks a finished run)
     fileio.write_atomic(preds_path, lambda path: predictions.to_csv(path, index=False))

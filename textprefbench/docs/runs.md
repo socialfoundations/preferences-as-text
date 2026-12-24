@@ -68,7 +68,7 @@ named. Both files only grow: a line cut off by a killed job is removed by the ne
 ```bash
 textprefbench evaluate runs/my-model                       # test split, every dataset of the run
 textprefbench evaluate runs/my-model --max-users 100       # the first 100 of the run's users
-textprefbench evaluate runs/my-model --save metrics.json --export scores/ --per-user users.csv
+textprefbench evaluate runs/my-model --save metrics.json --export scores/ --per-user scores/users.csv
 ```
 
 `evaluate` prints NDCG@10, AUC, MRR, the unscored pairs and the mean output tokens per dataset, then their mean. It
@@ -82,7 +82,8 @@ scores used (unscored pairs as 0.5), and `--per-user` writes one CSV row per dat
 see [metrics](metrics.md). `evaluate FILE --candidates CANDIDATES` reads only these two files, prints the means as the
 benchmark's former `evaluate.py` did, and saves the same summary with `--save`. Outputs are written through a
 temporary file, and one that is an input (also through a link), inside the run folder or a predictions file of the
-folder evaluated is refused.
+folder evaluated is refused. `--export` and `--per-user` name users: in a clone of the repository they go only to
+places git ignores.
 
 ## Runs of prefs-bench
 

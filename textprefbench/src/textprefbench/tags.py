@@ -306,8 +306,8 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
 
     fileio.check_private(out)
     folder = Path(out) / dataset
-    fileio.make_private_dirs(folder)
     texts, wanted = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing)
+    fileio.make_private_dirs(folder)  # after the inputs are checked: a refused derive leaves no folder
     with ShardLock(folder, steal=steal):
         _check_other_splits(folder, dataset, wanted)
         if todo := [split for split in wanted if not _kept(folder, dataset, split, wanted[split])]:

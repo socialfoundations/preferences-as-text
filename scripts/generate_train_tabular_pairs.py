@@ -157,6 +157,7 @@ def write(pairs: pd.DataFrame, path: Path, record: dict, *, overwrite: bool) -> 
     """The pairs as Parquet and `record` as JSON next to it, each through a temporary file."""
     if path.exists() and not overwrite:
         raise InputError(f"{path} exists: pass --overwrite to replace it")
+    fileio.make_private_dirs(path.parent)  # the pairs name users
     fileio.write_atomic(path, lambda temporary: pairs.to_parquet(temporary, index=False))
     fileio.write_json_atomic(path.with_suffix(".json"), record)
 
