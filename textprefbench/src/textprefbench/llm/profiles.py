@@ -264,11 +264,11 @@ def _check_profiles(arrow: pa.Table, path: Path) -> None:
 def _check_tag_rule(lists: list[list[str]], path: Path) -> None:
     """InputError unless every tag list is as the released rule writes it (`parse.normalise_tag_list`: invisible and
     control characters removed, stripped, no empty tags or repeats); the published and exported profiles are."""
-    bad = [tags for tags in lists if parse.normalise_tag_list(tags) != tags]
-    if bad:
-        raise InputError(f"{path}: {len(bad)} of {len(lists)} tag lists do not follow the released tag rule "
-                         f"(first: {bad[0]!r}, which the rule writes as {parse.normalise_tag_list(bad[0])!r}): write "
-                         "each list as `textprefbench.text.parse.normalise_tag_list` gives it")
+    bad = [row for row, tags in enumerate(lists) if parse.normalise_tag_list(tags) != tags]
+    if bad:  # row positions only: tags may quote private text
+        raise InputError(f"{path}: {len(bad)} of {len(lists)} tag lists do not follow the released tag rule (first: "
+                         f"row {bad[0]}, from 0): write each list as `textprefbench.text.parse.normalise_tag_list` "
+                         "gives it")
 
 
 def export(out: Path, dataset: str, split: str, *, bench: Benchmark) -> Path:

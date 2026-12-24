@@ -358,7 +358,8 @@ def _partial(root: Path, rel: str) -> Path:
 def to_arrow(frame: pd.DataFrame, table: str | None = None, *, where: str = "table") -> pa.Table:
     """The DataFrame as an Arrow table with canonical column types and no pandas metadata. For a core `table`, its
     declared columns (`COLUMNS`) must be present; integer columns, and columns without any value (all missing, or
-    lists that are all empty), are cast to the declared type. Conversion errors are InputError naming `where`."""
+    lists that are all empty), are cast to the declared type. Conversion errors are InputError naming `where`, the
+    column and the first row that differs in type, never a value: values may be source ids or private text."""
     import pyarrow as pa
 
     declared_columns = COLUMNS.get(table, {}) if table else {}
@@ -369,8 +370,8 @@ def to_arrow(frame: pd.DataFrame, table: str | None = None, *, where: str = "tab
         raise InputError(f"{where} needs the columns {', '.join(missing)}")
     try:
         arrow = pa.Table.from_pandas(frame, preserve_index=False)
-    except (pa.ArrowInvalid, pa.ArrowNotImplementedError, pa.ArrowTypeError) as error:
-        raise InputError(f"{where}: {error}") from None
+    except (pa.ArrowInvalid, pa.ArrowNotImplementedError, pa.ArrowTypeError):
+        raise InputError(f"{where}: {_unconvertible(frame)}") from None
     columns = [_cast_column(column, field, declared.get(field.name), where)
                for field, column in zip(arrow.schema, arrow.columns)]
     arrow = pa.table(columns, names=arrow.column_names)
@@ -400,8 +401,29 @@ def _cast_column(column: pa.ChunkedArray, field: pa.Field, declared: pa.DataType
         target = _canonical_type(field.type, f"{where}: column {field.name}")
     try:
         return column.cast(target, safe=True)
-    except (pa.ArrowInvalid, pa.ArrowNotImplementedError, pa.ArrowTypeError) as error:
-        raise InputError(f"{where}: column {field.name} does not fit {type_name(target)} ({error})") from None
+    except (pa.ArrowInvalid, pa.ArrowNotImplementedError, pa.ArrowTypeError):
+        raise InputError(f"{where}: column {field.name} ({type_name(field.type)}) does not fit "
+                         f"{type_name(target)}") from None
+
+
+def _unconvertible(frame: pd.DataFrame) -> str:
+    """Why Arrow cannot store `frame`: the first column it cannot convert, with the Python types of its values and
+    the first row (from 0) whose type differs from the first value's."""
+    import pyarrow as pa
+
+    for name in frame.columns:
+        try:
+            pa.array(frame[name], from_pandas=True)
+        except (pa.ArrowInvalid, pa.ArrowNotImplementedError, pa.ArrowTypeError):
+            present = frame[name].notna().to_numpy()
+            kinds = [type(value).__name__ for value in frame[name].to_numpy(dtype=object)[present]]
+            other = next((row for row, kind in zip(present.nonzero()[0], kinds) if kind != kinds[0]), None)
+            found = ", ".join(sorted(set(kinds)))
+            if other is None:
+                return f"column {name} holds values Arrow cannot store ({found})"
+            return (f"column {name} mixes value types ({found}; row {other}, from 0, is the first of another type "
+                    "than the first value): give it values of one type")
+    return "Arrow cannot store the table"
 
 
 def _only_missing(arrow_type: pa.DataType) -> bool:

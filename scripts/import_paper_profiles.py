@@ -91,6 +91,9 @@ def profiles_table(bench, dataset: str, split: str, path: Path) -> pd.DataFrame:
         raise InputError(f"{path.name} holds no profile text of a user of {dataset} ({split}): a table is written "
                          "once, so an empty one is refused; pass the paper's profiles file of this split")
     entry = {user: n for n, user in enumerate(data)}
+    if wrong := [entry[user] for user in users if not isinstance(data[user]["text_profile"], str)][:1]:
+        raise InputError(f"{path.name}: the text_profile of entry {wrong[0]} (from 0) is not text: pass the paper's "
+                         "file")
     tags = [_tags(data[user].get("tags"), f"entry {entry[user]} (from 0) in {path.name}") for user in users]
     return pd.DataFrame({"user_id": pd.Series(users, dtype=object),
                          "profile_text": pd.Series([data[u]["text_profile"] for u in users], dtype=object),

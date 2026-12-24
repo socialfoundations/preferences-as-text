@@ -385,7 +385,7 @@ def test_profile_set_of_any_folder(tmp_path):
     (GOOD.assign(user_id=[1, 2]), "user_id must be text"),
     (GOOD.iloc[:0], "has no profiles"),
     # tags as the released rule writes them: no surrounding spaces, empty tags or repeats
-    (GOOD.assign(tags=[["a", " spaced "], []]), r"1 of 2 tag lists do not follow the released tag rule .*'spaced'"),
+    (GOOD.assign(tags=[[], ["a", " spaced "]]), r"1 of 2 tag lists do not follow the released tag rule \(first: row 1"),
     (GOOD.assign(tags=[["a", "a"], []]), "do not follow the released tag rule"),
     (GOOD.assign(tags=[["a", ""], []]), "do not follow the released tag rule"),
     (GOOD.assign(tags=[["a\u200b"], []]), "do not follow the released tag rule")])
@@ -393,6 +393,14 @@ def test_profile_set_refusals(tmp_path, frame, message):
     write(tmp_path / DS / f"profiles-{SPLIT}.parquet", frame)
     with pytest.raises(InputError, match=message):
         ProfileSet(tmp_path).table(DS, SPLIT)
+
+
+def test_profile_set_refusals_quote_no_tags(tmp_path):
+    """Tags may quote private text: a list against the tag rule is named by its row only."""
+    write(tmp_path / DS / f"profiles-{SPLIT}.parquet", GOOD.assign(tags=[["MARKER", "MARKER"], []]))
+    with pytest.raises(InputError) as raised:
+        ProfileSet(tmp_path).table(DS, SPLIT)
+    assert "first: row 0" in str(raised.value) and "MARKER" not in str(raised.value)
 
 
 def test_profile_set_missing_files(tmp_path):

@@ -816,6 +816,12 @@ def test_import_paper_profiles(built, tmp_path, capsys):
     assert import_paper_profiles.main([*args, "--profiles", f"train={mixed}"]) == 2
     err = capsys.readouterr().err
     assert f"entry {len(train_users) - 1} (from 0) is not an object" in err and train_users[0] not in err
+    texts = {user: {"text_profile": 123 if n == 0 else "SYNTHETIC_MARKER", "tags": ["war"]}
+             for n, user in enumerate(train_users)}
+    mixed.write_text(json.dumps(texts))
+    assert import_paper_profiles.main([*args, "--profiles", f"train={mixed}"]) == 2
+    err = capsys.readouterr().err  # profile text stays out
+    assert "the text_profile of entry 0 (from 0) is not text" in err and "SYNTHETIC_MARKER" not in err, err
     aliased = tmp_path / "aliased.json"   # the archive's copies: every id an alias
     aliased.write_text(json.dumps({f"a{n:04d}": {"text_profile": "x\n[war]", "tags": ["war"]} for n in range(3)}))
     assert import_paper_profiles.main([*args, "--profiles", f"train={aliased}"]) == 2

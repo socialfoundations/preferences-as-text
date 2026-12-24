@@ -115,6 +115,22 @@ def test_dataset_directories_are_private(tmp_path):
     assert os.listdir(clone / "visible") == []
 
 
+def test_conversion_errors_name_no_value():
+    """Values may be source ids or private text: a column of mixed types is named with its types and the first row
+    of another type, never with a value."""
+    marker = "SYNTHETIC_MARKER"
+    for column in ("user_id", "item_id"):
+        frame = candidates().astype({column: object})
+        frame.loc[0, column], frame.loc[1, column] = 123, marker
+        with pytest.raises(InputError) as raised:
+            datasets.to_arrow(frame, "candidates", where="t")
+        assert marker not in str(raised.value) and f"column {column} mixes value types (int, str; row 1" in str(
+            raised.value)
+    with pytest.raises(InputError) as raised:
+        datasets.to_arrow(candidates().assign(label=[1, 0, 0, 1234567]), "candidates", where="t")
+    assert "1234567" not in str(raised.value) and "column label (int64) does not fit int8" in str(raised.value)
+
+
 @pytest.mark.parametrize("code, error", [(errno.ENOSPC, RunStopped), (errno.EDQUOT, RunStopped),
                                          (errno.EACCES, InputError), (errno.EIO, OSError)])
 def test_a_failed_write_leaves_no_temporary_file(tmp_path, monkeypatch, code, error):
@@ -148,7 +164,7 @@ def test_declared_types_are_cast_or_refused(tmp_path):
     wide = candidates().astype({"label": "int64"})
     datasets.write_dataset(tmp_path / "a", "amazon_x", {("candidates", "test"): wide})
     assert manifest(tmp_path / "a")["data/core/amazon_x/candidates/test.parquet"]["columns"]["label"] == "int8"
-    with pytest.raises(InputError, match="column label does not fit int8"):
+    with pytest.raises(InputError, match=r"column label \(int64\) does not fit int8"):
         datasets.write_dataset(tmp_path / "b", "amazon_x",
                                {("candidates", "test"): candidates().assign(label=[1, 0, 300, 1])})
     with pytest.raises(InputError, match="column label must be int8, not double"):
