@@ -331,10 +331,20 @@ def save(path: Path, scored: Sequence[Scored], *, bench: Benchmark | None = None
     fileio.write_json_atomic(path, json.loads(json.dumps(saved, sort_keys=True)))
 
 
-def check_save(path: Path, methods: Sequence[str], rows: Rows = "full") -> None:
-    """InputError if `save` would refuse rows of kind `rows` of `methods` in `path` (a file of another shape, or rows
-    of another kind for one of the methods): to call before the fits."""
-    _check_kinds(path, _saved(Path(path)), [(method, rows) for method in methods])
+def check_save(path: Path, methods: Sequence[str], rows: Rows = "full", *, split: str | None = None,
+               datasets: Sequence[str] = (), options: Options = Options()) -> None:
+    """InputError if `save` would refuse rows of kind `rows` of `methods` in `path` (a file of another shape, rows
+    of another kind for one of the methods, or, given `split`, a refitted categorical_mlp, whose settings name the
+    split, where `path` holds another split of one of `datasets`): to call before the fits."""
+    saved = _saved(Path(path))
+    _check_kinds(path, saved, [(method, rows) for method in methods])
+    if split is None or "categorical_mlp" not in methods or not options.refit:
+        return
+    results = saved.get("categorical_mlp", {}).get("results", {})
+    for dataset in datasets:
+        if others := [held for held in results.get(dataset, {}) if held != split]:
+            raise InputError(f"--save {path} holds categorical_mlp on {dataset} ({', '.join(others)}), and a refit "
+                             f"on {split} has other settings: save it to another file")
 
 
 def _check_kinds(path: Path, saved: dict, kinds: Sequence[tuple[str, Rows]]) -> None:

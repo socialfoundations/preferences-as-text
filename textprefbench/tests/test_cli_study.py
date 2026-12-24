@@ -274,6 +274,22 @@ def test_tune_refusals(root, tmp_path, capsys, small_grids):
     assert code == 2 and "inside the benchmark download" in err
 
 
+def test_collect_says_when_only_the_runs_were_found(root, tmp_path, capsys):
+    """A --out without selections (such as a wrong folder) next to --runs: the text rows are printed and saved,
+    with a notice that nothing was selected."""
+    from textprefbench import cli
+
+    run = tmp_path / "run"
+    assert cli.main(["run", "--data", str(root), "--backend", "stub", "--out", str(run), "--max-users", "3",
+                     "--dataset", "amazon_x"]) == 0
+    capsys.readouterr()
+    code, out, err = textprefbench(capsys, "tune", "collect", "--data", root, "--out", tmp_path / "wrong", "--runs",
+                                   f"text_stub={run}")
+    assert code == 0 and "| text_stub |" in out
+    assert f"nothing selected under {tmp_path / 'wrong'}: run `textprefbench tune select` first (only the --runs " \
+           "rows follow)" in err
+
+
 @pytest.mark.parametrize("argv, code, message", [
     (["fit", "--method", "popularity", "--all", "--threads", "-1"], 2, "integer >= 0"),
     (["select", "--method", "popularity", "--threads", "-1"], 2, "integer >= 0"),

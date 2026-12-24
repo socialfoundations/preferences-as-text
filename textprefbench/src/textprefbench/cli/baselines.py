@@ -128,7 +128,8 @@ def _score(args: argparse.Namespace, keys: list[str], options: Options) -> None:
     chosen = keys or [*(key for key, found in methods.METHODS.items() if found.kind == "file"),
                       *(["clicks_1m"] if args.linked is not None else []), *options.runs]
     if args.save is not None:  # a file save would refuse fails before the fits
-        methods.check_save(args.save, chosen, "matched" if args.matched else "full")
+        methods.check_save(args.save, chosen, "matched" if args.matched else "full", split=split, datasets=names,
+                           options=options)
     scored = _scored(args, bench, names, chosen, split, options, skip=not keys)
     if not scored:
         print("Nothing scored", file=sys.stderr)

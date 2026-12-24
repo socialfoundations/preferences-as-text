@@ -201,6 +201,18 @@ def test_a_save_file_of_another_shape_is_refused_before_scoring(root, capsys, tm
     assert not (tmp_path / "scores").exists()
 
 
+def test_an_mlp_refit_of_another_split_than_the_saved_one_is_refused_before_the_fit(root, capsys, tmp_path,
+                                                                                    monkeypatch):
+    """A refit's settings name its split, so `save` would refuse it after the fit: the CLI refuses it first."""
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps({"categorical_mlp": {"settings": {"amazon_x": {"split": "train"}},
+                                                    "results": {"amazon_x": {"train": {"n_users": 1}}}}}))
+    monkeypatch.setattr(baselines, "score", lambda *args, **kw: pytest.fail("scored before checking --save"))
+    code, out, err = textprefbench(capsys, "baselines", "categorical_mlp", "--refit", "--data", root, "--save", path)
+    assert code == 2 and not out
+    assert f"--save {path} holds categorical_mlp on amazon_x (train), and a refit on test has other settings" in err
+
+
 def test_matched_rows_never_replace_the_full_ones(root, capsys, tmp_path):
     """--matched rows go to their own file and export folder: saving them over a method's rows of every user is
     refused, and their scores are written to <method>/test-matched/."""

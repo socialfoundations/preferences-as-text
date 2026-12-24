@@ -344,9 +344,11 @@ def collect_command(args: argparse.Namespace) -> int | None:
     if args.save is not None:
         data.outside(bench, args.save, "--save")
     rows = tune.collect(bench, args.out, runs=runs)
-    if not rows:
-        print(f"nothing selected under {args.out}: run `textprefbench tune select` first", file=sys.stderr)
-        return 1
+    if all(row.method in runs for row in rows):
+        print(f"nothing selected under {args.out}: run `textprefbench tune select` first"
+              + ("" if not rows else " (only the --runs rows follow)"), file=sys.stderr)
+        if not rows:
+            return 1
     print(_table(rows, list(bench.datasets)))
     if args.save is not None:
         baselines.save(args.save, rows, bench=bench)
