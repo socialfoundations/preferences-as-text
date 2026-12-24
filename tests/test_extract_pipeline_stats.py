@@ -33,18 +33,24 @@ def test_selection_directories_of_the_pipeline_docs(tmp_path, capsys):
 
 def test_cf_train_interactions_of_a_capped_run(tmp_path):
     """A selected CF run with a train cap reports its own training pool, plus the profile interactions of the split;
-    a run on the whole pool, the pool of the step-0 log."""
+    a run on the whole pool, the pool of the step-0 log; a capped run that did not record its pool, no count."""
     splits = {"train": {"interactions_total": 416}, "test": {"interactions_profile": 12},
               "validation": {"interactions_profile": 10, "interactions_total": 30}}
     (tmp_path / "step0").mkdir()
     (tmp_path / "step0" / "log.1.0.out").write_text(json.dumps({"dataset": "d", "eval_split": {"splits": splits}}))
-    for split, actual in (("test", 63), ("validation", None)):
-        folder = tmp_path / split / "all-selected-models-cf-train-interactions-60_sel-ndcg-at-10"
-        (folder / "r").mkdir(parents=True)
-        (folder / "SUMMARY.md").write_text("## Run Directories\n\n| Model | Validation | Test |\n| --- | --- | --- |\n"
-                                           "| Collaborative Filtering | `r` | `r` |\n")
-        details = {"n_eval_samples": 50} if actual is None else {"n_eval_samples": 50, "n_train_interactions": 60,
-                                                                 "n_train_interactions_actual": actual}
-        (folder / "r" / "x_eval_stats.json").write_text(json.dumps({"data_details": details}))
-    found = stats._extract_dataset(tmp_path, "user_wise_ndcg_at_10", "all-selected-models-cf-train-interactions-60")
-    assert (found["cf_train_test"], found["cf_train_val"]) == (63 + 12, 416 + 10)
+
+    def extract(variant: str, test: dict, validation: dict) -> tuple:
+        for split, details in (("test", test), ("validation", validation)):
+            folder = tmp_path / split / f"{variant}_sel-ndcg-at-10"
+            (folder / "r").mkdir(parents=True)
+            (folder / "SUMMARY.md").write_text("## Run Directories\n\n| Model | Validation | Test |\n"
+                                               "| --- | --- | --- |\n| Collaborative Filtering | `r` | `r` |\n")
+            details = {"n_eval_samples": 50, **details}
+            (folder / "r" / "x_eval_stats.json").write_text(json.dumps({"data_details": details}))
+        found = stats._extract_dataset(tmp_path, "user_wise_ndcg_at_10", variant)
+        return found.get("cf_train_test"), found.get("cf_train_val")
+
+    capped = {"n_train_interactions": 60, "n_train_interactions_actual": 63}
+    assert extract("all-selected-models-cf-train-interactions-60", capped, {}) == (63 + 12, 416 + 10)
+    assert extract("all-selected-models-cf-train-users-30", {"n_train_users": 30},
+                   {"n_train_users": None, "n_train_interactions": None}) == (None, 416 + 10)

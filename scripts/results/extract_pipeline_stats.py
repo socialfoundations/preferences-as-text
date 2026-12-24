@@ -14,7 +14,8 @@ Numbers collected per dataset:
 * **CF train interactions** (test split) —
   ``splits.train.interactions_total + splits.test.interactions_profile`` from the
   step-0 log JSON (produced by ``scripts/print_split_stats.py``); for a selected CF run
-  with a train cap, its ``data_details.n_train_interactions_actual`` in place of the first term.
+  with a train cap, its ``data_details.n_train_interactions_actual`` in place of the first term, and no count
+  when the run did not record it.
 * **SupTab (interaction_mlp) train interactions** —
   ``classifier_details.training_stats.n_positive`` from the best SupTab test run.
 * **LLM test cost** — ``api_stats.total_cost`` from the best LLM test run; for runs of the package, which
@@ -149,12 +150,16 @@ def _load_json(path: Path) -> dict[str, Any]:
         return json.load(f)
 
 
-def _cf_train_actual(root: Path, runs: dict[str, str]) -> int | None:
-    """``data_details.n_train_interactions_actual`` of the selected CF run: the pool interactions of its training
-    users under a train cap; None for a run on the whole pool (or without eval stats)."""
+def _cf_train_pool(root: Path, runs: dict[str, str], whole: int) -> int | None:
+    """The pool interactions of the selected CF run's training users: `whole` for a run without a train cap (or no
+    selected CF run with eval stats), its ``data_details.n_train_interactions_actual`` under a cap; None (unknown)
+    for a capped run that did not record it, as the paper's runs capped by n_train_users."""
     key = next((k for k in runs if k.startswith("Collaborative Filtering")), None)
     stats = None if key is None else _first_json_eval_stats(root / runs[key])
-    return None if stats is None else _load_json(stats).get("data_details", {}).get("n_train_interactions_actual")
+    details = {} if stats is None else _load_json(stats).get("data_details", {})
+    if details.get("n_train_users") is None and details.get("n_train_interactions") is None:
+        return whole
+    return details.get("n_train_interactions_actual")
 
 
 def _model_label(model_name: str) -> str:
@@ -273,9 +278,8 @@ def _extract_dataset(dataset_root: Path, selection_metric: str = "user_wise_auc"
             val = splits.get("validation", {})
             for key, split, root, runs in (("cf_train_test", test, test_root, test_runs),
                                            ("cf_train_val", val, val_root, val_runs)):
-                if train and split:
-                    pool = _cf_train_actual(root, runs)
-                    out[key] = (train["interactions_total"] if pool is None else pool) + split["interactions_profile"]
+                if train and split and (pool := _cf_train_pool(root, runs, train["interactions_total"])) is not None:
+                    out[key] = pool + split["interactions_profile"]
             out["_val_total"] = val.get("interactions_total")
             out["_test_profile"] = test.get("interactions_profile")
             out["_step0_log"] = str(log.relative_to(dataset_root.parent))
