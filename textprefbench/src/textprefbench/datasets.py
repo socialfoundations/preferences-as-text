@@ -11,7 +11,7 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -95,6 +95,14 @@ def write_parquet(arrow: pa.Table, where) -> None:
     import pyarrow.parquet as pq
 
     pq.write_table(arrow, where, compression="zstd", compression_level=COMPRESSION_LEVEL, row_group_size=ROW_GROUP_SIZE)
+
+
+def read_parquet(path, columns: Sequence[str] | None = None) -> pa.Table:
+    """The Parquet file `path` (its `columns`, all if None) as written: without the columns that pyarrow before 27
+    infers from `key=value` folder names in the path (Hive partitions), such as `k=5/`."""
+    import pyarrow.parquet as pq
+
+    return pq.read_table(path, columns=None if columns is None else list(columns), partitioning=None)
 
 
 def is_string_type(arrow_type: pa.DataType) -> bool:
@@ -243,13 +251,12 @@ def _same_content(path: Path, content) -> bool:
     their bits, so that NaN equals NaN) or a numpy array (same dtype and values)."""
     import numpy as np
     import pyarrow as pa
-    import pyarrow.parquet as pq
 
     try:
         if isinstance(content, np.ndarray):
             existing = np.load(path, allow_pickle=False)
             return existing.dtype == content.dtype and np.array_equal(existing, content)
-        existing = pq.read_table(path)
+        existing = read_parquet(path)
     except (OSError, ValueError, pa.ArrowException):
         return False
     if not existing.schema.remove_metadata().equals(content.schema.remove_metadata()):

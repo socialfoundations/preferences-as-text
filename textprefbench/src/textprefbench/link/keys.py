@@ -68,10 +68,9 @@ def profile_rows(bench: Benchmark, dataset: str, split: str | None = None) -> pa
     """split, file, line of each profile review (lines 1-based), in the full benchmark's row order: each
     user's reviews oldest first, users sorted by source id, train split first; only `split`'s rows if given."""
     import pyarrow.compute as pc
-    import pyarrow.parquet as pq
 
     rel = key_path(dataset, "profile_rows.parquet")
-    rows = pq.read_table(bench.file(rel), columns=["split", "file", "line"])
+    rows = datasets.read_parquet(bench.file(rel), columns=["split", "file", "line"])
     if split is not None:
         datasets.check_split(split)
         rows = rows.filter(pc.equal(rows["split"], split))

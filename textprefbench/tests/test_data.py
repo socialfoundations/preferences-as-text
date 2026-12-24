@@ -510,6 +510,16 @@ def test_dataset_directory_tables(tmp_path):
     assert bench._linked("amazon_hand", "item_text", "items")[1] == "sha256:" + fileio.sha256_file(root / rel)
 
 
+def test_tables_read_as_written_under_key_value_folders(tmp_path):
+    """Folders named key=value (Hive partitions to pyarrow before 27) add no column to a table or a linked table."""
+    root = fakes.make_dataset_dir(tmp_path / "k=5" / "model=small", datasets=["amazon_x"], linked=True)
+    bench = data.Benchmark(root, linked=fakes.reference_link_output(root))
+    assert list(bench.candidates("amazon_x", "test").columns) == ["user_id", "item_id", "label"]
+    assert len(bench.item_text("amazon_x")) == len(bench.items("amazon_x"))
+    assert datasets.read_parquet(root / datasets.table_path("amazon_x", "items", "items")).column_names == [
+        "item_id", "rating_count"]
+
+
 # --- inputs ---------------------------------------------------------------------------------------------------
 
 

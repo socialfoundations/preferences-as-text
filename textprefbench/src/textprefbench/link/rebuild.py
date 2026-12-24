@@ -72,15 +72,13 @@ def profiler_inputs(bench: Benchmark, dataset: str, raw: Path, out: Path, *, spl
                     strict: bool = False) -> None:
     """users, profile_interactions and profiler_inputs of `split` (both if None), plus item_metadata and item_text
     unless `out` holds them already."""
-    import pyarrow.parquet as pq
-
     if split is not None:
         datasets.check_split(split)
     reference = _start(bench, dataset, raw, out, "profiler-inputs", split, strict=strict)
     if has_items(out, dataset):
         rel = datasets.table_path(dataset, "item_metadata", "items")
         tables.check(Path(out) / rel, rel, strict=strict, reference=reference)
-        metadata = pq.read_table(Path(out) / rel, columns=list(profiles.ITEM_FIELDS))
+        metadata = datasets.read_parquet(Path(out) / rel, columns=list(profiles.ITEM_FIELDS))
     else:
         metadata = _items(bench, dataset, raw, out, reference, strict)[0]
     _profiles(bench, dataset, raw, out, reference, strict, metadata, split)
@@ -89,12 +87,10 @@ def profiler_inputs(bench: Benchmark, dataset: str, raw: Path, out: Path, *, spl
 
 def rebuild(bench: Benchmark, dataset: str, raw: Path, out: Path, *, strict: bool = False) -> None:
     """All 16 tables of the dataset, then `verify`. The [link] extra is checked first: the pool needs it."""
-    import pyarrow.parquet as pq
-
     require_extra()
     reference = _start(bench, dataset, raw, out, "rebuild", None, strict=strict)
     metadata, source_ids = _items(bench, dataset, raw, out, reference, strict)
-    _save(out, dataset, "item_tags", "items", pq.read_table(_public(bench, dataset, "item_tags", "items")),
+    _save(out, dataset, "item_tags", "items", datasets.read_parquet(_public(bench, dataset, "item_tags", "items")),
           reference, strict)
     _say(f"{dataset}: profiles and candidates")
     users = _profiles(bench, dataset, raw, out, reference, strict, metadata, None)
@@ -257,19 +253,18 @@ def _v2_profiles_and_candidates(bench: Benchmark, dataset: str, out: Path, refer
     the public user `user_order[k]`), candidates sorted by user and item."""
     import pyarrow as pa
     import pyarrow.compute as pc
-    import pyarrow.parquet as pq
 
     public = pa.array(bench.user_order(dataset, split).tolist(), pa.string())
     source_ids = source_ids.combine_chunks()
     if len(public) != len(source_ids):
         raise IntegrityError(f"{dataset} {split}: {len(source_ids)} linked users for {len(public)} profiles: "
                              "download the linking part again")
-    profile_table = pq.read_table(_public(bench, dataset, "profiles", split))
+    profile_table = datasets.read_parquet(_public(bench, dataset, "profiles", split))
     order = pc.index_in(public, value_set=profile_table.column("user_id").combine_chunks())
     v2 = profile_table.take(order)
     _save(out, dataset, "profiles", split, v2.set_column(v2.schema.get_field_index("user_id"), "user_id", source_ids),
           reference, strict)
-    candidates = pq.read_table(_public(bench, dataset, "candidates", split))
+    candidates = datasets.read_parquet(_public(bench, dataset, "candidates", split))
     rows = pc.index_in(candidates.column("user_id"), value_set=public)
     if rows.null_count:
         raise IntegrityError(f"candidates of {dataset} ({split}) name users without a profile: download the "
@@ -285,7 +280,6 @@ def _pool(bench: Benchmark, dataset: str, raw: Path, out: Path, reference: table
     import numpy as np
     import pyarrow as pa
     import pyarrow.compute as pc
-    import pyarrow.parquet as pq
 
     pool = pools.restore(bench, dataset, raw)
     catalogue = dict(zip(source_ids.column("item_id").to_pylist(), source_ids.column("source_item_id").to_pylist()))
@@ -309,7 +303,7 @@ def _pool(bench: Benchmark, dataset: str, raw: Path, out: Path, reference: table
                      "rating": pool.column("rating")}).sort_by([("user_id", "ascending"), ("item_id", "ascending")])
     _save(out, dataset, "interactions", "pool", pool, reference, strict)
     stats = pool.group_by("item_id").aggregate([("rating", "mean"), ("rating", "count")])
-    public = pq.read_table(_public(bench, dataset, "items", "items"))
+    public = datasets.read_parquet(_public(bench, dataset, "items", "items"))
     index = pc.index_in(public.column("item_id"), value_set=stats.column("item_id").combine_chunks())
     counts = pc.fill_null(stats.column("rating_count").take(index), 0).cast(pa.int32())
     if not np.array_equal(counts.to_numpy(), public.column("rating_count").to_numpy()):

@@ -380,8 +380,6 @@ class Benchmark:
 
     def _arrow(self, rel: str, table: str | None) -> pa.Table:
         """The checked Arrow table at `rel` (LRU of CACHED_TABLES); columns checked against MANIFEST.json."""
-        import pyarrow.parquet as pq
-
         if rel in self._tables:
             self._tables.move_to_end(rel)
             return self._tables[rel]
@@ -392,7 +390,7 @@ class Benchmark:
             needs = ", ".join(f"{name} {required[name]}" for name in wrong)
             raise InputError(f"{rel}: this textprefbench needs the columns {needs}, which MANIFEST.json does not "
                              "list: use the tested benchmark revision, or upgrade the package")
-        arrow = pq.read_table(self.file(rel))
+        arrow = datasets.read_parquet(self.file(rel))
         if isinstance(expected, dict) and sorted(arrow.column_names) != sorted(expected):
             raise IntegrityError(f"{rel} has columns {', '.join(arrow.column_names)}, MANIFEST.json lists "
                                  f"{', '.join(sorted(expected))}: download it again")
@@ -418,7 +416,7 @@ class Benchmark:
         if columns is not None and (missing := [name for name in columns if name not in names]):
             raise InputError(f"{rel} under {self.linked} has no column {', '.join(missing)}")
         try:
-            arrow = pq.read_table(path, columns=columns)
+            arrow = datasets.read_parquet(path, columns=columns)
         except _UNREADABLE as error:
             raise self._unreadable(dataset, table, split, error) from error
         return _to_pandas(arrow, None, rel), digest

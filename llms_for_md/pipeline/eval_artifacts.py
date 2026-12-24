@@ -68,11 +68,10 @@ def _n_users(bench: Benchmark, digests: Mapping[str, str], rel: str) -> int | No
     """The number of distinct users of table `rel` (checked, it is in `digests`), or None if the directory lacks
     it."""
     import pyarrow.compute as pc
-    import pyarrow.parquet as pq
 
     if rel not in digests:
         return None
-    return int(pc.count_distinct(pq.read_table(bench.file(rel), columns=["user_id"]).column(0)).as_py())
+    return int(pc.count_distinct(datasets.read_parquet(bench.file(rel), columns=["user_id"]).column(0)).as_py())
 
 
 def _pairs(values: np.ndarray) -> np.ndarray:

@@ -182,8 +182,6 @@ class ProfileSet:
         return self._load(dataset, split)[0].column("writer_model")[0].as_py()
 
     def _load(self, dataset: str, split: str) -> tuple[pa.Table, str]:
-        import pyarrow.parquet as pq
-
         layout.check_split(split)
         path = profiles_path(self.root, dataset, split)
         try:
@@ -193,7 +191,7 @@ class ProfileSet:
         version = fileio.content_key(path, stat)
         if version is None or (found := self._read.get((dataset, split))) is None or found[0] != version:
             try:
-                arrow = pq.read_table(path).replace_schema_metadata(None)  # no index restored from pandas metadata
+                arrow = layout.read_parquet(path).replace_schema_metadata(None)  # no index from pandas metadata
             except (OSError, ValueError) as error:
                 raise InputError(f"{path} is not a Parquet table ({error}): export it again") from None
             arrow = layout.without_string_view(arrow)
