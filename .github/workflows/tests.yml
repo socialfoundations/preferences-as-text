@@ -1,35 +1,249 @@
-# Lint and tests on the light install (requirements/light.txt). No secret is needed.
+# Lint, the package's tests (core install, [all], lowest and newest dependencies, the [tags] extra at its lower
+# bound on the CPU), the paper layer's tests,
+# the checks on the benchmark download and against the tag paper-reproduction, and the package build.
+# No secret is needed. The package's tests run from textprefbench/ (its pyproject.toml configures pytest); they
+# share file names with the paper's tests, so the two suites run as separate pytest calls.
 name: Tests
 
 on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
 jobs:
-  tests:
+  lint:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.13"]  # from 3.12 on, pycodestyle also checks code inside f-strings
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+    - name: Install flake8
+      run: python -m pip install flake8 flake8-pyproject
+    - name: Package (settings of textprefbench/pyproject.toml)
+      working-directory: textprefbench
+      run: flake8 src tests tools
+    - name: Paper layer
+      run: flake8 llms_for_md tests
+    - name: Everything (the complexity limit applies to the package and the paper layer only)
+      run: flake8 . --max-complexity -1 --count --show-source --statistics
+
+  package:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
-
     steps:
     - uses: actions/checkout@v4
-    - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v5
+    - uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
-    - name: Install the light requirements and the package
+    - name: Install the core package
+      run: python -m pip install ./textprefbench pytest
+    - name: Tests (core install; the tests of extras skip)
+      working-directory: textprefbench
+      run: python -m pytest -q
+    - name: Install every extra but vllm and tags ([all]; GPU and embedding libraries)
+      run: python -m pip install "./textprefbench[all]"
+    - name: Tests ([all])
+      working-directory: textprefbench
+      run: python -m pytest -q
+
+  package-lowest:
+    # The lower bounds of textprefbench/pyproject.toml: its direct dependencies at their lowest allowed versions.
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - uses: astral-sh/setup-uv@v6
+    - name: Install the lowest direct dependencies, then the package
       run: |
-        python -m pip install --upgrade pip
-        python -m pip install -r requirements/light.txt -r requirements/tests.txt
-        python -m pip install --no-deps .
-    - name: Lint (syntax errors and undefined names)
-      run: flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+        uv venv --python 3.11 "$RUNNER_TEMP/lowest"
+        uv pip install --python "$RUNNER_TEMP/lowest" --resolution lowest-direct -r textprefbench/pyproject.toml \
+          --extra api --extra baselines --extra link --extra test
+        uv pip install --python "$RUNNER_TEMP/lowest" --no-deps ./textprefbench
+        uv pip list --python "$RUNNER_TEMP/lowest"
     - name: Tests
-      run: python -m pytest
-    - name: Tests of the benchmark runner
-      working-directory: benchmark_runner
+      working-directory: textprefbench
+      run: '"$RUNNER_TEMP/lowest/bin/python" -m pytest -q'
+
+  package-tags:
+    # The [tags] extra at the lowest allowed sentence-transformers (with CPU torch), and the calls into the real
+    # library on a small model ([all] leaves the extra out: it pulls torch).
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - uses: astral-sh/setup-uv@v6
+    - name: Install the lowest direct dependencies with the tags extra, then the package
       run: |
-        python -m pip install ".[test]"
-        python -m pytest
+        uv venv --python 3.11 "$RUNNER_TEMP/tags"
+        uv pip install --python "$RUNNER_TEMP/tags" --resolution lowest-direct -r textprefbench/pyproject.toml \
+          --extra tags --extra test --extra-index-url https://download.pytorch.org/whl/cpu \
+          --index-strategy unsafe-best-match
+        uv pip install --python "$RUNNER_TEMP/tags" --no-deps ./textprefbench
+        uv pip list --python "$RUNNER_TEMP/tags"
+    - name: Tests of the tags extra, with the real library
+      working-directory: textprefbench
+      env:
+        TEXTPREFBENCH_EMBEDDER: sentence-transformers/all-MiniLM-L6-v2
+      run: '"$RUNNER_TEMP/tags/bin/python" -m pytest -q tests/test_tags.py'
+
+  package-latest:
+    # The newest release of every dependency (pandas 3 and the newest pyarrow among them).
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.13"
+    - name: Install the package with the newest dependencies
+      run: |
+        python -m pip install --upgrade --upgrade-strategy eager "./textprefbench[all]" "pandas>=3"
+        python -m pip list
+    - name: Tests
+      working-directory: textprefbench
+      run: python -m pytest -q
+
+  paper:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+    - name: Install the light requirements (the package from its folder and the paper layer)
+      run: python -m pip install -r requirements/light.txt -r requirements/tests.txt
+    - name: Paper tests
+      run: python -m pytest -q tests
+    - name: Frozen equivalence checks of the package that need the paper layer
+      working-directory: textprefbench
+      run: |
+        # The paper layer must be usable from here (else the tests marked `paper` would skip).
+        python -c "import sys; sys.path[:0] = ['tests/equivalence']; import equivalence_cases as c; sys.exit(c.paper_layer_missing())"
+        python -m pytest -q tests/equivalence/test_goldens.py
+
+  benchmark-data:
+    # The tests marked `benchmark`, on a cached download of the tested revision; those also marked `equivalence`
+    # compare with the vLLM runner of the tag paper-reproduction (run with the tag's pinned libraries where the
+    # tests use TEXTPREFBENCH_OLD_PYTHON).
+    runs-on: ubuntu-latest
+    env:
+      TEXTPREFBENCH_DATA: ${{ github.workspace }}/../textprefbench-data
+      TEXTPREFBENCH_OLD_CODE: ${{ github.workspace }}/../paper-reproduction
+      TEXTPREFBENCH_REQUIRE: benchmark,equivalence
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0  # for the tag paper-reproduction
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - name: Install the package
+      run: python -m pip install "./textprefbench[all]"
+    - name: Tested revision
+      id: revision
+      run: echo "revision=$(python -c 'from textprefbench import hub; print(hub.TESTED_REVISION)')" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      with:
+        path: ${{ env.TEXTPREFBENCH_DATA }}
+        key: textprefbench-data-${{ steps.revision.outputs.revision }}
+    - name: Download the benchmark (every part, and the benchmark's own scripts the tests compare with)
+      run: |
+        textprefbench download --include all --local-dir "$TEXTPREFBENCH_DATA"
+        python - <<'PY'
+        import os
+        from textprefbench.data import Benchmark
+        bench = Benchmark(os.environ["TEXTPREFBENCH_DATA"])
+        for rel in sorted(bench.manifest["files"]):
+            if rel == "evaluate.py" or rel.startswith("baselines/"):
+                bench.file(rel)
+        PY
+    - name: Check out the tag paper-reproduction
+      run: git worktree add --detach "$TEXTPREFBENCH_OLD_CODE" paper-reproduction
+    - name: Python of the old code (a venv of the tag's pinned requirements/paper.txt, plus pyarrow for its runner)
+      run: |
+        python -m venv "$RUNNER_TEMP/old-python"
+        "$RUNNER_TEMP/old-python/bin/python" -m pip install -r "$TEXTPREFBENCH_OLD_CODE/requirements/paper.txt" \
+          pyarrow==23.0.1
+        echo "TEXTPREFBENCH_OLD_PYTHON=$RUNNER_TEMP/old-python/bin/python" >> "$GITHUB_ENV"
+    - name: Tests on the download (offline)
+      working-directory: textprefbench
+      env:
+        HF_HUB_OFFLINE: "1"
+      run: python -m pytest -q -m benchmark
+
+  equivalence:
+    # The package and the paper layer against the code of the tag paper-reproduction (run in subprocesses with the
+    # tag's pinned libraries: TEXTPREFBENCH_OLD_PYTHON), and the goldens of textprefbench/tests/goldens against
+    # that code's outcome. TEXTPREFBENCH_REQUIRE=equivalence also requires the paper layer (tests marked `paper`).
+    runs-on: ubuntu-latest
+    env:
+      TEXTPREFBENCH_OLD_CODE: ${{ github.workspace }}/../paper-reproduction
+      TEXTPREFBENCH_REQUIRE: equivalence
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0  # for the tag paper-reproduction
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - name: Install the package and the paper layer
+      run: python -m pip install "./textprefbench[all]" . -r requirements/tests.txt
+    - name: Check out the tag paper-reproduction
+      run: git worktree add --detach "$TEXTPREFBENCH_OLD_CODE" paper-reproduction
+    - name: Python of the old code (a venv of the tag's pinned requirements/paper.txt, plus pyarrow for its runner)
+      run: |
+        python -m venv "$RUNNER_TEMP/old-python"
+        "$RUNNER_TEMP/old-python/bin/python" -m pip install -r "$TEXTPREFBENCH_OLD_CODE/requirements/paper.txt" \
+          pyarrow==23.0.1
+        echo "TEXTPREFBENCH_OLD_PYTHON=$RUNNER_TEMP/old-python/bin/python" >> "$GITHUB_ENV"
+    - name: Equivalence tests of the package (without the benchmark download)
+      working-directory: textprefbench
+      run: python -m pytest -q -m "equivalence and not benchmark"
+    - name: The paper's golden against the tag's
+      run: python -m pytest -q tests/test_goodreads_eval_golden.py
+    - name: The goldens are the old code's outcome
+      run: python textprefbench/tools/make_equivalence_goldens.py --check
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - name: Build the sdist and the wheel
+      run: |
+        python -m pip install build twine
+        python -m build textprefbench
+        python -m twine check --strict textprefbench/dist/*
+    - name: Install the wheel
+      run: |
+        python -m pip install textprefbench/dist/*.whl pytest
+        echo "TEXTPREFBENCH_WHEEL=$(ls "$PWD"/textprefbench/dist/*.whl)" >> "$GITHUB_ENV"
+        echo "TEXTPREFBENCH_SDIST=$(ls "$PWD"/textprefbench/dist/*.tar.gz)" >> "$GITHUB_ENV"
+    - name: Wheel and sdist content
+      working-directory: textprefbench
+      run: python -m pytest -q tests/test_packaging.py
+    - name: The installed command
+      run: |
+        textprefbench --version
+        textprefbench --help
