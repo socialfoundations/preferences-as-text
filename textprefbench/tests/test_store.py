@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -469,6 +470,29 @@ def test_steal_lock(tmp_path, capsys):
     with store.ShardLock(tmp_path, steal=True):
         assert json.loads((tmp_path / store.LOCK).read_text())["pid"] == os.getpid()
     assert "--steal-lock" in capsys.readouterr().err and not (tmp_path / store.LOCK).exists()
+
+
+def test_lock_refuses_another_thread(tmp_path):
+    """Re-entry is for the thread that holds the lock: another thread of the process would write the same shard."""
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with store.ShardLock(tmp_path):
+            held.set()
+            release.wait(10)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        assert held.wait(10)
+        with pytest.raises(InputError, match="written by another thread of this process"):
+            store.ShardLock(tmp_path).__enter__()
+    finally:
+        release.set()
+        holder.join()
+    assert not (tmp_path / store.LOCK).exists()
+    with store.ShardLock(tmp_path):  # free again once released
+        pass
 
 
 def test_lock_is_reentrant_and_kept_if_stolen(tmp_path):
