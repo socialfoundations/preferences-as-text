@@ -46,9 +46,10 @@ def download(*, revision: str | None = None, local_dir: Path | None = None,
     the Hugging Face cache or `local_dir`, check every file of those parts against MANIFEST.json, and return the
     folder.
 
-    A branch or tag is resolved to its commit first, so that all files come from one commit. Online, MANIFEST.json
-    is always fetched from the Hub (the Hub client would return a file on disk when it cannot reach the Hub), so a
-    folder is recorded as a commit only after the Hub served that commit's MANIFEST.json. `local_dir` gets
+    A branch or tag is resolved to its commit first, so that all files come from one commit. Online, the
+    MANIFEST.json of a `local_dir` is always fetched from the Hub (the Hub client would return the file on disk when
+    it cannot reach the Hub), so a folder is recorded as a commit only after the Hub served that commit's
+    MANIFEST.json; a cache snapshot is a commit's own folder, used as it is. `local_dir` gets
     `.textprefbench/source.json`; a folder that holds another revision is refused. `offline`: only files already
     on disk (None means $HF_HUB_OFFLINE); a `local_dir` then holds the commit `folder_commits` finds (none for a
     dataset directory, which gets no source.json), and a `revision` given must be that commit.
@@ -64,9 +65,9 @@ def download(*, revision: str | None = None, local_dir: Path | None = None,
     commit = _requested_commit(requested, offline, local, previous)
     target = commit or requested
 
-    def get_manifest() -> str:  # online, fetched again: a Hub client that cannot reach the Hub returns the file on disk
+    def get_manifest() -> str:  # a local_dir's, fetched again online: the Hub client would return the file on disk
         return hf_hub_download(REPO_ID, "MANIFEST.json", repo_type="dataset", revision=target, local_dir=local,
-                               local_files_only=offline, force_download=not offline)
+                               local_files_only=offline, force_download=local is not None and not offline)
 
     manifest_path = Path(_hub_call(get_manifest, target, offline))
     manifest = _read_manifest(manifest_path)

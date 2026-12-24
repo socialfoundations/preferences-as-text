@@ -393,8 +393,9 @@ def test_download_repairs_a_changed_file(fake_hub, tmp_path, local):
         hub.download(local_dir=local_dir, offline=True)  # offline: nothing to fetch it from
     fake_hub.calls.clear()
     assert hub.download(local_dir=local_dir) == root and (root / rel).read_bytes() == good
+    forced = ("MANIFEST.json", rel) if local else (rel,)  # a cache snapshot's MANIFEST.json is its commit's
     assert [call for call in fake_hub.calls if call[-1] == "force"] == [
-        ("file", name, hub.TESTED_REVISION, False, "force") for name in ("MANIFEST.json", rel)]
+        ("file", name, hub.TESTED_REVISION, False, "force") for name in forced]
 
 
 @pytest.mark.parametrize("local", [False, True])
@@ -495,6 +496,17 @@ def test_a_download_that_cannot_reach_the_hub_records_no_revision(fake_hub, fake
     fake_hub.fail = None
     assert hub.download(local_dir=root) == root.resolve() and hub.resolved_revision(root) == hub.TESTED_REVISION
     assert ("file", "MANIFEST.json", hub.TESTED_REVISION, False, "force") in fake_hub.calls
+
+
+def test_a_complete_cache_needs_no_hub(fake_hub, monkeypatch):
+    """A cache snapshot is its commit's own folder: a download into the cache that holds every file of the pinned
+    commit succeeds without the Hub, and leaves its files as they are."""
+    monkeypatch.setattr(hub, "_network_errors", lambda: (OSError, RuntimeError, TransportError))
+    root = hub.download()
+    fake_hub.calls.clear()
+    fake_hub.fail = TransportError("connection refused")
+    assert hub.download() == root
+    assert not [call for call in fake_hub.calls if call[-1] == "force"]
 
 
 def test_a_record_holds_only_for_the_manifest_it_was_written_with(fake_hub, tmp_path):
