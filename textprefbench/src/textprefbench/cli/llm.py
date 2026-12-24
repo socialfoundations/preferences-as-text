@@ -487,9 +487,11 @@ def _evaluate_candidates(args: argparse.Namespace) -> None:
 
 
 def _read_candidates(path: Path) -> pd.DataFrame:
-    """A candidates file (user_id, item_id, label): Parquet, CSV or gzipped CSV; ids as text."""
+    """A candidates file (user_id, item_id, label): Parquet, CSV or gzipped CSV; ids as text (`metrics.read_csv`)."""
     import pandas as pd
     from pyarrow import ArrowException
+
+    from textprefbench.metrics import read_csv
 
     if not path.is_file():
         raise InputError(f"--candidates {path}: no such file")
@@ -497,7 +499,7 @@ def _read_candidates(path: Path) -> pd.DataFrame:
     if not parquet and not path.name.lower().endswith((".csv", ".csv.gz")):
         raise InputError(f"--candidates {path}: a candidates file ends in .parquet, .csv or .csv.gz")
     try:
-        frame = pd.read_parquet(path) if parquet else pd.read_csv(path, dtype={"user_id": str, "item_id": str})
+        frame = pd.read_parquet(path) if parquet else read_csv(path, "label")
     except (ArrowException, ValueError, OSError, EOFError) as error:
         raise InputError(f"--candidates {path}: not a readable candidates file ({type(error).__name__})") from None
     if missing := [column for column in (*PAIR, "label") if column not in frame.columns]:

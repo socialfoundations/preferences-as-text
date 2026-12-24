@@ -404,10 +404,23 @@ def summarise(candidates: pd.DataFrame, scores: pd.DataFrame | np.ndarray, *, me
     return out
 
 
+# The strings pandas reads as missing by default (`pandas.read_csv`, na_values): missing numbers in a CSV. Ids are
+# missing only when empty: "NA", "null" or "nan" can be an id.
+NA_STRINGS = ("", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan", "1.#IND", "1.#QNAN", "<NA>", "N/A",
+              "NA", "NULL", "NaN", "None", "n/a", "nan", "null")
+
+
+def read_csv(path: Path | str, numbers: str, *, text: bool = False) -> pd.DataFrame:
+    """A CSV of user_id, item_id and the column `numbers` (others are kept): ids as text, missing only when empty;
+    `numbers` missing for any of NA_STRINGS, and read as text with `text`."""
+    return pd.read_csv(path, dtype={**{key: str for key in KEYS}, **({numbers: str} if text else {})},
+                       keep_default_na=False, na_values={**{key: [""] for key in KEYS}, numbers: list(NA_STRINGS)})
+
+
 def read_predictions(path: Path | str) -> pd.DataFrame:
     """A predictions file (user_id, item_id, score): Parquet, CSV or gzipped CSV. Ids are returned as strings (null
-    ids stay null) and each CSV score is parsed to the nearest double (as `float_precision="round_trip"`), so close
-    scores keep their order."""
+    ids stay null; in a CSV only an empty id is null, `read_csv`) and each CSV score is parsed to the nearest double
+    (as `float_precision="round_trip"`), so close scores keep their order."""
     from pyarrow import ArrowException
 
     path = Path(path)
@@ -423,7 +436,7 @@ def read_predictions(path: Path | str) -> pd.DataFrame:
         else:
             # Scores are read as text and converted by Python's float(), which gives the round-trip value on every
             # version: pandas 2.x is not exact by default and pandas 3 deprecates float_precision.
-            frame = pd.read_csv(path, dtype={"user_id": str, "item_id": str, "score": str})
+            frame = read_csv(path, "score", text=True)
     except (ArrowException, ValueError, OSError, EOFError) as error:   # incl. pandas' ParserError, EmptyDataError
         raise InputError(f"{path}: not a readable predictions file ({type(error).__name__}: "
                          f"{str(error).splitlines()[0] if str(error) else 'no detail'})") from None

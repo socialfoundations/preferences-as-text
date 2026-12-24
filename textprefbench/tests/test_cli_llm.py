@@ -596,6 +596,14 @@ def test_evaluate_with_a_candidates_file_is_the_benchmark_script(root, predictio
     assert code == 0 and "evaluated on 5 of 12 users" in text and "n_users: 5" in text
 
 
+def test_evaluate_reads_literal_na_ids_from_csv(tmp_path, capsys):
+    """"NA" is an id of a custom CSV, not a missing value."""
+    (tmp_path / "p.csv").write_text("user_id,item_id,score\nu,x,1\nu,y,0\nNA,x,0\nNA,y,1\n")
+    (tmp_path / "c.csv").write_text("user_id,item_id,label\nu,x,1\nu,y,0\nNA,x,1\nNA,y,0\n")
+    code, text, err = textprefbench(capsys, "evaluate", tmp_path / "p.csv", "--candidates", tmp_path / "c.csv")
+    assert code == 0 and "auc: 0.500000" in text and "n_users: 2" in text, err
+
+
 @pytest.mark.parametrize("extra, message", [
     (["--partial"], "--partial applies to prediction files"),
     (["--save", "{root}/m.json"], "is inside the benchmark download"),

@@ -426,6 +426,20 @@ def test_close_scores_survive_csv(tmp_path):
     pd.testing.assert_frame_equal(metrics.read_predictions(tmp_path / "scores.parquet"), frame)
 
 
+def test_csv_ids_that_look_missing_are_ids(tmp_path):
+    """"NA", "null" or "nan" in an id column are ids (only an empty id is missing); a score of "NA" is missing."""
+    path = tmp_path / "scores.csv"
+    path.write_text("user_id,item_id,score\nNA,null,1\nNA,nan,NA\n,x,0\n")
+    frame = metrics.read_predictions(path)
+    assert frame.user_id.tolist()[:2] == ["NA", "NA"] and pd.isna(frame.user_id[2])
+    assert frame.item_id.tolist() == ["null", "nan", "x"] and np.isnan(frame.score[1])
+    candidates = tmp_path / "candidates.csv"
+    candidates.write_text("user_id,item_id,label\nNA,null,1\nNA,b,0\n")
+    scores = pd.DataFrame({"user_id": ["NA", "NA"], "item_id": ["null", "b"], "score": [0.9, 0.1]})
+    scores.to_csv(path, index=False)
+    assert metrics.evaluate(metrics.read_csv(candidates, "label"), metrics.read_predictions(path))[1]["auc"] == 1.0
+
+
 def test_csv_scores_are_parsed_exactly(tmp_path):
     values = np.random.default_rng(11).random(5000) * np.repeat([1.0, 1e-7, 1e7, -1.0, 3.0], 1000)
     path = tmp_path / "scores.csv"
