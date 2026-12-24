@@ -196,7 +196,7 @@ def test_unique_keys_are_validated(fake_benchmark_copy):
     rel = datasets.table_path("amazon_x", "profiles", "train")
     profiles = bench.profiles("amazon_x", "train")
     rewrite(fake_benchmark_copy, rel, profiles.assign(user_id=profiles.user_id[0]))
-    with pytest.raises(IntegrityError, match="lists user_id .* twice"):
+    with pytest.raises(IntegrityError, match="repeats 1 user_id value: download"):
         data.Benchmark(fake_benchmark_copy).profiles("amazon_x", "train")
 
 

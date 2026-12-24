@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 from textprefbench import datasets, fileio, hub, identity
-from textprefbench.errors import InputError, IntegrityError, check_int, check_seed
+from textprefbench.errors import InputError, IntegrityError, check_int, check_seed, counted
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -134,8 +134,8 @@ class Benchmark:
             raise IntegrityError(f"{where} has labels other than 0 and 1: download it again")
         labels = frame.groupby("user_id", sort=False).label.agg(["min", "max"])
         if len(bad := labels.index[(labels["min"] != 0) | (labels["max"] != 1)]):
-            raise IntegrityError(f"{where}: {len(bad)} users lack a positive or a negative candidate (first "
-                                 f"{bad[0]}); every evaluated user needs both")
+            raise IntegrityError(f"{where}: {len(bad)} users lack a positive or a negative candidate; every "
+                                 "evaluated user needs both")
         if check_profiles and datasets.table_path(dataset, "profiles", split) in self.manifest["files"]:
             users = self.table(dataset, "profiles", split, columns=["user_id"]).user_id
             if len(labels) != len(users) or not labels.index.isin(users).all():
@@ -524,9 +524,9 @@ def _to_pandas(arrow: pa.Table, columns: Sequence[str] | None, rel: str) -> pd.D
 
 
 def _unique(values: pd.Series, rel: str) -> None:
-    if values.duplicated().any():
-        raise IntegrityError(f"{rel} lists {values.name} {values[values.duplicated()].iloc[0]} twice: download it "
-                             "again")
+    """IntegrityError if `values` repeats one; the message counts them and names none (user ids may be source ids)."""
+    if repeated := values[values.duplicated()].nunique():
+        raise IntegrityError(f"{rel} repeats {counted(repeated, f'{values.name} value')}: download it again")
 
 
 def _series(frame: pd.DataFrame, key: str, value: str, rel: str) -> pd.Series:

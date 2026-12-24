@@ -186,7 +186,7 @@ def test_missing_identifiers_and_empty_inputs():
 def test_degenerate_user_raises(ties):
     cand = pd.DataFrame({"user_id": ["a", "a", "b", "b", "c", "c"], "item_id": list("xyxyxy"),
                          "label": [1, 0, 1, 1, 0, 0]})
-    with pytest.raises(InputError, match=r"2 users \(first: b\) lack a positive or a negative"):
+    with pytest.raises(InputError, match=r"2 users lack a positive or a negative"):
         per_user(cand, np.arange(6.0), ties=ties)
     for labels in ([1, 1], [0, 0]):
         with pytest.raises(InputError, match="at least one positive and one negative"):

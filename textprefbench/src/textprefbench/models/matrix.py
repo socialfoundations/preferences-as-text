@@ -49,9 +49,10 @@ def positions(ids: pd.Index, values: Sequence | pd.Series | np.ndarray, what: st
         raise InputError(f"the {what} ids are not unique: pass each {what} once")
     values = np.asarray(values, dtype=object)
     found = ids.get_indexer(values)
-    if not allow_unknown and (found < 0).any():
-        raise InputError(f"unknown {what} {values[np.flatnonzero(found < 0)[0]]!r}: it is not in the {what} index "
-                         "of the model or features")
+    if not allow_unknown and (unknown := found < 0).any():
+        named = (f"{unknown.sum()} unknown users" if what == "user"  # user ids may be source ids: counted only
+                 else f"unknown {what} {values[np.flatnonzero(unknown)[0]]!r}")
+        raise InputError(f"{named}: not in the {what} index of the model or features")
     return found
 
 

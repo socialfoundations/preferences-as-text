@@ -347,8 +347,7 @@ def per_user(candidates: pd.DataFrame, scores: pd.DataFrame | np.ndarray, *, met
     counts = np.bincount(codes, minlength=len(uniques))
     positives = np.bincount(codes, weights=labels, minlength=len(uniques))
     if bad := np.flatnonzero((positives == 0) | (positives == counts)).tolist():
-        raise InputError(f"{len(bad)} users (first: {uniques[bad[0]]}) lack a positive or a negative candidate: "
-                         f"{_DEGENERATE}")
+        raise InputError(f"{len(bad)} users lack a positive or a negative candidate: {_DEGENERATE}")
     if ties == "average":
         rows = np.lexsort((labels, -values, codes))   # each user's rows in canonical order
     else:
