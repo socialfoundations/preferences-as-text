@@ -28,9 +28,11 @@ Each shard has one writer at a time: a second job on the same shard stops at onc
 hold it. If that job is gone, the lock is taken over automatically on the same host and PID namespace; elsewhere, pass
 `--steal-lock`. The file system of `--out` must support hard links. `run` stops cleanly on Ctrl-C and on SIGTERM
 (`condor_rm`, eviction), and when the disk or quota of `--out` fills; the saved replies are kept.
-Exit codes: 2 an error in the input (fix the command); 3 stopped (rerun to resume); 74 an operating-system error,
-such as disk I/O (fix its cause and rerun); 70 a bug (please report it); 1 nothing done: a `--check` difference,
-nothing complete to evaluate or selected, or API requests declined; 141 a closed output pipe.
+Exit codes, for every command: 2 an error in the input, also an output (`--out`, `--save`, ...) that cannot be
+written or is not a valid path (fix the command); 3 stopped, also by a full disk or quota (rerun to resume); 74
+another operating-system error, such as disk I/O (fix its cause and rerun); 70 a bug (please report it); 1 nothing
+done: a `--check` difference, nothing complete to evaluate or selected, or API requests declined; 141 a closed output
+pipe.
 
 ## Files
 

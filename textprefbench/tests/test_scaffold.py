@@ -137,6 +137,31 @@ def test_exit_codes_of_errors(command, capsys, raised, code, message):
     assert capsys.readouterr().err == message
 
 
+@pytest.mark.parametrize("number, path, code", [
+    (errno.ENOSPC, "/elsewhere/a", 3), (errno.EDQUOT, "/d/x/a", 3),  # a full disk or quota anywhere: a rerun resumes
+    (errno.EACCES, "/d/x/a", 2), (errno.EROFS, "/d", 2), (errno.ENOTDIR, "/d/x", 2),  # the destination: fix it
+    (errno.EEXIST, "/", 2), (errno.EACCES, "/.d.0a1b.tmp", 2),  # a parent of it, a temporary file next to it
+    (errno.EACCES, "/dx", 74), (errno.EIO, "/d/x/a", 74),  # elsewhere, or another error: a system error
+])
+def test_exit_codes_of_system_errors_at_destinations(monkeypatch, capsys, number, path, code):
+    """The exit contract for failed system calls: 3 for a full disk or quota, 2 for a destination (here --local-dir)
+    that cannot be written or is not a valid path, 74 otherwise."""
+    from textprefbench.cli import data
+
+    def handler(args):
+        raise OSError(number, os.strerror(number), path)
+
+    def configure(name, parser):
+        parser.add_argument("--local-dir")
+        parser.set_defaults(handler=handler)
+
+    monkeypatch.setattr(data, "configure", configure)
+    assert cli.main(["download", "--local-dir", "/d"]) == code
+    err = capsys.readouterr().err
+    assert err.startswith({3: "textprefbench: stopped: cannot write ", 2: "textprefbench: error: cannot write ",
+                           74: "textprefbench: system error: "}[code]), err
+
+
 def test_unexpected_exception_is_a_bug(command, capsys):
     command(lambda args: 1 / 0)
     assert cli.main(["download"]) == 70

@@ -32,15 +32,17 @@ class RunStopped(TextPrefBenchError, RuntimeError):
 
 NO_SPACE = frozenset({errno.ENOSPC, errno.EDQUOT})  # a full disk or quota: a rerun resumes once there is room
 NOT_WRITABLE = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})  # a folder this process may not write
+# a destination that is not a valid path: a file where a folder is needed (or the reverse), a name too long, a loop
+INVALID_PATH = frozenset({errno.ENOTDIR, errno.EISDIR, errno.EEXIST, errno.ENAMETOOLONG, errno.ELOOP})
 
 
 def unwritable(error: OSError, failed: str, advice: str) -> InputError | RunStopped | OSError:
     """The error for an OSError while writing, "<failed> (<error>)...": RunStopped for a full disk or quota (a rerun
-    resumes once there is room), an InputError that says `advice` for NOT_WRITABLE (or no errno), otherwise an
-    OSError of the same errno (exit 74, as for any other system error)."""
+    resumes once there is room), an InputError that says `advice` for NOT_WRITABLE or INVALID_PATH (or no errno),
+    otherwise an OSError of the same errno (exit 74, as for any other system error)."""
     if error.errno in NO_SPACE:
         return RunStopped(f"{failed} ({error}): free some space, then rerun the command to resume")
-    if error.errno is None or error.errno in NOT_WRITABLE:
+    if error.errno is None or error.errno in NOT_WRITABLE | INVALID_PATH:
         return InputError(f"{failed} ({error}): {advice}")
     return OSError(error.errno, f"{failed} ({error.strerror or error})")
 

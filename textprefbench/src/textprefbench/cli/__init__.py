@@ -8,8 +8,9 @@ Exit codes: 0 ok; 1 a `--check` difference or nothing complete to evaluate (retu
 input or the data (one line `textprefbench: error: <message>`); 3 stopped (a failure of the backend or the network, a
 full disk or quota, Ctrl-C or SIGTERM; saved work is kept and a rerun resumes); 70 an unexpected exception
 (traceback: a bug); 74 an operating-system error, such as an I/O error of the file system (one line `textprefbench:
-system error: <message>`); 141 the reader of the output went away (`textprefbench preview | head`), as for programs
-a shell sees ended by SIGPIPE.
+system error: <message>`), except that a full disk or quota is 3 and a destination (`--out`, `--save`, ...) that
+cannot be written or is not a valid path is 2 (`errors.unwritable`); 141 the reader of the output went away
+(`textprefbench preview | head`), as for programs a shell sees ended by SIGPIPE.
 """
 from __future__ import annotations
 
@@ -22,9 +23,10 @@ import sys
 import threading
 import traceback
 from collections.abc import Iterator, Sequence
+from pathlib import Path
 
 from textprefbench._version import __version__
-from textprefbench.errors import RunStopped, TextPrefBenchError
+from textprefbench.errors import RunStopped, TextPrefBenchError, unwritable
 
 # command: (module under textprefbench.cli, one-line help)
 COMMANDS: dict[str, tuple[str, str]] = {
@@ -105,13 +107,43 @@ def _handle(args: argparse.Namespace) -> int:
         return EXIT_INPUT
     except Exception as error:
         if isinstance(error, OSError) and error.errno is not None:  # a failed system call, not a library's OSError
-            print(f"textprefbench: system error: {error}; fix its cause and rerun the command", file=sys.stderr)
-            return EXIT_SYSTEM
+            return _system_error(args, error)
         traceback.print_exc()
         print(f"textprefbench {__version__}: unexpected error, a bug: please report it with the traceback above",
               file=sys.stderr)
         return EXIT_BUG
     return 0 if code is None else int(code)
+
+
+DESTINATIONS = ("out", "save", "per_user", "export", "local_dir")  # the options that name what a command writes
+
+
+def _system_error(args: argparse.Namespace, error: OSError) -> int:
+    """Print a failed system call and return its exit code: `errors.unwritable` for a full disk or quota (3), and for
+    a file of a destination (DESTINATIONS) or of its parents (2 if it cannot be written or is not a valid path);
+    otherwise 74."""
+    name = next((os.fsdecode(name) for name in (error.filename, error.filename2)
+                 if isinstance(name, (str, bytes, os.PathLike))), None)
+    found = unwritable(OSError(error.errno, error.strerror or str(error)), f"cannot write {name}" if name else
+                       "cannot write", "choose a destination you can write")
+    stopped = isinstance(found, RunStopped)
+    if stopped or (isinstance(found, TextPrefBenchError) and name is not None and _destination(args, Path(name))):
+        print(f"textprefbench: {'stopped' if stopped else 'error'}: {found}", file=sys.stderr)
+        return EXIT_STOPPED if stopped else EXIT_INPUT
+    print(f"textprefbench: system error: {error}; fix its cause and rerun the command", file=sys.stderr)
+    return EXIT_SYSTEM
+
+
+def _destination(args: argparse.Namespace, path: Path) -> bool:
+    """Whether `path` is in a destination of the command, one of its parents, or a temporary file next to it."""
+    path = Path(os.path.abspath(path))
+    for value in (getattr(args, name, None) for name in DESTINATIONS):
+        if isinstance(value, (str, os.PathLike)):
+            value = Path(os.path.abspath(value))
+            if (path == value or value in path.parents or path in value.parents
+                    or (path.parent == value.parent and path.name.startswith(f".{value.name}."))):
+                return True
+    return False
 
 
 def end_if_calls_out(code: int) -> None:
