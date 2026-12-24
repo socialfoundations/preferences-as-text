@@ -12,7 +12,7 @@ from ingest_amazon_data import _create_tables_if_not_exist, ingest  # noqa: E402
 from textprefbench.errors import InputError, IntegrityError  # noqa: E402
 from textprefbench.text.amazon import AmazonMetadataError  # noqa: E402
 
-from llms_for_md.sources import amazon  # noqa: E402
+from llms_for_md.sources import amazon, local_copy  # noqa: E402
 
 FIXTURE_DIR = Path(__file__).parent / "data" / "amazon"
 PRODUCT = ("INSERT INTO product (parent_asin, title, main_category, rating_number, features, description, categories, "
@@ -106,4 +106,5 @@ def test_refuses(tmp_path, fixture_db):
 
 def test_tmp_dir_copy(tmp_path, fixture_db):
     source = amazon.load(fixture_db, "All Beauty", tmp_dir=tmp_path / "tmp")
-    assert (tmp_path / "tmp" / fixture_db.name).is_file() and len(source.items) > 0
+    copy = local_copy(fixture_db, tmp_path / "tmp")
+    assert copy.parent == tmp_path / "tmp" and copy.read_bytes() == fixture_db.read_bytes() and len(source.items) > 0

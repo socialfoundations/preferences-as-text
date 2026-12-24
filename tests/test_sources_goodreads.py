@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import multiprocessing
+import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -62,7 +63,8 @@ def test_dates_fall_back_to_the_dt_field(tmp_path, db):
 
 def test_tmp_dir_copy(tmp_path, db):
     source = goodreads.load(db, fx.GENRE, tmp_dir=tmp_path / "tmp")
-    assert (tmp_path / "tmp" / db.name).stat().st_size == db.stat().st_size
+    assert local_copy(db, tmp_path / "tmp").parent == tmp_path / "tmp"
+    assert local_copy(db, tmp_path / "tmp").stat().st_size == db.stat().st_size
     assert len(source.interactions) == len(goodreads.load(db, fx.GENRE).interactions)
 
 
@@ -77,12 +79,41 @@ def test_local_copy_whole_under_concurrent_copies(tmp_path, db):
     with multiprocessing.get_context("spawn").Pool(4) as pool:
         sizes = pool.map(_copy_and_size, [(db, tmp_dir)] * 8)
     assert sizes == [db.stat().st_size] * 8
-    assert sorted(p.name for p in tmp_dir.iterdir()) == sorted([db.name, db.name + ".lock"])
-    assert (tmp_dir / db.name).read_bytes() == db.read_bytes()
-    stale = tmp_dir / db.name
-    stale.write_bytes(b"short")  # a copy of another size is made again
+    copy = local_copy(db, tmp_dir)
+    assert sorted(p.name for p in tmp_dir.iterdir()) == sorted([copy.name, copy.name + ".lock", copy.name + ".source"])
+    assert copy.read_bytes() == db.read_bytes()
+    copy.write_bytes(b"short")  # a copy of another size is made again
     assert local_copy(db, tmp_dir).stat().st_size == db.stat().st_size
     assert local_copy(db, None) == db and local_copy(db, db.parent) == db
+
+
+def _marker_db(path: Path, marker: int) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS marker (n INTEGER)")
+        conn.execute("DELETE FROM marker")
+        conn.execute("INSERT INTO marker VALUES (?)", (marker,))
+    conn.close()
+    return path
+
+
+def _marker(path: Path) -> int:
+    with sqlite3.connect(path) as conn:
+        (marker,), = conn.execute("SELECT n FROM marker")
+    conn.close()
+    return marker
+
+
+def test_local_copy_never_reads_another_database(tmp_path):
+    """Databases of one name and size in other folders, and a source changed since its copy, are each copied anew."""
+    tmp_dir = tmp_path / "tmp"
+    sources = [_marker_db(tmp_path / str(i) / "goodreads.db", i) for i in (1, 2, 3)]
+    assert len({p.stat().st_size for p in sources}) == 1
+    assert [_marker(local_copy(p, tmp_dir)) for p in sources] == [1, 2, 3]
+    changed = _marker_db(sources[0], 7)
+    os.utime(changed, ns=(changed.stat().st_atime_ns, changed.stat().st_mtime_ns + 10**9))
+    assert _marker(local_copy(changed, tmp_dir)) == 7
+    assert [_marker(local_copy(p, tmp_dir)) for p in sources] == [7, 2, 3]
 
 
 @pytest.mark.parametrize("category, match", [("no_such_genre", "has no table"), ("x; DROP TABLE y", "invalid")])

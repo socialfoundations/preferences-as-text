@@ -55,6 +55,7 @@ python scripts/submit_htcondor_jobs.py --dry-run \
   Python bindings.
 - Each JSON file can expand to many commands. Check the command count and API costs first.
 - Jobs with `--use-tmp-dir` copy the database to the temporary folder (`TMPDIR`). Allow enough space for the copy.
+  Jobs on one machine share the copy of a database path; it is copied again when the database changes.
 
 ## Job order
 

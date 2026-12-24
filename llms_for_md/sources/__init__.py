@@ -7,6 +7,7 @@ order is part of the data: the paper protocol (`llms_for_md.protocol`) makes its
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import shutil
 import tempfile
@@ -94,36 +95,47 @@ def _require_columns(frame: pd.DataFrame, columns, what: str) -> None:
 
 
 def local_copy(db_path: Path | str, tmp_dir: Path | str | None) -> Path:
-    """`db_path`, or its copy in `tmp_dir` (made once; reused while the size matches), for file systems without
-    locks. The copy is written to a temporary file and renamed when complete, so a reader never sees a partial copy;
-    processes copying the same database into one `tmp_dir` take turns (lock file `<name>.lock`, where locks work)."""
+    """`db_path`, or its copy in `tmp_dir`, for file systems without locks. The copy is named after the source's
+    resolved path and reused only while the source keeps its size and modification time (recorded next to the copy
+    in `<copy>.source`), so another database of the same name, or a changed one, is never read in its place. The
+    copy is written to a temporary file and renamed when complete, so a reader never sees a partial copy; processes
+    copying the same database into one `tmp_dir` take turns (lock file `<copy>.lock`, where locks work)."""
     db_path = Path(db_path).expanduser()
     if not db_path.is_file():
         raise InputError(f"{db_path} is not a database file: pass the path of the source database")
-    if tmp_dir is None:
+    if tmp_dir is None or Path(tmp_dir).expanduser().resolve() == db_path.parent.resolve():
         return db_path
-    copy = Path(tmp_dir).expanduser() / db_path.name
-    if copy.resolve() == db_path.resolve():
-        return db_path
-    size = db_path.stat().st_size
+    source = db_path.resolve()
+    key = hashlib.sha256(str(source).encode()).hexdigest()[:16]
+    copy = Path(tmp_dir).expanduser() / f"{db_path.stem}-{key}{db_path.suffix}"
+    stamp = copy.with_name(copy.name + ".source")
 
-    def complete() -> bool:
-        return copy.is_file() and copy.stat().st_size == size
+    def identity() -> str:
+        stat = source.stat()
+        return f"{source}\n{stat.st_size}\n{stat.st_mtime_ns}\n"
 
-    if complete():
+    def complete(expected: str) -> bool:
+        with contextlib.suppress(OSError):
+            return stamp.read_text() == expected and copy.stat().st_size == source.stat().st_size
+        return False
+
+    expected = identity()
+    if complete(expected):
         return copy
     copy.parent.mkdir(parents=True, exist_ok=True)
     with _locked(copy.with_name(copy.name + ".lock")):
-        if complete():  # made by another process while this one waited
+        if complete(expected):  # made by another process while this one waited
             return copy
         handle, partial = tempfile.mkstemp(dir=copy.parent, prefix=copy.name + ".", suffix=".partial")
         os.close(handle)
         try:
-            shutil.copyfile(db_path, partial)
-            if os.stat(partial).st_size != size:
-                raise InputError(f"copying {db_path} to {copy.parent} gave a file of another size: check the free "
-                                 "space there")
+            stamp.unlink(missing_ok=True)
+            shutil.copyfile(source, partial)
+            if identity() != expected or os.stat(partial).st_size != source.stat().st_size:
+                raise InputError(f"{db_path} changed while it was copied to {copy.parent}, or the copy is short: "
+                                 "check the free space there and run again")
             os.replace(partial, copy)
+            stamp.write_text(expected)
         finally:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(partial)
