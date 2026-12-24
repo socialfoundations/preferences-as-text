@@ -163,17 +163,21 @@ def test_degenerate_users():
     assert all(np.isnan(v) for v in paper_user_metrics(np.zeros(0), np.zeros(0), names).values())
 
 
-def _predictions(path, rows, seed):
-    """A predictions CSV of `rows` [(user, item, label)] in shuffled order with random scores."""
-    frame = pd.DataFrame(rows, columns=["user_id", "item_id", "label"]).sample(frac=1, random_state=seed)
-    frame["score"] = np.random.default_rng(seed).random(len(frame))
+def _predictions(path, rows, seed, score=None):
+    """A predictions CSV of `rows` [(user, item, label)], users in shuffled order and each user's rows in the given
+    order, with random scores (or `score` for all)."""
+    frame = pd.DataFrame(rows, columns=["user_id", "item_id", "label"])
+    users = np.random.default_rng(seed).permutation(frame["user_id"].unique())
+    frame = frame.set_index("user_id").loc[users].reset_index()
+    frame["score"] = np.random.default_rng(seed).random(len(frame)) if score is None else score
     frame.to_csv(path, index=False)
     return path
 
 
 def test_per_user_comparisons_refuse_other_candidates(tmp_path):
-    """Runs on datasets with other candidate draws (e.g. one profile missing) are not compared per user; the same
-    candidates in another row order, and users of one file only, are fine."""
+    """Runs on datasets with other candidate draws (e.g. one profile missing), or with a user's candidates in another
+    row order (which breaks ties in the paper's metrics differently), are not compared per user; users of one file
+    only are fine."""
     pytest.importorskip("seaborn")
     import multi_llm_winrate_inputs as inputs
     from notebooks import plot_cf_scaling_curve as plot
@@ -194,6 +198,12 @@ def test_per_user_comparisons_refuse_other_candidates(tmp_path):
     flipped = _predictions(tmp_path / "flipped.csv", flipped, 3)
     with pytest.raises(ValueError, match="1 of 3"):
         check_same_candidates(cf, flipped)
+    tied = [("u", f"i{k}", int(k < 10)) for k in range(50)]  # one scorer, constant scores: the order breaks ties
+    forward = _predictions(tmp_path / "forward.csv", tied, 0, score=0.5)
+    backward = _predictions(tmp_path / "backward.csv", tied[::-1], 0, score=0.5)
+    for compare in (plot._winrate_pairwise, inputs.per_user_winrate):
+        with pytest.raises(ValueError, match="1 of 1 common users have other candidates"):
+            compare(forward, backward, "user_wise_mrr")
 
 
 def test_multi_llm_metrics_take_cf_from_the_tree_of_the_figures():
@@ -204,11 +214,11 @@ def test_multi_llm_metrics_take_cf_from_the_tree_of_the_figures():
     assert multi_llm_metrics.cf_tree_of(figures.PAPER_TREE) == figures.PAPER_TREE
 
 
-def _selected_tree(root, rows, labels):
-    """A results tree whose test selection holds one run per model-row label, each with the predictions of `rows`."""
+def _selected_tree(root, runs):
+    """A results tree whose test selection holds one run per model-row label, with the predictions of its rows."""
     variant = root / "test" / "sel"
     table = ["## Run Directories", "", "| Model | Validation | Test |", "| --- | --- | --- |"]
-    for k, label in enumerate(labels):
+    for k, (label, rows) in enumerate(runs.items()):
         (variant / f"run{k}").mkdir(parents=True)
         _predictions(variant / f"run{k}" / "x_predictions.csv", rows, k)
         table.append(f"| {label} | - | `run{k}` |")
@@ -217,21 +227,25 @@ def _selected_tree(root, rows, labels):
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-def test_multi_llm_metrics_refuse_shared_runs_on_other_candidates(tmp_path, monkeypatch, reverse):
-    """The shared CF and popularity runs are checked against the model's own runs in any order of the components."""
+def test_multi_llm_metrics_refuse_runs_on_other_candidates(tmp_path, monkeypatch, reverse):
+    """Every component, the model's own and the shared CF and popularity runs, is checked against one reference, in
+    any order of the components."""
     import multi_llm_metrics as metrics
 
     if reverse:
         monkeypatch.setattr(metrics, "COMPONENTS", metrics.COMPONENTS[::-1])
     rows = [(u, f"i{u}{k}", int(k < 2)) for u in ("a", "b") for k in range(6)]
-    own = _selected_tree(tmp_path / "own", rows, ["LLM (x)", "Supervised Tabular (interaction_mlp)"])
-    labels = ["Collaborative Filtering", "Popularity"]
-    same = _selected_tree(tmp_path / "same", rows, labels)
-    other = _selected_tree(tmp_path / "other", rows[:5] + [("a", "i-new", 0)] + rows[6:], labels)
+    other = rows[:5] + [("a", "i-new", 0)] + rows[6:]
+    text, mlp, cf = "LLM (x)", "Supervised Tabular (interaction_mlp)", ["Collaborative Filtering", "Popularity"]
+    own = _selected_tree(tmp_path / "own", {text: rows, mlp: rows})
+    same = _selected_tree(tmp_path / "same", dict.fromkeys(cf, rows))
     runs = metrics.selected_runs("m", own, same, "test", "sel", "sel")
     assert [shared for *_, shared in runs].count(True) == 3
-    with pytest.raises(ValueError, match="1 of 2 common users have other candidates"):
-        metrics.selected_runs("m", own, other, "test", "sel", "sel")
+    other_cf = _selected_tree(tmp_path / "other", dict.fromkeys(cf, other))
+    other_mlp = _selected_tree(tmp_path / "own-other", {text: rows, mlp: other})
+    for mine, theirs in ((own, other_cf), (other_mlp, same)):
+        with pytest.raises(ValueError, match="1 of 2 common users have other candidates"):
+            metrics.selected_runs("m", mine, theirs, "test", "sel", "sel")
 
 
 def test_text_model_scores_rank_alike_in_float32_and_float64():

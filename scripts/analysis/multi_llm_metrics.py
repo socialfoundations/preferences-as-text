@@ -109,10 +109,8 @@ def selected_runs(model: str, tree: str, cf_tree: str, split: str, v1: str, v2: 
             print(f"[skip] {model:16s} {comp:22s} {run}: no matching predictions")
             continue
         runs.append((comp, label, run, preds, source != tree))
-    own = [preds for _, _, _, preds, shared in runs if not shared]
-    for _, _, _, preds, shared in runs:
-        if shared and own:
-            check_same_candidates(own[0], preds)  # shared CF and popularity runs need the same candidates
+    for *_, preds, _ in runs[1:]:
+        check_same_candidates(runs[0][3], preds)  # all components, also the shared CF and popularity, on one draw
     return runs
 
 

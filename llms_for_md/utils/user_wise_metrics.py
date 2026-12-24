@@ -290,22 +290,25 @@ def compute_per_user_metric_from_csv(csv_path: Path, metric: str
 
 
 def candidate_digests(csv_path: Path) -> pd.Series:
-    """``user_id`` -> digest of the user's candidates (item_id and label rows, in sorted order) in a predictions CSV.
-    Equal digests: both files score the same candidates of that user."""
+    """``user_id`` -> digest of the user's candidates (item_id and label rows, in file order) in a predictions CSV.
+    Equal digests: both files score the same candidates of that user in the same order, the order in which the
+    paper's metrics break ties (`user_metric`)."""
     df = pd.read_csv(csv_path, index_col=False, usecols=["user_id", "item_id", "label"],
                      dtype={"user_id": str, "item_id": str})
     rows = (df["item_id"] + "\t" + df["label"].astype(int).astype(str)).groupby(df["user_id"], sort=False)
-    return rows.agg(lambda g: hashlib.sha256("\n".join(sorted(g)).encode()).hexdigest())
+    return rows.agg(lambda g: hashlib.sha256("\n".join(g).encode()).hexdigest())
 
 
 def check_same_candidates(a_csv: Path, b_csv: Path, digests=candidate_digests) -> None:
-    """Raise ValueError when a user of both predictions CSVs has other candidates in each: per-user comparisons of
-    the two files would then compare different items (e.g. runs on datasets built from different profile sets)."""
+    """Raise ValueError when a user of both predictions CSVs has other candidates, or the same in another order, in
+    each: per-user comparisons of the two files would then compare different items (e.g. runs on datasets built from
+    different profile sets) or break ties differently."""
     a, b = digests(a_csv), digests(b_csv)
     common = a.index.intersection(b.index)
     if n_differ := int((a.reindex(common) != b.reindex(common)).sum()):
-        raise ValueError(f"{n_differ} of {len(common)} common users have other candidates in {a_csv} than in "
-                         f"{b_csv}: compare runs on the same dataset (run CF and popularity on each dataset)")
+        raise ValueError(f"{n_differ} of {len(common)} common users have other candidates (or another row order) "
+                         f"in {a_csv} than in {b_csv}: compare runs on the same dataset (run CF and popularity on "
+                         "each dataset)")
 
 
 # ── Sidecar cache ───────────────────────────────────────────────────────────
