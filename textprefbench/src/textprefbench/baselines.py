@@ -33,7 +33,7 @@ import numpy as np
 import pandas as pd
 
 from textprefbench import datasets as layout
-from textprefbench import fileio
+from textprefbench import fileio, identity
 from textprefbench.errors import (
     Incomplete,
     InputError,
@@ -300,7 +300,8 @@ def save(path: Path, scored: Sequence[Scored], *, bench: Benchmark | None = None
     {dataset: {split: summary}}}}. This is the shape of the benchmark's baseline_results.json, except that the
     settings of a fit or run are kept per dataset (as reference_results.json does for clicks_1m and the MLP); file
     methods have none. A method's rows of the matched users or of a tune study are marked (`"rows": "matched"` or
-    `"study"`), and rows of one kind never replace or join those of another under one method (InputError). Refuses
+    `"study"`), and rows of one kind never replace or join those of another under one method (InputError), nor rows
+    of one split those of another split with other settings (the settings are per dataset). Refuses
     a path inside the download or the link output of `bench`. One writer at a time: two concurrent saves to one
     file may lose one's rows."""
     path = Path(path)
@@ -315,8 +316,15 @@ def save(path: Path, scored: Sequence[Scored], *, bench: Benchmark | None = None
         else:
             entry["rows"] = row.rows
         settings = entry.setdefault("settings", {})
-        if row.settings:  # the settings of the last save describe the dataset's results
-            settings[row.dataset] = row.settings
+        new = json.loads(json.dumps(row.settings)) or None
+        if (others := [split for split in entry["results"].get(row.dataset, {}) if split != row.split]) and (
+                settings.get(row.dataset) != new):  # one settings entry describes all splits of a dataset
+            differ = identity.differing(settings.get(row.dataset) or {}, new or {})
+            raise InputError(f"--save {path} holds {row.method} on {row.dataset} ({', '.join(others)}) with other "
+                             f"settings ({', '.join(differ)} differ) than these {row.split} rows: save them to "
+                             "another file")
+        if new:
+            settings[row.dataset] = new
         else:
             settings.pop(row.dataset, None)
         entry["results"].setdefault(row.dataset, {})[row.split] = row.result

@@ -40,7 +40,8 @@ The baselines use the published settings; `textprefbench tune` tunes CF and the 
 items from own profiles ([full study](study.md)).
 
 `--save FILE` adds the summaries to a JSON file in the shape of `reference_results.json` (with the settings of each
-fit or run). `--export DIR` writes the scores, `<DIR>/<method>/<split>/<dataset>.parquet`, which `textprefbench
+fit or run, one per dataset: a split fitted with other settings than the split already saved goes to another file,
+such as the MLP refitted on each split). `--export DIR` writes the scores, `<DIR>/<method>/<split>/<dataset>.parquet`, which `textprefbench
 evaluate` reads. With `--matched` the scores go to `<DIR>/<method>/test-matched/`, and `--save` refuses a file that
 holds the method's rows of all users (or `textprefbench tune collect` rows): save matched rows to their own file, as
 the benchmark keeps `matched_results.json`.

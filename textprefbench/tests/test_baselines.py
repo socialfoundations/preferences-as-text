@@ -567,6 +567,23 @@ def test_save_replaces_the_settings_of_a_method_saved_again(fake_benchmark, tmp_
         json.dumps(refit.settings))
 
 
+def test_save_refuses_a_split_of_other_settings(fake_benchmark, tmp_path, monkeypatch):
+    """The settings are kept per dataset: a split of other settings than the dataset's other split saved is refused
+    (it would describe that split's results with its own settings)."""
+    pytest.importorskip("sklearn")
+    monkeypatch.setattr(mlp, "PAPER_SETTINGS", {"amazon_x": (1e-3, 2), "goodreads_x": (1e-3, 2)})
+    bench = Benchmark(fake_benchmark)
+    train, test = (baselines.score(bench, "categorical_mlp", "amazon_x", split, options=baselines.Options(refit=True))
+                   for split in ("train", "test"))
+    path = tmp_path / "results.json"
+    baselines.save(path, [train])
+    with pytest.raises(InputError, match=r"holds categorical_mlp on amazon_x \(train\) with other settings \(.*n_pairs"
+                                         r".*split.* differ\) than these test rows"):
+        baselines.save(path, [test])
+    assert json.loads(path.read_text())["categorical_mlp"]["settings"]["amazon_x"]["split"] == "train"
+    baselines.save(path, [train])  # the same split again replaces it
+
+
 def test_save_keeps_study_rows_apart(fake_benchmark, tmp_path):
     """A tune study's row has the key of its grid, which may be a published method's: it never replaces that
     method's row in a file, nor the other way round, nor joins it in one save; a study row replaces a study row."""
