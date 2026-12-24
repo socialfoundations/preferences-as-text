@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pandas as pd
 from textprefbench import datasets
-from textprefbench.errors import InputError, TextPrefBenchError
+from textprefbench.errors import InputError, TextPrefBenchError, counted
 
 ALIASES = "the files of paper-inputs.tar.gz use aliases and cannot be imported"
 
@@ -80,16 +80,18 @@ def profiles_table(bench, dataset: str, split: str, path: Path) -> pd.DataFrame:
     if data and not set(map(str, data)) & set(order):
         raise InputError(f"none of the {len(data)} users of {path.name} has a profiler input in {dataset} ({split}): "
                          f"pass the file of this dataset and split, keyed by the source's user ids ({ALIASES})")
-    if foreign := sorted(set(map(str, data)) - set(order))[:1]:
-        raise InputError(f"{path.name} profiles user {foreign[0]}, who has no profiler input in {dataset} ({split}): "
-                         "pass the file of this dataset and split")
-    if wrong := [user for user in data if not isinstance(data[user], dict)][:1]:
-        raise InputError(f"{path.name}: the entry of user {wrong[0]} is not an object with text_profile and tags")
+    # Counts and entry positions only: the ids are the source's
+    if foreign := len(set(map(str, data)) - set(order)):
+        raise InputError(f"{path.name} profiles {counted(foreign, 'user')} without a profiler input in {dataset} "
+                         f"({split}): pass the file of this dataset and split")
+    if wrong := [n for n, user in enumerate(data) if not isinstance(data[user], dict)][:1]:
+        raise InputError(f"{path.name}: entry {wrong[0]} (from 0) is not an object with text_profile and tags")
     users = [user for user in order if user in data and data[user].get("text_profile")]
     if not users:
         raise InputError(f"{path.name} holds no profile text of a user of {dataset} ({split}): a table is written "
                          "once, so an empty one is refused; pass the paper's profiles file of this split")
-    tags = [_tags(data[user].get("tags"), f"user {user} in {path.name}") for user in users]
+    entry = {user: n for n, user in enumerate(data)}
+    tags = [_tags(data[user].get("tags"), f"entry {entry[user]} (from 0) in {path.name}") for user in users]
     return pd.DataFrame({"user_id": pd.Series(users, dtype=object),
                          "profile_text": pd.Series([data[u]["text_profile"] for u in users], dtype=object),
                          "tags": pd.Series(tags, dtype=object),

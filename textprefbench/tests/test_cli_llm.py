@@ -491,13 +491,14 @@ def test_profile_shortens_the_inputs_over_the_limit(tmp_path, capsys, monkeypatc
 
 
 def test_a_user_too_long_in_every_form_is_refused_before_any_request(tmp_path, capsys, monkeypatch):
-    """The refusal names the user and the limit that takes it; nothing is claimed or sent, so the same --out takes
-    that limit."""
+    """The refusal names the user's row of the profiler inputs (not the id: a dataset directory has the source's) and
+    the limit that takes it; nothing is claimed or sent, so the same --out takes that limit."""
     bench, texts, user = one_long_user(tmp_path)
     record = install_vllm(monkeypatch, lambda text, n: "Likes x.\n[x, y]</think>Likes x.\n[x, y]",
                           max_model_len=16384 + 10000)
     code, _, err = textprefbench(capsys, *profile_args(bench, tmp_path / "p", fake_tokens(texts[1])))
-    assert code == 2 and f"goodreads_x (train), user {user}: the profiler input needs " in err
+    assert code == 2 and "goodreads_x (train), profiler input in row 0: the profiler input needs " in err
+    assert user not in err
     assert "even with no review text, no item details and only ratings (30 items)" in err
     assert "or leave goodreads_x out with --dataset" in err
     assert record.engines[0].asked == [] and not list((tmp_path / "p").rglob("run*.json"))

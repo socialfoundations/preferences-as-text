@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 from textprefbench import datasets
-from textprefbench.errors import InputError, check_int, check_number, check_seed
+from textprefbench.errors import InputError, check_int, check_number, check_seed, counted
 from textprefbench.models import als, matrix, mlp, simple, tag_features
 
 if TYPE_CHECKING:
@@ -83,9 +83,9 @@ def training_pool(bench: Benchmark, dataset: str, train_users: Collection[str] |
     wanted = pd.Index(list(train_users), dtype=object)
     if not wanted.is_unique:
         raise InputError("train_users lists a user twice: pass each pool user once")
-    if missing := wanted.difference(pd.Index(pool.user_id.unique(), dtype=object)).tolist()[:1]:
-        raise InputError(f"train user {missing[0]!r} is not a pool user of {dataset}: pass the pool users of "
-                         "protocol.train_cap for this dataset")
+    if missing := len(wanted.difference(pd.Index(pool.user_id.unique(), dtype=object))):  # counted: source ids
+        raise InputError(f"{counted(missing, 'train user')} of train_users not in the pool of {dataset}: pass the pool "
+                         "users of protocol.train_cap for this dataset")
     rows = pool[pool.user_id.isin(wanted)].reset_index(drop=True)
     return rows, {"n_train_interactions_actual": len(rows), "n_train_users_actual": len(wanted)}
 
@@ -167,8 +167,8 @@ def check_pairs_against_candidates(pairs: pd.DataFrame, candidates: pd.DataFrame
                            on=["user_id", "item_id"])
     if len(hits):
         raise InputError(f"training data leak: {len(hits)} positives of {where} are positive candidates of the "
-                         f"evaluated split (first user {hits.user_id.iloc[0]!r}, item {hits.item_id.iloc[0]!r}); "
-                         "train on profile-only pairs for validation and on val_test_pairs_* for test")
+                         f"evaluated split (the first: item {hits.item_id.iloc[0]!r}); train on profile-only pairs "
+                         "for validation and on val_test_pairs_* for test")
 
 
 # ── paper transforms ────────────────────────────────────────────────────────

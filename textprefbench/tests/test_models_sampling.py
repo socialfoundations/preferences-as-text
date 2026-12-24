@@ -115,10 +115,12 @@ def test_training_pairs_per_user_order_and_exclusions():
     assert len(u1[u1.label == 0]) == math.ceil(1.5) and len(u2[u2.label == 0]) == 3
     assert set(u1.item_id[u1.label == 0]).isdisjoint({"a", "d"})
     assert set(u2.item_id[u2.label == 0]).isdisjoint({"b", "c"})
-    with pytest.raises(InputError, match="no positive"):
+    with pytest.raises(InputError, match="user 2 of users .* no positive") as raised:  # positions, not ids
         pairs_of(users=("u1", "u2", "u3"))
-    with pytest.raises(InputError, match="not in users"):
+    assert "u3" not in str(raised.value)
+    with pytest.raises(InputError, match=r"positives: 2 rows for users not in users \(the first: row 0\)") as raised:
         pairs_of(users=("u1",))
+    assert "u2" not in str(raised.value)
     other = pd.concat([excluded, pd.DataFrame({"user_id": ["u9"], "item_id": ["e"]})])
     assert pairs_of(other, ratio=1.5).equals(pairs)
     with pytest.raises(InputError, match="unknown item 'z'"):

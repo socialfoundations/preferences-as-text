@@ -297,6 +297,16 @@ def test_profiles_from_refuses_profiles_of_another_split(built, tmp_path, capsys
         assert build(built["db"], out, *changed, "--profiles-from", str(built["out"])) == 2   # last value wins
         assert "other profiler inputs" in capsys.readouterr().err
         assert not (out / "MANIFEST.json").exists()
+    assert build(built["db"], tmp_path / "first") == 0   # profiles of a user without a profiler input: counted
+    tables = {}
+    for which in ("train", "test"):
+        copied = Benchmark(built["out"]).table(DATASET, "profiles", which)
+        tables["profiles", which] = pd.concat([copied, copied.iloc[:1].assign(user_id="someone-else")])
+    datasets.write_dataset(tmp_path / "first", DATASET, tables)
+    capsys.readouterr()
+    assert build(built["db"], tmp_path / "again", "--profiles-from", str(tmp_path / "first")) == 2
+    err = capsys.readouterr().err
+    assert "profiles 1 user of" in err and "without a profiler input in this build" in err and "someone-else" not in err
 
 
 def test_profiles_from_needs_both_splits_and_rows(built, tmp_path, capsys):
@@ -719,7 +729,13 @@ def test_import_paper_profiles(built, tmp_path, capsys):
     mixed.write_text(json.dumps({**json.loads(files["train"].read_text()),
                                  "someone-else": {"text_profile": "x", "tags": []}}))
     assert import_paper_profiles.main([*args, "--profiles", f"train={mixed}"]) == 2
-    assert "no profiler input" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "profiles 1 user without a profiler input" in err and "someone-else" not in err  # source ids stay out
+    train_users = bench.profiler_inputs(DATASET, "train").index.tolist()
+    mixed.write_text(json.dumps({**json.loads(files["train"].read_text()), train_users[0]: "x"}))
+    assert import_paper_profiles.main([*args, "--profiles", f"train={mixed}"]) == 2
+    err = capsys.readouterr().err
+    assert f"entry {len(train_users) - 1} (from 0) is not an object" in err and train_users[0] not in err
     aliased = tmp_path / "aliased.json"   # the archive's copies: every id an alias
     aliased.write_text(json.dumps({f"a{n:04d}": {"text_profile": "x\n[war]", "tags": ["war"]} for n in range(3)}))
     assert import_paper_profiles.main([*args, "--profiles", f"train={aliased}"]) == 2
@@ -738,8 +754,10 @@ def test_import_paper_profiles_refuses_tags_that_are_not_lists_of_strings(built,
             import_paper_profiles.item_tags_table(bench, DATASET, {"train": path, "test": path})
         user = bench.profiler_inputs(DATASET, "test").index[0]
         path.write_text(json.dumps({user: {"text_profile": "x", "tags": bad}}))
-        with pytest.raises(InputError, match=f"tags of user {user} in tags_{n}.json are not a list of strings"):
+        with pytest.raises(InputError, match=f"tags of entry 0 .from 0. in tags_{n}.json are not a list of strings"
+                           ) as refused:
             import_paper_profiles.profiles_table(bench, DATASET, "test", path)
+        assert str(user) not in str(refused.value)
     path.write_text(json.dumps({items[0]: None, items[1]: ["war"]}))   # null or missing: no tags
     tags = import_paper_profiles.item_tags_table(bench, DATASET, {"train": path, "test": path})
     assert tags.tags.iloc[0] == [] and tags.tags.iloc[1] == ["war"] and tags.tags.iloc[2] == []

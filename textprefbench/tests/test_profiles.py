@@ -92,11 +92,13 @@ def test_task_refusals(bench, fake_benchmark):
 
 
 def test_a_user_without_profiler_input_names_the_link_command(bench, monkeypatch):
+    """The refusal counts the users without naming them (a dataset directory has the source's ids)."""
     inputs = bench.profiler_inputs(DS, SPLIT)
     monkeypatch.setattr(bench, "profiler_inputs", lambda dataset, split: inputs.iloc[1:])
-    with pytest.raises(InputError, match=f"has no profiler input: rebuild it with `textprefbench link "
-                                         f"profiler-inputs {DS} --raw RAW --out {bench.linked}`"):
+    with pytest.raises(InputError, match=f"1 sampled user without a profiler input: rebuild them with `textprefbench "
+                                         f"link profiler-inputs {DS} --raw RAW --out {bench.linked}`") as raised:
         profiles.profile_task(bench, DS, SPLIT, max_users=None, shard=(0, 1))
+    assert inputs.index[0] not in str(raised.value)
 
 
 def test_a_prompt_limit_shortens_only_the_inputs_over_it(bench):

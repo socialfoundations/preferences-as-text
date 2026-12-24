@@ -38,7 +38,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from textprefbench import datasets
-from textprefbench.errors import InputError, TextPrefBenchError
+from textprefbench.errors import InputError, TextPrefBenchError, counted
 
 from llms_for_md import protocol
 
@@ -159,9 +159,9 @@ def check_earlier_inputs(root: Path, dataset: str, profiles: dict[str, pd.DataFr
         if not same:
             raise InputError(f"{root} was built from other profiler inputs of {dataset} ({which}) than this build: "
                              "pass the database, split arguments, seed and --n-profile-users of its build")
-        if foreign := sorted(set(frame.user_id.astype(str)) - set(new.index.astype(str)))[:1]:
-            raise InputError(f"{root} profiles user {foreign[0]} of {dataset} ({which}), who has no profiler input "
-                             "in this build")
+        if foreign := len(set(frame.user_id.astype(str)) - set(new.index.astype(str))):  # counted: source ids
+            raise InputError(f"{root} profiles {counted(foreign, 'user')} of {dataset} ({which}) without a profiler "
+                             "input in this build")
 
 
 def heldout_tables(split: protocol.Split, tables: dict[tuple[str, str], pd.DataFrame]

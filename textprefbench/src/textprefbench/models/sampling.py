@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from textprefbench import datasets
-from textprefbench.errors import InputError, check_int, check_number, check_seed
+from textprefbench.errors import InputError, check_int, check_number, check_seed, counted
 from textprefbench.models.matrix import check_columns, positions
 
 if TYPE_CHECKING:
@@ -83,7 +83,7 @@ def training_pairs(positives: pd.DataFrame, excluded: pd.DataFrame, items: pd.In
     for k, user in enumerate(order):
         mine = by_user[k]
         if not len(mine):
-            raise InputError(f"user {user!r} has no positive training item: drop it from users")
+            raise InputError(f"user {k} of users (from 0) has no positive training item: drop it from users")
         drawn = sample_negatives(rng, weights, math.ceil(ratio * len(mine)), blocked[k])
         rows = np.concatenate([mine, drawn])
         labels = np.repeat(np.array([1, 0], dtype=np.int8), [len(mine), len(drawn)])
@@ -141,8 +141,8 @@ def _items_by_user(pairs: pd.DataFrame, users: pd.Index, items: pd.Index, what: 
     InputError, or left out with `other_users`."""
     codes = positions(users, pairs.user_id, "user", allow_unknown=True)
     if not other_users and (codes < 0).any():
-        raise InputError(f"{what} names user {pairs.user_id.iloc[int(np.flatnonzero(codes < 0)[0])]!r}, who is not "
-                         "in users")
+        raise InputError(f"{what}: {counted(int((codes < 0).sum()), 'row')} for users not in users (the first: row "
+                         f"{int(np.flatnonzero(codes < 0)[0])})")
     pairs, codes = pairs[codes >= 0], codes[codes >= 0]
     cols = positions(items, pairs.item_id, "item")
     order = np.argsort(codes, kind="stable")

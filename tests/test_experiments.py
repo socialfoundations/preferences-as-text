@@ -142,8 +142,9 @@ def test_cf_fits_rated_cells_on_every_item_of_the_training_users(tiny):
 
 
 def test_train_users_are_checked(tiny):
-    with pytest.raises(InputError, match="not a pool user"):
+    with pytest.raises(InputError, match="1 train user of train_users not in the pool") as raised:
         experiments.run("review_count_baseline", tiny, TINY, "test", {"train_users": ["t0"]})
+    assert "t0" not in str(raised.value)  # counted, not named: a dataset directory has the source's ids
     with pytest.raises(InputError, match="collection of pool user ids"):
         experiments.run("review_count_baseline", tiny, TINY, "test", {"train_users": "p0"})
     with pytest.raises(InputError, match="twice"):

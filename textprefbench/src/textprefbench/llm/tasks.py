@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from textprefbench import datasets as layout
-from textprefbench.errors import InputError
+from textprefbench.errors import InputError, counted
 from textprefbench.text import parse, prompts
 
 if TYPE_CHECKING:
@@ -70,9 +70,10 @@ def score_task(bench: Benchmark, dataset: str, split: str, *, max_users: int | N
                              "--attempts into a new run folder, or lower --max-users")
     items = bench.item_text(dataset) if linked else bench.item_descriptions(dataset)
     item_text = dict(zip(items.index.tolist(), items.tolist()))
-    if missing := [user for user, _ in keys if user not in profile_text][:1]:
-        raise InputError(f"{dataset} ({split}): user {missing[0]} has no profile in {bench.root}: download the "
-                         "dataset again (or, in a dataset directory, write the profiles of these users first)")
+    if missing := len({user for user, _ in keys if user not in profile_text}):  # counted: ids may be a source's
+        raise InputError(f"{dataset} ({split}): {counted(missing, 'user')} without a profile in {bench.root}: "
+                         "download the dataset again (or, in a dataset directory, write the profiles of these users "
+                         "first)")
     if missing := [item for _, item in keys if item not in item_text][:1]:
         raise InputError(f"{dataset}: item {missing[0]} has no item text: download the dataset again, or rebuild "
                          "the link output (or the dataset directory)")

@@ -72,15 +72,16 @@ def profile_task(bench: Benchmark, dataset: str, split: str, *, max_users: int |
     shard_users = sampled[index::shards]
     inputs = bench.profiler_inputs(dataset, split)
     texts = dict(zip(inputs.index.tolist(), inputs.tolist()))
-    if missing := [user for user in shard_users if user not in texts][:1]:
-        raise InputError(f"{dataset} ({split}): user {missing[0]} has no profiler input: rebuild it with "
-                         f"{layout.link_command('profiler-inputs', dataset, bench.linked)}")
+    if missing := sum(user not in texts for user in shard_users):  # counts only: ids may be a source's
+        raise InputError(f"{dataset} ({split}): {counted(missing, 'sampled user')} without a profiler input: rebuild "
+                         f"them with {layout.link_command('profiler-inputs', dataset, bench.linked)}")
+    rows = {user: row for row, user in enumerate(inputs.index.tolist())}
     texts = {user: texts[user] for user in shard_users}
     fits: dict[str, fit.Fit | None] = {}
 
     def fitted(user: str) -> fit.Fit | None:
         if max_prompt_tokens and user not in fits:
-            fits[user] = _fit(bench, dataset, split, user, texts[user], max_prompt_tokens, count)
+            fits[user] = _fit(bench, dataset, split, rows[user], texts[user], max_prompt_tokens, count)
         return fits.get(user)
 
     def render(key: tuple[str, ...]) -> Chat:
@@ -97,22 +98,24 @@ def profile_task(bench: Benchmark, dataset: str, split: str, *, max_users: int |
                        max_prompt_tokens)
 
 
-def _fit(bench: Benchmark, dataset: str, split: str, user: str, text: str, limit: int,
+def _fit(bench: Benchmark, dataset: str, split: str, row: int, text: str, limit: int,
          count: Callable[..., int]) -> fit.Fit | None:
-    """`fit.fit_input` of one user's profiler input, counting the tokens of the whole chat; a refusal names the user
-    and what to change."""
+    """`fit.fit_input` of the profiler input in row `row` (from 0) of the split's table, counting the tokens of the
+    whole chat; a refusal names the row (not the user: a dataset directory has the source's ids) and what to
+    change."""
     if (tokens := count(prompts.profiler_chat(dataset, text), limit)) <= limit:  # maybe a cheap bound; else exact
         return None
     try:
         return fit.fit_input(layout.source_of(dataset), text, limit,
                              lambda found: count(prompts.profiler_chat(dataset, found)), tokens)
     except fit.TooLong as error:
-        raise InputError(f"{dataset} ({split}), user {user}: {error}: raise max_prompt_tokens (--set "
+        raise InputError(f"{dataset} ({split}), profiler input in row {row}: {error}: raise max_prompt_tokens (--set "
                          f"max_prompt_tokens={error.tokens}) if engine.max_model_len - sampling.max_tokens allows "
                          f"it, use a model with a longer context, or leave {dataset} out with --dataset") from None
     except IntegrityError:
-        raise InputError(f"{dataset} ({split}): the prompt of user {user} exceeds max_prompt_tokens ({limit}), and its "
-                         "profiler input does not split into its parts, so it cannot be shortened: rebuild it with "
+        raise InputError(f"{dataset} ({split}): the prompt of the profiler input in row {row} exceeds "
+                         f"max_prompt_tokens ({limit}), and the input does not split into its parts, so it cannot be "
+                         "shortened: rebuild it with "
                          f"{layout.link_command('profiler-inputs', dataset, bench.linked)}") from None
 
 

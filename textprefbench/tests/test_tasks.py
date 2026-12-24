@@ -75,9 +75,10 @@ def test_explicit_pairs_and_the_item_text_of_a_dataset_directory(fake_benchmark_
     assert task.chat((user, item))[1]["content"].split("\n\n")[1] == f"Product description:\n{text}"
     with pytest.raises(InputError, match="explicit pairs takes one shard and no max_users"):
         tasks.score_task(bench, DS, "test", max_users=2, shard=(0, 1), linked=True, own_profiles=None, pairs=pairs)
-    with pytest.raises(InputError, match="has no profile in"):
+    with pytest.raises(InputError, match="1 user without a profile in") as raised:  # counted, not named
         tasks.score_task(bench, DS, "test", max_users=None, shard=(0, 1), linked=True, own_profiles=None,
                          pairs=[("nobody", item)])
+    assert "nobody" not in str(raised.value)
 
 
 class Own:

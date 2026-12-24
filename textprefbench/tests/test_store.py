@@ -87,7 +87,7 @@ def test_a_refused_row_is_not_written(tmp_path):
 
 
 @pytest.mark.parametrize("rows, message", [
-    ([row(), row(attempt=2)], "attempt 2 for user u1, item a is repeated, out of order, after a score"),
+    ([row(), row(attempt=2)], "attempt 2 for item a of a user is repeated, out of order, after a score"),
     ([row(score=None), row(score=None)], "attempt 1"),  # twice
     ([row(attempt=2)], "attempt 2"),  # the first is missing
     ([row(score=None), row(attempt=2, score=None), row(attempt=3, score=None), row(attempt=4)], "the 3 allowed"),
@@ -99,9 +99,10 @@ def test_a_refused_row_is_not_written(tmp_path):
 ])
 def test_attempts_refusals(rows, message):
     attempts = store.Attempts(3)
-    with pytest.raises(InputError, match=message):
+    with pytest.raises(InputError, match=message) as raised:
         for found in rows:
             attempts.add(found)
+    assert "u1" not in str(raised.value)  # user ids may be a source's
 
 
 def test_attempts_of_profiles():

@@ -195,7 +195,7 @@ class Attempts:
         name = _name(self.key_fields, key)
         if self.done_field == "tags":
             if not (isinstance(value, list) and value and all(isinstance(tag, str) and tag for tag in value)):
-                raise InputError(f"tags {value!r} for {name} are not a list of non-empty strings")
+                raise InputError(f"the tags for {name} are not a list of non-empty strings")
         elif isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
             raise InputError(f"{self.done_field} {value} for {name} is not between 0 and 1")
 
@@ -205,8 +205,10 @@ class Attempts:
 
 
 def _name(fields: Sequence[str], key: tuple) -> str:
-    """"user u1, item a" for the key ("u1", "a") of ("user_id", "item_id")."""
-    return ", ".join(f"{field.removesuffix('_id')} {value}" for field, value in zip(fields, key))
+    """"item a of a user" for the key ("u1", "a") of ("user_id", "item_id"), "a user" for ("u1",) of ("user_id",):
+    without the user id, which may be a source's (a dataset directory)."""
+    named = [f"{field.removesuffix('_id')} {value}" for field, value in zip(fields, key) if field != "user_id"]
+    return f"{', '.join(named)} of a user" if named else "a user"
 
 
 class ShardLock:
