@@ -175,12 +175,28 @@ def test_sections_of_the_other_backend_are_refused(backend, override, message):
     ("request.extra_body={x-api-key='k'}", "request.extra_body.x-api-key: "),
     ("request.Ocp-Apim-Subscription-Key=k", "request.Ocp-Apim-Subscription-Key: "),
     ("request.x-auth-token=t", "request.x-auth-token: "),
+    # inside lists too
+    ("request.extra_body={a=[{api_key='MARKER'}]}", r"request.extra_body.a\[0\].api_key: "),
+    ("retry_request.extra_body={a=[[{password='MARKER'}]]}", r"retry_request.extra_body.a\[0\]\[0\].password: "),
+    # where the client merges the payload, and over the retry payload
+    ("request.extra_body={messages=[{role='user',content='x'}]}", "request.extra_body.messages is set by the "
+                                                                  "benchmark's prompts"),
+    ("retry_request.extra_body={model='other'}", "retry_request.extra_body.model is set by --model"),
+    # options of the client: one call sends one request, to --model, within --timeout
+    ("request.max_retries=3", "request.max_retries: the backend sends each request once"),
+    ("retry_request.num_retries=1", "retry_request.num_retries: the backend sends each request once"),
+    ("request.fallbacks=[{model='x',api_key='MARKER'}]", "request.fallbacks: the backend sends each request once"),
+    ("request.context_window_fallbacks=[]", "request.context_window_fallbacks: "),
+    ("request.retry_policy={}", "request.retry_policy: "),
+    ("request.model_list=[]", "request.model_list: "),
+    ("request.timeout=5", "request.timeout is set by --timeout"),
 ])
 def test_requests_hold_no_credentials_and_no_prompt(override, message):
     """run.json and leaderboard rows keep the request settings: an endpoint or key there would be published, and
     a model or messages field would replace the request's own."""
-    with pytest.raises(InputError, match=message):
+    with pytest.raises(InputError, match=message) as raised:
         settings.load("openai/gpt-6-luna", "api", overrides=[override])
+    assert "MARKER" not in str(raised.value)
     allowed = ["request.prompt_cache_key=a", "request.top_p=0.9", "request.extra_body={top_k=20}",
                "retry_request.max_completion_tokens=4096"]
     assert settings.load("openai/gpt-6-luna", "api", overrides=allowed).request["prompt_cache_key"] == "a"
@@ -190,6 +206,7 @@ def test_requests_hold_no_credentials_and_no_prompt(override, message):
     ("engine.hf_token=hf_SECRET", "engine.hf_token: settings are saved in run.json.*HF_TOKEN"),
     ("engine.hf_overrides={api_key='k'}", "engine.hf_overrides.api_key: "),
     ("template.token=t", "template.token: "),
+    ("engine.hf_overrides={x=[{api_key='k'}]}", r"engine.hf_overrides.x\[0\].api_key: "),
     ("sampling.skip_special_tokens=true", "sampling.skip_special_tokens: the vllm backend keeps special tokens"),
 ])
 def test_vllm_settings_hold_no_credentials(override, message):

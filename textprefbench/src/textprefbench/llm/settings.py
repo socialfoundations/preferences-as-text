@@ -29,8 +29,13 @@ KEY = re.compile(r"[\w-]+(\.[\w-]+)*", re.ASCII)  # a dotted settings key, e.g. 
 HUB_ID = re.compile(r"[\w.-]+/[\w.-]+")  # a Hugging Face model id, org/name
 COMMIT = re.compile(r"[0-9a-f]{40}")  # a full commit of a Hub repository
 _DATES = (datetime.date, datetime.time)  # datetime.datetime is a date
-# Request fields the backend sets itself, or that would put an endpoint or a credential into run.json.
+# Request fields the backend sets itself (also in extra_body, which the client merges into the payload), or that
+# would put an endpoint or a credential into run.json.
 _PAYLOAD = {"model": "--model", "messages": "the benchmark's prompts"}
+_TIMEOUT = "timeout"  # bound to every call: --timeout
+# Options of LiteLLM and its clients that resend a request or send it to another model; the backend binds no retries
+# to every call, so that one call is one request, counted by --max-requests and the confirmation.
+_RESENDS = re.compile(r"retr(?:y|ies)|fallback|router|^model_list$", re.IGNORECASE)
 _ENDPOINT = {"api_base", "base_url", "headers", "extra_headers", "default_headers", "organization", "project"}
 _SECRET = re.compile(r"(?:api|subscription)[_-]?key|secret|password|passwd|authori[sz]ation|credential|bearer|cookie"
                      r"|access[_-]?token|(?:^|[_-])token$", re.IGNORECASE)  # KEY allows hyphens: x-api-key
@@ -203,22 +208,32 @@ def _refuse_unstorable(values, where: str, name: str = "") -> None:
         _refuse_unstorable(value, where, f"{name}.{key}" if name else str(key))
 
 
-def _names(values: dict, prefix: str) -> list[str]:
-    """The dotted names of every key in `values`, nested tables included."""
+def _names(values, prefix: str) -> list[str]:
+    """The dotted names of every key in `values`, in nested tables and lists too (`prefix.list[0].key`)."""
     found = []
-    for key, value in values.items():
-        found.append(f"{prefix}.{key}")
-        if isinstance(value, dict):
-            found += _names(value, f"{prefix}.{key}")
+    items = values.items() if isinstance(values, dict) else enumerate(values) if isinstance(values, list) else ()
+    for key, value in items:
+        name = f"{prefix}.{key}" if isinstance(values, dict) else f"{prefix}[{key}]"
+        if isinstance(values, dict):
+            found.append(name)
+        found += _names(value, name)
     return found
 
 
 def _check_request(section: str, values: dict) -> None:
-    """Refuse request fields that replace the model or the prompt, and endpoints or credentials, which run.json
-    and leaderboard rows would keep."""
+    """Refuse request fields that replace the model or the prompt, client options that resend a request or route it
+    elsewhere, and endpoints or credentials, which run.json and leaderboard rows would keep."""
+    body = values.get("extra_body")
     for key, source in _PAYLOAD.items():
-        if key in values:
-            raise InputError(f"{section}.{key} is set by {source}: remove it from the settings")
+        for name, where in ((key, values), (f"extra_body.{key}", body if isinstance(body, dict) else {})):
+            if key in where:
+                raise InputError(f"{section}.{name} is set by {source}: remove it from the settings")
+    if _TIMEOUT in values:
+        raise InputError(f"{section}.{_TIMEOUT} is set by --timeout: remove it from the settings")
+    if found := [key for key in values if _RESENDS.search(key)]:
+        raise InputError(f"{', '.join(f'{section}.{key}' for key in found)}: the backend sends each request once, "
+                         "to --model, and resends a failed one itself within --max-requests: remove "
+                         f"{'it' if len(found) == 1 else 'them'} from the settings")
     if found := [name for name in _names(values, section) if name.partition(".")[2] in _ENDPOINT
                  or _SECRET.search(name.rpartition(".")[2])]:
         raise InputError(f"{', '.join(found)}: settings are saved in run.json, so they hold no endpoint or "

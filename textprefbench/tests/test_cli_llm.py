@@ -251,11 +251,14 @@ def test_trust_remote_code_needs_the_flag(root, tmp_path, capsys, monkeypatch):
     (["--backend", "api", "--model", "openai/m", "--base-url", "http://example.org/v1"], "--base-url: use HTTPS"),
     (["--backend", "stub", "--dataset", "amazon_y"], "did you mean amazon_x?"),
     (["--backend", "stub", "--set", "request.api_key=x"], "hold no endpoint or credential"),
+    (["--backend", "stub", "--set", "request.extra_body={a=[{api_key='MARKER'}]}"], "hold no endpoint or credential"),
+    (["--backend", "api", "--model", "openai/m", "--set", "request.fallbacks=[{model='m',api_key='MARKER'}]"],
+     "request.fallbacks: the backend sends each request once"),
 ])
 def test_run_refusals(root, tmp_path, capsys, monkeypatch, argv, message):
     install_api(monkeypatch, lambda kwargs: pytest.fail("sent a request"))  # the [api] extra, in any install
-    code, _, err = textprefbench(capsys, "run", "--data", root, "--out", tmp_path / "out", *argv)
-    assert code == 2 and message in err, err
+    code, out, err = textprefbench(capsys, "run", "--data", root, "--out", tmp_path / "out", *argv)
+    assert code == 2 and message in err and "MARKER" not in out + err, err
     assert not (tmp_path / "out").exists()
 
 
