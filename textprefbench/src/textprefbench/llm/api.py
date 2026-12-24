@@ -5,7 +5,9 @@ timeout. One call is one request: LiteLLM and the OpenAI client are told to make
 refuse fallbacks, so that --max-requests and the confirmation count every request sent. The endpoint and the key are
 bound to the client's call function, so they never enter a request dict or the client's history; log lines of
 LiteLLM, the client and the HTTP libraries that quote the key (tracebacks included) show *** instead, for the rest of
-the process (a call still in flight, or LiteLLM's own background logging, may log after `close`).
+the process (a call still in flight, or LiteLLM's own background logging, may log after `close`). The client logs
+nothing, and what those libraries log on the threads of a call is withheld (`redaction.withhold`): an error of the
+endpoint, or a debug line, may quote the prompt or the reply.
 
 Three outcomes of a call:
 - a reply (the response has a choice); it is scored only if it ended on its own (`finish_reason`);
@@ -72,6 +74,8 @@ ONCE = {"max_retries": 0, "num_retries": 0}
 NATURAL_FINISH = ("stop", "end_turn", "stop_sequence", "STOP", "STOP_SEQUENCE", "COMPLETE", "eos", "eos_token")
 _UNREAD = object()  # the finish reason of a response body that was not read
 _BODY = threading.local()  # .finish: the finish reason in the body of the response of this thread's call
+_SILENT = logging.Logger("textprefbench.llm.api.client")  # the client's logger: it would log errors with the prompt
+_SILENT.disabled = True
 
 
 def check_base_url(base_url: str) -> str:
@@ -163,9 +167,9 @@ def _count(owner, name: str) -> int | None:
 class _Quiet(logging.Filter):
     """Drops the records that a closed backend's own threads (its workers, and the client's threads running its
     calls) log while some of its calls are still out: once a run stops (a signal, an error), their replies are
-    dropped, and the client would log each failure of those calls (twice). Records of other threads, such as those
-    of another backend or of LiteLLM's own background threads, are kept. The `textprefbench` command does not wait
-    for those calls (`calls_out`)."""
+    dropped, and LiteLLM would log each failure of those calls. Records of other threads, such as those of another
+    backend or of LiteLLM's own background threads, are kept. The `textprefbench` command does not wait for those
+    calls (`calls_out`)."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -176,6 +180,15 @@ class _Quiet(logging.Filter):
 
 
 _QUIET = _Quiet()
+_LIVE: weakref.WeakSet[ChatAPIBackend] = weakref.WeakSet()  # every started backend
+
+
+def _private(thread: int | None) -> bool:
+    """Whether the records of `thread` may quote a prompt or a reply (`redaction.withhold`): it is a worker of a
+    started backend or runs one of its calls, or it is not the main thread while the client counts a prompt's tokens.
+    """
+    return any(thread in backend._threads or (backend._counts and thread != threading.main_thread().ident)
+               for backend in list(_LIVE))
 
 
 def calls_out() -> bool:
@@ -269,6 +282,7 @@ class ChatAPIBackend:
         # Threads that may log about this backend's calls: {thread ident: number of calls or workers it runs}
         self._threads: collections.Counter[int] = collections.Counter()
         self._call_threads: dict[int, int] = {}  # id(messages) -> ident of the client thread running that call
+        self._counts = 0  # token counts of the client running (`_counting`)
         self._stopped: str | None = None  # why no further request is sent
         self._closed = False
 
@@ -279,9 +293,10 @@ class ChatAPIBackend:
         Sets LITELLM_LOCAL_MODEL_COST_MAP=True unless it is set, so that importing LiteLLM fetches no cost map from the
         network; refuses to bind a key while `litellm.set_verbose` is on (it prints every call, key included, to
         stdout), or a key holding white space or control characters (LiteLLM may log it escaped, past the redaction);
-        and takes the client's usage tracker off LiteLLM's callbacks (it keeps every response and logs its text). It
-        also sets `litellm.suppress_debug_info`, for the rest of the process: LiteLLM would print a help banner to
-        stdout for every failed call, which this backend reports itself.
+        takes the client's usage tracker off LiteLLM's callbacks (it keeps every response and logs its text) and
+        silences the client's logger (it logs failed calls with the endpoint's error, which may quote the prompt; the
+        backend reports each failure itself). It also sets `litellm.suppress_debug_info`, for the rest of the
+        process: LiteLLM would print a help banner to stdout for every failed call.
         """
         if self._client is not None:
             raise RuntimeError("ChatAPIBackend.start() was called twice")
@@ -302,6 +317,12 @@ class ChatAPIBackend:
         client = module.APIClient(max_requests_per_minute=self.max_rpm, max_tokens_per_minute=self.max_tpm,
                                   max_workers=1, max_delay_seconds=self.timeout_s)
         redaction.untrack(client)
+        if hasattr(client, "_logger"):
+            client._logger = _SILENT
+        if callable(count := getattr(client, "count_messages_tokens", None)):
+            client.count_messages_tokens = self._counting(count)
+        _LIVE.add(self)
+        redaction.withhold(_private)
         client.api_call = self._recording(functools.partial(client.api_call, **bound, logger_fn=_keep_finish))
         self._client = client
         for number in range(self.workers):
@@ -451,6 +472,20 @@ class ChatAPIBackend:
             return response
 
         return recorded
+
+    def _counting(self, count):
+        """The client's `count_messages_tokens`, keeping in `_counts` how many run: it counts on a thread of its own,
+        where LiteLLM's token counter logs the messages at DEBUG (`_private`)."""
+        def counted(*args, **kwargs):
+            with self._errors_lock:
+                self._counts += 1
+            try:
+                return count(*args, **kwargs)
+            finally:
+                with self._errors_lock:
+                    self._counts -= 1
+
+        return counted
 
     def _hint(self) -> str:
         """What to check when calls fail, by how the endpoint is given."""

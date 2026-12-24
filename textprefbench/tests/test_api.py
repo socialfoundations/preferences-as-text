@@ -326,8 +326,8 @@ def test_key_never_in_payload_history_logs_runjson(monkeypatch, bench, tmp_path,
     seen, histories = [], []
 
     def reply(kwargs):
-        """The first call fails (and is logged by the client), the others succeed. Each call is logged with its
-        arguments, as older LiteLLM releases do at DEBUG."""
+        """The first call fails, the others succeed. Each call is logged with its arguments, as older LiteLLM
+        releases do at DEBUG."""
         seen.append(kwargs.get("api_key"))
         logging.getLogger("LiteLLM").debug("litellm.completion(%s)", kwargs)
         return testing.fake_completion("[[5]]") if len(seen) > 1 else None
@@ -346,8 +346,8 @@ def test_key_never_in_payload_history_logs_runjson(monkeypatch, bench, tmp_path,
              model=MODEL, options=options(), max_users=2)
     assert set(seen) == {KEY}
     assert KEY not in repr(record.clients[0].requests) and histories and not any(histories)
-    assert any("API Request" in message for message in caplog.messages) and KEY not in caplog.text
-    assert any("litellm.completion(" in message and "'api_key': '***'" in message for message in caplog.messages)
+    assert redaction.WITHHELD in caplog.messages and KEY not in caplog.text  # LiteLLM's records of the calls
+    assert "litellm.completion(" not in caplog.text and "API Request" not in caplog.text  # the client logs nothing
     assert logging.getLogRecordFactory() == redaction._REDACT._make  # kept
     for path in tmp_path.rglob("*"):
         if path.is_file():
@@ -778,8 +778,9 @@ def test_close_during_a_slow_failing_call_keeps_the_key_out_of_logs(monkeypatch,
 
 
 def test_calls_failing_after_close_log_nothing(monkeypatch, caplog, capsys):
-    """After a stop the calls still in flight fail as the process shuts down; what the client logs about them from
-    its threads is dropped until they are back. Records before the close, and from the main thread, are kept."""
+    """After a stop the calls still in flight fail as the process shuts down; what is logged about them from their
+    threads is dropped until they are back (before the close it is withheld). Records of the main thread and of
+    other threads are kept."""
     release, finished = threading.Event(), threading.Event()
     client_log = logging.getLogger("llm_api_client.api_client")
 
@@ -813,7 +814,8 @@ def test_calls_failing_after_close_log_nothing(monkeypatch, caplog, capsys):
     while backend.in_flight_after_close() and time.monotonic() < deadline:
         time.sleep(0.01)
     assert not backend.in_flight_after_close()
-    assert "a record before the close" in caplog.text and "from the main thread" in caplog.text
+    assert "a record before the close" not in caplog.text and caplog.messages[0] == redaction.WITHHELD
+    assert "from the main thread" in caplog.text
     assert "from another thread" in caplog.text
     assert "cannot schedule new futures" not in caplog.text
     assert "2 requests in flight or answered were dropped unsaved (the endpoint may charge for them)" in \
@@ -1072,6 +1074,71 @@ def test_native_finish_reasons_that_litellm_maps_to_stop():
              for native in (None, "end_turn", "eos", "network_error", "MALFORMED_RESPONSE")}
     assert found == {None: "stop", "end_turn": "stop", "eos": "stop", "network_error": "network_error",
                      "MALFORMED_RESPONSE": "MALFORMED_RESPONSE"}
+
+
+@pytest.mark.parametrize("level", [logging.WARNING, logging.DEBUG])
+def test_real_client_logs_no_prompt_or_reply(monkeypatch, caplog, capsys, loopback_only, real_litellm, level):
+    """An endpoint error that quotes the prompt, and a reply: neither reaches a log record (message or traceback) or
+    the output, at any level; the failure is reported by class and status."""
+    monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
+    caplog.set_level(level)
+    mark = "PRIVATE-REVIEW-MARKER"
+    respond = lambda text: (503, failure(text), 0) if "fail" in text else (200, completion(f"[[6]] {mark}"), 0)  # noqa
+    with chat_server(respond) as (url, posts):
+        backend = ChatAPIBackend(MODEL, options(), base_url=url, workers=1, timeout_s=5)
+        backend.start()
+        backend.submit([request(f"ok {mark}")])
+        (reply,) = drain(backend)
+        backend.submit([request(f"fail {mark}")])
+        with pytest.raises(RunStopped, match=re.escape("(ServiceUnavailableError, HTTP 503)")):
+            drain(backend)
+        backend.close()
+    out, err = capsys.readouterr()
+    assert mark in reply.text and len(posts) == 3
+    assert mark not in caplog.text and mark not in out + err
+    assert "a request failed (ServiceUnavailableError, HTTP 503); sending it again" in err
+
+
+def test_records_during_a_call_are_withheld(monkeypatch, caplog):
+    """What LiteLLM and the HTTP libraries log on the thread of a call (child loggers, tracebacks and stacks too)
+    is withheld; the same loggers elsewhere are not."""
+    mark = "PRIVATE-PROMPT-MARKER"
+
+    def reply(kwargs):
+        logging.getLogger("openai._base_client").debug("Request options: %s", kwargs["messages"])
+        try:
+            raise RuntimeError(f"the endpoint said: {mark}")
+        except RuntimeError:
+            logging.getLogger("LiteLLM").exception("call failed", stack_info=True)
+        return testing.fake_completion("[[5]]")
+
+    caplog.set_level(logging.DEBUG)
+    backend, _, _ = started(monkeypatch, reply, workers=1)
+    backend.submit([request(mark)])
+    drain(backend)
+    backend.close()
+    logging.getLogger("LiteLLM").warning("elsewhere %s", "kept")
+    assert mark not in caplog.text and caplog.messages.count(redaction.WITHHELD) == 2
+    assert "elsewhere kept" in caplog.text
+
+
+def test_records_of_the_client_token_count_are_withheld(monkeypatch, caplog):
+    """llm_api_client counts a prompt's tokens on a thread of its own, where older LiteLLM logs the messages."""
+    mark = "PRIVATE-PROMPT-MARKER"
+
+    def count_messages_tokens(self, messages, *, model, timeout=10):
+        counter = threading.Thread(target=logging.getLogger("LiteLLM").debug,
+                                   args=("messages in token_counter: %s", messages))
+        counter.start()
+        counter.join()
+        return 1
+
+    monkeypatch.setattr(testing.FakeAPIClient, "count_messages_tokens", count_messages_tokens, raising=False)
+    caplog.set_level(logging.DEBUG)
+    backend, _, _ = started(monkeypatch, ok(), workers=1)
+    assert backend._client.count_messages_tokens([{"role": "user", "content": mark}], model=MODEL) == 1
+    backend.close()
+    assert mark not in caplog.text and caplog.messages == [redaction.WITHHELD]
 
 
 def test_real_client_refusals_and_think_tags(monkeypatch, loopback_only, real_litellm):

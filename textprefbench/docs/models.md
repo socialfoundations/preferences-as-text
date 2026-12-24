@@ -76,7 +76,8 @@ A 119B model on one 180 GB GPU took 1 to 2 hours per dataset, at about 1,000 out
 [LiteLLM](https://docs.litellm.ai/docs/providers): `--model` is a LiteLLM model id (`openai/<name>` for an
 OpenAI-compatible server). With `--base-url`, the key is read from `$TEXTPREFBENCH_API_KEY` (or `--api-key-env NAME`);
 the URL must be https, or http on localhost. Without it, LiteLLM uses the provider's own endpoint and key variable
-(such as `OPENAI_API_KEY`), and `--api-key-env` is refused. The key never enters `run.json` or the logs. LiteLLM
+(such as `OPENAI_API_KEY`), and `--api-key-env` is refused. The key never enters `run.json` or the logs, and what
+LiteLLM and the HTTP libraries log during a request is withheld, since an endpoint's error may quote the prompt. LiteLLM
 sends requests to a local server through `http_proxy` too, unless `no_proxy` lists it (`no_proxy=localhost,127.0.0.1`).
 
 Settings for API models live in `textprefbench/llm/models/api/`. `default.toml` sends temperature 1.0 and reads the

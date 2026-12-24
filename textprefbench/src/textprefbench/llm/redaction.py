@@ -1,5 +1,6 @@
 """Keeps secrets out of the logs of the API backend: the key and the provider tokens, shown as *** in the records
-of LiteLLM, llm_api_client and the HTTP libraries (message, traceback and stack) for the rest of the process, and
+of LiteLLM, llm_api_client and the HTTP libraries (message, traceback and stack) for the rest of the process; the
+records those libraries log during a call, withheld whole (they may quote the prompt or the reply); and
 llm_api_client's usage tracker, which logs every response, taken off LiteLLM's callbacks."""
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ SECRET_MIN = 8
 # argument at DEBUG.
 REDACTED_LOGGERS = ("LiteLLM", "LiteLLM Router", "LiteLLM Proxy", "llm_api_client.api_client", "openai", "httpx",
                     "httpcore")
+WITHHELD = "(withheld: logged during an API call, it may quote the prompt or the reply)"
 
 
 class _Redact:
@@ -28,6 +30,7 @@ class _Redact:
     def __init__(self) -> None:
         self.secrets: tuple[str, ...] = ()  # longest first: a secret inside another must not leave its rest
         self._factory: Callable[..., logging.LogRecord] | None = None  # the factory this one wraps, once installed
+        self.private: Callable[[int | None], bool] | None = None  # whether a thread is making a call (`withhold`)
 
     def install(self) -> None:
         if self._factory is None:
@@ -38,7 +41,12 @@ class _Redact:
         assert self._factory is not None
         record = self._factory(*args, **kwargs)
         name = record.name
-        if self.secrets and any(name == logger or name.startswith(logger + ".") for logger in REDACTED_LOGGERS):
+        if not any(name == logger or name.startswith(logger + ".") for logger in REDACTED_LOGGERS):
+            return record
+        if self.private is not None and self.private(record.thread):
+            record.msg, record.args, record.exc_info, record.exc_text = WITHHELD, None, None, None
+            record.stack_info = None
+        elif self.secrets:
             self._scrub(record)
         return record
 
@@ -71,6 +79,14 @@ def redact(*secrets: str) -> None:
     process."""
     with _REDACT_LOCK:
         _REDACT.secrets = tuple(sorted({*_REDACT.secrets, *secrets}, key=len, reverse=True))
+        _REDACT.install()
+
+
+def withhold(private: Callable[[int | None], bool]) -> None:
+    """From now on, replace the message, traceback and stack of each record of REDACTED_LOGGERS and their children
+    that a thread for which `private(thread ident)` holds logs by WITHHELD."""
+    with _REDACT_LOCK:
+        _REDACT.private = private
         _REDACT.install()
 
 
