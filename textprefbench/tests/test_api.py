@@ -823,6 +823,7 @@ def test_calls_failing_after_close_log_nothing(monkeypatch, caplog, capsys):
         raise RuntimeError("cannot schedule new futures after shutdown")
 
     caplog.set_level(logging.INFO)
+    logging.getLogger().info("an unrelated record")  # as a client's finalizer may log at any time
     backend, _, _ = started(monkeypatch, reply, workers=2)
     backend.submit([request("early")])
     assert [reply.key for reply in drain(backend)] == [("early", "item")]
@@ -843,7 +844,8 @@ def test_calls_failing_after_close_log_nothing(monkeypatch, caplog, capsys):
     while backend.in_flight_after_close() and time.monotonic() < deadline:
         time.sleep(0.01)
     assert not backend.in_flight_after_close()
-    assert "a record before the close" not in caplog.text and caplog.messages[0] == redaction.WITHHELD
+    client_records = [record.getMessage() for record in caplog.records if record.name == client_log.name]
+    assert "a record before the close" not in caplog.text and client_records[0] == redaction.WITHHELD
     assert "from the main thread" in caplog.text
     assert "from another thread" in caplog.text
     assert "cannot schedule new futures" not in caplog.text
