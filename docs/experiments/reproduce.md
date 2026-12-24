@@ -43,9 +43,12 @@ Open `out-tables/tables/results_tables.pdf`.
 
 ## Checks
 
-- The script compares both LaTeX tables with the references, including all 432 scores, model labels and significance marks. The 50-item rankings use a portable implementation of the original NumPy 2.3.5 AVX2 tie order. Keep the archived row order.
+- The script compares both LaTeX tables with the references, including all 432 scores, model labels and significance marks. The rankings use a portable implementation of the original NumPy 2.3.5 AVX2 tie order. Keep the archived row order.
 - It reports a match or difference for each plot PDF after ignoring creation times.
 - Missing outputs or table differences cause a nonzero exit.
+- `--ties average` ranks tied scores by their expected value over all orders, as the benchmark does, and prints how
+  many of the 432 cells still match. Runs whose predictions the archive does not hold keep their stored means, which
+  use the paper's order. This mode never fails on a difference.
 
 For tied MRR and recall scores, the tables reverse an ascending sort. The win-rate plots sort negated scores. These conventions preserve the published results.
 
