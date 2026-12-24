@@ -1,16 +1,31 @@
 {
     "__NOTE__": "Step 2: merged validation and test tag files, with optional tag clustering (one job per number of clusters).",
-    "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/cluster_user_tags_validation_fit.py",
     "job_cpus": 8,
     "job_memory_gb": 300,
     "job_gpus": 1,
     "job_gpu_memory_gb": 80,
     "job_gpu_cuda_capability": "9.0",
     "job_disk_gb": 300,
-    "model_name": "Qwen/Qwen3-Embedding-8B",
-    "validation_user_profiles_path": "${LLMS_FOR_MD_DATA_DIR}/goodreads/user_profiles/user_profiles_goodreads_mystery_thriller_crime_azure_gpt_5_mini_validation_61562a76.json",
-    "test_user_profiles_path": "${LLMS_FOR_MD_DATA_DIR}/goodreads/user_profiles/user_profiles_goodreads_mystery_thriller_crime_azure_gpt_5_test_61562a76.json",
-    "use_tmp_dir": true,
+    "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/cluster_user_tags_validation_fit.py",
+    "dataset_dir": "${LLMS_FOR_MD_DATA_DIR}/datasets/goodreads_mystery_thriller_crime",
+    "dataset": "goodreads_mystery_thriller_crime",
+    "model": "Qwen/Qwen3-Embedding-8B",
     "batch_size": 100,
-    "n_clusters": [5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 250, 500, 1000, 2000]
+    "n_clusters": [
+        5,
+        10,
+        15,
+        20,
+        25,
+        30,
+        40,
+        50,
+        75,
+        100,
+        250,
+        500,
+        1000,
+        2000
+    ],
+    "out_dir": "${LLMS_FOR_MD_DATA_DIR}/tag_clusters/goodreads_mystery_thriller_crime"
 }

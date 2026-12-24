@@ -2,7 +2,6 @@
  "cf_val_cap150": {
   "files": [
    "<TS>_collaborative_filtering_baseline_validation_eval_stats.json",
-   "<TS>_collaborative_filtering_baseline_validation_goodreads_user_interactions_eval.log",
    "<TS>_collaborative_filtering_baseline_validation_predictions.csv"
   ],
   "eval_stats": {
@@ -59,8 +58,7 @@
      "regularization": 0.01,
      "iterations": 5,
      "alpha": 2.0,
-     "random_state": 123,
-     "calculate_training_loss": true
+     "random_state": 123
     },
     "seed": 123,
     "interactions_matrix_shape": [
@@ -71,50 +69,22 @@
    "data_details": {
     "n_eval_samples": 60,
     "n_invalid_eval_samples": 0,
-    "class": "GoodreadsDB",
-    "seed": 123,
-    "target_test_frac": 0.1,
-    "target_val_frac": 0.1,
-    "min_profile_reviews": 2,
-    "min_profile_review_len": 20,
-    "min_eval_nonreview_ratings": 3,
-    "db_hash": "74fd187f",
+    "dataset": "goodreads_test_genre",
+    "candidates_digest": "tpb-table-v1:6ece00c5f5fe5b192ce0b51cdd8353828f22a586384c206df1b6610872610493",
+    "db_hash": "f0ba26de",
+    "user_ids_hash": "e535c9a7",
+    "n_users": 50,
     "n_test_users": 4,
     "n_validation_users": 4,
-    "prompting_params": {
-     "eval_min_profile_reviews": 2,
-     "eval_min_profile_review_len": 20,
-     "eval_min_eval_nonreview_ratings": 3,
-     "data_label_prevalence": 0.2,
-     "data_shuffle_users": true,
-     "data_sampling_strategy": "popularity_weighted",
-     "data_popularity_weighted_temperature": 1.2,
-     "data_filter_users_without_profiles": true,
-     "model_iterations": 5,
-     "model_factors": 4,
-     "model_regularization": 0.01,
-     "model_alpha": 2.0,
-     "prompt_style": "book",
-     "item_max_reviews": 5,
-     "item_show_rating": false,
-     "book_max_reviews": 5,
-     "book_show_rating": false
-    },
+    "n_pool_users": 42,
     "n_train_interactions": 150,
     "n_train_interactions_actual": 150,
-    "n_train_users_actual": 15,
-    "n_items": 70,
-    "n_users": 50,
-    "n_interactions": 490,
-    "user_ids_hash": "0b5ae7c7",
-    "item_ids_hash": "8e6c2da9",
-    "interaction_ids_hash": "c1f3909d"
+    "n_train_users_actual": 15
    },
    "results_dir": "<ROOT>/cf_val_cap150",
    "results_file_prefix": "<TS>_collaborative_filtering_baseline_validation",
    "eval_split": "validation",
-   "eval_points_path": "<ROOT>/ep_validation.pkl",
-   "user_profiles_path": "<ROOT>/profiles_validation.json",
+   "dataset_dir": "<ROOT>/dataset",
    "predictions_path": "<ROOT>/cf_val_cap150/<TS>_collaborative_filtering_baseline_validation_predictions.csv",
    "eval_stats_path": "<ROOT>/cf_val_cap150/<TS>_collaborative_filtering_baseline_validation_eval_stats.json"
   },
@@ -620,7 +590,6 @@
  "cf_val_full": {
   "files": [
    "<TS>_collaborative_filtering_baseline_validation_eval_stats.json",
-   "<TS>_collaborative_filtering_baseline_validation_goodreads_user_interactions_eval.log",
    "<TS>_collaborative_filtering_baseline_validation_predictions.csv"
   ],
   "eval_stats": {
@@ -677,8 +646,7 @@
      "regularization": 0.01,
      "iterations": 5,
      "alpha": 2.0,
-     "random_state": 123,
-     "calculate_training_loss": true
+     "random_state": 123
     },
     "seed": 123,
     "interactions_matrix_shape": [
@@ -689,47 +657,19 @@
    "data_details": {
     "n_eval_samples": 60,
     "n_invalid_eval_samples": 0,
-    "class": "GoodreadsDB",
-    "seed": 123,
-    "target_test_frac": 0.1,
-    "target_val_frac": 0.1,
-    "min_profile_reviews": 2,
-    "min_profile_review_len": 20,
-    "min_eval_nonreview_ratings": 3,
-    "db_hash": "74fd187f",
+    "dataset": "goodreads_test_genre",
+    "candidates_digest": "tpb-table-v1:6ece00c5f5fe5b192ce0b51cdd8353828f22a586384c206df1b6610872610493",
+    "db_hash": "f0ba26de",
+    "user_ids_hash": "e535c9a7",
+    "n_users": 50,
     "n_test_users": 4,
     "n_validation_users": 4,
-    "prompting_params": {
-     "eval_min_profile_reviews": 2,
-     "eval_min_profile_review_len": 20,
-     "eval_min_eval_nonreview_ratings": 3,
-     "data_label_prevalence": 0.2,
-     "data_shuffle_users": true,
-     "data_sampling_strategy": "popularity_weighted",
-     "data_popularity_weighted_temperature": 1.2,
-     "data_filter_users_without_profiles": true,
-     "model_iterations": 5,
-     "model_factors": 4,
-     "model_regularization": 0.01,
-     "model_alpha": 2.0,
-     "prompt_style": "book",
-     "item_max_reviews": 5,
-     "item_show_rating": false,
-     "book_max_reviews": 5,
-     "book_show_rating": false
-    },
-    "n_items": 70,
-    "n_users": 50,
-    "n_interactions": 490,
-    "user_ids_hash": "0b5ae7c7",
-    "item_ids_hash": "8e6c2da9",
-    "interaction_ids_hash": "c1f3909d"
+    "n_pool_users": 42
    },
    "results_dir": "<ROOT>/cf_val_full",
    "results_file_prefix": "<TS>_collaborative_filtering_baseline_validation",
    "eval_split": "validation",
-   "eval_points_path": "<ROOT>/ep_validation.pkl",
-   "user_profiles_path": "<ROOT>/profiles_validation.json",
+   "dataset_dir": "<ROOT>/dataset",
    "predictions_path": "<ROOT>/cf_val_full/<TS>_collaborative_filtering_baseline_validation_predictions.csv",
    "eval_stats_path": "<ROOT>/cf_val_full/<TS>_collaborative_filtering_baseline_validation_eval_stats.json"
   },
@@ -1235,7 +1175,6 @@
  "pop_test_full": {
   "files": [
    "<TS>_review_count_baseline_test_eval_stats.json",
-   "<TS>_review_count_baseline_test_goodreads_user_interactions_eval.log",
    "<TS>_review_count_baseline_test_predictions.csv"
   ],
   "eval_stats": {
@@ -1296,43 +1235,19 @@
    "data_details": {
     "n_eval_samples": 60,
     "n_invalid_eval_samples": 0,
-    "class": "GoodreadsDB",
-    "seed": 123,
-    "target_test_frac": 0.1,
-    "target_val_frac": 0.1,
-    "min_profile_reviews": 2,
-    "min_profile_review_len": 20,
-    "min_eval_nonreview_ratings": 3,
-    "db_hash": "74fd187f",
+    "dataset": "goodreads_test_genre",
+    "candidates_digest": "tpb-table-v1:07231f704f17f67abd8a75ca28a332ca7581729fa23efa2067019afa60293edd",
+    "db_hash": "f0ba26de",
+    "user_ids_hash": "ee0a7b6e",
+    "n_users": 50,
     "n_test_users": 4,
     "n_validation_users": 4,
-    "prompting_params": {
-     "eval_min_profile_reviews": 2,
-     "eval_min_profile_review_len": 20,
-     "eval_min_eval_nonreview_ratings": 3,
-     "data_label_prevalence": 0.2,
-     "data_shuffle_users": true,
-     "data_sampling_strategy": "popularity_weighted",
-     "data_popularity_weighted_temperature": 1.2,
-     "data_filter_users_without_profiles": true,
-     "prompt_style": "book",
-     "item_max_reviews": 5,
-     "item_show_rating": false,
-     "book_max_reviews": 5,
-     "book_show_rating": false
-    },
-    "n_items": 70,
-    "n_users": 50,
-    "n_interactions": 490,
-    "user_ids_hash": "0b5ae7c7",
-    "item_ids_hash": "8e6c2da9",
-    "interaction_ids_hash": "c1f3909d"
+    "n_pool_users": 42
    },
    "results_dir": "<ROOT>/pop_test_full",
    "results_file_prefix": "<TS>_review_count_baseline_test",
    "eval_split": "test",
-   "eval_points_path": "<ROOT>/ep_test.pkl",
-   "user_profiles_path": "<ROOT>/profiles_test.json",
+   "dataset_dir": "<ROOT>/dataset",
    "predictions_path": "<ROOT>/pop_test_full/<TS>_review_count_baseline_test_predictions.csv",
    "eval_stats_path": "<ROOT>/pop_test_full/<TS>_review_count_baseline_test_eval_stats.json"
   },
@@ -1838,7 +1753,6 @@
  "cf_test_cap60": {
   "files": [
    "<TS>_collaborative_filtering_baseline_test_eval_stats.json",
-   "<TS>_collaborative_filtering_baseline_test_goodreads_user_interactions_eval.log",
    "<TS>_collaborative_filtering_baseline_test_predictions.csv"
   ],
   "eval_stats": {
@@ -1895,8 +1809,7 @@
      "regularization": 0.01,
      "iterations": 5,
      "alpha": 2.0,
-     "random_state": 123,
-     "calculate_training_loss": true
+     "random_state": 123
     },
     "seed": 123,
     "interactions_matrix_shape": [
@@ -1907,50 +1820,22 @@
    "data_details": {
     "n_eval_samples": 60,
     "n_invalid_eval_samples": 0,
-    "class": "GoodreadsDB",
-    "seed": 123,
-    "target_test_frac": 0.1,
-    "target_val_frac": 0.1,
-    "min_profile_reviews": 2,
-    "min_profile_review_len": 20,
-    "min_eval_nonreview_ratings": 3,
-    "db_hash": "74fd187f",
+    "dataset": "goodreads_test_genre",
+    "candidates_digest": "tpb-table-v1:07231f704f17f67abd8a75ca28a332ca7581729fa23efa2067019afa60293edd",
+    "db_hash": "f0ba26de",
+    "user_ids_hash": "ee0a7b6e",
+    "n_users": 50,
     "n_test_users": 4,
     "n_validation_users": 4,
-    "prompting_params": {
-     "eval_min_profile_reviews": 2,
-     "eval_min_profile_review_len": 20,
-     "eval_min_eval_nonreview_ratings": 3,
-     "data_label_prevalence": 0.2,
-     "data_shuffle_users": true,
-     "data_sampling_strategy": "popularity_weighted",
-     "data_popularity_weighted_temperature": 1.2,
-     "data_filter_users_without_profiles": true,
-     "model_iterations": 5,
-     "model_factors": 4,
-     "model_regularization": 0.01,
-     "model_alpha": 2.0,
-     "prompt_style": "book",
-     "item_max_reviews": 5,
-     "item_show_rating": false,
-     "book_max_reviews": 5,
-     "book_show_rating": false
-    },
+    "n_pool_users": 42,
     "n_train_interactions": 60,
     "n_train_interactions_actual": 63,
-    "n_train_users_actual": 6,
-    "n_items": 70,
-    "n_users": 50,
-    "n_interactions": 490,
-    "user_ids_hash": "0b5ae7c7",
-    "item_ids_hash": "8e6c2da9",
-    "interaction_ids_hash": "c1f3909d"
+    "n_train_users_actual": 6
    },
    "results_dir": "<ROOT>/cf_test_cap60",
    "results_file_prefix": "<TS>_collaborative_filtering_baseline_test",
    "eval_split": "test",
-   "eval_points_path": "<ROOT>/ep_test.pkl",
-   "user_profiles_path": "<ROOT>/profiles_test.json",
+   "dataset_dir": "<ROOT>/dataset",
    "predictions_path": "<ROOT>/cf_test_cap60/<TS>_collaborative_filtering_baseline_test_predictions.csv",
    "eval_stats_path": "<ROOT>/cf_test_cap60/<TS>_collaborative_filtering_baseline_test_eval_stats.json"
   },

@@ -58,7 +58,7 @@ def kept_interactions(directory, genre, books):
         if datetime.strptime(row["read_at"], fmt) - datetime.strptime(row["started_at"], fmt) <= timedelta(days=1):
             continue
         yield tuple(row[key] or None for key in ("user_id", "book_id", "review_id", "is_read", "rating",
-                                                "date_added", "date_updated", "read_at", "started_at"))
+                                                 "date_added", "date_updated", "read_at", "started_at"))
 
 
 def ingest(data_dir: Path, db_path: Path, genres=GENRES):

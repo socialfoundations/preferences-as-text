@@ -20,7 +20,7 @@ import matplotlib
 matplotlib.use("Agg")  # non-interactive backend
 
 import main_paper_plots as mpp  # noqa: E402
-from utils import plotting  # noqa: E402
+from llms_for_md.figures import plotting  # noqa: E402
 
 RESULTS_ROOT = Path(__file__).parent.parent / "results"
 

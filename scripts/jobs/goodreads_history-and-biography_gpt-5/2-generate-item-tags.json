@@ -1,0 +1,15 @@
+{
+    "__NOTE__": "Step 2: item tags, the nearest profile tags of each split's vocabulary by embedding similarity (GPU); needs the profiles of both splits.",
+    "job_cpus": 8,
+    "job_memory_gb": 300,
+    "job_gpus": 1,
+    "job_gpu_memory_gb": 120,
+    "job_gpu_cuda_capability": "9.0",
+    "job_disk_gb": 300,
+    "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/generate_item_tags.py",
+    "dataset_dir": "${LLMS_FOR_MD_DATA_DIR}/datasets/goodreads_history_biography",
+    "dataset": "goodreads_history_biography",
+    "catalogue": true,
+    "model": "Qwen/Qwen3-Embedding-8B",
+    "batch_size": 50
+}

@@ -17,9 +17,9 @@ Environment variables:
   default the first existing OS CA bundle in ``SYSTEM_CA_BUNDLE_PATHS`` is
   used.
 """
+import logging
 import os
 import ssl
-import logging
 
 BIFROST_PREFIX = "bifrost/"
 BIFROST_KEY_ENV_VAR = "BIFROST_KEY"
@@ -83,7 +83,7 @@ def get_provider_call_kwargs(model_name: str) -> dict:
             f"Model '{model_name}' requires the '{BIFROST_API_BASE_ENV_VAR}' environment variable: the URL of "
             f"the gateway's OpenAI-compatible endpoint.")
 
-    import openai   # heavy optional dependency; only needed for Bifrost models
+    import openai  # heavy optional dependency; only needed for Bifrost models
 
     ca_bundle_path = get_ca_bundle_path()
     verify = ssl.create_default_context(cafile=ca_bundle_path) if ca_bundle_path else True

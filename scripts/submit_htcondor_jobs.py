@@ -33,30 +33,27 @@ to the target script. Special keys:
                     and NOT forwarded to the script.
     __NAME__        Keys wrapped in double underscores are comments.
     use_tmp_dir     Boolean; rendered as a flag (``--use-tmp-dir``).
-    eval_params     Dict of KEY=VALUE pairs; each entry is rendered as
-                    ``--eval-params KEY=VALUE``.
+    param           Dict of KEY=VALUE pairs; each entry is rendered as
+                    ``--param KEY=VALUE`` (a list of dicts is a grid axis).
 
 Values that are lists generate a parameter grid (all combinations).
 
 Paths are written with site variables, ``${LLMS_FOR_MD_REPO_ROOT}``, ``${LLMS_FOR_MD_DATA_DIR}`` and
-``${LLMS_FOR_MD_DB_DIR}`` (see ``scripts/utils/site_config.py`` and ``site.example.env``). A job file that uses a
+``${LLMS_FOR_MD_DB_DIR}`` (see ``llms_for_md/pipeline/site_config.py`` and ``site.example.env``). A job file that uses a
 variable that is not set is refused.
 
 Example JSON (single job)::
 
     {
-        "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/print_amazon_eval_data_split_stats.py",
+        "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/run_eval.py",
         "job_cpus": 8,
         "job_memory_gb": 256,
-        "db_path": "${LLMS_FOR_MD_DB_DIR}/amazon/amazon.db",
-        "category": "Movies & TV",
-        "model_name": "azure/gpt-5",
-        "seed": 123,
-        "use_tmp_dir": true,
-        "eval_params": {
-            "eval_min_profile_reviews": 5,
-            "data_label_prevalence": 0.2
-        }
+        "dataset_dir": "${LLMS_FOR_MD_DATA_DIR}/datasets/amazon_movies_tv",
+        "dataset": "amazon_movies_tv",
+        "split": "test",
+        "model": "collaborative_filtering_baseline",
+        "n_train_interactions": [null, 100000, 1000000],
+        "param": {"factors": 100, "alpha": 40.0}
     }
 
 Numbered job files
@@ -69,7 +66,6 @@ artifacts produced by earlier ones.
 from __future__ import annotations
 
 import argparse
-import itertools
 import math
 import sys
 import time
@@ -80,11 +76,11 @@ from pprint import pprint
 from dotenv import load_dotenv
 from sklearn.model_selection import ParameterGrid
 
-from utils import site_config
-from utils.htcondor_job import HtcondorJob
+from llms_for_md.pipeline import site_config
+from llms_for_md.pipeline.htcondor_job import HtcondorJob
 
-# Load site variables and secrets (e.g. LLMS_FOR_MD_*, WANDB_API_KEY) from a .env file at the repository
-# root, if there is one.
+# Load site variables (LLMS_FOR_MD_*) from a .env file at the repository root, if there is one. Jobs get only the
+# variables of LLMS_FOR_MD_CONDOR_ENVIRONMENT and of their job file, never the submitter's environment.
 load_dotenv(Path(__file__).parent.parent / ".env")
 
 DEFAULT_JOB_CPUS = 16
@@ -217,28 +213,9 @@ def setup_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def generate_parameter_combinations(settings: dict) -> list[dict]:
-    """Generate all parameter combinations from a dictionary.
-
-    Parameters
-    ----------
-    settings : dict
-        Mapping where each value is either a single option or a list of options.
-
-    Returns
-    -------
-    all_combinations: list[dict]
-        A list of dictionaries, each representing a unique combination of parameters.
-    """
-    # Convert non-list values to single-item lists
-    param_lists = {k: v if isinstance(v, list) else [v] for k, v in settings.items()}
-
-    # Get all keys and their possible values
-    keys = param_lists.keys()
-    values = param_lists.values()
-
-    # Generate all combinations
-    return [dict(zip(keys, combo)) for combo in itertools.product(*values)]
+def _as_lists(settings: dict) -> dict:
+    """The job settings with every value wrapped in a list (the ParameterGrid input)."""
+    return {k: (v if isinstance(v, list) else [v]) for k, v in settings.items()}
 
 
 def extract_cluster_settings(job_settings: dict) -> tuple[dict, dict]:
@@ -352,27 +329,11 @@ def main():
     # Resolve script_path from config and/or CLI
     script_path = _resolve_script_path(args, job_settings)
 
-    def parse_job_settings_dict(settings_dict: dict) -> dict:
-        """Convert scalar job parameters to lists.
-
-        Parameters
-        ----------
-        settings_dict : dict
-            Raw job configuration mapping.
-
-        Returns
-        -------
-        dict
-            Copy where every value is wrapped in a list.
-        """
-
-        return {k: (v if isinstance(v, list) else [v]) for k, v in settings_dict.items()}
-
     if isinstance(job_settings, dict):
-        job_settings = parse_job_settings_dict(job_settings)
+        job_settings = _as_lists(job_settings)
     elif isinstance(job_settings, list):
         assert isinstance(job_settings[0], dict)
-        job_settings = [parse_job_settings_dict(job_dict) for job_dict in job_settings]
+        job_settings = [_as_lists(job_dict) for job_dict in job_settings]
     else:
         raise ValueError(f"Invalid job settings: {job_settings}")
 

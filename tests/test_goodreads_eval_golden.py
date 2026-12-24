@@ -1,9 +1,13 @@
-"""Golden test of the Goodreads evaluation script on a tiny fixture DB.
+"""Golden test of the paper's evaluation path on a tiny Goodreads fixture DB.
 
-Runs the real ``GoodreadsDB`` split (``construct_eval_data_split`` + ``initialize_users_split``) and
-``run_evaluation`` of ``scripts/run_goodreads_interactions_eval.py`` on the fixture DB of
-``tests/_goodreads_fixtures.py`` for collaborative filtering (with and without a cap on the training interactions)
-and the popularity baseline, and compares eval stats, output file names and predictions with the recorded golden.
+Builds the dataset directory of the paper protocol (`llms_for_md.protocol.build_dataset`) from the fixture DB of
+``tests/_goodreads_fixtures.py``, evaluates collaborative filtering (with and without a cap on the training
+interactions) and the popularity baseline with `llms_for_md.pipeline.eval_artifacts.evaluate`, and compares eval
+stats, output file names and predictions with the recorded golden.
+
+The golden was regenerated through this path from the paper's golden (tests/golden at the tag paper-reproduction):
+every metric, prediction, candidate set, profile count, model setting and matrix shape is unchanged; only the
+fields that described the old objects changed (`test_numeric_fields_equal_the_paper_golden` compares the two).
 """
 from __future__ import annotations
 
@@ -13,6 +17,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import pandas as pd
 import pytest
 
 import _goodreads_fixtures as fx
@@ -49,7 +55,23 @@ POPULARITY_LOG1P_OUTPUTS = re.compile(
     r"|\.predictions\.(score|confidence)\[\d+\]$")
 FLOAT32_TOLERANCE = 1e-6
 CF = "collaborative_filtering_baseline"
-SEED = fx.SPLIT_KWARGS["seed"]
+POPULARITY = "review_count_baseline"
+DATASET = f"goodreads_{fx.GENRE}"
+CF_PARAMS = {**fx.CF_PARAMS, "seed": fx.SPLIT["seed"]}
+# The paper's golden scenarios: (name, model, split, cap of the training interactions). The validation candidates
+# were drawn after the cap of 150 interactions (the scenario that wrote the paper's eval points), the test
+# candidates without a cap.
+SCENARIOS = (("cf_val_cap150", CF, "train", 150), ("cf_val_full", CF, "train", None),
+             ("pop_test_full", POPULARITY, "test", None), ("cf_test_cap60", CF, "test", 60))
+# The leaves of the paper's golden (tests/golden at the tag) that the regenerated golden keeps, per run.
+PAPER_NUMERIC = (("eval_stats", "eval_metrics"), ("eval_stats", "user_wise_metrics"),
+                 ("eval_stats", "user_num_profile_interactions"), ("eval_stats", "eval_split"), ("predictions",))
+PAPER_DETAILS = {"classifier_details": ("class_name", "model_name", "seed", "interactions_matrix_shape",
+                                        "popularity_type", "oracle"),
+                 "data_details": ("n_eval_samples", "n_invalid_eval_samples", "n_users", "n_test_users",
+                                  "n_validation_users", "n_train_interactions", "n_train_interactions_actual",
+                                  "n_train_users_actual")}
+PAPER_MODEL_KWARGS = ("factors", "regularization", "iterations", "alpha", "random_state")
 
 
 # ---------------------------------------------------------------------------
@@ -83,6 +105,10 @@ def log1p_outputs(run: dict[str, Any]) -> re.Pattern[str] | None:
     return POPULARITY_LOG1P_OUTPUTS if is_popularity else None
 
 
+def is_cf(run: dict[str, Any]) -> bool:
+    return run["eval_stats"]["classifier_details"]["class_name"] == "CollaborativeFilteringClassifier"
+
+
 def blas_kernels() -> set[tuple[str, str]]:
     """(library, CPU kernel) of every BLAS loaded in this process (numpy's and scipy's OpenBLAS)."""
     from threadpoolctl import threadpool_info
@@ -90,13 +116,15 @@ def blas_kernels() -> set[tuple[str, str]]:
     return {(i.get("internal_api"), i.get("architecture")) for i in threadpool_info() if i.get("user_api") == "blas"}
 
 
-def golden_for_blas_kernels(kernels: set[tuple[str, str]]) -> dict[str, Any] | None:
-    """The golden for these BLAS kernels (base plus that kernel's overrides); None if not recorded."""
+def kernel_variant(kernels: set[tuple[str, str]]) -> Path | None | str:
+    """The override file of these kernels (None: the base golden as is), or "unknown" if not recorded."""
     variants = {GOLDEN_BY_BLAS_KERNEL.get(k, "unknown") for k in kernels}
-    if len(variants) != 1 or "unknown" in variants:
-        return None
-    golden = json.loads(GOLDEN_PATH.read_text())
-    variant = variants.pop()
+    return variants.pop() if len(variants) == 1 else "unknown"
+
+
+def with_overrides(golden: dict[str, Any], variant: Path | None) -> dict[str, Any]:
+    """A copy of `golden` with the leaves of a kernel's override file replaced."""
+    golden = json.loads(json.dumps(golden))
     if variant is not None:
         for path, value in json.loads(variant.read_text())["overrides"]:
             parent = golden
@@ -109,21 +137,103 @@ def golden_for_blas_kernels(kernels: set[tuple[str, str]]) -> dict[str, Any] | N
 def without_als_outputs(run: dict[str, Any]) -> dict[str, Any]:
     """A collected run without the leaves computed from the ALS factors (only CF runs have them)."""
     out = json.loads(json.dumps(run))
-    if out["eval_stats"]["classifier_details"]["class_name"] == "CollaborativeFilteringClassifier":
+    if is_cf(out):
         for section, key in ALS_OUTPUTS:
             out[section].pop(key)
     return out
 
 
+def paper_view(golden: dict[str, Any]) -> dict[str, Any]:
+    """The leaves that the paper's golden and the regenerated one share: PAPER_NUMERIC, PAPER_DETAILS and the
+    PAPER_MODEL_KWARGS of CF runs."""
+    view = {}
+    for name, run in golden.items():
+        kept: dict[str, Any] = {}
+        for path in PAPER_NUMERIC:
+            node = run
+            for key in path:
+                node = node[key]
+            kept[".".join(path)] = node
+        for section, keys in PAPER_DETAILS.items():
+            details = run["eval_stats"][section]
+            kept[section] = {key: details[key] for key in keys if key in details}
+        kwargs = run["eval_stats"]["classifier_details"].get("model_kwargs", {})
+        kept["model_kwargs"] = {key: kwargs[key] for key in PAPER_MODEL_KWARGS if key in kwargs}
+        view[name] = kept
+    return view
+
+
 # ---------------------------------------------------------------------------
-# Fixtures (module scope: the DB, profiles and runs are built once)
+# The evaluation path
+# ---------------------------------------------------------------------------
+
+def split_config():
+    from llms_for_md.protocol import SplitConfig
+
+    return SplitConfig(**fx.SPLIT)
+
+
+_TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
+
+
+def normalize(obj: Any, root: str) -> Any:
+    """Replace the tmp root and the results-prefix timestamps (key order is kept)."""
+    if isinstance(obj, dict):
+        return {k: normalize(v, root) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [normalize(v, root) for v in obj]
+    if isinstance(obj, str):
+        return _TIMESTAMP_RE.sub("<TS>", obj.replace(root, "<ROOT>"))
+    return obj
+
+
+def collect_run(results_dir: Path, eval_stats: dict[str, Any], root: Path) -> dict[str, Any]:
+    """File names, eval stats and predictions of a run, with the tmp root and the timestamps normalized."""
+    preds = pd.read_csv(results_dir / f"{eval_stats['results_file_prefix']}_predictions.csv")
+    return {
+        "files": sorted(normalize(p.name, str(root)) for p in results_dir.iterdir()),
+        "eval_stats": normalize(json.loads(json.dumps(eval_stats)), str(root)),
+        "predictions": preds.to_dict(orient="list"),
+    }
+
+
+def run_scenarios(root: Path) -> dict[str, Any]:
+    """Build the fixture DB and its dataset directory, run SCENARIOS, return the collected runs."""
+    from textprefbench.data import Benchmark
+
+    from llms_for_md import protocol
+    from llms_for_md.pipeline import eval_artifacts
+    from llms_for_md.sources import goodreads
+
+    db = root / "fixture.db"
+    fx.build_fixture_db(db)
+    source = goodreads.load(db, fx.GENRE)
+    config = split_config()
+    directory = protocol.build_dataset(source, DATASET, root / "dataset", split_config=config,
+                                       drawn_after_cap={"train": {"n_train_interactions": 150}})
+    bench = Benchmark(directory)
+    split = protocol.split_users(source, config, np.random.RandomState(config.seed))
+    runs = {}
+    for name, model, which, cap in SCENARIOS:
+        params = dict(CF_PARAMS) if model == CF else {}
+        data_details = {}
+        if cap is not None:
+            params["train_users"] = protocol.train_cap(source, split, config, n_train_interactions=cap)
+            data_details["n_train_interactions"] = cap
+        results_dir = root / name
+        stats = eval_artifacts.evaluate(model, bench, DATASET, which, params, results_dir=results_dir,
+                                        data_details=data_details)
+        runs[name] = collect_run(results_dir, stats, root)
+    return runs
+
+
+# ---------------------------------------------------------------------------
+# Fixtures (module scope: the DB, the dataset directory and the runs are built once)
 # ---------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
-def env(tmp_path_factory) -> dict[str, Any]:
-    root = tmp_path_factory.mktemp("goodreads_eval")
-    default_runs = fx.run_default_scenarios(root)   # also writes the eval-point pickles
-    return {"root": root, "db_path": root / "fixture.db", "default_runs": default_runs}
+def runs(tmp_path_factory) -> dict[str, Any]:
+    return run_scenarios(tmp_path_factory.mktemp("goodreads_eval"))
 
 
 # ---------------------------------------------------------------------------
@@ -131,28 +241,29 @@ def env(tmp_path_factory) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 class TestGolden:
-    def test_runs_match_golden(self, env):
+    def test_runs_match_golden(self, runs):
         """Eval stats (key order, details, data_details, hashes), file names and predictions equal the golden for
         the BLAS kernel in use (the popularity run's float32 leaves to ``FLOAT32_TOLERANCE``, the platform's log1p
         being part of them). With a kernel no golden was recorded for, everything except the ALS outputs is
         still compared; the test then fails on GitHub Actions (CI must compare them all) and is skipped
         elsewhere (e.g. Accelerate on macOS)."""
         kernels = blas_kernels()
-        golden = golden_for_blas_kernels(kernels)
-        if golden is None:
+        variant = kernel_variant(kernels)
+        if variant == "unknown":
             base = json.loads(GOLDEN_PATH.read_text())
-            assert list(env["default_runs"]) == list(base)
+            assert list(runs) == list(base)
             for name, expected in base.items():
-                assert_same(without_als_outputs(env["default_runs"][name]), without_als_outputs(expected), name,
+                assert_same(without_als_outputs(runs[name]), without_als_outputs(expected), name,
                             float32_leaves=log1p_outputs(expected))
             msg = (f"no golden ALS outputs for BLAS kernels {sorted(kernels)} (recorded: "
                    f"{sorted(GOLDEN_BY_BLAS_KERNEL)}); all other leaves matched")
             if os.environ.get("GITHUB_ACTIONS") == "true":
                 pytest.fail(f"{msg}; record a golden for this kernel (see {GOLDEN_HASWELL_PATH.name})")
             pytest.skip(msg)
-        assert list(env["default_runs"]) == list(golden)
+        golden = with_overrides(json.loads(GOLDEN_PATH.read_text()), variant)
+        assert list(runs) == list(golden)
         for name, expected in golden.items():
-            assert_same(env["default_runs"][name], expected, name, float32_leaves=log1p_outputs(expected))
+            assert_same(runs[name], expected, name, float32_leaves=log1p_outputs(expected))
 
     def test_log1p_tolerance_covers_only_popularity_float32_leaves(self):
         """The popularity cross-entropy under a correctly rounded float32 log1p matches the golden; a 1e-5 change
@@ -206,60 +317,150 @@ class TestGolden:
         assert len({json.dumps(p) for p, _ in doc["overrides"]}) == len(doc["overrides"])
         for path, value in doc["overrides"]:
             run = base[path[0]]
-            assert run["eval_stats"]["classifier_details"]["class_name"] == "CollaborativeFilteringClassifier", path
+            assert is_cf(run), path
             assert tuple(path[1:3]) in ALS_OUTPUTS, path
             old = run
             for key in path[1:]:
                 old = old[key]
             assert isinstance(old, float) and isinstance(value, float) and value != old, path
 
-    def test_runs_write_three_files_each(self, env):
-        for name, run in env["default_runs"].items():
+    def test_numeric_fields_equal_the_paper_golden(self):
+        """Against the paper's goldens (tests/golden of $TEXTPREFBENCH_OLD_CODE, a checkout of the tag
+        paper-reproduction), for the base and the Haswell variant: the metrics, per-user metrics, profile counts,
+        split names, predictions (candidate sets in order, scores, labels), model settings, matrix shapes and the
+        train-cap counts are the same."""
+        old = os.environ.get("TEXTPREFBENCH_OLD_CODE")
+        if not old:
+            pytest.skip("needs $TEXTPREFBENCH_OLD_CODE, a checkout of the tag paper-reproduction")
+        folder = Path(old) / "tests" / "golden"
+        paper = json.loads((folder / GOLDEN_PATH.name).read_text())
+        new = json.loads(GOLDEN_PATH.read_text())
+        assert list(new) == list(paper)
+        for variant, paper_variant in ((None, None), (GOLDEN_HASWELL_PATH, folder / GOLDEN_HASWELL_PATH.name)):
+            assert paper_view(with_overrides(new, variant)) == paper_view(with_overrides(paper, paper_variant))
+
+    def test_runs_write_two_files_each(self, runs):
+        for name, run in runs.items():
             suffixes = sorted(f.split("_validation_")[-1].split("_test_")[-1] for f in run["files"])
-            assert suffixes == ["eval_stats.json", "goodreads_user_interactions_eval.log", "predictions.csv"], name
+            assert suffixes == ["eval_stats.json", "predictions.csv"], name
 
-    def test_uncapped_split_records_no_train_counts(self, env):
-        split = fx.construct_split(env["db_path"])
-        split.initialize_users_split()
-        assert "n_train_interactions_actual" not in split.details
-        capped = fx.construct_split(env["db_path"], n_train_interactions=150)
-        capped.initialize_users_split()
-        assert capped.details["n_train_interactions"] == 150
-        assert capped.details["n_train_interactions_actual"] >= 150
+    def test_train_cap_counts_only_for_capped_runs(self, runs):
+        for name, _, _, cap in SCENARIOS:
+            details = runs[name]["eval_stats"]["data_details"]
+            if cap is None:
+                assert not {"n_train_interactions", "n_train_interactions_actual"} & set(details), name
+            else:
+                assert details["n_train_interactions"] == cap <= details["n_train_interactions_actual"], name
 
 
-def test_main_cli_plumbs_the_flags(env, tmp_path, monkeypatch):
-    """``main()`` with the flags of a job file (keys -> --flags, eval_params -> repeated --eval-params) writes the
-    eval stats of the golden's capped validation run."""
-    import logging
+# The paper's evaluation of a subsample of the split's users (`--n-eval-users`), run by the tag's code in a
+# subprocess (old and new `llms_for_md` share a name): (name, model, paper split).
+SUBSAMPLE_SCENARIOS = (("random_test", "random_baseline", "test"), ("pop_test", POPULARITY, "test"),
+                       ("cf_val", CF, "validation"))
+N_EVAL_USERS = 3
+OLD_SUBSAMPLE = r'''
+import json, sys
+from pathlib import Path
+import pandas as pd
+import _goodreads_fixtures as fx
+from run_goodreads_interactions_eval import run_evaluation
 
-    import run_goodreads_interactions_eval as script
+root, scenarios, n = Path(sys.argv[1]), json.loads(sys.argv[2]), int(sys.argv[3])
+inputs = fx.prepare_inputs(root)
+out = {}
+for name, model, split in scenarios:
+    results = root / name
+    results.mkdir()
+    params = fx.EVAL_PARAMS if model == "collaborative_filtering_baseline" else fx.POPULARITY_EVAL_PARAMS
+    stats = run_evaluation(
+        model_name=model, db_path=inputs["db_path"], interactions_table=fx.INTERACTIONS_TABLE, users_table=None,
+        books_table=fx.BOOKS_TABLE, authors_table="book_authors", n_eval_users=n,
+        n_test_users=fx.SPLIT_KWARGS["n_test_users"], n_validation_users=fx.SPLIT_KWARGS["n_validation_users"],
+        test_frac=fx.SPLIT_KWARGS["test_frac"], validation_frac=fx.SPLIT_KWARGS["validation_frac"],
+        eval_split=split, results_dir=results, user_profiles_path=inputs["profiles_" + split], batch_size=100,
+        seed=fx.SPLIT_KWARGS["seed"], eval_params=dict(params), eval_points_path=None)
+    preds = pd.read_csv(results / (stats["results_file_prefix"] + "_predictions.csv"),
+                        dtype={"user_id": str, "item_id": str})
+    out[name] = {"predictions": preds[["user_id", "item_id", "label", "score"]].to_dict(orient="list"),
+                 "eval_metrics": stats["eval_metrics"],
+                 "shape": stats["classifier_details"].get("interactions_matrix_shape")}
+print("RESULT " + json.dumps(out))
+'''
 
-    argv = ["run_goodreads_interactions_eval.py", "--model-name", CF, "--db-path", str(env["db_path"]),
-            "--interactions-table", fx.INTERACTIONS_TABLE, "--books-table", fx.BOOKS_TABLE,
-            "--n-test-users", "4", "--n-validation-users", "4", "--test-frac", "0.1", "--validation-frac", "0.1",
-            "--seed", str(SEED), "--eval-split", "validation", "--results-dir", str(tmp_path),
-            "--user-profiles-path", str(env["root"] / "profiles_validation.json"),
-            "--eval-points-path", str(env["root"] / "ep_validation.pkl"), "--batch-size", "100",
-            "--n-train-interactions", "150"]
-    for k, v in fx.EVAL_PARAMS.items():
-        argv += ["--eval-params", f"{k}={v}"]
-    monkeypatch.setattr("sys.argv", argv)
-    root_logger = logging.getLogger()
-    handlers = list(root_logger.handlers)
-    try:
-        script.main()
-    finally:
-        for h in list(root_logger.handlers):
-            if h not in handlers:
-                root_logger.removeHandler(h)
-                h.close()
-    stats = json.loads(next(tmp_path.glob("*_eval_stats.json")).read_text())
-    expected = env["default_runs"]["cf_val_cap150"]["eval_stats"]
-    assert stats["data_details"] == expected["data_details"]
-    assert stats["data_details"]["n_train_interactions"] == 150
-    assert stats["data_details"]["n_train_interactions_actual"] >= 150
-    assert stats["classifier_details"] == json.loads(json.dumps(expected["classifier_details"]))
-    assert stats["eval_metrics"] == pytest.approx(expected["eval_metrics"], rel=1e-9, abs=1e-12)
-    assert sorted(p.name.split("_validation_")[-1] for p in tmp_path.iterdir()) == [
-        "eval_stats.json", "goodreads_user_interactions_eval.log", "predictions.csv"]
+
+def test_n_eval_users_equals_the_paper(tmp_path):
+    """`evaluate(..., n_eval_users=3)` scores the same users, candidates (in order) and scores as the paper's
+    `--n-eval-users 3` (run_goodreads_interactions_eval.py at the tag, on the same fixture DB): the subsample of the
+    users sorted by id, the random baseline's stream over it, CF folded in for the subsample only. The tag's code runs
+    with $TEXTPREFBENCH_OLD_PYTHON when set (the tag's pinned libraries: its metrics take NumPy's tie order, which
+    NumPy 1.26 changes), else with this Python."""
+    import subprocess
+    import sys
+
+    from textprefbench.data import Benchmark
+
+    from llms_for_md import protocol
+    from llms_for_md.pipeline import eval_artifacts
+    from llms_for_md.sources import goodreads
+
+    old = os.environ.get("TEXTPREFBENCH_OLD_CODE")
+    if not old:
+        pytest.skip("needs $TEXTPREFBENCH_OLD_CODE, a checkout of the tag paper-reproduction")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+    env.update(PYTHONPATH=os.pathsep.join(str(Path(old) / p) for p in ("", "scripts", "tests")),
+               PYTHONHASHSEED="0", PYTHONDONTWRITEBYTECODE="1")
+    (tmp_path / "old").mkdir()
+    python = os.environ.get("TEXTPREFBENCH_OLD_PYTHON") or sys.executable
+    done = subprocess.run([python, "-c", OLD_SUBSAMPLE, str(tmp_path / "old"),
+                           json.dumps(SUBSAMPLE_SCENARIOS), str(N_EVAL_USERS)],
+                          cwd=tmp_path / "old", env=env, capture_output=True, text=True, timeout=600)
+    assert done.returncode == 0, done.stderr[-4000:]
+    paper = json.loads(next(line for line in done.stdout.splitlines() if line.startswith("RESULT "))[7:])
+
+    db = tmp_path / "old" / "fixture.db"
+    source = goodreads.load(db, fx.GENRE)
+    bench = Benchmark(protocol.build_dataset(source, DATASET, tmp_path / "dataset", split_config=split_config()))
+    for name, model, which in SUBSAMPLE_SCENARIOS:
+        split = "train" if which == "validation" else "test"
+        params = dict(CF_PARAMS) if model == CF else {}
+        stats = eval_artifacts.evaluate(model, bench, DATASET, split, params, results_dir=tmp_path / name,
+                                        n_eval_users=N_EVAL_USERS)
+        preds = pd.read_csv(stats["predictions_path"], dtype={"user_id": str, "item_id": str})
+        expected = paper[name]["predictions"]
+        assert pd.unique(preds.user_id).tolist() == pd.unique(pd.Series(expected["user_id"])).tolist(), name
+        assert len(pd.unique(preds.user_id)) == N_EVAL_USERS
+        for column in ("user_id", "item_id", "label"):
+            assert preds[column].tolist() == expected[column], (name, column)
+        assert preds.score.tolist() == pytest.approx(expected["score"], rel=1e-6, abs=1e-6), name
+        assert_same(stats["eval_metrics"], paper[name]["eval_metrics"], name,
+                    float32_leaves=re.compile(r"avg_confidence|cross_entropy"))
+        assert stats["classifier_details"].get("interactions_matrix_shape") == paper[name]["shape"], name
+        assert stats["data_details"]["n_eval_users"] == N_EVAL_USERS
+        assert stats["data_details"]["eval_users_seed"] == fx.SPLIT["seed"]
+
+
+def write_golden(root: Path) -> None:
+    """Record the base golden from the runs on this machine (`python tests/test_goodreads_eval_golden.py DIR`, in
+    the environment of requirements/paper.txt: the golden holds the predictions as pandas 2 reads the CSV back).
+
+    The ALS outputs of the base golden are AVX-512 values: on another recorded kernel, this machine's ALS outputs
+    must equal that kernel's overrides, and the base golden's own ALS outputs are kept."""
+    runs = run_scenarios(root)
+    variant = kernel_variant(blas_kernels())
+    if variant == "unknown":
+        raise SystemExit(f"no golden is recorded for the BLAS kernels {sorted(blas_kernels())}")
+    if variant is not None:
+        base = json.loads(GOLDEN_PATH.read_text())
+        here = with_overrides(base, variant)
+        for name, run in runs.items():
+            if is_cf(run):
+                for section, key in sorted(ALS_OUTPUTS):
+                    assert_same(run[section][key], here[name][section][key], f"{name}.{section}.{key}")
+                    run[section][key] = base[name][section][key]
+    GOLDEN_PATH.write_text(json.dumps(runs, indent=1) + "\n")
+
+
+if __name__ == "__main__":
+    import sys
+
+    write_golden(Path(sys.argv[1]))

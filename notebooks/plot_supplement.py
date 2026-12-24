@@ -246,7 +246,9 @@ def plot_combined_positive(path: Path, output_dir: Path):
     """Smooth mean popularity over a dense grid of validation profile lengths."""
     max_x = 40
     y_col = "avg_popularity_ma"
-    bins = pd.read_csv(path, float_precision="round_trip")
+    # The written digits exactly: pandas 3 reads them so by default and deprecates float_precision.
+    exact = {"float_precision": "round_trip"} if int(pd.__version__.split(".")[0]) < 3 else {}
+    bins = pd.read_csv(path, **exact)
 
     fig, axes = plt.subplots(1, len(ALL_DATASETS), figsize=(13, 2.9), dpi=300)
     # Leave room for each panel's log-axis tick labels.

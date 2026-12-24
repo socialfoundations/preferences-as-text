@@ -23,14 +23,13 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-# Make `notebooks/` directory importable so `from utils import plotting`
-# and `from main_paper_plots import ...` work whether the script is run
+# Make `notebooks/` directory importable so `from main_paper_plots import ...` works whether the script is run
 # from the repo root or from inside notebooks/.
 _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
-from utils import plotting  # noqa: E402
+from llms_for_md.figures import plotting  # noqa: E402
 from llms_for_md.utils.user_wise_metrics import find_predictions_csv  # noqa: E402
 from main_paper_plots import (  # noqa: E402
     _apply_variant,

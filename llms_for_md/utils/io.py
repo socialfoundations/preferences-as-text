@@ -1,8 +1,7 @@
+import dataclasses
 import json
 from datetime import datetime
 from typing import Any, Callable
-
-import dataclasses
 
 
 def to_json(obj) -> str:

@@ -198,7 +198,7 @@ def fake_condor(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "htcondor", SimpleNamespace(Submit=dict, Schedd=_Schedd))
     monkeypatch.setattr(mod.time, "sleep", lambda s: events.append(("sleep", s)))
-    for key in [k for k in os.environ if k.startswith(("WANDB_", "LLMS_FOR_MD_"))]:
+    for key in [k for k in os.environ if k.startswith("LLMS_FOR_MD_")]:
         monkeypatch.delenv(key)
     return events
 
@@ -267,6 +267,18 @@ def test_site_settings_enter_the_submit_description(fake_condor, tmp_path, monke
     }
 
 
+def test_the_submitters_environment_stays_out_of_the_job(fake_condor, tmp_path, monkeypatch, capsys):
+    """No variable of the submitter's shell (an API key, say) enters a job's environment, which other users of the
+    pool can read in its ClassAd, nor the sidecar."""
+    for key in ("WANDB_API_KEY", "WANDB_PROJECT", "OPENAI_API_KEY"):
+        monkeypatch.setenv(key, "secret-value")
+    job_file, _ = _job_file(tmp_path, n_jobs=1)
+    _run_submitter(monkeypatch, capsys, job_file, tmp_path / "results")
+    (_, cid, desc), = fake_condor
+    sidecar = (Path(desc["output"]).parent / f"job_description.{cid}.json").read_text()
+    assert desc["environment"] == "" and "secret-value" not in json.dumps(desc) + sidecar
+
+
 def test_interval_pauses_between_submissions_only(fake_condor, tmp_path, monkeypatch, capsys):
     job_file, _ = _job_file(tmp_path)
     out = _run_submitter(monkeypatch, capsys, job_file, tmp_path / "results", "--submit-interval-seconds", "2.4")
@@ -329,7 +341,7 @@ def test_dry_run_prints_one_shell_command_per_job(fake_condor, tmp_path, monkeyp
 
 
 def test_shell_command_and_htcondor_arguments_agree():
-    from utils.htcondor_job import HtcondorJob
+    from llms_for_md.pipeline.htcondor_job import HtcondorJob
 
     job = HtcondorJob(script_path="/x/run.py", kwargs={
         "category": "Movies & TV", "flag": True, "off": False, "none": None, "seeds": [1, 2],
@@ -342,7 +354,7 @@ def test_shell_command_and_htcondor_arguments_agree():
 
 def test_excluded_nodes_for_cpu_and_gpu_jobs(monkeypatch):
     import submit_htcondor_jobs  # noqa: F401  (puts scripts/ on the path and stubs as the other tests do)
-    from utils import htcondor_job as hj
+    from llms_for_md.pipeline import htcondor_job as hj
 
     monkeypatch.delenv("LLMS_FOR_MD_CONDOR_EXCLUDED_NODES", raising=False)
     assert hj.excluded_nodes() == ()
@@ -362,7 +374,7 @@ def test_excluded_nodes_for_cpu_and_gpu_jobs(monkeypatch):
 
 def test_job_file_site_variables_are_expanded(tmp_path, monkeypatch):
     import submit_htcondor_jobs  # noqa: F401
-    from utils import site_config
+    from llms_for_md.pipeline import site_config
 
     monkeypatch.setenv("LLMS_FOR_MD_DATA_DIR", "/srv/data")
     monkeypatch.setenv("LLMS_FOR_MD_DB_DIR", "/srv/db")
@@ -389,7 +401,7 @@ def test_job_file_site_variables_are_expanded(tmp_path, monkeypatch):
 @pytest.mark.parametrize("value", [None, "", "  "])
 def test_job_file_with_an_unset_site_variable_is_refused(tmp_path, monkeypatch, value):
     import submit_htcondor_jobs  # noqa: F401
-    from utils import site_config
+    from llms_for_md.pipeline import site_config
 
     monkeypatch.setenv("LLMS_FOR_MD_DATA_DIR", "/srv/data")
     if value is None:
@@ -405,7 +417,7 @@ def test_job_file_with_an_unset_site_variable_is_refused(tmp_path, monkeypatch, 
 def test_every_job_file_uses_site_variables_only(monkeypatch):
     """No job file holds an absolute path; with the three path variables set, every job file loads."""
     import submit_htcondor_jobs  # noqa: F401
-    from utils import site_config
+    from llms_for_md.pipeline import site_config
 
     job_files = sorted((SCRIPTS_DIR / "jobs").rglob("*.json"))
     assert job_files
@@ -439,7 +451,8 @@ def test_dry_run_without_htcondor(monkeypatch, tmp_path):
     from importlib.util import module_from_spec, spec_from_file_location
 
     monkeypatch.setitem(sys.modules, "htcondor", None)
-    spec = spec_from_file_location("utils.no_bindings", SCRIPTS_DIR / "utils" / "htcondor_job.py")
+    spec = spec_from_file_location("llms_for_md.pipeline.no_bindings",
+                                   SCRIPTS_DIR.parent / "llms_for_md" / "pipeline" / "htcondor_job.py")
     module = module_from_spec(spec)
     monkeypatch.setitem(sys.modules, spec.name, module)
     imports = []

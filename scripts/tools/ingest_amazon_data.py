@@ -138,7 +138,7 @@ def _load_products_into_db(con: duckdb.DuckDBPyConnection, meta_path: Path) -> i
     # types (the raw data mixes floats, strings like "from 3.40", and
     # placeholders like "—").  We keep the original string intact whenever it
     # contains at least one digit; otherwise we set it to NULL.
-    sql = f"""
+    sql = """
         INSERT INTO product
         SELECT
             main_category,
@@ -157,7 +157,7 @@ def _load_products_into_db(con: duckdb.DuckDBPyConnection, meta_path: Path) -> i
             bought_together
         FROM read_json_auto(
             ?,
-            columns={{
+            columns={
                 main_category: 'VARCHAR',
                 title: 'VARCHAR',
                 average_rating: 'DOUBLE',
@@ -172,7 +172,7 @@ def _load_products_into_db(con: duckdb.DuckDBPyConnection, meta_path: Path) -> i
                 details: 'JSON',
                 parent_asin: 'VARCHAR',
                 bought_together: 'JSON'
-            }}
+            }
         )
     """
     result = con.execute(sql, [str(meta_path)])
@@ -180,12 +180,12 @@ def _load_products_into_db(con: duckdb.DuckDBPyConnection, meta_path: Path) -> i
     inserted = int(inserted_row[0]) if inserted_row is not None and inserted_row[0] is not None else -1
 
     # Warn about non-null price values that contained no numeric content.
-    nullified = con.execute(f"""
+    nullified = con.execute("""
         SELECT COUNT(*) FROM (
             SELECT price
             FROM read_json_auto(
                 ?,
-                columns={{price: 'VARCHAR'}}
+                columns={price: 'VARCHAR'}
             )
             WHERE price IS NOT NULL
               AND NOT regexp_matches(price, '\\d')

@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
+from llms_for_md.utils import user_wise_metrics
 from llms_for_md.utils.user_wise_metrics import (
     SUPPORTED_METRICS,
     find_predictions_csv,
@@ -46,7 +47,7 @@ SUPERVISED_TABULAR_FINGERPRINT_FIELDS = [
     # Shared params
     "regularization_C", "vocabulary_size",
     "hidden_layer_sizes", "learning_rate_init", "alpha", "max_iter",
-    "train_eval_points_path",
+    "train_pairs",
     "feature_encoding", "use_idf_weighting", "normalize_features",
     "standardize_features",
     # v1 (deprecated) params — kept for backward compatibility
@@ -57,6 +58,16 @@ SUPERVISED_TABULAR_FINGERPRINT_FIELDS = [
 ]
 
 TABULAR_FINGERPRINT_FIELDS = ["vocabulary_size", "top_k", "distance_metric"]
+# classifier_details key of the MLP's training pairs: train_pairs, or train_eval_points_path in results written
+# before the unified code (tag paper-reproduction)
+TRAIN_PAIRS_KEYS = ("train_pairs", "train_eval_points_path")
+
+
+def _train_pairs_name(cd):
+    """Basename of the MLP's training-pairs file (either key of TRAIN_PAIRS_KEYS), or None."""
+    path = next((cd[key] for key in TRAIN_PAIRS_KEYS if cd.get(key)), None)
+    return Path(path).name if path else None
+
 
 # Columns shown in the output table: (eval_stats key, display label)
 METRIC_COLUMNS = [
@@ -476,9 +487,8 @@ def get_config_fingerprint(cd):
     if class_name == "SupervisedTabularClassifier":
         parts = []
         for f in sorted(SUPERVISED_TABULAR_FINGERPRINT_FIELDS):
-            val = cd.get(f)
-            if f == "train_eval_points_path" and val:
-                val = Path(val).name  # basename only for portability
+            # basename only for portability
+            val = _train_pairs_name(cd) if f == "train_pairs" else cd.get(f)
             parts.append((f, _normalize_value(val)))
         return tuple(parts)
 
@@ -505,17 +515,16 @@ def _supervised_tabular_cross_split_fp(cd, unclustered_vocabs):
     - ``vocabulary_size``: unclustered configs produce different vocab sizes
       per split (different user populations → different tag counts).  Vocab
       sizes in *unclustered_vocabs* are replaced with ``"unclustered"``.
-    - ``train_eval_points_path``: validation may use ``_profile-only`` training
+    - ``train_pairs``: validation may use ``_profile-only`` training
       pairs while test uses the full version; the suffix is stripped.
-    - ``train_eval_points_path``: test configs trained on val+test profiles
+    - ``train_pairs``: test configs trained on val+test profiles
       (``val_test_pairs_``) are normalized to the val-only prefix
       (``val_pairs_``) so both test variants share the same fingerprint.
     """
     parts = []
     for f in sorted(SUPERVISED_TABULAR_FINGERPRINT_FIELDS):
-        val = cd.get(f)
-        if f == "train_eval_points_path" and val:
-            val = Path(val).name
+        val = _train_pairs_name(cd) if f == "train_pairs" else cd.get(f)
+        if f == "train_pairs" and val:
             val = val.replace("_profile-only", "")
             val = val.replace("val_test_pairs_", "val_pairs_")
         elif f == "vocabulary_size" and val in unclustered_vocabs:
@@ -607,27 +616,9 @@ def get_config_description(cd):
 # ── Stratified AUC ─────────────────────────────────────────────────────────
 
 def _user_auc(labels, scores):
-    """Compute ROC AUC for a single user via the Mann-Whitney U statistic.
-
-    Returns None when AUC is undefined (single-class labels).
-    """
-    n_pos = int(labels.sum())
-    n_neg = len(labels) - n_pos
-    if n_pos == 0 or n_neg == 0:
-        return None
-    # Rank-based AUC (handles ties correctly via mean ranks)
-    order = np.argsort(scores)
-    ranks = np.empty_like(order, dtype=float)
-    ranks[order] = np.arange(1, len(scores) + 1, dtype=float)
-    # Average ranks for ties
-    unique_scores = np.unique(scores)
-    if len(unique_scores) < len(scores):
-        for s in unique_scores:
-            mask = scores == s
-            if mask.sum() > 1:
-                ranks[mask] = ranks[mask].mean()
-    auc = (ranks[labels == 1].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg)
-    return float(auc)
+    """ROC AUC of one user (Mann-Whitney U, average ranks for ties); None when undefined (one class)."""
+    auc = user_wise_metrics.user_metric("auc", np.asarray(labels), scores)
+    return None if np.isnan(auc) else float(auc)
 
 
 def _collect_user_aucs(df, score_col):
@@ -1124,9 +1115,8 @@ def _best_from_split(configs, metric, mtk, split_name, verbose):
 
 def _is_val_test_pairs(entry):
     """Return True if *entry* was trained on val+test profiles."""
-    cd = entry["result"].get("classifier_details", {})
-    tep = cd.get("train_eval_points_path", "")
-    return "val_test_pairs_" in Path(tep).name if tep else False
+    name = _train_pairs_name(entry["result"].get("classifier_details", {}))
+    return "val_test_pairs_" in name if name else False
 
 
 def _build_cross_split_test_index(model_groups):
@@ -1330,10 +1320,8 @@ def find_best_results(all_results, metric, verbose=False, config_filters=None,
                     best_val = original_val
             # Log when test match was chosen from multiple training variants
             if best_test is not None and had_train_variant:
-                tep = best_test["result"].get(
-                    "classifier_details", {}).get(
-                    "train_eval_points_path", "")
-                chosen = Path(tep).name if tep else "?"
+                chosen = _train_pairs_name(
+                    best_test["result"].get("classifier_details", {})) or "?"
                 print(
                     f"  NOTE: {mtk}: test config matched with "
                     f"two training-data variants; using "

@@ -1,26 +1,26 @@
 """User-wise metric loaders for plot scripts.
 
-The per-user metrics are ROC AUC, NDCG@10, MRR, Recall@10 and Precision@10.
+The per-user metrics are ROC AUC, NDCG@10, MRR, Recall@10 and Precision@10, computed by `textprefbench.metrics` in
+the tie mode of the paper's per-user files (`numpy-2.3.5-negated`: ranks from `paper_argsort(-scores)`, which
+depends on the row order of the predictions CSV).
 
-For ``user_wise_auc`` the value is already stored in
-``eval_stats.json::eval_metrics`` (see
-``scripts/utils/eval_artifacts.py``). For other ranking metrics it is
-computed on demand from the predictions CSV next to the eval-stats JSON,
-and the result (both the mean and the per-user series) is written to a
-sidecar JSON so subsequent plot runs are cheap.
-
-Sidecar location: ``<prefix>_user_wise_extras.json``, alongside
-``<prefix>_eval_stats.json`` / ``<prefix>_predictions.csv``.
+For ``user_wise_auc`` the value is already stored in ``eval_stats.json::eval_metrics`` (see
+``llms_for_md/pipeline/eval_artifacts.py``). The other ranking metrics are computed on demand from the predictions
+CSV next to the eval-stats JSON; the mean is cached in a sidecar ``<prefix>_user_wise_extras.json`` next to the eval
+stats.
 """
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Mapping
 
 import numpy as np
 import pandas as pd
+from textprefbench import fileio
+from textprefbench import metrics as tb_metrics
+from textprefbench.metrics import TieMode
 
 SUPPORTED_METRICS: tuple[str, ...] = (
     "user_wise_auc",
@@ -30,8 +30,7 @@ SUPPORTED_METRICS: tuple[str, ...] = (
     "user_wise_precision_at_10",
 )
 
-# y-axis / plot-label rendering for each metric. Keep these short — they
-# go onto crowded figures.
+# Short axis and title label per metric.
 METRIC_DISPLAY_LABEL: dict[str, str] = {
     "user_wise_auc": "ROC AUC",
     "user_wise_ndcg_at_10": "NDCG@10",
@@ -40,8 +39,7 @@ METRIC_DISPLAY_LABEL: dict[str, str] = {
     "user_wise_precision_at_10": "Precision@10",
 }
 
-# Filename-safe slug per metric; injected into every output PNG/PDF so a
-# single ``imgs/`` tree can host the AUC, NDCG and MRR renders side by side.
+# File-name slug per metric, part of every figure's file name.
 METRIC_FILENAME_SLUG: dict[str, str] = {
     "user_wise_auc": "auc",
     "user_wise_ndcg_at_10": "ndcg-at-10",
@@ -50,12 +48,16 @@ METRIC_FILENAME_SLUG: dict[str, str] = {
     "user_wise_precision_at_10": "precision-at-10",
 }
 
-# Maps metric keys to the column-label suffix used by
-# ``scripts/results/summarize_best_results.py::format_markdown`` when it
-# emits SUMMARY.md tables (e.g. "Val AUC" / "Test MRR"). Must stay in sync
-# with that file's ``METRIC_COLUMNS``. Plot scripts that parse SUMMARY.md
-# look up columns by header name (not position) so adding/removing metric
-# columns can't silently shift values.
+# The textprefbench.metrics name of each metric.
+PACKAGE_NAME: dict[str, str] = {
+    "user_wise_auc": "auc",
+    "user_wise_ndcg_at_10": "ndcg@10",
+    "user_wise_mrr": "mrr",
+    "user_wise_recall_at_10": "recall@10",
+    "user_wise_precision_at_10": "precision@10",
+}
+
+# SUMMARY.md column suffix per metric; must match METRIC_COLUMNS of scripts/results/summarize_best_results.py.
 SUMMARY_METRIC_COLUMN_LABEL: dict[str, str] = {
     "user_wise_auc": "AUC",
     "user_wise_precision_at_10": "P@10",
@@ -66,10 +68,7 @@ SUMMARY_METRIC_COLUMN_LABEL: dict[str, str] = {
     "stratified_auc": "Strat. AUC (k<80)",
 }
 
-# Default base name for the per-class symlink directory written by
-# ``scripts/results/summarize_best_results.py``. Variant filters extend this
-# base (e.g. ``all-selected-models-cf-alpha1``); ``selected_models_dirname``
-# stamps the selection metric onto whichever base is supplied.
+# Base name of the symlink directories of summarize_best_results.py (variants extend it; see selected_models_dirname).
 DEFAULT_SELECTED_MODELS_BASE = "all-selected-models"
 
 
@@ -221,106 +220,38 @@ def selected_models_dirname(base: str = DEFAULT_SELECTED_MODELS_BASE,
 
 # ── Per-user computation ────────────────────────────────────────────────────
 
-def _paper_comparisons():
-    """Ascending bitonic merges for the paper's 50-item candidate lists."""
-    # Merge adjacent sorted blocks. Compare mirrored elements first, then
-    # compare pairs at decreasing distances. Missing lanes act as +infinity.
-    for width in (2, 4, 8, 16, 32, 64):
-        distance = width // 2
-        while distance:
-            mask = width - 1 if distance == width // 2 else distance
-            for i in range(50):
-                j = i ^ mask
-                if i < j < 50:
-                    yield i, j
-            distance //= 2
-
-
-_PAPER_COMPARISONS = tuple(_paper_comparisons())
-
-
-def paper_argsort(scores: np.ndarray) -> np.ndarray:
-    """Match the paper's NumPy 2.3.5 AVX2 tie order on every CPU.
-
-    The published metrics depend on the input order when scores tie. Use
-    the same compare-exchange sequence for tied 50-item lists, swapping
-    only strict inversions. Other sizes retain NumPy's usual behavior.
-    """
-    if scores.shape != (50,) or not np.isfinite(scores).all():
-        return np.argsort(scores)
-    values = scores.tolist()
-    if len(set(values)) == 50:
-        return np.argsort(scores)
-    order = list(range(50))
-    for i, j in _PAPER_COMPARISONS:
-        if values[order[i]] > values[order[j]]:
-            order[i], order[j] = order[j], order[i]
-    return np.asarray(order, dtype=np.intp)
-
-
-def _ndcg_at_k(labels: np.ndarray, scores: np.ndarray, k: int = 10) -> float:
-    if labels.size == 0:
+def _degenerate(name: str, labels: np.ndarray, ties: str) -> float:
+    """The paper's value of metric `name` for a user whose labels are all 0 or all 1 (the package refuses such
+    users): AUC is undefined; without a positive, recall is undefined and the rest 0; without a negative, the
+    ranking is perfect."""
+    kind, _, k = name.partition("@")
+    if kind == "auc" or (kind == "recall" and not labels.any()):
         return float("nan")
-    order = paper_argsort(-scores)
-    ranked = labels[order][:k]
-    discounts = np.log2(np.arange(1, ranked.size + 1) + 1)
-    dcg = float(np.sum((2 ** ranked - 1) / discounts))
-    ideal = np.sort(labels)[::-1][:k]
-    idcg = float(np.sum((2 ** ideal - 1) / discounts[:ideal.size]))
-    return dcg / idcg if idcg > 0 else 0.0
-
-
-def _precision_at_k(labels: np.ndarray, scores: np.ndarray,
-                    k: int = 10) -> float:
-    if labels.size == 0:
-        return float("nan")
-    order = paper_argsort(-scores)
-    topk = labels[order][:k]
-    return float(topk.sum()) / float(k)
-
-
-def _recall_at_k(labels: np.ndarray, scores: np.ndarray,
-                 k: int = 10) -> float:
-    if labels.size == 0:
-        return float("nan")
-    total_pos = float(labels.sum())
-    if total_pos == 0.0:
-        return float("nan")
-    order = paper_argsort(-scores)
-    topk = labels[order][:k]
-    return float(topk.sum()) / total_pos
-
-
-def _reciprocal_rank(labels: np.ndarray, scores: np.ndarray) -> float:
-    if labels.size == 0:
-        return float("nan")
-    order = paper_argsort(-scores)
-    ranked = labels[order]
-    hits = np.where(ranked == 1)[0]
-    if hits.size == 0:
+    if not labels.any():
         return 0.0
-    return 1.0 / float(hits[0] + 1)
+    taken = min(int(k), labels.size) if k else labels.size
+    if kind == "precision":
+        return taken / int(k) if ties == "numpy-2.3.5-negated" else 1.0
+    return taken / labels.size if kind == "recall" else 1.0
 
 
-def _user_auc(labels: np.ndarray, scores: np.ndarray) -> float:
-    """Rank-based ROC AUC for a single user (Mann-Whitney U). NaN when AUC
-    is undefined (all labels equal)."""
-    n_pos = int(labels.sum())
-    n_neg = labels.size - n_pos
-    if n_pos == 0 or n_neg == 0:
-        return float("nan")
-    order = np.argsort(scores)
-    ranks = np.empty_like(order, dtype=float)
-    ranks[order] = np.arange(1, labels.size + 1, dtype=float)
-    # Average ranks for ties (matches sklearn's roc_auc_score semantics).
-    uniq, inv, counts = np.unique(scores, return_inverse=True,
-                                  return_counts=True)
-    if counts.max() > 1:
-        sums = np.bincount(inv, weights=ranks)
-        avg = sums / counts
-        ranks = avg[inv]
-    return float((ranks[labels == 1].sum() - n_pos * (n_pos + 1) / 2)
-                 / (n_pos * n_neg))
+def paper_user_metrics(labels: np.ndarray, scores: np.ndarray, metrics: Sequence[str], *,
+                       ties: TieMode = "numpy-2.3.5-negated") -> dict[str, float]:
+    """`textprefbench.metrics.user_metrics` of one user in a paper tie mode (row order matters), with the paper's
+    values for a user without a positive or without a negative (`_degenerate`) and NaN for no candidates."""
+    labels = np.asarray(labels, dtype=float)
+    if labels.size == 0:
+        return dict.fromkeys(metrics, float("nan"))
+    if np.isin(labels, (0.0, 1.0)).all() and labels.min() == labels.max():
+        return {name: _degenerate(name, labels, ties) for name in metrics}
+    return tb_metrics.user_metrics(labels, scores, metrics=metrics, ties=ties)
+
+
+def user_metric(name: str, labels: np.ndarray, scores: np.ndarray) -> float:
+    """Metric `name` of `textprefbench.metrics` ("auc", "ndcg@10", "mrr", ...) of one user, as `paper_user_metrics`
+    gives it: ties in the order of the paper's eval_stats ("numpy-2.3.5-negated"; the figures'
+    `llms_for_md.figures.metrics.ranking_metric` uses "numpy-2.3.5"), NaN for an AUC with one class."""
+    return paper_user_metrics(labels, np.asarray(scores, dtype=float), (name,))[name]
 
 
 def compute_per_user_metric_from_df(df: pd.DataFrame, metric: str
@@ -330,28 +261,18 @@ def compute_per_user_metric_from_df(df: pd.DataFrame, metric: str
 
     Expects the predictions DataFrame to carry ``user_id``, ``label`` and
     ``score`` columns (the canonical schema written by
-    ``scripts/utils/eval_artifacts.py``).
+    ``llms_for_md/pipeline/eval_artifacts.py``).
     """
-    if metric == "user_wise_auc":
-        fn = _user_auc
-    elif metric == "user_wise_ndcg_at_10":
-        fn = lambda lab, sc: _ndcg_at_k(lab, sc, k=10)  # noqa: E731
-    elif metric == "user_wise_mrr":
-        fn = _reciprocal_rank
-    elif metric == "user_wise_recall_at_10":
-        fn = lambda lab, sc: _recall_at_k(lab, sc, k=10)  # noqa: E731
-    elif metric == "user_wise_precision_at_10":
-        fn = lambda lab, sc: _precision_at_k(lab, sc, k=10)  # noqa: E731
-    else:
+    if metric not in PACKAGE_NAME:
         raise ValueError(f"unsupported metric: {metric!r}")
+    name = PACKAGE_NAME[metric]
 
     score_col = "score" if "score" in df.columns else "class1_score"
     if score_col not in df.columns or "label" not in df.columns:
         raise ValueError("predictions DataFrame missing 'score'/'label'")
 
     def _apply(g: pd.DataFrame) -> float:
-        return fn(g["label"].to_numpy().astype(float),
-                  g[score_col].to_numpy().astype(float))
+        return user_metric(name, g["label"].to_numpy().astype(float), g[score_col].to_numpy().astype(float))
 
     return df.groupby("user_id", sort=False)[["label", score_col]].apply(_apply)
 
@@ -388,18 +309,14 @@ def _load_sidecar(path: Path) -> dict:
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    try:
-        with open(tmp, "w") as fh:
+    def write(temporary: Path) -> None:
+        with open(temporary, "w") as fh:  # json.dump: compute_cf_llm_intersection_points.py replaces `json`
             json.dump(payload, fh)
-        tmp.replace(path)
+
+    try:
+        fileio.write_atomic(path, write)
     except OSError:
-        # Best-effort caching — never let a cache-write failure derail
-        # plot generation. Leftover .tmp will be overwritten next call.
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
+        pass  # best-effort cache
 
 
 def find_predictions_csv(eval_stats_path: Path) -> Path | None:
@@ -430,6 +347,8 @@ def latest_predictions_csv(directory: Path) -> Path | None:
 
 
 RANKING_VERSION = 1
+STORED_RANKING_VERSION = 1  # the tie order of the ranking means in eval_metrics: the paper's, as its runs wrote them
+_RANKING_METRICS = {"user_wise_ndcg_at_10", "user_wise_mrr", "user_wise_recall_at_10", "user_wise_precision_at_10"}
 
 
 def load_aggregate_metric(eval_stats_path: Path,
@@ -439,26 +358,23 @@ def load_aggregate_metric(eval_stats_path: Path,
     """Return the *aggregate* (mean over users) value of *metric* for one
     eval-stats record.
 
-    For ``user_wise_auc`` reads directly from ``eval_metrics``. For the two
-    ranking metrics, checks the sidecar JSON first; on miss, computes from
-    the predictions CSV and (optionally) writes back to the sidecar.
-    Returns ``None`` when the inputs needed for computation are missing.
+    ``user_wise_auc`` comes from ``eval_metrics``. The other ranking metrics (_RANKING_METRICS): eval_metrics, else
+    the sidecar, else computed from the predictions CSV (and cached). ``None`` when the inputs are missing.
     """
     em = eval_stats.get("eval_metrics") or {}
     if metric == "user_wise_auc":
         v = em.get("user_wise_auc")
         return float(v) if v is not None else None
 
-    # `user_wise_precision_at_10` is already serialized into
-    # `eval_metrics` by every CF eval-stats writer, so the cheap path
-    # short-circuits here. The other ranking metrics (NDCG@10, MRR,
-    # Recall@10) fall through to the sidecar / CSV path.
+    # stored means use the paper tie order (STORED_RANKING_VERSION); under another RANKING_VERSION
+    # (reproduce_paper.py --ties average) they are recomputed when the predictions exist
     cached_in_em = em.get(metric)
-    if cached_in_em is not None:
+    if cached_in_em is not None and not (
+            metric in _RANKING_METRICS and RANKING_VERSION != STORED_RANKING_VERSION
+            and find_predictions_csv(eval_stats_path) is not None):
         return float(cached_in_em)
 
-    if metric not in {"user_wise_ndcg_at_10", "user_wise_mrr",
-                      "user_wise_recall_at_10", "user_wise_precision_at_10"}:
+    if metric not in _RANKING_METRICS:
         return None
 
     sidecar = sidecar_path_for(eval_stats_path)

@@ -1,12 +1,6 @@
-# Light install: tables and figures from stored results, model selection, the baselines, collaborative
-# filtering and the categorical MLP, job-file dry runs, and the test suite.
-numpy
-pandas
-scipy
-scikit-learn
-matplotlib
-seaborn
-tqdm
-python-dotenv
-implicit
-duckdb
+# Light install, from the repository root: `python -m pip install -r requirements/light.txt`. Dataset directories
+# from the source databases, the baselines (popularity, collaborative filtering, the categorical MLP), tables and
+# figures from stored results, model selection, job-file dry runs, and (with tests.txt) the tests. textprefbench is
+# installed from its folder: it is not on PyPI.
+./textprefbench[baselines,link]
+.

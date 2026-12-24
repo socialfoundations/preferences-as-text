@@ -22,9 +22,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from llms_for_md.pipeline import site_config
+
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "scripts"))
-from utils import site_config  # noqa: E402
 
 PY = sys.executable
 V_1M = "all-selected-models-cf-train-interactions-1M_sel-ndcg-at-10"

@@ -1,4 +1,4 @@
-"""Tests for scripts/utils/htcondor_job.py — HtcondorJob CLI rendering.
+"""Tests for llms_for_md/pipeline/htcondor_job.py — HtcondorJob CLI rendering.
 
 Focus: a ``None`` job-config value must omit its CLI flag entirely, so a
 JSON grid axis such as ``"n_train_interactions": [null, 1000, 3000, ...]``
@@ -22,7 +22,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 def test_none_valued_kwarg_omits_flag_from_command_line():
     """A None-valued kwarg (JSON null) renders no flag at all — not even the
     literal string 'None' — while sibling kwargs still render normally."""
-    from utils.htcondor_job import HtcondorJob
+    from llms_for_md.pipeline.htcondor_job import HtcondorJob
 
     job = HtcondorJob(
         script_path="/x/run.py",
@@ -37,7 +37,7 @@ def test_none_valued_kwarg_omits_flag_from_command_line():
 def test_parse_param_none_is_omitted_but_concrete_values_still_render():
     """parse_param maps None to '' (omit the flag); a concrete value still
     renders the flag normally, so only None is special-cased."""
-    from utils.htcondor_job import HtcondorJob
+    from llms_for_md.pipeline.htcondor_job import HtcondorJob
 
     assert HtcondorJob.parse_param("n_train_interactions", None) == ""
     assert (

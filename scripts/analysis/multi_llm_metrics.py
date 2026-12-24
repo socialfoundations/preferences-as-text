@@ -20,9 +20,7 @@ import pandas as pd
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from llms_for_md.utils.user_wise_metrics import (  # noqa: E402
-    _ndcg_at_k, _precision_at_k, _user_auc, latest_predictions_csv,
-)
+from llms_for_md.utils.user_wise_metrics import latest_predictions_csv, user_metric  # noqa: E402
 import multi_llm_winrate_figures as W  # noqa: E402
 
 V_1M = "all-selected-models-cf-train-interactions-1M_sel-ndcg-at-10"
@@ -53,8 +51,7 @@ COMPONENTS = [
     ("CF (10M interactions)", r"^Collaborative Filtering", "v2"),
     ("Popularity", r"^Popularity", "v1"),
 ]
-METRICS = [("auc", "User-wise AUC", _user_auc), ("p10", "Precision@10", _precision_at_k),
-           ("ndcg", "NDCG@10", _ndcg_at_k)]
+METRICS = [("auc", "User-wise AUC", "auc"), ("p10", "Precision@10", "precision@10"), ("ndcg", "NDCG@10", "ndcg@10")]
 
 
 def run_dirs_from_summary(variant_dir: Path, split: str) -> dict:
@@ -78,7 +75,7 @@ def per_user(pred_csv: str) -> pd.DataFrame:
     for u, g in df.groupby("user_id", sort=False):
         lab = g["label"].to_numpy(dtype=float)
         sc = g["score"].to_numpy(dtype=float)
-        rows[u] = {k: fn(lab, sc) for k, _, fn in METRICS}
+        rows[u] = {k: user_metric(name, lab, sc) for k, _, name in METRICS}
     return pd.DataFrame.from_dict(rows, orient="index")
 
 

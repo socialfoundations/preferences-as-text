@@ -1,10 +1,10 @@
-"""Extended tests for scripts/summarize_best_results.py.
+"""Extended tests for scripts/results/summarize_best_results.py.
 
 Covers functions not tested in test_summarize_best_results.py:
 - _normalize_value, get_config_fingerprint, get_config_description
 - _supervised_tabular_cross_split_fp (incl. val_test_pairs normalization)
 - _is_val_test_pairs, _build_cross_split_test_index, _find_test_match
-- _user_auc, _binned_mean (and _ndcg_at_k via llms_for_md.utils.user_wise_metrics)
+- _user_auc, _binned_mean (and NDCG@k via llms_for_md.utils.user_wise_metrics.user_metric)
 - get_data_fingerprint, _has_any_hash, _oldest_timestamp
 - _stale_db_hash, _get_run_dir, _run_dir_name
 - _dedup_and_group, _best_from_split, _annotate_results
@@ -18,7 +18,6 @@ import numpy as np
 import pytest
 
 from summarize_best_results import (
-    MAX_PROFILE_INTERACTIONS,
     _annotate_results,
     _best_from_split,
     _binned_mean,
@@ -45,7 +44,7 @@ from summarize_best_results import (
     get_config_fingerprint,
     get_data_fingerprint,
 )
-from llms_for_md.utils.user_wise_metrics import _ndcg_at_k  # canonical impl
+from llms_for_md.utils.user_wise_metrics import user_metric
 
 
 # ---------------------------------------------------------------------------
@@ -86,7 +85,7 @@ def _make_suptab_eval_stats(split, auc, scoring="diagonal", vocab=100,
             "vocabulary_size": vocab,
             "regularization_C": C,
             "hidden_layer_sizes": hidden,
-            "train_eval_points_path": f"/fake/{train_path}",
+            "train_pairs": f"/fake/{train_path}",
             "learning_rate_init": 0.001,
             "alpha": 0.0001,
             "max_iter": None,
@@ -248,20 +247,20 @@ class TestGetConfigFingerprint:
         cd = {"class_name": "SupervisedTabularClassifier",
               "scoring_function": "diagonal",
               "vocabulary_size": 100,
-              "train_eval_points_path": "/long/path/to/train_5x.pkl",
+              "train_pairs": "/long/path/to/train_5x.pkl",
               "hidden_layer_sizes": [64]}
         fp = get_config_fingerprint(cd)
         # Should use basename, not full path
-        train_field = [v for k, v in fp if k == "train_eval_points_path"][0]
+        train_field = [v for k, v in fp if k == "train_pairs"][0]
         assert train_field == "train_5x.pkl"
 
     def test_different_paths_same_basename_same_fp(self):
         cd1 = {"class_name": "SupervisedTabularClassifier",
                "scoring_function": "diagonal",
-               "train_eval_points_path": "/path/a/train.pkl"}
+               "train_pairs": "/path/a/train.pkl"}
         cd2 = {"class_name": "SupervisedTabularClassifier",
                "scoring_function": "diagonal",
-               "train_eval_points_path": "/path/b/train.pkl"}
+               "train_pairs": "/path/b/train.pkl"}
         assert get_config_fingerprint(cd1) == get_config_fingerprint(cd2)
 
 
@@ -272,18 +271,18 @@ class TestGetConfigFingerprint:
 class TestSupervisedTabularCrossSplitFp:
     def test_profile_only_stripped(self):
         cd = {"scoring_function": "diagonal", "vocabulary_size": 100,
-              "train_eval_points_path": "/fake/train_5x_profile-only.pkl"}
+              "train_pairs": "/fake/train_5x_profile-only.pkl"}
         fp = _supervised_tabular_cross_split_fp(cd, set())
-        train_field = [v for k, v in fp if k == "train_eval_points_path"][0]
+        train_field = [v for k, v in fp if k == "train_pairs"][0]
         assert "_profile-only" not in train_field
         assert train_field == "train_5x.pkl"
 
     def test_val_test_pairs_normalized(self):
         """val_test_pairs_ prefix is normalized to val_pairs_ for matching."""
         cd_val = {"scoring_function": "diagonal", "vocabulary_size": 100,
-                  "train_eval_points_path": "/fake/val_pairs_5x.pkl"}
+                  "train_pairs": "/fake/val_pairs_5x.pkl"}
         cd_test = {"scoring_function": "diagonal", "vocabulary_size": 100,
-                   "train_eval_points_path": "/fake/val_test_pairs_5x.pkl"}
+                   "train_pairs": "/fake/val_test_pairs_5x.pkl"}
         fp_val = _supervised_tabular_cross_split_fp(cd_val, set())
         fp_test = _supervised_tabular_cross_split_fp(cd_test, set())
         assert fp_val == fp_test
@@ -291,18 +290,18 @@ class TestSupervisedTabularCrossSplitFp:
     def test_profile_only_and_val_test_pairs_both_normalized(self):
         """Val config with _profile-only matches val_test_pairs test config."""
         cd_val = {"scoring_function": "diagonal", "vocabulary_size": 100,
-                  "train_eval_points_path": "/fake/val_pairs_5x_profile-only.pkl"}
+                  "train_pairs": "/fake/val_pairs_5x_profile-only.pkl"}
         cd_test = {"scoring_function": "diagonal", "vocabulary_size": 100,
-                   "train_eval_points_path": "/fake/val_test_pairs_5x.pkl"}
+                   "train_pairs": "/fake/val_test_pairs_5x.pkl"}
         fp_val = _supervised_tabular_cross_split_fp(cd_val, set())
         fp_test = _supervised_tabular_cross_split_fp(cd_test, set())
         assert fp_val == fp_test
 
     def test_unclustered_vocab_normalized(self):
         cd1 = {"scoring_function": "diagonal", "vocabulary_size": 9393,
-               "train_eval_points_path": "/fake/train.pkl"}
+               "train_pairs": "/fake/train.pkl"}
         cd2 = {"scoring_function": "diagonal", "vocabulary_size": 7159,
-               "train_eval_points_path": "/fake/train.pkl"}
+               "train_pairs": "/fake/train.pkl"}
         unclustered = {9393, 7159}
         fp1 = _supervised_tabular_cross_split_fp(cd1, unclustered)
         fp2 = _supervised_tabular_cross_split_fp(cd2, unclustered)
@@ -310,9 +309,9 @@ class TestSupervisedTabularCrossSplitFp:
 
     def test_clustered_vocab_not_normalized(self):
         cd1 = {"scoring_function": "diagonal", "vocabulary_size": 100,
-               "train_eval_points_path": "/fake/train.pkl"}
+               "train_pairs": "/fake/train.pkl"}
         cd2 = {"scoring_function": "diagonal", "vocabulary_size": 200,
-               "train_eval_points_path": "/fake/train.pkl"}
+               "train_pairs": "/fake/train.pkl"}
         # Neither 100 nor 200 in unclustered set
         fp1 = _supervised_tabular_cross_split_fp(cd1, set())
         fp2 = _supervised_tabular_cross_split_fp(cd2, set())
@@ -320,9 +319,9 @@ class TestSupervisedTabularCrossSplitFp:
 
     def test_different_scoring_not_matched(self):
         cd1 = {"scoring_function": "diagonal", "vocabulary_size": 100,
-               "train_eval_points_path": "/fake/train.pkl"}
+               "train_pairs": "/fake/train.pkl"}
         cd2 = {"scoring_function": "bilinear", "vocabulary_size": 100,
-               "train_eval_points_path": "/fake/train.pkl"}
+               "train_pairs": "/fake/train.pkl"}
         fp1 = _supervised_tabular_cross_split_fp(cd1, set())
         fp2 = _supervised_tabular_cross_split_fp(cd2, set())
         assert fp1 != fp2
@@ -335,12 +334,12 @@ class TestSupervisedTabularCrossSplitFp:
 class TestIsValTestPairs:
     def test_val_test_pairs(self):
         entry = {"result": {"classifier_details": {
-            "train_eval_points_path": "/fake/val_test_pairs_5x.pkl"}}}
+            "train_pairs": "/fake/val_test_pairs_5x.pkl"}}}
         assert _is_val_test_pairs(entry) is True
 
     def test_val_pairs(self):
         entry = {"result": {"classifier_details": {
-            "train_eval_points_path": "/fake/val_pairs_5x.pkl"}}}
+            "train_pairs": "/fake/val_pairs_5x.pkl"}}}
         assert _is_val_test_pairs(entry) is False
 
     def test_no_path(self):
@@ -349,7 +348,7 @@ class TestIsValTestPairs:
 
     def test_empty_path(self):
         entry = {"result": {"classifier_details": {
-            "train_eval_points_path": ""}}}
+            "train_pairs": ""}}}
         assert _is_val_test_pairs(entry) is False
 
 
@@ -463,35 +462,35 @@ class TestValTestPairsPreference:
 
 
 # ---------------------------------------------------------------------------
-# _ndcg_at_k
+# NDCG@k
 # ---------------------------------------------------------------------------
 
 class TestNdcgAtK:
     def test_perfect_ranking(self):
         labels = np.array([1, 1, 0, 0])
         scores = np.array([0.9, 0.8, 0.2, 0.1])
-        assert _ndcg_at_k(labels, scores, k=4) == pytest.approx(1.0)
+        assert user_metric("ndcg@4", labels, scores) == pytest.approx(1.0)
 
     def test_worst_ranking(self):
         labels = np.array([0, 0, 1, 1])
         scores = np.array([0.9, 0.8, 0.2, 0.1])
-        assert _ndcg_at_k(labels, scores, k=4) < 1.0
+        assert user_metric("ndcg@4", labels, scores) < 1.0
 
     def test_single_relevant(self):
         labels = np.array([1, 0, 0, 0])
         scores = np.array([0.9, 0.1, 0.1, 0.1])
-        assert _ndcg_at_k(labels, scores, k=4) == pytest.approx(1.0)
+        assert user_metric("ndcg@4", labels, scores) == pytest.approx(1.0)
 
     def test_no_relevant(self):
         labels = np.array([0, 0, 0, 0])
         scores = np.array([0.9, 0.8, 0.2, 0.1])
-        assert _ndcg_at_k(labels, scores, k=4) == 0.0
+        assert user_metric("ndcg@4", labels, scores) == 0.0
 
     def test_k_truncation(self):
         labels = np.array([0, 0, 0, 1])
         scores = np.array([0.9, 0.8, 0.7, 0.6])
         # At k=2, only top-2 are considered, both are 0, so DCG=0
-        assert _ndcg_at_k(labels, scores, k=2) == 0.0
+        assert user_metric("ndcg@2", labels, scores) == 0.0
 
     def test_known_value(self):
         """Check against manually computed NDCG@2."""
@@ -500,7 +499,7 @@ class TestNdcgAtK:
         # DCG@2: (2^1-1)/log2(2) + (2^0-1)/log2(3) = 1.0 + 0.0 = 1.0
         # IDCG@2: (2^1-1)/log2(2) + (2^1-1)/log2(3) = 1.0 + 0.6309 = 1.6309
         expected = 1.0 / 1.6309
-        assert _ndcg_at_k(labels, scores, k=2) == pytest.approx(expected, rel=1e-3)
+        assert user_metric("ndcg@2", labels, scores) == pytest.approx(expected, rel=1e-3)
 
 
 # ---------------------------------------------------------------------------
@@ -945,3 +944,14 @@ class TestSelectedModelsDirname:
         from llms_for_md.utils.user_wise_metrics import selected_models_dirname
         assert (selected_models_dirname("", "user_wise_auc")
                 == "all-selected-models_sel-auc")
+
+
+def test_results_of_the_tag_read_their_training_pairs_key():
+    """Result files written before the unified code name the pairs train_eval_points_path; they match the new
+    ones (train_pairs) by basename."""
+    old = {"class_name": "SupervisedTabularClassifier", "scoring_function": "interaction_mlp",
+           "train_eval_points_path": "/old/val_pairs_random_5x_profile-only.pkl"}
+    new = {"class_name": "SupervisedTabularClassifier", "scoring_function": "interaction_mlp",
+           "train_pairs": "/new/val_pairs_random_5x_profile-only.pkl"}
+    assert get_config_fingerprint(old) == get_config_fingerprint(new)
+    assert _supervised_tabular_cross_split_fp(old, set()) == _supervised_tabular_cross_split_fp(new, set())

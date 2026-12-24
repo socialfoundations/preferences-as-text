@@ -1,4 +1,4 @@
-"""Tests for scripts/summarize_best_results.py."""
+"""Tests for scripts/results/summarize_best_results.py."""
 from __future__ import annotations
 
 import json
@@ -677,7 +677,7 @@ def _make_suptab_eval_stats(split, auc, scoring="diagonal", vocab=100,
             "vocabulary_size": vocab,
             "regularization_C": C,
             "hidden_layer_sizes": hidden,
-            "train_eval_points_path": f"/fake/{train_path}",
+            "train_pairs": f"/fake/{train_path}",
             "learning_rate_init": 0.001,
             "alpha": 0.0001,
             "max_iter": None,

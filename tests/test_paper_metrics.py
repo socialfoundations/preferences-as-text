@@ -1,0 +1,162 @@
+"""The paper's metric helpers on top of `textprefbench.metrics`: the pooled metrics (`llms_for_md.metrics`), the
+per-user files (`utils.user_wise_metrics`) and the figures (`figures.metrics`), against the formulas of the tag
+paper-reproduction (copied below) on tied and untied lists, degenerate users included."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+from sklearn.metrics import roc_auc_score
+from textprefbench.metrics import paper_argsort
+
+from llms_for_md.figures.metrics import expected_calibration_error, get_metric_fn
+from llms_for_md.metrics import compute_metrics
+from llms_for_md.utils.user_wise_metrics import (
+    PACKAGE_NAME,
+    compute_per_user_metric_from_df,
+    paper_user_metrics,
+)
+
+
+def old_ndcg(labels, scores, k=10, *, negated=True):
+    order = paper_argsort(-scores)
+    ranked = labels[order][:k]
+    discounts = np.log2(np.arange(1, ranked.size + 1) + 1)
+    dcg = float(np.sum((2 ** ranked - 1) / discounts))
+    ideal = np.sort(labels)[::-1][:k]
+    idcg = float(np.sum((2 ** ideal - 1) / discounts[:ideal.size]))
+    return dcg / idcg if idcg > 0 else 0.0
+
+
+def old_top(labels, scores, k, negated):
+    return labels[paper_argsort(-scores)][:k] if negated else labels[paper_argsort(scores)[-k:]]
+
+
+def old_precision(labels, scores, k=10, *, negated=True):
+    top = old_top(labels, scores, k, negated)
+    return float(top.sum()) / k if negated else float(top.mean())
+
+
+def old_recall(labels, scores, k=10, *, negated=True):
+    total = float(labels.sum())
+    return float("nan") if total == 0 else float(old_top(labels, scores, k, negated).sum()) / total
+
+
+def old_mrr(labels, scores, *, negated=True):
+    ranked = labels[paper_argsort(-scores)] if negated else labels[paper_argsort(scores)[::-1]]
+    hits = np.where(ranked == 1)[0]
+    return 0.0 if hits.size == 0 else 1.0 / float(hits[0] + 1)
+
+
+def old_auc(labels, scores, *, negated=True):
+    n_pos = int(labels.sum())
+    n_neg = labels.size - n_pos
+    if n_pos == 0 or n_neg == 0:
+        return float("nan")
+    order = np.argsort(scores)
+    ranks = np.empty_like(order, dtype=float)
+    ranks[order] = np.arange(1, labels.size + 1, dtype=float)
+    _, inv, counts = np.unique(scores, return_inverse=True, return_counts=True)
+    if counts.max() > 1:
+        ranks = (np.bincount(inv, weights=ranks) / counts)[inv]
+    return float((ranks[labels == 1].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg))
+
+
+OLD = {"user_wise_auc": old_auc, "user_wise_ndcg_at_10": old_ndcg, "user_wise_mrr": old_mrr,
+       "user_wise_recall_at_10": old_recall, "user_wise_precision_at_10": old_precision}
+FIGURES = {"roc_auc": old_auc, "ndcg_at_10": old_ndcg, "mean_reciprocal_rank": old_mrr,
+           "recall_at_10": old_recall, "precision_at_10": old_precision}
+
+
+def lists(n_lists=400, seed=0):
+    """(labels, scores) of 50-item and shorter lists with many ties, plus users without a positive or a negative."""
+    rng = np.random.RandomState(seed)
+    out = []
+    for k in range(n_lists):
+        n = 50 if k % 4 else int(rng.randint(1, 30))
+        labels = (rng.rand(n) < 0.2).astype(float)
+        if k % 25 == 0:
+            labels[:] = k % 50 == 0
+        scores = np.round(rng.rand(n) * rng.choice([2, 5, 1000])) / 10
+        out.append((labels, scores.astype(np.float32) if k % 3 == 0 else scores))
+    return out
+
+
+def same(a: float, b: float) -> bool:
+    return (np.isnan(a) and np.isnan(b)) or a == b
+
+
+# ── tests ───────────────────────────────────────────────────────────────────
+
+def test_per_user_file_metrics_equal_the_paper_formulas():
+    frames = []
+    for user, (labels, scores) in enumerate(lists()):
+        frames.append(pd.DataFrame({"user_id": f"u{user}", "label": labels, "score": scores}))
+        for name, old in OLD.items():
+            value = paper_user_metrics(labels, scores, (PACKAGE_NAME[name],))[PACKAGE_NAME[name]]
+            assert same(value, old(labels, np.asarray(scores, dtype=float))), (user, name)
+    df = pd.concat(frames, ignore_index=True)
+    for name, old in OLD.items():
+        series = compute_per_user_metric_from_df(df, name)
+        assert series.index.tolist() == [f"u{k}" for k in range(len(frames))]
+        expected = [old(g.label.to_numpy(), g.score.to_numpy()) for _, g in df.groupby("user_id", sort=False)]
+        assert all(same(a, b) for a, b in zip(series.tolist(), expected)), name
+    with pytest.raises(ValueError, match="unsupported metric"):
+        compute_per_user_metric_from_df(df, "user_wise_f1")
+
+
+def test_figure_metrics_equal_the_paper_formulas():
+    for user, (labels, scores) in enumerate(lists(seed=1)):
+        df = pd.DataFrame({"label": labels.astype(int), "score": scores})
+        for name, old in FIGURES.items():
+            value = get_metric_fn(name)(df)
+            if name == "roc_auc":   # the paper's figures took scikit-learn's value
+                expected = (float("nan") if labels.min() == labels.max()
+                            else roc_auc_score(labels, np.asarray(scores, dtype=float)))
+                assert (np.isnan(value) and np.isnan(expected)) or value == pytest.approx(expected, abs=1e-12)
+            else:
+                assert same(value, old(labels, np.asarray(scores, dtype=float), negated=False)), (user, name)
+    df = pd.DataFrame({"label": [1, 0, 1], "score": [0.2, 0.2, 0.9], "class_pred": [0, 0, 1],
+                       "_precomputed_ndcg_at_10": 0.25})
+    assert get_metric_fn("ndcg_at_10")(df) == 0.25
+    assert get_metric_fn("accuracy")(df) == pytest.approx(2 / 3)
+    with pytest.raises(ValueError, match="Invalid metric name"):
+        get_metric_fn("auc")
+
+
+def test_calibration_error():
+    df = pd.DataFrame({"label": [1, 0, 1, 1], "score": [0.95, 0.05, 1.0, 0.55]})
+    # bins [0.0, 0.1): 0.05 vs 0; [0.5, 0.6): 0.55 vs 1; [0.9, 1.0]: 0.975 vs 1
+    assert expected_calibration_error(df) == pytest.approx(0.25 * 0.05 + 0.25 * 0.45 + 0.5 * 0.025)
+
+
+def test_pooled_metrics_precision_at_k_is_the_ascending_tail():
+    """precision_at_10 = mean label of paper_argsort(p)[-10:], as the paper's compute_metrics; the other metrics
+    from the probability pairs."""
+    for labels, scores in lists(seed=2):
+        y_true = np.stack([1 - labels, labels], axis=1).astype(np.int64)
+        y_pred = np.stack([1 - scores, scores], axis=1)
+        res = compute_metrics(y_true, y_pred, precision_at_k=10)
+        assert res["precision_at_10"] == np.mean(labels[paper_argsort(np.asarray(scores))[-10:]])
+        assert list(res) == ["accuracy", "auc", "avg_confidence", "cross_entropy", "precision_at_10"]
+    res = compute_metrics(np.array([[0, 1], [1, 0]]), np.array([[0.4, 0.6], [0.4, 0.6]]))
+    assert res == pytest.approx({"accuracy": 0.5, "auc": 0.5, "avg_confidence": 0.5,
+                                 "cross_entropy": -(np.log(0.6) + np.log(0.4)) / 2})
+    assert np.isnan(compute_metrics(np.array([[0, 1]]), np.array([[0.5, 0.5]]))["auc"])
+
+
+def test_degenerate_users():
+    no_positive, no_negative = np.zeros(12), np.ones(12)
+    scores = np.linspace(0, 1, 12)
+    names = ("auc", "ndcg@10", "mrr", "precision@10", "recall@10")
+    empty = paper_user_metrics(no_positive, scores, names)
+    assert np.isnan(empty["auc"]) and np.isnan(empty["recall@10"])
+    assert (empty["ndcg@10"], empty["mrr"], empty["precision@10"]) == (0.0, 0.0, 0.0)
+    full = paper_user_metrics(no_negative, scores, names)
+    assert np.isnan(full["auc"]) and (full["ndcg@10"], full["mrr"], full["precision@10"]) == (1.0, 1.0, 1.0)
+    assert full["recall@10"] == 10 / 12
+    short = paper_user_metrics(np.ones(4), np.arange(4.0), ("precision@10",))
+    assert short["precision@10"] == 0.4   # negated mode divides by k
+    assert paper_user_metrics(np.ones(4), np.arange(4.0), ("precision@10",), ties="numpy-2.3.5") == {
+        "precision@10": 1.0}
+    assert all(np.isnan(v) for v in paper_user_metrics(np.zeros(0), np.zeros(0), names).values())

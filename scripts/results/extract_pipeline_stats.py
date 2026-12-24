@@ -12,10 +12,11 @@ Numbers collected per dataset:
   ``*_eval_stats.json`` under the best-config run dirs.
 * **CF train interactions** (test split) —
   ``splits.train.interactions_total + splits.test.interactions_profile`` from the
-  step-0 log JSON (produced by ``print_{amazon,goodreads}_eval_data_split_stats.py``).
+  step-0 log JSON (produced by ``scripts/print_split_stats.py``).
 * **SupTab (interaction_mlp) train interactions** —
   ``classifier_details.training_stats.n_positive`` from the best SupTab test run.
-* **LLM test cost** — ``api_stats.total_cost`` from the best LLM test run.
+* **LLM test cost** — ``api_stats.total_cost`` from the best LLM test run; for runs of the package, which
+  record no cost (``total_cost`` null), ``num_api_calls`` and the prompt and completion token totals.
 * **LLM val cost** — same, from the best LLM val run.
 
 Run directories with a ``_STALE-DB-<hash>`` suffix (another database hash) are skipped.
@@ -92,7 +93,7 @@ def _parse_summary_md(summary_path: Path) -> dict[str, str]:
 
     out: dict[str, str] = {}
     # Data rows start 2 lines after header (header + separator)
-    for line in lines[header_idx + 2 :]:
+    for line in lines[header_idx + 2:]:
         if not line.startswith("|") or "---" in line:
             continue
         cells = [c.strip() for c in line.strip("|").split("|")]
@@ -221,6 +222,7 @@ def _extract_dataset(dataset_root: Path,
             out["llm_test_model"] = _model_label(key)
             out["llm_test_cost"] = api.get("total_cost")
             out["llm_test_num_api_calls"] = api.get("num_api_calls")
+            out["llm_test_tokens"] = (api.get("total_prompt_tokens"), api.get("total_completion_tokens"))
             break
 
     # -- LLM val cost ------------------------------------------------------------
@@ -238,6 +240,7 @@ def _extract_dataset(dataset_root: Path,
             out["llm_val_model"] = _model_label(key)
             out["llm_val_cost"] = api.get("total_cost")
             out["llm_val_num_api_calls"] = api.get("num_api_calls")
+            out["llm_val_tokens"] = (api.get("total_prompt_tokens"), api.get("total_completion_tokens"))
             break
 
     # -- CF train interactions from step-0 log JSON ------------------------------
@@ -298,6 +301,21 @@ def _fmt_cost(c: Any) -> str:
     return f"${float(c):,.2f}"
 
 
+def _llm_usage(stats: dict[str, Any], key: str) -> str:
+    """The cost of a finished LLM run; for runs of the package, which record no prices (total_cost null), its API
+    calls and token totals."""
+    cost = stats.get(f"llm_{key}_cost")
+    if cost is not None:
+        return _fmt_cost(cost) + (" (0 API calls, cached)" if cost == 0 else "")
+    calls = stats.get(f"llm_{key}_num_api_calls")
+    prompt, completion = stats.get(f"llm_{key}_tokens") or (None, None)
+    if calls is None:
+        return "cost not recorded"
+    tokens = (f", {_fmt_int(prompt)} prompt and {_fmt_int(completion)} completion tokens"
+              if prompt is not None and completion is not None else "")
+    return f"{_fmt_int(calls)} API calls{tokens} (cost not recorded)"
+
+
 def _render_line(stats: dict[str, Any]) -> str:
     """Render the per-dataset italic stats line."""
     parts: list[str] = []
@@ -323,21 +341,8 @@ def _render_line(stats: dict[str, Any]) -> str:
     elif n_pos:
         parts.append(f"SupTab (interaction_mlp) train interactions {_fmt_int(n_pos)}")
 
-    llm_bits: list[str] = []
-    llm_test_cost = stats.get("llm_test_cost")
-    llm_test_model = stats.get("llm_test_model")
-    if llm_test_model:
-        if llm_test_cost is not None:
-            cost_str = _fmt_cost(llm_test_cost)
-            if llm_test_cost == 0:
-                cost_str += f" (0 API calls, cached)"
-            llm_bits.append(f"test LLM ({llm_test_model}) {cost_str}")
-        else:
-            llm_bits.append(f"test LLM ({llm_test_model}) pending")
-    llm_val_cost = stats.get("llm_val_cost")
-    llm_val_model = stats.get("llm_val_model")
-    if llm_val_model and llm_val_cost is not None:
-        llm_bits.append(f"val LLM ({llm_val_model}) {_fmt_cost(llm_val_cost)}")
+    llm_bits = [f"{key} LLM ({stats[f'llm_{key}_model']}) {_llm_usage(stats, key)}"
+                for key in ("test", "val") if stats.get(f"llm_{key}_model")]
     if llm_bits:
         parts.append("; ".join(llm_bits))
 

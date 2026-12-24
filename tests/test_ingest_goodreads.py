@@ -3,9 +3,10 @@ import gzip
 import json
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
-from llms_for_md.goodreads_data.db import GoodreadsDB
+from llms_for_md.sources import goodreads
 from scripts.tools.ingest_goodreads_data import GENRES, ingest
 
 
@@ -32,20 +33,20 @@ def test_ingest(tmp_path):
     db_path = tmp_path / "goodreads" / "goodreads.db"
     ingest(tmp_path, db_path)
     for genre in GENRES:
-        db = GoodreadsDB(db_path, interactions_table=f"reviews_and_interactions_{genre}",
-                         books_table=f"books_{genre}", authors_table="book_authors")
-        db.initialize()
-        assert set(db.interactions_map) == {"r", "s"}
-        assert db.interactions_map["r"].review_text == "Full review"
-        assert db.interactions_map["s"].review_text is None
-        assert db.items_map["01"].authors[0].name == "Author"
-        assert db.items_map["01"].genres == ["fiction"]
+        source = goodreads.load(db_path, genre)
+        reviews = source.interactions.set_index("review_id")
+        assert set(reviews.index) == {"r", "s"}
+        assert reviews.review_text["r"] == "Full review"
+        assert pd.isna(reviews.review_text["s"])
+        books = source.items.set_index("item_id")
+        assert books.authors["01"] == [{"author_id": "a"}] and source.authors == {"a": "Author"}
+        assert books.genres["01"] == {"fiction": 3}
     with pytest.raises(FileExistsError):
         ingest(tmp_path, db_path)
 
 
 def test_paper_download_list():
-    urls = (Path(__file__).parents[1] / "llms_for_md/goodreads_data/urls.txt").read_text().splitlines()
+    urls = (Path(__file__).parents[1] / "llms_for_md/sources/goodreads_urls.txt").read_text().splitlines()
     expected = {"book_authors", "book_genres_initial", "reviews_dedup"}
     expected.update(f"{table}_{genre}" for table in ("books", "interactions") for genre in GENRES)
     assert {Path(url).name for url in urls} == {f"goodreads_{name}.json.gz" for name in expected}

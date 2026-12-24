@@ -1,4 +1,4 @@
-"""Plotting entrypoints that reuse utils.plotting helpers."""
+"""Plotting entrypoints that reuse llms_for_md.figures.plotting helpers."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,7 +9,7 @@ import pandas as pd
 from matplotlib import pyplot as plt
 import seaborn as sns
 
-from utils import plotting
+from llms_for_md.figures import plotting
 
 
 DEFAULT_MODEL_PLOT_ORDER: list[str] = [
@@ -351,6 +351,7 @@ def _resolve_plot_order(
             ordered_labels.append(pretty_label)
 
     return ordered_labels
+
 
 def build_profile_windows(
     *,
@@ -1252,6 +1253,7 @@ def plot_metric_moving_average_multiple_datasets(
 
     if savefig:
         output_dir = images_dir or bundles[0].images_dir
+
         def _shorten_dataset_name(name: str) -> str:
             if name.startswith("goodreads_"):
                 return name.replace("goodreads_", "", 1)
@@ -2071,6 +2073,7 @@ def plot_barplots_multiple_datasets(
 
     if savefig:
         output_dir = images_dir or bundles[0].images_dir
+
         def _shorten_dataset_name(name: str) -> str:
             if name.startswith("goodreads_"):
                 return name.replace("goodreads_", "", 1)
@@ -2624,95 +2627,6 @@ def plot_barplots_all_users_multiple_datasets(
     return fig, axes
 
 
-def plot_metric_cumulative(
-    bundle: plotting.ResultsBundle,
-    *,
-    metric_name: str = "roc_auc",
-    max_interactions: int = 80,
-    model_names: Iterable[str] | None = None,
-    plot_user_counts: bool = True,
-    savefig: bool = True,
-    fig_ax: tuple[plt.Figure, plt.Axes] | None = None,
-    legend_loc: str = "lower right",
-    cumulative_direction: str = "right",
-    plot_line: bool = False,
-    plot_scatter: bool = True,
-    plot_scatter_line: bool = True,
-    ylim: tuple[float, float] | None = None,
-    figsize: tuple[float, float] | None = None,
-) -> tuple[plt.Axes, ...]:
-    """Plot cumulative metric performance for users with k or more interactions.
-
-    Parameters
-    ----------
-    bundle : ResultsBundle
-        Loaded results bundle.
-    metric_name : str, default="roc_auc"
-        Metric name to compute.
-    max_interactions : int, default=80
-        Maximum number of interactions to plot.
-    model_names : iterable of str or None, default=None
-        Optional subset of models to plot.
-    plot_user_counts : bool, default=True
-        Whether to show user counts on secondary axis.
-    savefig : bool, default=True
-        Whether to save the plot.
-    fig_ax : tuple or None, default=None
-        Existing (fig, ax) tuple.
-    legend_loc : str, default="lower right"
-        Legend location.
-    cumulative_direction : str, default="right"
-        "right" for k or more, "left" for k or fewer.
-    plot_line : bool, default=False
-        Whether to draw a line through points.
-    plot_scatter : bool, default=True
-        Whether to draw scatter points.
-    plot_scatter_line : bool, default=True
-        Whether to draw a light line through scatter points.
-    ylim : tuple of float or None, default=None
-        Y-axis limits. If None, uses dataset/metric-specific defaults.
-    figsize : tuple of float or None, default=None
-        Figure size.
-
-    Returns
-    -------
-    tuple
-        Axis objects for the plot.
-    """
-    plotting.apply_plot_theme()
-
-    model_preds = _select_model_preds(bundle.model_predictions, model_names)
-
-    # Resolve ylim from dataset/metric defaults if not provided
-    if ylim is None:
-        include_ensembles = plotting.has_ensemble_models(model_preds.keys())
-        ylim = plotting.get_dataset_metric_ylim(
-            bundle.dataset_name, metric_name, include_ensembles=include_ensembles
-        )
-
-    return plotting.plot_models_performance_by_number_of_interactions_cumulative_usercentric(
-        model_preds,
-        metric_name=metric_name,
-        max_interactions=max_interactions,
-        plot_user_counts=plot_user_counts,
-        savefig=savefig,
-        fig_ax=fig_ax,
-        legend_loc=legend_loc,
-        cumulative_direction=cumulative_direction,
-        plot_line=plot_line,
-        plot_scatter=plot_scatter,
-        plot_scatter_line=plot_scatter_line,
-        ylim=ylim,
-        figsize=figsize,
-        pretty_model_names=bundle.pretty_model_names,
-        model_color=bundle.model_color,
-        model_line_style=bundle.model_line_style,
-        model_marker=bundle.model_marker,
-        images_dir=bundle.images_dir,
-        eval_split=bundle.eval_split,
-    )
-
-
 def _resolve_main_keys(
     initial_dataset: str,
     *,
@@ -2857,7 +2771,8 @@ def run_goodreads_plots(
         # ### PAPER PLOTS ###
         # ## BAR PLOTS ##
         # 1st page plot: barplots comparing Fantasy vs History vs Mystery with short/long profile splits
-        _try_plot("first-page barplots", plot_barplots_multiple_datasets,
+        _try_plot(
+            "first-page barplots", plot_barplots_multiple_datasets,
             datasets=datasets,
             dataset_labels=dataset_labels,
             metric_name=metric_name,
@@ -2875,7 +2790,8 @@ def run_goodreads_plots(
         )
 
         # Barplot with all ensembles
-        _try_plot("all-ensembles barplots", plot_barplots_multiple_datasets,
+        _try_plot(
+            "all-ensembles barplots", plot_barplots_multiple_datasets,
             datasets=datasets,
             dataset_labels=dataset_labels,
             metric_name=metric_name,
@@ -2895,7 +2811,8 @@ def run_goodreads_plots(
         )
 
         # NDCG@10 barplots: Interactions vs Categorical vs Text vs full ensemble
-        _try_plot("ndcg-at-10 barplots", plot_barplots_multiple_datasets,
+        _try_plot(
+            "ndcg-at-10 barplots", plot_barplots_multiple_datasets,
             datasets=datasets,
             dataset_labels=dataset_labels,
             metric_name="ndcg_at_10",
@@ -2920,7 +2837,8 @@ def run_goodreads_plots(
         )
 
         # Precision@10 barplots
-        _try_plot("precision-at-10 barplots", plot_barplots_multiple_datasets,
+        _try_plot(
+            "precision-at-10 barplots", plot_barplots_multiple_datasets,
             datasets=datasets,
             dataset_labels=dataset_labels,
             metric_name="precision_at_10",
@@ -2945,7 +2863,8 @@ def run_goodreads_plots(
         )
 
         # MRR barplots
-        _try_plot("mrr barplots", plot_barplots_multiple_datasets,
+        _try_plot(
+            "mrr barplots", plot_barplots_multiple_datasets,
             datasets=datasets,
             dataset_labels=dataset_labels,
             metric_name="mean_reciprocal_rank",
@@ -2970,7 +2889,8 @@ def run_goodreads_plots(
         )
 
         # Recall @ 10
-        _try_plot("recall-at-10 barplots", plot_barplots_multiple_datasets,
+        _try_plot(
+            "recall-at-10 barplots", plot_barplots_multiple_datasets,
             datasets=datasets,
             dataset_labels=dataset_labels,
             metric_name="recall_at_10",
@@ -2998,7 +2918,8 @@ def run_goodreads_plots(
         # ### ### ###
 
         # 2nd page plot: moving averages across datasets (LLM vs Interactions + Popularity)
-        _try_plot("text-vs-interactions moving avg", plot_metric_moving_average_multiple_datasets,
+        _try_plot(
+            "text-vs-interactions moving avg", plot_metric_moving_average_multiple_datasets,
             datasets=datasets,
             dataset_labels=dataset_labels,
             metric_name=metric_name,
@@ -3020,7 +2941,8 @@ def run_goodreads_plots(
         )
 
         # 3rd page plot: moving averages across datasets (LLM vs Categorical + Popularity)
-        _try_plot("text-vs-tabular moving avg", plot_metric_moving_average_text_vs_tabular,
+        _try_plot(
+            "text-vs-tabular moving avg", plot_metric_moving_average_text_vs_tabular,
             datasets=datasets,
             dataset_labels=dataset_labels,
             metric_name=metric_name,
@@ -3036,7 +2958,8 @@ def run_goodreads_plots(
         )
 
         # Longer horizon plot
-        _try_plot("all-models long-horizon moving avg", plot_metric_moving_average_multiple_datasets,
+        _try_plot(
+            "all-models long-horizon moving avg", plot_metric_moving_average_multiple_datasets,
             datasets=datasets,
             dataset_labels=dataset_labels,
             metric_name=metric_name,

@@ -1,0 +1,735 @@
+"""The paper's entry points under scripts/ end to end on the Goodreads fixture DB: build a dataset directory, write
+profiles (fake API client), tag the items (fake embedder), draw training pairs, evaluate every model, print the
+split statistics and cluster the tags."""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import numpy as np
+import pandas as pd
+import pytest
+from textprefbench import datasets, fileio, identity, tags, testing
+from textprefbench.data import Benchmark
+from textprefbench.errors import counted
+from textprefbench.llm.backends import estimate_tokens
+from textprefbench.text import prompts
+
+import _goodreads_fixtures as fx
+import build_dataset
+import cluster_user_tags_validation_fit
+import generate_item_tags
+import generate_profiles
+import generate_train_tabular_pairs
+import import_paper_profiles
+import print_split_stats
+import run_eval
+from llms_for_md import protocol
+from llms_for_md.pipeline import eval_artifacts
+from llms_for_md.sources import goodreads
+
+DATASET = f"goodreads_{fx.GENRE}"
+CAPS = (150, 60)
+SPLIT_ARGS = fx.split_args()
+CF_PARAMS = [f"--param={key}={value}" for key, value in fx.CF_PARAMS.items()]
+VOCABULARY = ("adventure", "history", "mystery", "poetry", "romance", "science")
+
+
+def split_config() -> protocol.SplitConfig:
+    return build_dataset.split_config(build_dataset.build_parser().parse_args(
+        ["--db-path", "x", "--category", fx.GENRE, "--dataset", DATASET, "--out", "x", *SPLIT_ARGS]))
+
+
+def build(db: Path, out: Path, *extra: str) -> int:
+    return build_dataset.main(["--db-path", str(db), "--category", fx.GENRE, "--dataset", DATASET, "--out", str(out),
+                               *SPLIT_ARGS, "--log-level", "WARNING", *extra])
+
+
+class FakeEmbedder:
+    """Deterministic unit vectors from the words of a text (a stand-in for a sentence-transformers model)."""
+
+    def encode(self, texts, *, prompt=None, batch_size=32, show_progress_bar=False, normalize_embeddings=True,
+               convert_to_numpy=True):
+        rows = []
+        for text in texts:
+            vector = np.zeros(16)
+            for word in text.lower().split():
+                vector[int(hashlib.sha256(word.encode()).hexdigest(), 16) % 16] += 1.0
+            vector[0] += 1e-3   # never a zero row
+            rows.append(vector / np.linalg.norm(vector))
+        return np.asarray(rows, dtype=np.float32)
+
+
+def fake_api(monkeypatch, reply) -> list:
+    """Install a fake `llm_api_client` whose clients answer every request with `reply(messages)`; returns the
+    request list."""
+    from textprefbench.llm import api
+
+    requests: list = []
+
+    def make(**options):
+        def answer(kwargs: dict):
+            requests.append(kwargs)
+            return testing.fake_completion(reply(kwargs["messages"]))
+        return testing.FakeAPIClient(answer)
+
+    module = ModuleType("llm_api_client")
+    module.APIClient = make
+    monkeypatch.setitem(sys.modules, "llm_api_client", module)
+    monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
+    return requests
+
+
+def profile_replies():
+    """Replies with a profile whose tags depend on the user's profiler input, except for the first user asked,
+    who never gets a tag list (a failed profile)."""
+    failing: list[str] = []
+
+    def reply(messages) -> str:
+        text = messages[-1]["content"]
+        if not failing:
+            failing.append(text)
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        first, second = VOCABULARY[int(digest[:4], 16) % 6], VOCABULARY[int(digest[4:8], 16) % 6]
+        return f"This reader likes {first}." if text == failing[0] else f"Likes {first}.\n\n[{first}, {second}]"
+    return reply
+
+
+def profile(out: Path, run_dir: Path, *extra: str, split: str = "test") -> int:
+    return generate_profiles.main(["--dataset-dir", str(out), "--dataset", DATASET, "--split", split,
+                                   "--model", "azure/fake-model", "--run-dir", str(run_dir), "--workers", "1",
+                                   "--log-level", "WARNING", *extra])
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory) -> dict:
+    """The fixture DB, a dataset directory with both train caps, profiles of both splits and item tags."""
+    root = tmp_path_factory.mktemp("scripts")
+    db = root / "fixture.db"
+    fx.build_fixture_db(db)
+    out = root / "dataset"
+    caps = ["--train-cap", "n_train_interactions=" + ",".join(map(str, CAPS))]
+    assert build(db, out, *caps) == 0
+    printed = io.StringIO()
+    with pytest.MonkeyPatch.context() as patch, contextlib.redirect_stdout(printed):
+        for split in ("train", "test"):
+            fake_api(patch, profile_replies())
+            assert profile(out, root / f"run_{split}", split=split) == 0
+        patch.setattr(generate_item_tags.tags, "load_embedder", lambda *args, **kwargs: FakeEmbedder())
+        assert generate_item_tags.main(["--dataset-dir", str(out), "--dataset", DATASET, "--k", "3",
+                                        "--log-level", "WARNING"]) == 0
+    return {"root": root, "db": db, "out": out, "printed": printed.getvalue()}
+
+
+def test_build_dataset_is_the_protocol(built, tmp_path):
+    """The script's directory holds the protocol's tables (the paper's draws) and the pool users of each cap."""
+    source = goodreads.load(built["db"], fx.GENRE)
+    expected = protocol.build_dataset(source, DATASET, tmp_path / "direct", split_config=split_config(),
+                                      candidate_config=protocol.CandidateConfig(n_users=None))
+    for table, split in (("candidates", "train"), ("candidates", "test"), ("interactions", "pool"),
+                         ("profiler_inputs", "test"), ("item_text", "items")):
+        rel = datasets.table_path(DATASET, table, split)
+        assert identity.table_digest(built["out"] / rel) == identity.table_digest(expected / rel), rel
+    bench = Benchmark(built["out"])
+    config = split_config()
+    rng = np.random.RandomState(config.seed)
+    split = protocol.split_users(source, config, rng)
+    for cap in CAPS:
+        users = bench.table(DATASET, "train_caps", f"n_train_interactions-{cap}").user_id.tolist()
+        assert users == protocol.train_cap(source, split, config, n_train_interactions=cap).tolist()
+    for which in ("train", "test"):   # heldout: every held-out interaction of the users with candidates
+        heldout = bench.table(DATASET, "heldout", which)
+        drawn = set(bench.table(DATASET, "candidates", which).user_id)
+        expected = split.eval.loc[split.eval.user_id.astype(str).isin(drawn), ["user_id", "item_id"]].astype(str)
+        assert heldout.astype(str).values.tolist() == expected.drop_duplicates().values.tolist()
+        hits = bench.table(DATASET, "candidates", which).query("label == 1")
+        assert set(map(tuple, hits[["user_id", "item_id"]].to_numpy())) <= set(map(tuple, heldout.to_numpy()))
+
+
+def test_build_dataset_adds_heldout_to_an_older_directory(built, tmp_path, capsys):
+    """A directory without the heldout tables is refused by the pairs script;
+    the same build command again adds them and keeps the other tables."""
+    source = goodreads.load(built["db"], fx.GENRE)
+    old = protocol.build_dataset(source, DATASET, tmp_path / "old", split_config=split_config(),
+                                 candidate_config=protocol.CandidateConfig(n_users=None))
+    before = json.loads((old / "MANIFEST.json").read_text())["files"]
+    assert generate_train_tabular_pairs.main(["--dataset-dir", str(old), "--dataset", DATASET, "--output-path",
+                                              str(tmp_path / "pairs"), "--user-source", "validation_test"]) == 2
+    assert "no heldout table of train, test" in capsys.readouterr().err
+    assert build(built["db"], old) == 0
+    after = json.loads((old / "MANIFEST.json").read_text())["files"]
+    assert {rel: after[rel] for rel in before} == before
+    heldout = {datasets.table_path(DATASET, "heldout", which) for which in ("train", "test")}
+    assert {rel for rel in after if "/heldout/" in rel} == heldout
+
+
+def test_profiles_and_item_tags(built, capsys):
+    bench = Benchmark(built["out"])
+    for split in ("train", "test"):
+        profiles = bench.table(DATASET, "profiles", split)
+        inputs = bench.profiler_inputs(DATASET, split)
+        assert set(profiles.user_id) <= set(inputs.index) and len(profiles)
+        assert profiles.user_id.tolist() == [u for u in inputs.index if u in set(profiles.user_id)]  # file order
+        assert profiles.writer_model.eq("azure/fake-model").all()
+        assert all(set(tags) <= set(VOCABULARY) for tags in profiles.tags)
+        assert len(profiles) == len(inputs) - 1   # the failed profile
+        assert profiles.profile_text.str.startswith("Likes ").all()
+        vocabulary = sorted({tag for tags in profiles.tags for tag in tags})
+        item_tags = bench.item_tags(DATASET, split)
+        assert len(item_tags) == len(bench.items(DATASET))
+        assert all(len(tags) == min(3, len(vocabulary)) and set(tags) <= set(vocabulary) for tags in item_tags)
+
+
+def test_profiles_resume_without_requests(built, monkeypatch, tmp_path):
+    """A second run on a finished run folder sends nothing and writes the same table (kept as is)."""
+    requests = fake_api(monkeypatch, profile_replies())
+    assert profile(built["out"], built["root"] / "run_test") == 0
+    assert requests == []
+
+
+def test_profiles_shorten_the_prompts_over_the_limit(built, tmp_path, monkeypatch, capsys):
+    """Prompts over the limit are shortened, counted with the API backend's byte estimate: no request exceeds it,
+    the answer rows and the run record it, and the summary counts the users shortened."""
+    assert build(built["db"], tmp_path / "dataset") == 0
+    inputs = Benchmark(tmp_path / "dataset").profiler_inputs(DATASET, "test")
+    tokens = sorted(estimate_tokens(prompts.profiler_chat(DATASET, text)) for text in inputs)
+    limit = tokens[len(tokens) // 2]
+    requests = fake_api(monkeypatch, profile_replies())
+    assert profile(tmp_path / "dataset", tmp_path / "run", "--set", f"profile.max_prompt_tokens={limit}") == 0
+    assert max(estimate_tokens(request["messages"]) for request in requests) <= limit
+    part = tmp_path / "run" / DATASET / "test" / "part-0-of-1"
+    run = json.loads((part / "run.json").read_text())
+    assert (run["max_prompt_tokens"], run["token_estimate"]) == (limit, "utf8_bytes/4.4")
+    fitted = {row["user_id"] for row in fileio.read_jsonl(part / "answers.jsonl") if "fitted" in row}
+    assert fitted and f"; {counted(len(fitted), 'user')} with shortened profiler inputs" in capsys.readouterr().out
+
+
+def test_profiles_test_run_writes_no_table(built, tmp_path, monkeypatch, capsys):
+    """--max-users is a test run: its replies stay in the run folder and the directory keeps no profiles table, so
+    the full run that follows can write its own."""
+    assert build(built["db"], tmp_path / "dataset") == 0
+    fake_api(monkeypatch, profile_replies())
+    assert profile(tmp_path / "dataset", tmp_path / "test_run", "--max-users", "2") == 0
+    assert "no table was written" in capsys.readouterr().out
+    manifest = Benchmark(tmp_path / "dataset").manifest["files"]
+    assert datasets.table_path(DATASET, "profiles", "test") not in manifest
+    fake_api(monkeypatch, profile_replies())
+    assert profile(tmp_path / "dataset", tmp_path / "full_run") == 0
+    profiles = Benchmark(tmp_path / "dataset").table(DATASET, "profiles", "test")
+    assert len(profiles) == len(Benchmark(tmp_path / "dataset").profiler_inputs(DATASET, "test")) - 1
+
+
+def test_profiles_table_written_once_refused_before_requests(built, monkeypatch, tmp_path, capsys):
+    """A new run on a directory that holds the split's profiles stops before its first request (the table could
+    not be stored) and names the way out."""
+    requests = fake_api(monkeypatch, profile_replies())
+    assert profile(built["out"], tmp_path / "another_run") == 2
+    assert requests == []
+    err = capsys.readouterr().err
+    assert "already holds the profiles" in err and "nothing was sent" in err and "build_dataset.py" in err
+
+
+def test_profiles_refusals_name_a_new_run_folder(built, monkeypatch, tmp_path, capsys):
+    """The advice names a run folder, not the package's --out: for no profile at all (with a larger --attempts,
+    which is part of a run's identity), and for a resume with another prompt limit."""
+    assert build(built["db"], tmp_path / "dataset") == 0
+    fake_api(monkeypatch, lambda messages: "No tag list here.")
+    assert profile(tmp_path / "dataset", tmp_path / "run") == 2
+    assert "profile again with more --attempts into a new run folder" in capsys.readouterr().err
+    assert profile(tmp_path / "dataset", tmp_path / "run", "--set", "max_prompt_tokens=0") == 2
+    err = capsys.readouterr().err
+    assert "a different token_estimate, max_prompt_tokens" in err and "use one run folder per run" in err, err
+    assert "--out" not in err
+
+
+def test_profiles_take_the_settings_of_the_profile_task(built, monkeypatch, tmp_path):
+    """`--set profile.KEY=VALUE` (the package's syntax for the profile task only) reaches the requests."""
+    assert build(built["db"], tmp_path / "dataset") == 0
+    requests = fake_api(monkeypatch, profile_replies())
+    assert profile(tmp_path / "dataset", tmp_path / "run", "--set", "profile.request.max_completion_tokens=9000") == 0
+    assert requests and {kwargs.get("max_completion_tokens") for kwargs in requests} == {9000}
+
+
+def test_profiles_ask_four_times_as_the_paper(built, monkeypatch, tmp_path):
+    """The paper asked up to three more times after a reply without tags (max_retries_invalid_answers=3): a user who
+    never gets tags is asked 4 times, every other user once."""
+    assert generate_profiles.build_parser().get_default("attempts") == generate_profiles.PROFILE_ATTEMPTS == 4
+    assert build(built["db"], tmp_path / "dataset") == 0
+    requests = fake_api(monkeypatch, profile_replies())
+    assert profile(tmp_path / "dataset", tmp_path / "run") == 0
+    asked = pd.Series([kwargs["messages"][-1]["content"] for kwargs in requests]).value_counts()
+    assert sorted(asked.tolist(), reverse=True) == [4] + [1] * (len(asked) - 1)
+
+
+def test_item_tags_written_once_refused_before_the_model(built, monkeypatch, capsys):
+    def load(*args, **kwargs):
+        raise AssertionError("the model was loaded")
+    monkeypatch.setattr(generate_item_tags.tags, "load_embedder", load)
+    assert generate_item_tags.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--k", "4",
+                                    "--log-level", "WARNING"]) == 2
+    assert "already holds the item tags" in capsys.readouterr().err
+
+
+def test_profiles_from_rebuilds_for_the_profiled_users(built, tmp_path, capsys):
+    """A user with candidates and no profile: the script names the rebuild; --profiles-from draws candidates only
+    for the profiled users (the paper's filter) and copies the profiles over."""
+    first = Benchmark(built["out"])
+    assert "--profiles-from" in built["printed"]
+    assert build(built["db"], tmp_path / "again", "--profiles-from", str(built["out"])) == 0
+    again = Benchmark(tmp_path / "again")
+    for split in ("train", "test"):
+        profiled = set(first.table(DATASET, "profiles", split).user_id)
+        drawn = set(again.table(DATASET, "candidates", split).user_id)
+        assert drawn <= profiled
+        assert again.table(DATASET, "profiles", split).equals(first.table(DATASET, "profiles", split))
+    assert build(built["db"], built["out"], "--profiles-from", str(built["out"])) == 2
+
+
+def test_profiles_from_refuses_profiles_of_another_split(built, tmp_path, capsys):
+    """Another seed or other split arguments give other profiler inputs: refused before anything is written."""
+    for n, changed in enumerate((["--seed", "7"], ["--seed", "99"], ["--n-profile-users", "2"])):
+        out = tmp_path / f"again_{n}"
+        assert build(built["db"], out, *changed, "--profiles-from", str(built["out"])) == 2   # last value wins
+        assert "other profiler inputs" in capsys.readouterr().err
+        assert not (out / "MANIFEST.json").exists()
+
+
+def test_profiles_from_needs_both_splits_and_rows(built, tmp_path, capsys):
+    """A directory with the profiles of one split is refused unless --allow-missing-split (that split then has no
+    profile filter); an empty profiles table is refused."""
+    assert build(built["db"], tmp_path / "first") == 0
+    copied = Benchmark(built["out"]).table(DATASET, "profiles", "test")
+    datasets.write_dataset(tmp_path / "first", DATASET, {("profiles", "test"): copied})
+    assert build(built["db"], tmp_path / "b", "--profiles-from", str(tmp_path / "first")) == 2
+    assert "--allow-missing-split" in capsys.readouterr().err
+    assert build(built["db"], tmp_path / "c", "--allow-missing-split") == 2
+    assert build(built["db"], tmp_path / "d", "--profiles-from", str(tmp_path / "first"),
+                 "--allow-missing-split") == 0
+    again, plain = Benchmark(tmp_path / "d"), Benchmark(tmp_path / "first")
+    assert set(again.table(DATASET, "candidates", "test").user_id) <= set(copied.user_id)
+    assert again.table(DATASET, "candidates", "train").equals(plain.table(DATASET, "candidates", "train"))
+    assert datasets.table_path(DATASET, "profiles", "train") not in again.manifest["files"]
+    assert build(built["db"], tmp_path / "empty") == 0
+    datasets.write_dataset(tmp_path / "empty", DATASET, {("profiles", which): copied.iloc[:0]
+                                                         for which in ("train", "test")})
+    capsys.readouterr()
+    assert build(built["db"], tmp_path / "e", "--profiles-from", str(tmp_path / "empty")) == 2
+    assert "empty profiles table" in capsys.readouterr().err
+
+
+def evaluate(built, tmp_path: Path, name: str, *args: str) -> dict:
+    results = tmp_path / name
+    assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--results-dir", str(results),
+                          *args]) == 0
+    (stats_file,) = results.glob("*_eval_stats.json")
+    assert len(list(results.glob("*_predictions.csv"))) == len(list(results.glob("*_eval.log"))) == 1
+    return json.loads(stats_file.read_text())
+
+
+def test_run_eval_equals_evaluate(built, tmp_path):
+    """The script is `eval_artifacts.evaluate` with the job's parameters: the seed of seeded models, the train cap
+    of its table, n_train_interactions in data_details."""
+    bench = Benchmark(built["out"])
+    stats = evaluate(built, tmp_path, "cf", "--split", "test", "--model", "collaborative_filtering_baseline",
+                     *CF_PARAMS, "--n-train-interactions", "60")
+    users = bench.table(DATASET, "train_caps", "n_train_interactions-60").user_id.tolist()
+    params = dict(fx.CF_PARAMS)
+    direct = eval_artifacts.evaluate("collaborative_filtering_baseline", bench, DATASET, "test",
+                                     {**params, "seed": 123, "train_users": users}, results_dir=tmp_path / "direct",
+                                     data_details={"n_train_interactions": 60})
+    assert stats["eval_metrics"] == direct["eval_metrics"]
+    assert stats["data_details"]["n_train_interactions"] == 60
+    assert stats["data_details"]["n_train_users_actual"] == len(users)
+    random_stats = evaluate(built, tmp_path, "random", "--split", "train", "--model", "random_baseline",
+                            "--seed", "7")
+    assert random_stats["classifier_details"]["seed"] == 7 and random_stats["eval_split"] == "validation"
+    popularity = evaluate(built, tmp_path, "pop", "--split", "test", "--model", "review_count_baseline",
+                          "--n-eval-users", "2")
+    assert popularity["data_details"]["n_eval_users"] == 2
+
+
+@pytest.mark.parametrize("args, message", [
+    (["--model", "random_baseline", "--n-train-interactions", "60"], "takes no train cap"),
+    (["--model", "review_count_baseline", "--n-train-interactions", "61"], "no train_caps table"),
+    (["--model", "review_count_baseline", "--param", "seed=7"], "takes no parameter seed"),
+    (["--model", "collaborative_filtering_baseline", "--n-train-interactions", "60", "--param", "train_users=[]"],
+     "not as --param"),
+    (["--model", "unknown_baseline"], "unknown model"),
+])
+def test_run_eval_refusals(built, tmp_path, capsys, args, message):
+    assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
+                          "--results-dir", str(tmp_path), *args]) == 2
+    assert message in capsys.readouterr().err
+    assert not list(tmp_path.glob("*_eval_stats.json"))
+
+
+@pytest.fixture(scope="module")
+def profiled(tmp_path_factory) -> tuple[Path, str]:
+    """A dataset directory whose candidate users all have profiles (the golden test's), and its dataset name."""
+    from test_experiments import _fixture_dir
+
+    bench, _ = _fixture_dir(tmp_path_factory.mktemp("profiled"))
+    return bench.root, bench.datasets[0]
+
+
+def llm_argv(profiled, results: Path, run_dir: Path, *extra: str) -> list[str]:
+    return ["--dataset-dir", str(profiled[0]), "--dataset", profiled[1], "--split", "test", "--results-dir",
+            str(results), "--model", "azure/fake-model", "--run-dir", str(run_dir), "--param", "workers=1", *extra]
+
+
+def lock_of_another_node(run_dir: Path, dataset: str) -> None:
+    """The lock a job left when it was killed on another execute node."""
+    from textprefbench.llm import store
+
+    folder = run_dir / dataset / "test" / "part-0-of-1"
+    folder.mkdir(parents=True)
+    (folder / store.LOCK).write_text(json.dumps({"host": "other-node", "pid": 1, "started": "2026-01-01T00:00:00Z"}))
+
+
+def test_llm_scripts_take_over_a_lock_with_steal_lock(built, profiled, tmp_path, monkeypatch, capsys):
+    fake_api(monkeypatch, lambda messages: "[[7]]")
+    lock_of_another_node(tmp_path / "scores", profiled[1])
+    assert run_eval.main(llm_argv(profiled, tmp_path / "r", tmp_path / "scores")) == 2
+    assert "is written by other-node pid 1" in capsys.readouterr().err
+    assert run_eval.main(llm_argv(profiled, tmp_path / "r", tmp_path / "scores", "--steal-lock")) == 0
+    assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
+                          "--results-dir", str(tmp_path / "pop"), "--model", "review_count_baseline",
+                          "--steal-lock"]) == 2
+    assert "steal_lock is for the run folders of API LLMs" in capsys.readouterr().err
+    fake_api(monkeypatch, profile_replies())
+    lock_of_another_node(tmp_path / "profiles", DATASET)
+    assert profile(built["out"], tmp_path / "profiles", "--max-users", "2") == 2
+    assert profile(built["out"], tmp_path / "profiles", "--max-users", "2", "--steal-lock") == 0
+
+
+def test_a_stopped_llm_eval_exits_with_3(profiled, tmp_path, monkeypatch, capsys):
+    """--param max_requests stops the run: a resumable stop (3), not an input error (2)."""
+    fake_api(monkeypatch, lambda messages: "[[7]]")
+    assert run_eval.main(llm_argv(profiled, tmp_path / "r", tmp_path / "run", "--param", "max_requests=1")) == 3
+    assert "--max-requests reached" in capsys.readouterr().err
+
+
+SIGTERMED = """
+import sys, time
+from types import ModuleType
+from textprefbench import testing
+
+def answer(kwargs):
+    time.sleep(0.2)
+    return testing.fake_completion("[[6]]")
+
+module = ModuleType("llm_api_client")
+module.APIClient = lambda **options: testing.FakeAPIClient(answer)
+sys.modules["llm_api_client"] = module
+sys.path.insert(0, sys.argv[1])
+import run_eval
+sys.exit(run_eval.main(sys.argv[2:]))
+"""
+
+
+def test_a_sigtermed_llm_eval_leaves_no_lock(profiled, tmp_path, monkeypatch):
+    """condor_rm or an eviction sends SIGTERM: the script exits with 3 through its `finally` blocks, so the run
+    folder keeps no lock and the job resumes on any node."""
+    import os
+    import signal
+    import subprocess
+    import time
+
+    repo = Path(__file__).resolve().parents[1]
+    script = tmp_path / "child.py"
+    script.write_text(SIGTERMED)
+    argv = llm_argv(profiled, tmp_path / "r", tmp_path / "run")
+    environment = {**os.environ, "PYTHONPATH": os.pathsep.join([str(repo / "textprefbench" / "src"), str(repo)])}
+    child = subprocess.Popen([sys.executable, str(script), str(repo / "scripts"), *argv], env=environment,
+                             stderr=subprocess.PIPE, text=True)
+    answers = tmp_path / "run" / profiled[1] / "test" / "part-0-of-1" / "answers.jsonl"
+    deadline = time.monotonic() + 120
+    while not (answers.is_file() and answers.read_text()) and time.monotonic() < deadline and child.poll() is None:
+        time.sleep(0.1)
+    child.send_signal(signal.SIGTERM)
+    _, err = child.communicate(timeout=120)
+    assert child.returncode == 3, err
+    assert "stopped by SIGTERM" in err and not list((tmp_path / "run").rglob(".lock"))
+    fake_api(monkeypatch, lambda messages: "[[6]]")
+    assert run_eval.main(argv) == 0  # resumes
+
+
+def pairs(built, out: Path, *args: str) -> int:
+    return generate_train_tabular_pairs.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET,
+                                              "--output-path", str(out), "--neg-pos-ratio", "2", *args])
+
+
+def test_training_pairs_and_the_mlp(built, tmp_path):
+    bench = Benchmark(built["out"])
+    assert pairs(built, tmp_path, "--user-source", "validation", "--no-eval-interactions",
+                 "--exclude-eval-candidates") == 0
+    path = tmp_path / "val_pairs_popularity_weighted_2x_profile-only_no-eval-candidates.parquet"
+    frame = pd.read_parquet(path)
+    record = json.loads(path.with_suffix(".json").read_text())
+    assert record["n_positive"] == int(frame.label.sum()) and record["n_users"] == frame.user_id.nunique()
+    history = bench.history(DATASET, "train")
+    profiled = set(bench.table(DATASET, "profiles", "train").user_id)
+    positives = frame[frame.label == 1]
+    assert set(map(tuple, positives[["user_id", "item_id"]].to_numpy())) == {
+        (u, i) for u, i in history[["user_id", "item_id"]].to_numpy() if u in profiled}
+    candidates = bench.table(DATASET, "candidates", "train")
+    negatives = frame[frame.label == 0].merge(candidates, on=["user_id", "item_id"])
+    assert negatives.empty   # --exclude-eval-candidates
+    assert set(frame.item_id) <= set(bench.table(DATASET, "catalogue", "items").item_id)
+    assert pairs(built, tmp_path, "--user-source", "validation", "--no-eval-interactions",
+                 "--exclude-eval-candidates") == 2   # exists
+    stats = evaluate(built, tmp_path, "mlp", "--split", "train", "--model", "supervised_tabular_baseline",
+                     f"--param=train_pairs={path}", "--param=hidden_layer_sizes=[8]", "--param=max_iter=30")
+    assert stats["classifier_details"]["train_pairs"] == str(path)
+    assert pairs(built, tmp_path, "--user-source", "validation_test", "--sampling-strategy", "random") == 0
+    test_pairs = pd.read_parquet(tmp_path / "val_test_pairs_random_2x.parquet")
+    assert set(test_pairs.user_id) <= profiled | set(bench.table(DATASET, "profiles", "test").user_id)
+
+
+@pytest.mark.parametrize("source, extra", [("validation", ["--no-eval-interactions", "--exclude-eval-candidates"]),
+                                           ("validation_test", ["--exclude-eval-candidates"]),
+                                           ("validation_test", [])])
+def test_training_negatives_are_never_rated_items(built, tmp_path, source, extra):
+    """As in the paper, no negative is an item the user interacted with: neither a profile item nor any held-out
+    interaction (also those not drawn as candidates)."""
+    bench = Benchmark(built["out"])
+    rated = pd.concat([bench.history(DATASET, w)[["user_id", "item_id"]] for w in ("train", "test")]
+                      + [bench.table(DATASET, "heldout", w) for w in ("train", "test")]).astype(str)
+    assert generate_train_tabular_pairs.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET,
+                                              "--output-path", str(tmp_path), "--neg-pos-ratio", "10",
+                                              "--user-source", source, *extra]) == 0
+    (path,) = tmp_path.glob("*.parquet")
+    negatives = pd.read_parquet(path).query("label == 0")[["user_id", "item_id"]].astype(str)
+    assert len(negatives) and negatives.merge(rated.drop_duplicates(), on=["user_id", "item_id"]).empty
+
+
+def paper_positives(bench, split: str, *, heldout: bool) -> dict[str, set[str]]:
+    """The paper's positives per profiled user of a split: the profile items, plus every held-out interaction."""
+    profiled = set(bench.table(DATASET, "profiles", split).user_id)
+    tables = [bench.history(DATASET, split)] + ([bench.table(DATASET, "heldout", split)] if heldout else [])
+    out: dict[str, set[str]] = {}
+    for user, item in pd.concat([t[["user_id", "item_id"]] for t in tables]).astype(str).to_numpy():
+        if user in profiled:
+            out.setdefault(user, set()).add(item)
+    return out
+
+
+def by_user(frame: pd.DataFrame, label: int) -> dict[str, set[str]]:
+    rows = frame[frame.label == label]
+    return {user: set(group.item_id) for user, group in rows.groupby("user_id")}
+
+
+def test_full_validation_pairs_train_for_the_test_split(built, tmp_path, capsys):
+    """The paper's full val_pairs_*: the train users' profile items and every held-out interaction (not only the
+    positive candidates), checked against the test candidates (the split they train for); --exclude-eval-candidates
+    has nothing to exclude there."""
+    bench = Benchmark(built["out"])
+    assert pairs(built, tmp_path, "--user-source", "validation") == 0
+    frame = pd.read_parquet(tmp_path / "val_pairs_popularity_weighted_2x.parquet")
+    expected = paper_positives(bench, "train", heldout=True)
+    assert by_user(frame, 1) == expected
+    candidates = bench.table(DATASET, "candidates", "train")
+    hits = candidates.loc[candidates.label == 1, ["user_id", "item_id"]].astype(str)
+    beyond = bench.table(DATASET, "heldout", "train").astype(str).merge(hits, how="left", indicator=True)
+    assert (beyond._merge == "left_only").any()   # held-out interactions that are no positive candidate
+    assert pairs(built, tmp_path / "x", "--user-source", "validation", "--exclude-eval-candidates") == 2
+    assert "no effect on the full validation pairs" in capsys.readouterr().err
+
+
+def test_test_split_pairs_have_the_papers_counts(built, tmp_path):
+    """val_test_pairs_* hold the paper's positives (every interaction of the validation users, profile and
+    held-out, then the test users' profile items) and ceil(ratio * positives) negatives per user, drawn from the
+    whole catalogue (the paper's sampler pool), never a rated item."""
+    bench = Benchmark(built["out"])
+    assert pairs(built, tmp_path, "--user-source", "validation_test") == 0
+    path = tmp_path / "val_test_pairs_popularity_weighted_2x.parquet"
+    frame = pd.read_parquet(path)
+    expected = {**paper_positives(bench, "train", heldout=True), **paper_positives(bench, "test", heldout=False)}
+    assert by_user(frame, 1) == expected
+    users = bench.table(DATASET, "profiles", "train").user_id.tolist() + \
+        bench.table(DATASET, "profiles", "test").user_id.tolist()
+    assert list(pd.unique(frame.user_id)) == [u for u in pd.unique(pd.concat(
+        [bench.history(DATASET, w).user_id.astype(str) for w in ("train", "test")])) if u in set(users)]
+    negatives = by_user(frame, 0)
+    catalogue = set(bench.table(DATASET, "catalogue", "items").item_id.astype(str))
+    for user, positives in expected.items():
+        assert len(negatives[user]) == 2 * len(positives) and negatives[user] <= catalogue
+    record = json.loads(path.with_suffix(".json").read_text())
+    assert record["n_positive"] == sum(map(len, expected.values())) and record["n_negative"] == 2 * record[
+        "n_positive"]
+    outside = set(frame.item_id) - set(bench.items(DATASET).item_id.astype(str))
+    assert record["n_items_outside_items_table"] == len(outside) > 0   # catalogue items beyond the dataset's items
+
+
+def test_catalogue_tags_give_every_pair_item_its_tags(built, tmp_path, caplog, capsys):
+    """The paper tagged the whole catalogue, and the MLP's pairs draw negatives from it. build_dataset.py
+    --catalogue-texts writes the texts of every catalogue item (the items' rows as without it), generate_item_tags.py
+    --catalogue tags them all (the items' tags as without it), and the MLP then trains with no zero-feature item;
+    without --catalogue-texts, --catalogue is refused before the model loads."""
+    out = tmp_path / "dataset"
+    assert build(built["db"], out, "--profiles-from", str(built["out"]), "--catalogue-texts") == 0
+    bench, plain = Benchmark(out), Benchmark(built["out"])
+    catalogue = bench.table(DATASET, "catalogue", "items").item_id.tolist()
+    items = plain.items(DATASET).item_id.tolist()
+    assert len(catalogue) > len(items)
+    for table, column in (("item_text", "text_full"), ("item_metadata", "text_concise")):
+        frame = bench.table(DATASET, table, "items")
+        assert frame.item_id.tolist() == catalogue
+        before = plain.table(DATASET, table, "items")[column].tolist()
+        assert frame.set_index("item_id")[column][items].tolist() == before
+    assert build(built["db"], tmp_path / "items_only", "--profiles-from", str(built["out"])) == 0
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(generate_item_tags.tags, "load_embedder", lambda *args, **kwargs: FakeEmbedder())
+        assert generate_item_tags.main(["--dataset-dir", str(tmp_path / "items_only"), "--dataset", DATASET,
+                                        "--catalogue", "--log-level", "WARNING"]) == 2
+        assert "--catalogue-texts" in capsys.readouterr().err
+        assert generate_item_tags.main(["--dataset-dir", str(out), "--dataset", DATASET, "--k", "3", "--catalogue",
+                                        "--log-level", "WARNING"]) == 0
+    bench = Benchmark(out)
+    for split in ("train", "test"):
+        tagged, before = bench.item_tags(DATASET, split), plain.item_tags(DATASET, split)
+        assert sorted(tagged.index) == sorted(catalogue)
+        assert tagged[items].tolist() == before[items].tolist()
+    assert generate_train_tabular_pairs.main(["--dataset-dir", str(out), "--dataset", DATASET, "--output-path",
+                                              str(tmp_path / "pairs"), "--neg-pos-ratio", "2",
+                                              "--user-source", "validation_test"]) == 0
+    path = tmp_path / "pairs" / "val_test_pairs_popularity_weighted_2x.parquet"
+    assert json.loads(path.with_suffix(".json").read_text())["n_items_outside_items_table"] > 0
+    caplog.set_level("WARNING", logger="llms_for_md.experiments")
+    assert run_eval.main(["--dataset-dir", str(out), "--dataset", DATASET, "--results-dir", str(tmp_path / "mlp"),
+                          "--split", "test", "--model", "supervised_tabular_baseline", f"--param=train_pairs={path}",
+                          "--param=hidden_layer_sizes=[8]", "--param=max_iter=30"]) == 0
+    assert "items without tags get zero features" not in caplog.text
+
+
+def test_training_pairs_leak_is_refused(built, tmp_path, capsys, monkeypatch):
+    """The content check stays: full validation pairs checked against the train candidates are a leak."""
+    monkeypatch.setattr(generate_train_tabular_pairs, "evaluated_split", lambda args: "train")
+    assert pairs(built, tmp_path, "--user-source", "validation") == 2
+    assert "training data leak" in capsys.readouterr().err
+    assert pairs(built, tmp_path, "--user-source", "validation_test", "--no-eval-interactions") == 2
+    assert not list(tmp_path.iterdir())
+
+
+def test_print_split_stats(built, tmp_path, capsys):
+    assert print_split_stats.main(["--db-path", str(built["db"]), "--category", fx.GENRE, "--dataset", DATASET,
+                                   *SPLIT_ARGS, "--appendix-stats", "--results-dir", str(tmp_path),
+                                   "--log-level", "WARNING"]) == 0
+    printed = capsys.readouterr()
+    summary = json.loads(printed.out)  # only the summary: scripts/results/extract_pipeline_stats.py reads the log
+    assert f"Wrote {tmp_path / 'appendix_stats.json'}" in printed.err
+    stats = json.loads((tmp_path / "appendix_stats.json").read_text())
+    assert stats["basic_summary"] == json.loads(json.dumps(summary, default=str))
+    assert summary["eval_split"]["users"]["test"]["count"] == fx.SPLIT["n_test_users"]
+    assert print_split_stats.main(["--db-path", str(built["db"]), "--category", fx.GENRE, "--dataset", DATASET,
+                                   "--appendix-stats"]) == 2
+
+
+def test_cluster_tags(built, tmp_path, monkeypatch):
+    pytest.importorskip("sklearn")
+    loaded = []
+
+    def load(name, *, revision=None, device=None):
+        loaded.append((name, revision))
+        return FakeEmbedder()
+
+    monkeypatch.setattr(cluster_user_tags_validation_fit.tags, "load_embedder", load)
+    assert cluster_user_tags_validation_fit.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET,
+                                                  "--n-clusters", "2", "--out-dir", str(tmp_path),
+                                                  "--log-level", "WARNING"]) == 0
+    assert loaded == [(tags.EMBEDDER, tags.EMBEDDER_REVISION)]  # pinned, as the item tags
+    (path,) = tmp_path.glob("tag_clusters.*.2.json")
+    clusters = json.loads(path.read_text())
+    assert set(clusters) == {"train", "test", "merged"}
+    assert set(clusters["merged"]) == set(clusters["train"]) | set(clusters["test"])
+    assert set(clusters["train"].values()) <= {0, 1}
+
+
+def test_import_paper_profiles(built, tmp_path, capsys):
+    """The paper's profile and item-tag files go into a directory as they are; --profiles-from then draws the
+    candidates of the profiled users."""
+    assert build(built["db"], tmp_path / "first") == 0
+    bench = Benchmark(tmp_path / "first")
+    files = {}
+    for split in ("train", "test"):
+        users = bench.profiler_inputs(DATASET, split).index.tolist()
+        data = {user: {"user_id": user, "text_profile": f"Profile of {user}\n[history, war]",
+                       "tags": ["history", "war"]} for user in users[1:]}
+        files[split] = tmp_path / f"user_profiles_x_{split}.json"
+        files[split].write_text(json.dumps(data))
+    args = ["--dataset-dir", str(tmp_path / "first"), "--dataset", DATASET]
+    assert import_paper_profiles.main([*args, "--profiles", f"train={files['train']}",
+                                       "--profiles", f"test={files['test']}"]) == 0
+    profiles = Benchmark(tmp_path / "first").table(DATASET, "profiles", "test")
+    assert profiles.user_id.tolist() == bench.profiler_inputs(DATASET, "test").index.tolist()[1:]
+    assert profiles.writer_model.eq("user_profiles_x_test").all()
+    assert build(built["db"], tmp_path / "other") == 0
+    nothing = tmp_path / "nothing.json"   # no user with a profile text: refused (a table is written once)
+    for content in ({}, {users[1]: {"text_profile": None, "tags": []}}):
+        nothing.write_text(json.dumps(content))
+        assert import_paper_profiles.main(["--dataset-dir", str(tmp_path / "other"), "--dataset", DATASET,
+                                           "--profiles", f"test={nothing}"]) == 2
+        assert "no profile text" in capsys.readouterr().err
+    assert datasets.table_path(DATASET, "profiles", "test") not in Benchmark(tmp_path / "other").manifest["files"]
+    assert all(list(tags) == ["history", "war"] for tags in profiles.tags)
+    assert build(built["db"], tmp_path / "final", "--profiles-from", str(tmp_path / "first")) == 0
+    final = Benchmark(tmp_path / "final")
+    assert set(final.table(DATASET, "candidates", "test").user_id) <= set(profiles.user_id)
+    items = final.items(DATASET).item_id.tolist()
+    catalogue = final.table(DATASET, "catalogue", "items").item_id.tolist()
+    others = [item for item in catalogue if item not in set(items)]
+    assert others   # the fixture's catalogue holds items of no candidate set or history
+    tag_files = {split: tmp_path / f"book_to_tags.{split}.json" for split in ("train", "test")}
+    for split, path in tag_files.items():   # the paper's files tag the whole catalogue
+        path.write_text(json.dumps({item: [split] for item in catalogue if item != items[0]}))
+    final_args = ["--dataset-dir", str(tmp_path / "final"), "--dataset", DATASET]
+    assert import_paper_profiles.main([*final_args, "--item-tags", f"train={tag_files['train']}"]) == 2
+    assert "both vocabularies" in capsys.readouterr().err
+    capsys.readouterr()
+    assert import_paper_profiles.main([*final_args, "--item-tags", f"train={tag_files['train']}",
+                                       "--item-tags", f"test={tag_files['test']}"]) == 0
+    printed = capsys.readouterr().out
+    for split in ("train", "test"):
+        assert f"  {split}: 1 of {len(catalogue)} items have no tags in book_to_tags.{split}.json" in printed
+    item_tags = Benchmark(tmp_path / "final").item_tags(DATASET, "test")
+    assert item_tags[items[0]] == [] and all(item_tags[i] == ["test"] for i in items[1:])
+    assert item_tags.index.tolist() == items + others   # every catalogue item: the MLP's pairs draw from it
+    assert all(item_tags[i] == ["test"] for i in others)
+    mixed = tmp_path / "mixed.json"
+    mixed.write_text(json.dumps({**json.loads(files["train"].read_text()),
+                                 "someone-else": {"text_profile": "x", "tags": []}}))
+    assert import_paper_profiles.main([*args, "--profiles", f"train={mixed}"]) == 2
+    assert "no profiler input" in capsys.readouterr().err
+    aliased = tmp_path / "aliased.json"   # the archive's copies: every id an alias
+    aliased.write_text(json.dumps({f"a{n:04d}": {"text_profile": "x\n[war]", "tags": ["war"]} for n in range(3)}))
+    assert import_paper_profiles.main([*args, "--profiles", f"train={aliased}"]) == 2
+    err = capsys.readouterr().err
+    assert "none of the 3 users" in err and "paper-inputs.tar.gz use aliases" in err
+
+
+def test_new_cf_results_feed_the_scaling_figures(built, tmp_path, monkeypatch):
+    """The CF scaling curves (Figs. 1 and 4) read the pool size from data_details (n_users - n_test_users -
+    n_validation_users, as the paper's split recorded them): results written by run_eval are kept on both axes."""
+    pytest.importorskip("seaborn")
+    from notebooks import plot_cf_scaling_curve as plot
+
+    results = tmp_path / "results" / DATASET / "test"
+    stats = evaluate(built, results, "capped", "--split", "test", "--model", "collaborative_filtering_baseline",
+                     *CF_PARAMS, "--n-train-interactions", "60")
+    evaluate(built, results, "full", "--split", "test", "--model", "collaborative_filtering_baseline", *CF_PARAMS)
+    bench = Benchmark(built["out"])
+    details = stats["data_details"]
+    pool = bench.pool(DATASET).user_id.nunique()
+    assert details["n_pool_users"] == pool == details["n_users"] - details["n_test_users"] - details[
+        "n_validation_users"]
+    assert details["n_test_users"] == bench.table(DATASET, "candidates", "test").user_id.nunique()
+    monkeypatch.setattr(plot, "RESULTS_ROOT", tmp_path / "results")
+    by_interactions = plot._load_split(DATASET, "test", "user_wise_auc", axis="interactions")
+    assert [(row["actual_n"], row["pool"]) for row in by_interactions] == [(60, pool)]  # the capped run
+    by_users = plot._load_split(DATASET, "test", "user_wise_auc", axis="users")
+    assert [row["actual_n"] for row in by_users] == [pool]  # the full-train run; the capped one is on the other axis

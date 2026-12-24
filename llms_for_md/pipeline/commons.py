@@ -1,0 +1,109 @@
+"""Helpers shared by the paper's entry points (scripts/): KEY=VALUE options, file names and the appendix
+statistics file (local copies of databases: `llms_for_md.sources.local_copy`)."""
+from __future__ import annotations
+
+import ast
+import dataclasses
+import json
+import logging
+import re
+from argparse import Action
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from llms_for_md.protocol import Split
+    from llms_for_md.sources import SourceTables
+
+logger = logging.getLogger(__name__)
+
+
+class KeyValueAction(Action):
+    """argparse action for repeated `--flag KEY=VALUE` options into one dict; values are Python literals when they
+    parse as one (int, float, bool, list, dict, ...), else strings."""
+
+    def __init__(self, option_strings, dest, **kwargs):
+        super().__init__(option_strings, dest, nargs=None, **kwargs)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        key, sep, val_str = values.partition("=")
+        if not sep:
+            parser.error(f"{option_string} expects KEY=VALUE (got: {values!r})")
+        try:
+            val = ast.literal_eval(val_str)
+        except (ValueError, SyntaxError):
+            val = val_str
+        current = getattr(namespace, self.dest, None)
+        if current is None:
+            current = {}
+        current[key] = val
+        setattr(namespace, self.dest, current)
+
+
+def load_dotenv() -> Path | None:
+    """Load the checkout's .env (API keys of the LLM gateway), if python-dotenv and the file are there; returns its
+    path. The checkout is `site_config.repo_root()` (LLMS_FOR_MD_REPO_ROOT, this package's checkout, or the one of
+    the running script), so that a non-editable install still reads the .env of the checkout it runs from."""
+    from llms_for_md.pipeline import site_config
+
+    try:
+        from dotenv import load_dotenv as load
+    except ModuleNotFoundError:
+        return None
+    try:
+        path = site_config.repo_root() / ".env"
+    except site_config.UnsetSiteVariableError:
+        logger.warning("no checkout found to read .env from: API keys come from the environment only (set "
+                       "LLMS_FOR_MD_REPO_ROOT to the checkout)")
+        return None
+    if not path.is_file():
+        logger.warning("no %s: API keys come from the environment only", path)
+        return None
+    load(path)
+    return path
+
+
+def sanitize_name(name: str, *, omit_org: bool = False) -> str:
+    """`name` lower-cased with runs of other characters than letters and digits as one "_" (for file names);
+    `omit_org` drops an organisation prefix ("org/model", "org--model")."""
+    if omit_org:
+        if "/" in name:
+            name = name.split("/")[-1]
+        if "--" in name:
+            name = name.split("--")[-1]
+    sanitized = re.sub(r"[^a-zA-Z0-9]", "_", name.lower())
+    return re.sub(r"_+", "_", sanitized).strip("_")
+
+
+def get_results_file_prefix(model_name: str) -> str:
+    """`<YYYY-mm-dd_HH-MM-SS>_<sanitized model name>`: the prefix of a run's result files."""
+    curr_timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    return f"{curr_timestamp}_{sanitize_name(model_name, omit_org=True)}"
+
+
+def dataset_tag(source: SourceTables) -> str:
+    """`<source>_<sanitized category>`, e.g. goodreads_fantasy_paranormal or amazon_toys_games."""
+    return f"{source.source}_{sanitize_name(source.category)}"
+
+
+def write_appendix_statistics(source: SourceTables, split: Split, *, results_dir: Path,
+                              basic_summary: dict[str, Any] | None = None, include_dataset: bool = False,
+                              filename: str = "appendix_stats.json") -> Path:
+    """Write the split summary (`stats.split_summary`, unless given) and the appendix statistics
+    (`stats.appendix_statistics`; `include_dataset` adds the expensive whole-database distributions) to
+    `results_dir/filename` as one JSON file, for the appendix-report builder. Distributions are pre-binned."""
+    from llms_for_md import stats
+
+    results_dir = Path(results_dir)
+    results_dir.mkdir(parents=True, exist_ok=True)
+    if basic_summary is None:
+        basic_summary = stats.split_summary(source, split)
+    payload = {"dataset_tag": dataset_tag(source), "split_details": dataclasses.asdict(split.config),
+               "basic_summary": basic_summary,
+               "appendix_statistics": stats.appendix_statistics(source, split, include_dataset=include_dataset)}
+    out_path = results_dir / filename
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2, sort_keys=True, default=str)
+    logger.info("Wrote appendix statistics to %s", out_path.as_posix())
+    return out_path

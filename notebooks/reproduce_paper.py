@@ -1,4 +1,10 @@
-"""Rebuild the paper plots and results tables from the extracted paper-results.tar.gz."""
+"""Rebuild the paper plots and results tables from the extracted paper-results.tar.gz.
+
+`--ties numpy-2.3.5` (the default) ranks tied scores in the order NumPy 2.3.5 sorted them for the paper
+(`textprefbench.metrics.paper_argsort`), so the tables match the paper cell for cell. `--ties average` takes the
+expectation over tie orders (the benchmark's convention) and reports how many cells still match; runs whose
+predictions the archive does not hold keep their stored means, which use the paper's order.
+"""
 import argparse
 import os
 import re
@@ -11,6 +17,31 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TABLES = {"table_base_models_cf-variants.tex": 168, "table_all_models_cf-variants.tex": 264}
+TIES = ("numpy-2.3.5", "average")
+# Runs a plotting script (argv[1:]) with the ranking metrics in the tie mode "average": every per-user metric of
+# llms_for_md goes through paper_user_metrics, and the means the archive stores (of the paper's order: in eval_metrics
+# and the sidecar files) are read only for runs without predictions (RANKING_VERSION) and never overwritten. Workers
+# (multiprocessing.Pool) are forked, so they inherit the patch; a fresh interpreter (the spawn and forkserver start
+# methods) would import the unpatched modules.
+AVERAGE_TIES = """
+import multiprocessing, runpy, sys
+from pathlib import Path
+if "fork" not in multiprocessing.get_all_start_methods():
+    sys.exit("--ties average needs the fork start method of multiprocessing (Linux or macOS)")
+multiprocessing.set_start_method("fork", force=True)
+from llms_for_md.figures import metrics as figure_metrics
+from llms_for_md.utils import user_wise_metrics as uwm
+paper = uwm.paper_user_metrics
+def averaged(labels, scores, metrics, *, ties=None):
+    return paper(labels, scores, metrics, ties="average")
+uwm.paper_user_metrics = figure_metrics.paper_user_metrics = averaged
+uwm.RANKING_VERSION = "average"
+uwm._atomic_write_json = lambda path, payload: None
+script = sys.argv[1]
+sys.argv = sys.argv[1:]
+sys.path.insert(0, str(Path(script).parent))
+runpy.run_path(script, run_name="__main__")
+"""
 MAIN_PLOTS = {
     "cf_scaling_hero_*.pdf": "fig1.pdf",
     "cf_winrate_grid_x-*.pdf": "fig4.pdf",
@@ -32,7 +63,9 @@ def cells(path):
     return result
 
 
-def compare_tables(archive, output):
+def compare_tables(archive, output, ties=TIES[0]):
+    """Count the table cells (values and significance marks) that differ from the paper's; with the paper's tie
+    order every cell must match."""
     mismatches = 0
     for name, count in TABLES.items():
         generated = output / "tables" / name
@@ -45,7 +78,9 @@ def compare_tables(archive, output):
             raise ValueError(f"{name} has matching scores but different LaTeX. Check labels and layout.")
         mismatches += differences
         print(f"{name} has {differences} differences in {count} cells including significance marks")
-    if mismatches:
+    total = sum(TABLES.values())
+    print(f"{total - mismatches} of {total} table cells match the paper (ties: {ties})")
+    if mismatches and ties == TIES[0]:
         raise SystemExit(
             f"{mismatches} table cells differ. "
             "Check the environment and archive version against docs/experiments/reproduce.md."
@@ -91,6 +126,8 @@ def main():
     mode.add_argument("--tables", action="store_true", help="Only Table 1 and the full appendix results table")
     mode.add_argument("--main", action="store_true", help="Only Figs. 1, 4 and 5, including both layouts of Fig. 5")
     parser.add_argument("--jobs", type=int, default=1, choices=range(1, 5), help="Concurrent plotting commands")
+    parser.add_argument("--ties", choices=TIES, default=TIES[0],
+                        help="Order of tied scores in the ranking metrics (default: the paper's, numpy-2.3.5)")
     args = parser.parse_args()
     archive, output = args.archive.resolve(), args.output.resolve()
     results = archive / "results"
@@ -112,7 +149,8 @@ def main():
     env = dict(os.environ, MPLBACKEND="Agg")
 
     def run(script, *options):
-        subprocess.run([sys.executable, "-u", HERE / script, *options], check=True, env=env)
+        prefix = ["-c", AVERAGE_TIES] if args.ties == "average" else []
+        subprocess.run([sys.executable, "-u", *prefix, HERE / script, *options], check=True, env=env)
 
     common = ["--selection-metric", "user_wise_ndcg_at_10", "--results-root", results, "--imgs-root", output / "plots"]
     commands = [] if args.tables else [
@@ -133,8 +171,9 @@ def main():
     if not args.tables:
         collect_plots(archive, output, args.main)
     if not args.main:
-        compare_tables(archive, output)
-        print(f"Both LaTeX tables match the paper in {output / 'tables'}")
+        compare_tables(archive, output, args.ties)
+        if args.ties == TIES[0]:
+            print(f"Both LaTeX tables match the paper in {output / 'tables'}")
 
 
 if __name__ == "__main__":
