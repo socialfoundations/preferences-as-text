@@ -65,6 +65,12 @@ def test_override_values(text, value):
     assert settings.load("some-model", "vllm", overrides=[f"template.x={text}"]).template["x"] == value
 
 
+def test_an_empty_table_given_with_set():
+    loaded = settings.load("openai/m", "api", overrides=["request.extra_body={}", "request.metadata.tags={}"])
+    assert loaded.request["extra_body"] == {} and loaded.request["metadata"] == {"tags": {}}
+    assert settings.load("m", "vllm", overrides=["engine.x={a={}}"]).engine["x"] == {"a": {}}
+
+
 @pytest.mark.parametrize("text", ["2026-12-23", "2026-12-23T10:00:00Z", "10:00:00"])
 def test_a_date_given_with_set_stays_text(text):
     """A TOML date is a value run.json cannot store: an override keeps it as typed, as the Muse files set it."""

@@ -119,8 +119,8 @@ def _override(override: str) -> dict:
     except tomllib.TOMLDecodeError:
         return tomllib.loads(f"{key} = {json.dumps(value)}")
     leaf = parsed
-    while isinstance(leaf, dict):
-        leaf = next(iter(leaf.values()))
+    for part in key.split("."):
+        leaf = leaf[part]
     if isinstance(leaf, _DATES):  # a date such as 2026-12-23 stays text, as typed
         return tomllib.loads(f"{key} = {json.dumps(value)}")
     return parsed
