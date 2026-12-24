@@ -87,7 +87,7 @@ def test_a_date_in_a_settings_file_is_refused(tmp_path, task):
     path = tmp_path / "mine.toml"
     path.write_text("[template]\ncurrent_date = 2026-12-23\n")
     with pytest.raises(InputError, match=r'template\.current_date is a TOML date or time, which run.json cannot '
-                                         r'store: quote it \("2026-12-23"\)'):
+                                         r'store: quote it$'):
         settings.load("m", "vllm", path, task=task)
     path.write_text("[profile.sampling]\nx = 2026-12-23T10:00:00\n")
     with pytest.raises(InputError, match=r"profile\.sampling\.x is a TOML date"):
@@ -98,8 +98,8 @@ def test_a_date_in_a_settings_file_is_refused(tmp_path, task):
 def test_non_finite_numbers_are_refused(tmp_path, value):
     """nan and inf cannot be stored in run.json, and nan never equals itself, so a run would never match its own
     run.json: refused before anything starts, naming the key."""
-    with pytest.raises(InputError, match=r"--set request\.temperature=.*: request\.temperature(\.0|\.1)? is .*, "
-                                         "which run.json cannot store: use a finite number"):
+    with pytest.raises(InputError, match=r"--set request\.temperature: request\.temperature(\.0|\.1)? is nan or "
+                                         "infinite, which run.json cannot store: use a finite number"):
         settings.load("m", "api", overrides=[f"request.temperature={value}"])
     path = tmp_path / "mine.toml"
     path.write_text(f"[profile.sampling]\ntemperature = {value}\n")
@@ -112,6 +112,16 @@ def test_non_finite_numbers_are_refused(tmp_path, value):
 def test_malformed_overrides_are_refused(override):
     with pytest.raises(InputError):
         settings.load("some-model", "vllm", overrides=[override])
+
+
+@pytest.mark.parametrize("override", ['request.metadata=[{api_key="MARKER",date=2026-12-24}]',
+                                      'request.metadata={token="MARKER",x=nan}', "MARKER", "bad key=MARKER",
+                                      "request.x MARKER"])
+def test_refused_overrides_name_keys_only(override):
+    """A diagnostic names the keys, never the values or the text of an override: one of them may be a credential."""
+    with pytest.raises(InputError) as raised:
+        settings.load("openai/m", "api", overrides=[override])
+    assert "MARKER" not in str(raised.value)
 
 
 def test_remote_code_needs_the_flag():
@@ -168,6 +178,9 @@ def test_sections_of_the_other_backend_are_refused(backend, override, message):
     ("retry_request.messages=[]", "retry_request.messages is set by the benchmark's prompts"),
     ("request.api_key=sk-x", "request.api_key: settings are saved in run.json.*--api-key-env"),
     ("request.extra_headers={Authorization='Bearer x'}", "request.extra_headers, request.extra_headers.Authorization:"),
+    # headers at any level, whatever their names
+    ("request.extra_body={routes=[{headers={X-Auth='MARKER'}}]}", r"request.extra_body.routes\[0\].headers: "),
+    ("retry_request.extra_body={a={default_headers={x='MARKER'}}}", r"retry_request.extra_body.a.default_headers"),
     ("retry_request.base_url='http://h'", "retry_request.base_url: .*--base-url"),
     ("request.extra_body={x_api_key='k'}", "request.extra_body.x_api_key: "),
     ("request.client_secret=s", "request.client_secret: "),

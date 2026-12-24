@@ -42,9 +42,10 @@ _BOUND = {"timeout": "--timeout", "client": "the backend",
 # to every call, so that one call is one request, counted by --max-requests and the confirmation.
 _RESENDS = re.compile(r"retr(?:y|ies)|fallback|router|^model_list$", re.IGNORECASE)
 _MOCKS = re.compile(r"^mock_", re.IGNORECASE)  # LiteLLM options that answer a call without sending the request
-_ENDPOINT = {"api_base", "base_url", "headers", "extra_headers", "default_headers", "organization", "project"}
+_ENDPOINT = {"api_base", "base_url", "organization", "project"}  # call arguments that pick the endpoint
+# Keys that may hold a credential, at any level: HTTP headers, and names of secrets (KEY allows hyphens: x-api-key).
 _SECRET = re.compile(r"(?:api|subscription)[_-]?key|secret|password|passwd|authori[sz]ation|credential|bearer|cookie"
-                     r"|access[_-]?token|(?:^|[_-])token$", re.IGNORECASE)  # KEY allows hyphens: x-api-key
+                     r"|access[_-]?token|(?:^|[_-])token$|headers$", re.IGNORECASE)
 # Sampling options the backend sets itself.
 _FIXED_SAMPLING = {"skip_special_tokens": "the vllm backend keeps special tokens, because some models end their "
                                           "reasoning with one"}
@@ -121,8 +122,8 @@ def _read(path: Path) -> dict:
 def _override(override: str) -> dict:
     """`KEY=VALUE` parsed as TOML; a VALUE that is not TOML (an unquoted word such as high) is text."""
     key, equals, value = override.partition("=")
-    if not equals or not KEY.fullmatch(key):
-        raise InputError(f"--set {override}: use KEY=VALUE, e.g. sampling.max_tokens=8192")
+    if not equals or not KEY.fullmatch(key):  # the text is not shown: it may hold a credential
+        raise InputError("--set: use KEY=VALUE with a dotted settings key, e.g. sampling.max_tokens=8192")
     if value in ("True", "False"):
         value = value.lower()
     try:
@@ -160,7 +161,7 @@ def load(model: str, backend: str, file: str | Path | None = None, overrides: Se
     for values in order:
         settings.update(values)
     for override in overrides:
-        values, profile = _split(_override(override), f"--set {override}")
+        values, profile = _split(_override(override), f"--set {override.partition('=')[0]}")
         settings.update(values)
         if task == PROFILE:
             settings.update(profile)
@@ -203,12 +204,11 @@ def _split(values: dict, where: str) -> tuple[dict, dict]:
 
 def _refuse_unstorable(values, where: str, name: str = "") -> None:
     """Refuse TOML dates and times, and nan and inf, which run.json cannot store (nan would also never equal itself
-    when a run is compared with its run.json), naming the key."""
+    when a run is compared with its run.json), naming the key only: a value next to it may be a credential."""
     if isinstance(values, _DATES):
-        raise InputError(f'{where}: {name} is a TOML date or time, which run.json cannot store: quote it '
-                         f'("{values.isoformat()}")')
+        raise InputError(f"{where}: {name} is a TOML date or time, which run.json cannot store: quote it")
     if isinstance(values, float) and not math.isfinite(values):
-        raise InputError(f"{where}: {name} is {values}, which run.json cannot store: use a finite number")
+        raise InputError(f"{where}: {name} is nan or infinite, which run.json cannot store: use a finite number")
     items = values.items() if isinstance(values, dict) else enumerate(values) if isinstance(values, list) else ()
     for key, value in items:
         _refuse_unstorable(value, where, f"{name}.{key}" if name else str(key))
@@ -246,7 +246,7 @@ def _check_request(section: str, values: dict) -> None:
                          "to --model, and resends a failed one itself within --max-requests: remove "
                          f"{'it' if len(found) == 1 else 'them'} from the settings")
     if found := [name for name in _names(values, section) if name.partition(".")[2] in _ENDPOINT
-                 or _SECRET.search(name.rpartition(".")[2])]:
+                 or _SECRET.search(name.rpartition(".")[2])]:  # credentials at every level
         raise InputError(f"{', '.join(found)}: settings are saved in run.json, so they hold no endpoint or "
                          "credential; give the endpoint with --base-url and the name of the variable that holds the "
                          "key with --api-key-env")
