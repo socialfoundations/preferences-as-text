@@ -261,7 +261,9 @@ class Benchmark:
     def user_order(self, dataset: str, split: str) -> np.ndarray:
         """The split's profile users (object array) in the benchmark's sampling order: profiles.user_id[order]."""
         datasets.check_split(split)
-        users = self.table(dataset, "profiles", split, columns=["user_id"]).user_id.to_numpy(dtype=object)
+        users = self.table(dataset, "profiles", split, columns=["user_id"]).user_id
+        _unique(users, datasets.table_path(dataset, "profiles", split))
+        users = users.to_numpy(dtype=object)
         rel = datasets.user_order_path(dataset, split)
         order = np.load(self.file(rel), allow_pickle=False)
         if not datasets.is_permutation(order, len(users)):

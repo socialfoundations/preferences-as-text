@@ -195,9 +195,14 @@ def test_unique_keys_are_validated(fake_benchmark_copy):
     bench = data.Benchmark(fake_benchmark_copy)
     rel = datasets.table_path("amazon_x", "profiles", "train")
     profiles = bench.profiles("amazon_x", "train")
-    rewrite(fake_benchmark_copy, rel, profiles.assign(user_id=profiles.user_id[0]))
-    with pytest.raises(IntegrityError, match="repeats 1 user_id value: download"):
-        data.Benchmark(fake_benchmark_copy).profiles("amazon_x", "train")
+    for user_ids, message in ((profiles.user_id[0], "repeats 1 user_id value"),
+                              (profiles.user_id.where(profiles.index != 1), "misses 1 user_id value")):
+        rewrite(fake_benchmark_copy, rel, profiles.assign(user_id=user_ids))
+        bench = data.Benchmark(fake_benchmark_copy)
+        for read in (lambda: bench.profiles("amazon_x", "train"), lambda: bench.user_order("amazon_x", "train"),
+                     lambda: bench.sample_users("amazon_x", "train", 3)):  # sampling and link outputs use user_order
+            with pytest.raises(IntegrityError, match=f"{message}: download"):
+                read()
     rel = datasets.table_path("amazon_x", "items", "items")
     items = bench.items("amazon_x")
     items.loc[:1, "item_id"] = None  # two missing keys: no value repeats, but no key is usable either
