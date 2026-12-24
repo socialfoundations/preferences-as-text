@@ -386,7 +386,15 @@ def test_collect_scores_text_runs_with_the_tie_mode_of_the_selections(bench, tmp
     write_run(data.Benchmark(bench.root), tmp_path / "run", "amazon_x", values.tolist())
     rows = tune.collect(data.Benchmark(bench.root), out, runs={"text_mine": tmp_path / "run"})
     text = rows[-1]
-    assert text.method == "text_mine" and text.settings["ties"] == "numpy-2.3.5"
+    assert text.method == "text_mine" and text.settings["ties"] == "numpy-2.3.5" and text.rows == "study"
+    baselines.save(tmp_path / "study.json", rows)  # an ordinary row of the same run cannot replace it, nor join it
+    plain = baselines.score(data.Benchmark(bench.root), "text_mine", "amazon_x", "test",
+                            options=baselines.Options(runs={"text_mine": tmp_path / "run"}))
+    with pytest.raises(InputError, match="holds rows of a tune study for text_mine"):
+        baselines.save(tmp_path / "study.json", [plain])
+    baselines.save(tmp_path / "plain.json", [plain])
+    with pytest.raises(InputError, match="holds rows of every user of the split for text_mine"):
+        baselines.save(tmp_path / "plain.json", [text])
     assert text.result == metrics.summarise(candidates, values, metrics=tune.REPORT_METRICS, ties="numpy-2.3.5")
     assert text.result != metrics.summarise(candidates, values, metrics=tune.REPORT_METRICS)  # the modes differ here
     other = tune.grid("tag_overlap")

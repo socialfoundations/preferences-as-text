@@ -357,7 +357,8 @@ def collect(bench: Benchmark, out: Path, *, runs: Mapping[str, Path] | None = No
     differs), plus the runs of `runs` (text_<name> -> run folder, scored by `baselines.score`) on the datasets they
     hold, with the tie mode of the selections (InputError if they use several); every summary has REPORT_METRICS.
     Settings per row: grid, config, config id, inputs, profiles, tags, ties, the train summary and the selection
-    (`selection`: metric, n_configs, missing, partial, train inputs_sha256); a run's settings get its tie mode."""
+    (`selection`: metric, n_configs, missing, partial, train inputs_sha256); a run's settings get its tie mode.
+    Every row is a study row (`rows="study"`)."""
     from textprefbench import baselines
 
     rows = [_study_row(bench, path) for path in sorted(Path(out).glob("*/*/selected.json"))]
@@ -372,7 +373,8 @@ def collect(bench: Benchmark, out: Path, *, runs: Mapping[str, Path] | None = No
             if (folder / dataset / "test").is_dir():
                 found = baselines.score(bench, key, dataset, "test", options=options)
                 summary = metrics.summarise(found.candidates, found.scores, metrics=REPORT_METRICS, ties=ties)
-                rows.append(dataclasses.replace(found, settings={**found.settings, "ties": ties}, result=summary))
+                rows.append(dataclasses.replace(found, settings={**found.settings, "ties": ties}, result=summary,
+                                                rows="study"))
     return rows
 
 
