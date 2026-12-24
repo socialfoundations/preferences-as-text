@@ -524,7 +524,10 @@ def _to_pandas(arrow: pa.Table, columns: Sequence[str] | None, rel: str) -> pd.D
 
 
 def _unique(values: pd.Series, rel: str) -> None:
-    """IntegrityError if `values` repeats one; the message counts them and names none (user ids may be source ids)."""
+    """IntegrityError if `values` misses or repeats one; the message counts them and names none (user ids may be
+    source ids)."""
+    if missing := int(values.isna().sum()):
+        raise IntegrityError(f"{rel} misses {counted(missing, f'{values.name} value')}: download it again")
     if repeated := values[values.duplicated()].nunique():
         raise IntegrityError(f"{rel} repeats {counted(repeated, f'{values.name} value')}: download it again")
 

@@ -198,6 +198,13 @@ def test_unique_keys_are_validated(fake_benchmark_copy):
     rewrite(fake_benchmark_copy, rel, profiles.assign(user_id=profiles.user_id[0]))
     with pytest.raises(IntegrityError, match="repeats 1 user_id value: download"):
         data.Benchmark(fake_benchmark_copy).profiles("amazon_x", "train")
+    rel = datasets.table_path("amazon_x", "items", "items")
+    items = bench.items("amazon_x")
+    items.loc[:1, "item_id"] = None  # two missing keys: no value repeats, but no key is usable either
+    rewrite(fake_benchmark_copy, rel, items)
+    with pytest.raises(IntegrityError, match="misses 2 item_id values: download") as error:
+        data.Benchmark(fake_benchmark_copy).items("amazon_x")
+    assert not any(item in str(error.value) for item in items.item_id.dropna())
 
 
 # --- sampling and shards --------------------------------------------------------------------------------------
