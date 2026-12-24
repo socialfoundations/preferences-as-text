@@ -47,6 +47,7 @@ _PROVENANCE_ONLY = ("version", "versions", "device", "dtype", "seconds")  # not 
 SHARED_SETTINGS = ("format", "k", "n_items", "embedder", "embedder_revision", "embedder_commit", "batch_size",
                    "encode_batch", "query_prompt", "item_text")
 _WORK = ".work"
+COLUMNS = ("item_id", "vocabulary", "tags")  # of an item tags table and of its digest
 _VERSIONS = ("torch", "transformers", "sentence-transformers", "numpy")  # recorded in a derive's provenance
 
 
@@ -371,7 +372,8 @@ def tags_path(root: Path, dataset: str, split: str) -> Path:
 class TagSet:
     """Item tags to use instead of the published ones: a `textprefbench tags --out` folder, holding per dataset
     `item_tags-<split>.parquet` (item_id unique, vocabulary = the split, tags: lists of text) and its provenance
-    `item_tags-<split>.json`. Files are read once while they stay the same (`fileio.content_key`)."""
+    `item_tags-<split>.json`, which every reader checks against the table; other columns are left out, of the table
+    and of its digest. Files are read once while they stay the same (`fileio.content_key`)."""
 
     def __init__(self, root: Path | str) -> None:
         self.root = Path(root)
@@ -400,18 +402,8 @@ class TagSet:
         return self._load(dataset, vocabulary)[1]
 
     def provenance(self, dataset: str, vocabulary: str) -> dict:
-        """item_tags-<split>.json: the inputs, the embedder and the settings of the derive; InputError unless it
-        describes the Parquet (its `table` digest)."""
-        self._load(dataset, vocabulary)
-        path = tags_path(self.root, dataset, vocabulary).with_suffix(".json")
-        found = fileio.read_json(path)
-        if not isinstance(found, dict) or found.get("dataset") != dataset or found.get("split") != vocabulary:
-            raise InputError(f"{path} is missing or is not the provenance of these tags: derive them again with "
-                             "`textprefbench tags`")
-        if found.get("table") != self.digest(dataset, vocabulary):
-            raise InputError(f"{path} describes another table than {path.with_suffix('.parquet').name}: derive them "
-                             "again with `textprefbench tags`")
-        return found
+        """item_tags-<split>.json: the inputs, the embedder and the settings of the derive."""
+        return self._load(dataset, vocabulary)[2]
 
     def mixed_settings(self, dataset: str) -> list[str]:
         """The SHARED_SETTINGS that differ between the two vocabularies of `dataset` (empty if one is missing)."""
@@ -419,9 +411,9 @@ class TagSet:
             return []
         return identity.differing(*(self.provenance(dataset, split) for split in datasets.SPLITS), SHARED_SETTINGS)
 
-    def _load(self, dataset: str, vocabulary: str) -> tuple[pa.Table, str]:
-        import pyarrow.parquet as pq
-
+    def _load(self, dataset: str, vocabulary: str) -> tuple[pa.Table, str, dict]:
+        """(the table, its digest, its provenance) of one vocabulary, for every reader: InputError unless the
+        provenance describes the table (its `table` digest)."""
         datasets.check_split(vocabulary, "vocabulary")
         path = tags_path(self.root, dataset, vocabulary)
         try:
@@ -433,22 +425,37 @@ class TagSet:
                              "profiles)") from None
         version = fileio.content_key(path, stat)
         if version is None or (found := self._read.get((dataset, vocabulary))) is None or found[0] != version:
-            try:
-                arrow = pq.read_table(path).replace_schema_metadata(None)
-            except (OSError, ValueError) as error:
-                raise InputError(f"{path} is not a Parquet table ({error}): derive it again") from None
-            arrow = datasets.without_string_view(arrow)
-            _check_tag_table(arrow, path, vocabulary)
+            arrow = _read_tags(path, vocabulary)
             found = self._read[dataset, vocabulary] = version, arrow, identity.table_digest(arrow)
-        return found[1], found[2]
+        meta = path.with_suffix(".json")
+        provenance = fileio.read_json(meta)
+        if not isinstance(provenance, dict) or provenance.get("dataset") != dataset or (
+                provenance.get("split") != vocabulary):
+            raise InputError(f"{meta} is missing or is not the provenance of these tags: derive them again with "
+                             "`textprefbench tags`")
+        if provenance.get("table") != found[2]:
+            raise InputError(f"{meta} describes another table than {path.name}: derive them again with "
+                             "`textprefbench tags`")
+        return found[1], found[2], provenance
+
+
+def _read_tags(path: Path, vocabulary: str) -> pa.Table:
+    """The COLUMNS of the item tags file `path`, checked (other columns are left out, of the table and of its
+    digest); InputError for a file that is not such a table."""
+    try:
+        arrow = datasets.read_parquet(path).replace_schema_metadata(None)
+    except (OSError, ValueError) as error:
+        raise InputError(f"{path} is not a Parquet table ({error}): derive it again") from None
+    arrow = datasets.without_string_view(arrow)
+    _check_tag_table(arrow, path, vocabulary)
+    return arrow.select(list(COLUMNS))
 
 
 def _check_tag_table(arrow: pa.Table, path: Path, vocabulary: str) -> None:
     import pyarrow.compute as pc
 
-    names = ("item_id", "vocabulary", "tags")
-    if missing := [name for name in names if name not in arrow.column_names]:
-        raise InputError(f"{path} lacks the column {', '.join(missing)}: an item tags table has {', '.join(names)}")
+    if missing := [name for name in COLUMNS if name not in arrow.column_names]:
+        raise InputError(f"{path} lacks the column {', '.join(missing)}: an item tags table has {', '.join(COLUMNS)}")
     if not arrow.num_rows:
         raise InputError(f"{path} has no rows")
     for name in ("item_id", "vocabulary"):
@@ -558,7 +565,7 @@ def _kept(folder: Path, dataset: str, split: str, wanted: dict, *, unknown: Sequ
         return False
     found = {key: value for key, value in saved.items() if key not in (*_PROVENANCE_ONLY, "table")}
     if found == wanted:
-        if saved.get("table") != _file_digest(path):
+        if saved.get("table") != _file_digest(path, split):
             if not quiet:
                 _say(f"{dataset} ({split}): {path} is not the table its .json describes: deriving it again")
             return False
@@ -572,11 +579,11 @@ def _kept(folder: Path, dataset: str, split: str, wanted: dict, *, unknown: Sequ
                      "--out")
 
 
-def _file_digest(path: Path) -> str | None:
-    """The table digest of a Parquet file; None if it is not a readable table of digestible columns."""
+def _file_digest(path: Path, split: str) -> str | None:
+    """The table digest of an item tags file, as `TagSet` reads it; None if it is not such a table."""
     try:
-        return identity.table_digest(path)
-    except (OSError, ValueError, TypeError):
+        return identity.table_digest(_read_tags(path, split))
+    except InputError:
         return None
 
 

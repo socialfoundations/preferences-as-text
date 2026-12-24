@@ -11,7 +11,7 @@ import pyarrow.parquet as pq
 import pytest
 from fakes import FakeEmbedder
 
-from textprefbench import data, datasets, fileio, tags
+from textprefbench import data, datasets, fileio, identity, tags
 from textprefbench.errors import InputError, MissingExtra
 from textprefbench.llm.profiles import ProfileSet
 from textprefbench.text import prompts, render
@@ -259,8 +259,12 @@ def test_provenance_is_bound_to_its_table(linked_bench, tmp_path, monkeypatch):
     path = tags.tags_path(out, "amazon_x", "test")
     path.write_bytes(tags.tags_path(other, "amazon_x", "test").read_bytes())  # the table of other profiles
     assert tags.pending(linked_bench, "amazon_x", out, described(), batch_size=9) == ["test"]
-    with pytest.raises(InputError, match="describes another table than item_tags-test.parquet"):
-        tags.TagSet(out).provenance("amazon_x", "test")
+    swapped = tags.TagSet(out)
+    for read in (lambda: swapped.provenance("amazon_x", "test"), lambda: swapped.item_tags("amazon_x", "test"),
+                 lambda: swapped.table("amazon_x"), lambda: swapped.digest("amazon_x", "test"),
+                 lambda: linked_bench.item_tags("amazon_x", "test", own=swapped)):  # every reader checks it
+        with pytest.raises(InputError, match="describes another table than item_tags-test.parquet"):
+            read()
     # A replacement stopped after the new table, before its .json: the old .json no longer vouches for it.
     path.unlink()
 
@@ -271,6 +275,23 @@ def test_provenance_is_bound_to_its_table(linked_bench, tmp_path, monkeypatch):
     with pytest.raises(OSError, match="stopped"):
         tags.derive(linked_bench, "amazon_x", out, embedder(), profiles=own, batch_size=9, splits=["test"])
     assert path.is_file() and not path.with_suffix(".json").exists()
+
+
+@pytest.mark.parametrize("folder", ["k=5", "model=small"])
+def test_tag_set_reads_the_columns_it_wrote(linked_bench, tmp_path, folder):
+    """A folder named key=value adds no column (pyarrow before 27 reads it as a Hive partition), and a column added
+    to the file is left out: the table and its digest are of the item tags columns."""
+    out = tmp_path / folder
+    tags.derive(linked_bench, "amazon_x", out, embedder(), batch_size=9)
+    found = tags.TagSet(out)
+    expected, digest = found.item_tags("amazon_x", "test"), found.digest("amazon_x", "test")
+    assert list(found.table("amazon_x").columns) == list(tags.COLUMNS)
+    path = tags.tags_path(out, "amazon_x", "test")
+    table = pq.read_table(path, partitioning=None)
+    pq.write_table(table.append_column("created", pa.array([pd.Timestamp("2026-01-01")] * table.num_rows)), path)
+    again = tags.TagSet(out)
+    assert again.digest("amazon_x", "test") == digest and again.item_tags("amazon_x", "test").equals(expected)
+    assert tags.pending(linked_bench, "amazon_x", out, described(), batch_size=9) == []
 
 
 def test_pending_checks_before_the_load_and_redoes_a_stopped_write(linked_bench, tmp_path, capsys):
@@ -364,6 +385,8 @@ def test_tag_set_checks_its_files(linked_bench, tmp_path):
         with pytest.raises(InputError, match=match):
             tags.TagSet(tmp_path / "tags").item_tags("amazon_x", "test")
     pq.write_table(table.slice(1), path)  # an item missing: the catalogue check of Benchmark.item_tags
+    meta = path.with_suffix(".json")
+    meta.write_text(json.dumps(json.loads(meta.read_text()) | {"table": identity.table_digest(table.slice(1))}))
     with pytest.raises(InputError, match="tag other items than the items table"):
         linked_bench.item_tags("amazon_x", "test", own=tags.TagSet(tmp_path / "tags"))
     with pytest.raises(InputError, match="not a folder"):
