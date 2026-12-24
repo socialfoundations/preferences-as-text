@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pandas as pd
 from textprefbench import datasets
-from textprefbench.errors import InputError, TextPrefBenchError, counted
+from textprefbench.errors import InputError, RunStopped, TextPrefBenchError, counted
 
 ALIASES = "the files of paper-inputs.tar.gz use aliases and cannot be imported"
 
@@ -138,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
         datasets.write_dataset(args.dataset_dir, args.dataset, tables)
     except TextPrefBenchError as error:
         print(f"error: {error}", file=sys.stderr)
-        return 2
+        return 3 if isinstance(error, RunStopped) else 2  # 3: a full disk or quota
     for (table, split), frame in sorted(tables.items()):
         print(f"Wrote {table} ({split}) of {args.dataset}: {len(frame)} rows")
     if ("item_tags", "items") in tables:

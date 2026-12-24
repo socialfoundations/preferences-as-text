@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 import os
@@ -16,7 +17,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from textprefbench import datasets, fileio
-from textprefbench.errors import InputError
+from textprefbench.errors import InputError, RunStopped
 
 
 def profiles(n=3):
@@ -104,6 +105,27 @@ def test_dataset_directories_are_private(tmp_path):
     finally:
         os.umask(previous)
     assert stat.S_IMODE((clone / "data" / "x").stat().st_mode) == 0o700
+
+
+@pytest.mark.parametrize("code, error", [(errno.ENOSPC, RunStopped), (errno.EDQUOT, RunStopped),
+                                         (errno.EACCES, InputError), (errno.EIO, OSError)])
+def test_a_failed_write_leaves_no_temporary_file(tmp_path, monkeypatch, code, error):
+    """Each temporary file is removed whatever stops the write, also one written in part; the error is
+    `errors.unwritable` (a full disk or quota: a rerun resumes once there is room)."""
+    write = datasets.write_parquet
+
+    def failing(arrow, path):
+        if "profiles" in str(path):
+            path.write_bytes(b"part")
+            raise OSError(code, os.strerror(code), str(path))
+        write(arrow, path)
+
+    monkeypatch.setattr(datasets, "write_parquet", failing)
+    for _ in range(3):
+        with pytest.raises(error):
+            datasets.write_dataset(tmp_path, "amazon_x", {("candidates", "test"): candidates(),
+                                                          ("profiles", "test"): profiles()})
+    assert not list(tmp_path.rglob("*.partial")) and not (tmp_path / "MANIFEST.json").exists()
 
 
 @pytest.mark.parametrize("dtype", [object, "string", "str"])

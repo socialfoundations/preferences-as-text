@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from textprefbench import fileio
-from textprefbench.errors import InputError
+from textprefbench.errors import InputError, unwritable
 
 if TYPE_CHECKING:
     import numpy as np
@@ -154,7 +154,8 @@ def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.
     Several processes may write to one `root` at a time: the MANIFEST update is done under the lock file `LOCK`.
 
     Dataset directories hold source user ids and review text: `root` must be outside a clone of the repository or
-    ignored by git (`fileio.check_private`), and is created 0700.
+    ignored by git (`fileio.check_private`), and is created 0700. A failed write leaves no temporary file and is
+    `errors.unwritable` (RunStopped for a full disk or quota).
     """
     import numpy as np
 
@@ -171,11 +172,12 @@ def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.
     checked = {split: _check_order(orders.get(split), arrows[table, split].num_rows, dataset, split)
                for table, split in arrows if table == "profiles"}
     written: dict[str, tuple[Path, dict, object]] = {}  # rel: (temporary file, MANIFEST entry, content)
+    temporaries: list[Path] = []  # each one before it is written, so that a failed write leaves none
     try:
         fileio.make_private_dirs(root)
         for (table, split), arrow in arrows.items():
             rel = table_path(dataset, table, split)
-            temporary = _partial(root, rel)
+            temporaries.append(temporary := _partial(root, rel))
             write_parquet(arrow, temporary)
             written[rel] = temporary, {
                 "bytes": temporary.stat().st_size, "sha256": fileio.sha256_file(temporary), "rows": arrow.num_rows,
@@ -183,7 +185,7 @@ def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.
                 "dataset": dataset, "table": table, "split": split}, arrow
         for split, order in checked.items():
             rel = user_order_path(dataset, split)
-            temporary = _partial(root, rel)
+            temporaries.append(temporary := _partial(root, rel))
             with open(temporary, "wb") as file:
                 np.save(file, order, allow_pickle=False)
             entry = {"bytes": temporary.stat().st_size, "sha256": fileio.sha256_file(temporary)}
@@ -201,8 +203,10 @@ def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.
                 if rel not in keep:
                     temporary.replace(root / rel)
             _update_manifest(root / "MANIFEST.json", manifest, entries)
+    except OSError as error:
+        raise unwritable(error, f"cannot write the dataset directory {root}", "write it elsewhere") from None
     finally:
-        for temporary, _, _ in written.values():
+        for temporary in temporaries:
             temporary.unlink(missing_ok=True)
     return root
 

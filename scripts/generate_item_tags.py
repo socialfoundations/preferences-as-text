@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pandas as pd
 from textprefbench import datasets, fileio, tags
-from textprefbench.errors import InputError, TextPrefBenchError
+from textprefbench.errors import InputError, RunStopped, TextPrefBenchError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
         datasets.write_dataset(args.dataset_dir, args.dataset, {("item_tags", "items"): table})
     except TextPrefBenchError as error:
         print(f"error: {error}", file=sys.stderr)
-        return 2
+        return 3 if isinstance(error, RunStopped) else 2  # 3: a full disk or quota
     print(f"Wrote the tags of {table.item_id.nunique()} items of {args.dataset} ({', '.join(args.vocabulary)})")
     return 0
 

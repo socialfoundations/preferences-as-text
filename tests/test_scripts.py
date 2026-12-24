@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import errno
 import json
 import os
 import shutil
@@ -480,6 +481,24 @@ def test_private_outputs_go_only_to_ignored_folders(built, profiled, tmp_path, m
     assert not list((clone / "res").glob("*_predictions.csv")) and not (clone / "llm").exists()
     assert build(built["db"], clone / "data" / "x") == 0   # an ignored folder takes them
     assert (os.stat(clone / "data" / "x").st_mode & 0o777) == 0o700
+
+
+def test_a_failed_dataset_write_leaves_no_partial_file(built, tmp_path, monkeypatch, capsys):
+    """A full disk stops the build with 3 (a rerun resumes once there is room); no temporary file is left behind,
+    also after several failures, and the rerun succeeds."""
+    write = datasets.write_parquet
+
+    def full(arrow, path):
+        path.write_bytes(b"part")
+        raise OSError(errno.ENOSPC, "No space left on device", str(path))
+
+    monkeypatch.setattr(datasets, "write_parquet", full)
+    for _ in range(3):
+        assert build(built["db"], tmp_path / "x") == 3
+    assert "No space left on device" in capsys.readouterr().err
+    assert not list(tmp_path.rglob("*.partial"))
+    monkeypatch.setattr(datasets, "write_parquet", write)
+    assert build(built["db"], tmp_path / "x") == 0 and not list(tmp_path.rglob("*.partial"))
 
 
 SIGTERMED = """

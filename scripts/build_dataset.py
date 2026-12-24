@@ -38,7 +38,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from textprefbench import datasets, fileio
-from textprefbench.errors import InputError, TextPrefBenchError, counted
+from textprefbench.errors import InputError, RunStopped, TextPrefBenchError, counted
 
 from llms_for_md import protocol
 
@@ -224,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
         datasets.write_dataset(args.out, args.dataset, tables)
     except TextPrefBenchError as error:
         print(f"error: {error}", file=sys.stderr)
-        return 2
+        return 3 if isinstance(error, RunStopped) else 2  # 3: a full disk or quota
     print(f"Wrote {args.dataset} to {args.out}")
     return 0
 
