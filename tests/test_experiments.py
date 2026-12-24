@@ -101,6 +101,25 @@ def test_paper_cf_scores_gather_and_scale():
     assert scores.tolist() == pytest.approx([1.0, 0.0, 1 / 3, 0.2, 0.15, 0.0])
 
 
+def test_paper_cf_scores_run_blas_on_one_thread(monkeypatch):
+    """The per-user products (as the fit) run on one BLAS thread, whatever the caller's pool: OpenBLAS's sums
+    depend on its thread count."""
+    threadpoolctl = pytest.importorskip("threadpoolctl")
+    seen, rows_of = [], experiments.user_rows
+
+    def spy(user_ids):
+        seen.extend(i["num_threads"] for i in threadpoolctl.threadpool_info() if i["user_api"] == "blas")
+        return rows_of(user_ids)
+
+    monkeypatch.setattr(experiments, "user_rows", spy)
+    model = als.ALSModel(users=pd.Index(["a"], dtype=object), items=pd.Index(["x"], dtype=object),
+                         user_factors=np.ones((1, 2), dtype=np.float32), item_factors=np.ones((1, 2), dtype=np.float32),
+                         settings={"factors": 2, "regularization": 0.0, "alpha": 1.0})
+    with threadpoolctl.threadpool_limits(4, "blas"):
+        experiments.paper_cf_scores(model, pd.DataFrame({"user_id": ["a"], "item_id": ["x"]}))
+    assert seen and set(seen) == {1}
+
+
 def test_cf_fits_rated_cells_on_every_item_of_the_training_users(tiny):
     """Sorted users and items of all training rows (p5 and i6, i7 have no rating), cells of the rated rows only
     (the paper stored the unrated ones as explicit zeros: see fit_paper_cf), then the fold-in of the evaluated

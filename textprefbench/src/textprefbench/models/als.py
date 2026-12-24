@@ -78,10 +78,11 @@ def fit(pairs: pd.DataFrame, *, users: pd.Index | None = None, items: pd.Index |
                     item_factors=np.asarray(model.item_factors), settings=settings)
 
 
-def fold_in(model: ALSModel, history: pd.DataFrame) -> ALSModel:
+def fold_in(model: ALSModel, history: pd.DataFrame, *, threads: int = 0) -> ALSModel:
     """A copy of `model` with factors for the users of `history` (user_id, item_id), the item factors fixed.
 
-    The same least-squares solve per user as implicit's `partial_fit_users`, in one batch. Items the model has no
+    The same least-squares solve per user as implicit's `partial_fit_users`, in one batch, on `threads` of
+    implicit's threads (0: all cores; the count never changes the factors). Items the model has no
     factors for are left out; a user without a known item gets zero factors. A user the model knows is replaced in
     place; new users are appended in order of first appearance in `history`.
     """
@@ -90,10 +91,11 @@ def fold_in(model: ALSModel, history: pd.DataFrame) -> ALSModel:
     if missing:
         raise InputError(f"model.settings lacks {', '.join(missing)}: a fold-in needs factors, regularization and "
                          "alpha")
+    threads = check_int(threads, "threads")
     folded = pd.Index(pd.unique(history.user_id.to_numpy(dtype=object)), dtype=object)
     matrix = unary_matrix(history, folded, model.items, drop_unknown=True)
     with threadpool_limits(1, "blas"):
-        factors = np.asarray(_solver(model).recalculate_user(np.arange(len(folded)), matrix), dtype=np.float32)
+        factors = np.asarray(_solver(model, threads).recalculate_user(np.arange(len(folded)), matrix), dtype=np.float32)
     factors[np.diff(matrix.indptr) == 0] = 0.0
     where = positions(model.users, folded, "user", allow_unknown=True)
     new = where < 0
@@ -145,13 +147,14 @@ def pool_model(pool: pd.DataFrame, *, factors: int, regularization: float, alpha
                     item_factors=model.item_factors, settings=model.settings), len(pairs)
 
 
-def fold_in_scores(model: ALSModel, history: pd.DataFrame, candidates: pd.DataFrame) -> np.ndarray:
+def fold_in_scores(model: ALSModel, history: pd.DataFrame, candidates: pd.DataFrame, *,
+                   threads: int = 0) -> np.ndarray:
     """Scores of the candidate rows (user_id, item_id) after folding in the candidate users' `history` rows (the
     other users' rows are left out); 0 for a user without a history item the model knows, and for an item without
     factors."""
     check_columns(history, ("user_id", "item_id"), "history")
     check_columns(candidates, ("user_id", "item_id"), "candidates")
-    folded = fold_in(model, history[history.user_id.isin(candidates.user_id.unique())])
+    folded = fold_in(model, history[history.user_id.isin(candidates.user_id.unique())], threads=threads)
     known = candidates.user_id.isin(folded.users).to_numpy()
     scores = np.zeros(len(candidates))
     if known.any():
@@ -172,7 +175,8 @@ def benchmark_scores(bench: Benchmark, dataset: str, split: str, candidates: pd.
         _pool_models.clear()
         _pool_models[key] = pool_model(bench.pool(dataset), threads=threads, **settings)
     model, n_interactions = _pool_models[key]
-    return fold_in_scores(model, bench.history(dataset, split)[["user_id", "item_id"]], candidates), n_interactions
+    history = bench.history(dataset, split)[["user_id", "item_id"]]
+    return fold_in_scores(model, history, candidates, threads=threads), n_interactions
 
 
 def load_weights(bench: Benchmark, dataset: str, alpha: int) -> ALSModel:
@@ -196,7 +200,7 @@ def load_weights(bench: Benchmark, dataset: str, alpha: int) -> ALSModel:
                     settings=dict(WEIGHTS_SETTINGS, alpha=float(alpha)))
 
 
-def _solver(model: ALSModel):
+def _solver(model: ALSModel, threads: int):
     """An implicit CPU model holding the item factors, for `recalculate_user`."""
     cpu = require("implicit.cpu.als", "baselines")
     item_factors = np.ascontiguousarray(model.item_factors, dtype=np.float32)
@@ -205,6 +209,6 @@ def _solver(model: ALSModel):
                          f"{model.settings['factors']})")
     solver = cpu.AlternatingLeastSquares(factors=int(model.settings["factors"]),
                                          regularization=float(model.settings["regularization"]),
-                                         alpha=float(model.settings["alpha"]), num_threads=0)
+                                         alpha=float(model.settings["alpha"]), num_threads=threads)
     solver.item_factors = item_factors
     return solver

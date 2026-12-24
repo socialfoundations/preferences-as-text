@@ -192,9 +192,9 @@ Fields that change (their values change only as described on this page):
 Collaborative filtering scores depend on the CPU and the number of BLAS threads. implicit's float32 ALS runs through
 OpenBLAS, whose AVX2 kernels (AMD EPYC 7662) and AVX-512 kernels (Intel Xeon, AMD EPYC 9654) give slightly different
 factors; the thread count matters with the AVX2 kernels (in Y^T Y) and, from about 200 factors, with both (in the
-conjugate-gradient step). The paper's jobs ran BLAS on the job's 8 or 16 CPUs; `main` uses one thread, so its fits do
-not depend on the machine's thread settings (implicit's own `threads` changes only the speed). We refit the five
-paper CF runs of Goodreads History & Biography and of Amazon Movies & TV (100K and 1M caps with default and tuned
+conjugate-gradient step). The paper's jobs ran BLAS on the job's 8 or 16 CPUs; `main` uses one thread, so its fits and
+scores do not depend on the machine's thread settings (implicit's own `threads` changes only the speed). We refit the
+five paper CF runs of Goodreads History & Biography and of Amazon Movies & TV (100K and 1M caps with default and tuned
 settings, and the tuned run on the full pool) on both CPU classes, with one BLAS thread and with 8 or 16:
 
 | Runs | CPU class of the paper's run | `main` gives the stored scores (to 1e-6) on that class |

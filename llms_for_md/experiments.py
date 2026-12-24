@@ -201,22 +201,24 @@ def paper_popularity(counts: np.ndarray, users: np.ndarray) -> np.ndarray:
 def paper_cf_scores(model: als.ALSModel, candidates: pd.DataFrame) -> np.ndarray:
     """The paper's CF scores (`CollaborativeFilteringClassifier`), float32: per user, its factor row times the item
     factors (one matrix-vector product, as the paper) gathered at the candidates; 0 for an item without factors and
-    for every item of a user without factors; min-max scaled per user only when outside [0, 1] (zeros if constant)."""
+    for every item of a user without factors; min-max scaled per user only when outside [0, 1] (zeros if constant).
+    BLAS runs on one thread."""
     matrix.check_columns(candidates, ("user_id", "item_id"), "candidates")
     users = model.users.get_indexer(candidates.user_id.to_numpy(dtype=object))
     items = model.items.get_indexer(candidates.item_id.to_numpy(dtype=object))
     scores = np.zeros(len(candidates), dtype=np.float32)
-    for rows in user_rows(candidates.user_id):
-        if users[rows[0]] < 0:
-            continue
-        row = model.user_factors[users[rows[0]]] @ model.item_factors.T
-        known = items[rows] >= 0
-        values = np.zeros(len(rows), dtype=np.float32)
-        values[known] = row[items[rows][known]]
-        low, high = values.min(), values.max()
-        if low < 0 or high > 1:
-            values = np.zeros_like(values) if high == low else (values - low) / (high - low)
-        scores[rows] = values
+    with matrix.threadpool_limits(1, "blas"):  # as the fit: OpenBLAS's sums depend on its thread count
+        for rows in user_rows(candidates.user_id):
+            if users[rows[0]] < 0:
+                continue
+            row = model.user_factors[users[rows[0]]] @ model.item_factors.T
+            known = items[rows] >= 0
+            values = np.zeros(len(rows), dtype=np.float32)
+            values[known] = row[items[rows][known]]
+            low, high = values.min(), values.max()
+            if low < 0 or high > 1:
+                values = np.zeros_like(values) if high == low else (values - low) / (high - low)
+            scores[rows] = values
     return scores
 
 
@@ -267,8 +269,8 @@ def fit_paper_cf(bench: Benchmark, dataset: str, split: str, params: Mapping | N
     neither, so this changes nothing there.
 
     Scores match the paper's to 1e-6 only on a CPU with the OpenBLAS kernels of the paper's run and where its BLAS
-    thread count did not matter; the fit runs BLAS on one thread (docs/paper_reproduction.md, "Differences from
-    the tag"). `threads` (implicit's) never changes the scores."""
+    thread count did not matter; the fit and the scores run BLAS on one thread (docs/paper_reproduction.md,
+    "Differences from the tag"). `threads` (implicit's) never changes the scores."""
     values = _params("collaborative_filtering_baseline", params, CF_DEFAULTS)
     rows, data = training_pool(bench, dataset, values["train_users"])
     kwargs: dict[str, Any] = {
@@ -277,13 +279,13 @@ def fit_paper_cf(bench: Benchmark, dataset: str, split: str, params: Mapping | N
         "iterations": check_int(values["iterations"], "iterations", minimum=1),
         "alpha": check_number(values["alpha"], "alpha"),
         "random_state": check_seed(values["seed"])}
+    threads = check_int(values["threads"], "threads")
     model = als.fit(rated(rows), users=matrix.index(rows.user_id), items=matrix.index(rows.item_id),
                     factors=kwargs["factors"], regularization=kwargs["regularization"], alpha=kwargs["alpha"],
-                    iterations=kwargs["iterations"], seed=kwargs["random_state"],
-                    threads=check_int(values["threads"], "threads"))
+                    iterations=kwargs["iterations"], seed=kwargs["random_state"], threads=threads)
     profile = bench.profile_interactions(dataset, split)
     users = pd.Index(pd.unique(profile.user_id.to_numpy(dtype=object)), dtype=object)
-    model = als.fold_in(model, rated(profile)[["user_id", "item_id"]])
+    model = als.fold_in(model, rated(profile)[["user_id", "item_id"]], threads=threads)
     if len(without := users.difference(model.users, sort=False)):   # no rated profile item: zero factors
         model = als.ALSModel(users=model.users.append(without), items=model.items, settings=model.settings,
                              user_factors=np.concatenate([model.user_factors, np.zeros(

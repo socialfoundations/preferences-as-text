@@ -91,6 +91,23 @@ def test_fit_and_fold_in_do_not_depend_on_thread_counts():
         np.testing.assert_array_equal(other.item_factors, runs[0].item_factors, err_msg=f"BLAS kernels {kernels}")
 
 
+def test_fold_in_runs_on_the_threads_asked_for(model, monkeypatch):
+    from implicit.cpu.als import AlternatingLeastSquares
+
+    seen, solve = [], AlternatingLeastSquares.recalculate_user
+
+    def spy(self, *args):
+        seen.append(self.num_threads)
+        return solve(self, *args)
+
+    monkeypatch.setattr(AlternatingLeastSquares, "recalculate_user", spy)
+    history = synthetic_pairs(n_users=3, per_user=4, seed=1, prefix="e")
+    als.fold_in(model, history)
+    als.fold_in(model, history, threads=1)
+    als.fold_in_scores(model, history, history, threads=2)
+    assert seen == [0, 1, 2]
+
+
 def test_fold_in_equals_partial_fit_users_per_user(model):
     """One batched solve = implicit's partial_fit_users called for one user after the other, bit for bit."""
     from implicit.cpu.als import AlternatingLeastSquares
