@@ -308,12 +308,13 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
     files (and the folder, if nothing else is in it) are removed by the derive that completes both vocabularies, so
     a stopped job, or the other split's derive later, reuses them. One writer per dataset folder (a lock; `steal`
     takes over the lock of a job that is gone). Tags matched to own profiles may quote private text: `out` must be
-    outside a clone of the repository or ignored by git (`fileio.check_private`, also with no link out of it), its
-    new folders are created 0700 and its tag tables 0600."""
+    outside the benchmark and a clone of the repository or ignored by git (`link.tables.check_locations`, with no
+    link out of it), its new folders are created 0700 and its tag tables 0600."""
+    from textprefbench.link.tables import check_locations
     from textprefbench.llm.store import ShardLock
 
     folder = Path(out) / dataset
-    fileio.check_private(out)
+    check_locations(bench, out)
     fileio.check_private(folder, within=out)
     texts, wanted = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing)
     fileio.make_private_dirs(folder)  # after the inputs are checked: a refused derive leaves no folder

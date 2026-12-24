@@ -36,6 +36,7 @@ import pandas as pd
 from textprefbench import datasets, fileio, identity, metrics
 from textprefbench._version import __version__
 from textprefbench.errors import InputError, IntegrityError, check_int, check_seed
+from textprefbench.link.tables import check_locations
 from textprefbench.models import als, mlp, simple, tag_features
 from textprefbench.tags import profile_inputs, profiles_digest
 
@@ -266,7 +267,9 @@ def fit(bench: Benchmark, grid: Grid, config: Config, dataset: str, out: Path, *
         save_predictions: bool = False, allow_missing: bool = False) -> Path:
     """Score one config on split train and write `<out>/<grid>/<dataset>/train/<config id>.json` (and the
     predictions, `.parquet`, with `save_predictions`); returns the JSON path. A result with the same config, grid,
-    inputs and tie mode is kept (a rerun resumes); one with other values is an InputError ("use another --out")."""
+    inputs and tie mode is kept (a rerun resumes); one with other values is an InputError ("use another --out").
+    `out` must be outside the benchmark, and with `save_predictions`, which name users, also outside a clone of the
+    repository or ignored by git (`link.tables.check_locations`), checked before the scores."""
     return _fit_split(bench, grid, config, dataset, "train", out, profiles=profiles, tags=tags, threads=threads,
                       ties=ties, save_predictions=save_predictions, allow_missing=allow_missing)
 
@@ -281,7 +284,8 @@ def select(bench: Benchmark, grid: Grid, dataset: str, out: Path, *, profiles: P
     Every config needs its train result (`fit`), unless `partial` (the missing ones are listed). Results of another
     grid, tie mode or inputs than the current ones are an InputError. The test fit uses the train results' tie mode;
     an existing test result with the same identity is kept. The same files give the same choice. selected.json holds
-    the last selection of the grid and dataset: a select with another metric or other train results replaces it."""
+    the last selection of the grid and dataset: a select with another metric or other train results replaces it.
+    `out` is checked as `fit` checks it with `save_predictions`."""
     if metric not in REPORT_METRICS:
         raise InputError(f"unknown selection metric {metric!r}: use one of {', '.join(REPORT_METRICS)}")
     configs = grid.configs()
@@ -435,6 +439,9 @@ def _fit_split(bench: Benchmark, grid: Grid, config: Config, dataset: str, split
         raise InputError(f"config {config.id} is not a point of grid {grid.name}")
     config = points[config.id]  # the grid's own point: its index and values are recorded
     path = result_path(out, grid, dataset, split, config)
+    check_locations(bench, out, flag="out", private=save_predictions)  # predictions name users
+    if save_predictions:  # before the scores: no link out of `out` either
+        fileio.check_private(path.with_suffix(".parquet"), "", "write it elsewhere", file=True, within=out)
     used = inputs(bench, config, dataset, split, profiles=profiles, tags=tags, allow_missing=allow_missing)
     wanted = {"grid_sha256": grid.sha256(), "config_id": config.id, "inputs_sha256": identity.inputs_sha256(used),
               "ties": ties}

@@ -390,8 +390,8 @@ class RunFolder:
         written before this process held the lock are counted.
         """
         self.check_location()
+        make_private_dirs(self.folder)  # before the lock, which creates the folder as the umask says
         with ShardLock(self.folder):
-            make_private_dirs(self.folder)
             answers, reasoning = self.folder / ANSWERS, self.folder / REASONING
             for path in (answers, reasoning):
                 cut_incomplete_line(path)

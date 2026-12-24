@@ -14,7 +14,6 @@ reported categorical models use the tags themselves, not the clusters.
 from __future__ import annotations
 
 import argparse
-import json
 import logging
 import sys
 from pathlib import Path
@@ -89,16 +88,11 @@ def main(argv: list[str] | None = None) -> int:
         vectors = {split: tags.embed(model, words, prompt=prompt, batch_size=args.batch_size)
                    for split, words in found.items()}
         train_labels, test_labels = cluster(vectors["train"], vectors["test"], args.n_clusters)
-    except TextPrefBenchError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 2
-    assigned = {"train": dict(zip(found["train"], map(int, train_labels))),
-                "test": dict(zip(found["test"], map(int, test_labels)))}
-    assigned["merged"] = dict(sorted({**assigned["test"], **assigned["train"]}.items()))
-    path = args.out_dir / f"tag_clusters.{sanitize_name(args.model)}.{args.n_clusters}.json"
-    try:
-        fileio.write_private(path, lambda temporary: temporary.write_text(json.dumps(assigned, indent=1) + "\n",
-                                                                          encoding="utf-8"), within=args.out_dir)
+        assigned = {"train": dict(zip(found["train"], map(int, train_labels))),
+                    "test": dict(zip(found["test"], map(int, test_labels)))}
+        assigned["merged"] = dict(sorted({**assigned["test"], **assigned["train"]}.items()))
+        path = args.out_dir / f"tag_clusters.{sanitize_name(args.model)}.{args.n_clusters}.json"
+        fileio.write_json_private(path, assigned, within=args.out_dir)
     except TextPrefBenchError as error:
         print(f"error: {error}", file=sys.stderr)
         return 3 if isinstance(error, RunStopped) else 2  # 3: a full disk or quota

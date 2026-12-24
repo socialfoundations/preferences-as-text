@@ -171,6 +171,8 @@ def write_private(path: Path, write: Callable[[Path], object], *, within: Path |
         make_private_dirs(path.parent)
         write_atomic(path, lambda temporary: (create_private(temporary), write(temporary)))
     except OSError as error:
+        if error.filename == str(path):  # as `write_atomic` names it: said once
+            error = OSError(error.errno, error.strerror)
         raise unwritable(error, f"cannot write {path}", "choose a destination you can write") from None
 
 
@@ -193,15 +195,27 @@ def open_private(path: Path, *, within: Path | None = None) -> TextIO:
 
 def write_atomic(path: Path, write: Callable[[Path], object]) -> None:
     """`write(temporary path)` in the same folder, then os.replace to `path`: readers see the old or the new file,
-    never a part, and a writer killed meanwhile leaves no file at `path`."""
+    never a part, and a writer killed meanwhile leaves no file at `path`. A failed system call on the temporary file
+    (or on a name that starts with it) or on `path` is an OSError of the same errno that names `path`, the file the
+    caller asked for."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = _temporary(path)
     try:
         write(temporary)
         os.replace(temporary, path)
+    except OSError as error:
+        names = [str(name) for name in (error.filename, error.filename2) if name is not None]
+        if error.errno is None or not all(name == str(path) or name.startswith(str(temporary)) for name in names):
+            raise
+        raise OSError(error.errno, error.strerror, str(path)) from None
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def write_json_private(path: Path, obj, *, within: Path | None = None) -> None:
+    """Write `obj` as `write_json_atomic` does, with `write_private`."""
+    write_private(path, lambda temporary: temporary.write_text(_dumps(obj), encoding="utf-8"), within=within)
 
 
 def write_json_atomic(path: Path, obj) -> None:

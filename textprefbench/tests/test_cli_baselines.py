@@ -75,6 +75,12 @@ def test_an_export_in_a_clone_goes_where_git_ignores(root, capsys, tmp_path):
     assert code == 2 and "--export" in err and "not ignored by git" in err and not (clone / "out").exists(), err
     code, _, err = textprefbench(capsys, "baselines", "random", "--data", root, "--export", clone / "scores")
     assert code == 0 and any((clone / "scores").rglob("*.parquet")), err
+    (clone / "visible").mkdir()
+    (clone / "scores" / "linked").mkdir()
+    (clone / "scores" / "linked" / "random").symlink_to(clone / "visible", target_is_directory=True)
+    code, out, err = textprefbench(capsys, "baselines", "random", "--data", root, "--export",
+                                   clone / "scores" / "linked")
+    assert code == 2 and "leads out of" in err and out == "" and not any((clone / "visible").iterdir()), err
 
 
 def test_score_the_file_methods(root, capsys, tmp_path):

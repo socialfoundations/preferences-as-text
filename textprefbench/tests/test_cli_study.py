@@ -86,7 +86,7 @@ def test_tags_writes_the_tag_sets(root, tmp_path, capsys, fake_embedder):
     assert code == 2 and "own profiles cover 11 of 12 users" in err and len(fake_embedder) == 2  # before the load
     for place in (root / "x", linked / "x"):
         code, _, err = textprefbench(capsys, "tags", "--data", root, "--linked", linked, "--out", place)
-        assert code == 2 and "write it elsewhere" in err
+        assert code == 2 and "choose a folder outside it" in err
 
 
 def test_another_embedder_gets_its_own_revision(root, tmp_path, capsys, fake_embedder):
@@ -196,8 +196,11 @@ def test_tags_go_only_to_private_folders(root, tmp_path, capsys, fake_embedder):
     code, _, err = textprefbench(capsys, *argv, "--out", clone / "T")
     assert code == 2 and "not ignored by git" in err and fake_embedder == [] and not (clone / "T").exists()
     embedder = tags.Embedder(fakes.FakeEmbedder(), "fake/embedder", "r1", "c" * 40)
-    with pytest.raises(InputError, match="not ignored by git"):
-        tags.derive(Benchmark(root, linked=linked), "amazon_x", clone / "T", embedder, profiles=ProfileSet(profiles))
+    for out, message in ((clone / "T", "not ignored by git"), (root / "T", "inside the benchmark download"),
+                         (linked / "T", "inside the link output")):
+        with pytest.raises(InputError, match=message):
+            tags.derive(Benchmark(root, linked=linked), "amazon_x", out, embedder, profiles=ProfileSet(profiles))
+        assert not out.exists()
     (clone / "visible").mkdir()
     (clone / "runs" / "L").mkdir(parents=True)
     (clone / "runs" / "L" / "amazon_x").symlink_to(clone / "visible", target_is_directory=True)
@@ -210,9 +213,10 @@ def test_tags_go_only_to_private_folders(root, tmp_path, capsys, fake_embedder):
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
-def test_tune_predictions_go_only_to_private_folders(root, tmp_path, capsys):
+def test_tune_predictions_go_only_to_private_folders(root, tmp_path, capsys, monkeypatch):
     """`tune fit --save-predictions` and `tune select` write predictions (user ids): in a clone of the repository
-    only where git ignores, checked before the fit."""
+    only where git ignores, with no link out of --out, checked before the fit; `tune.fit` never writes into the
+    benchmark."""
     clone = fakes.make_clone(tmp_path / "clone", ["/runs/"])
     argv = ["--data", root, "--method", "popularity", "--dataset", "amazon_x", "--out", clone / "study"]
     for command in (["fit", "--all", "--save-predictions"], ["select"]):
@@ -220,6 +224,17 @@ def test_tune_predictions_go_only_to_private_folders(root, tmp_path, capsys):
         assert code == 2 and "not ignored by git" in err and not (clone / "study").exists(), err
     code, _, err = textprefbench(capsys, "tune", "fit", "--all", *argv)
     assert code == 0, err  # without predictions: results only
+    (clone / "visible").mkdir()
+    (clone / "runs" / "S" / "popularity").mkdir(parents=True)
+    (clone / "runs" / "S" / "popularity" / "amazon_x").symlink_to(clone / "visible", target_is_directory=True)
+    monkeypatch.setattr(tune, "score", lambda *args, **kwargs: pytest.fail("scored"))
+    code, out, err = textprefbench(capsys, "tune", "fit", "--all", "--save-predictions", *argv[:-1],
+                                   clone / "runs" / "S")
+    assert code == 2 and "leads out of" in err and out == "" and os.listdir(clone / "visible") == [], err
+    found = tune.grid("popularity")
+    with pytest.raises(InputError, match="out .* is inside the benchmark download"):
+        tune.fit(Benchmark(root), found, found.configs()[0], "amazon_x", root / "study")
+    assert not (root / "study").exists()
 
 
 def test_grid_checks_profiles_and_tags_before_printing(root, tmp_path, capsys, fake_embedder):

@@ -551,11 +551,15 @@ def _write_per_user(args: argparse.Namespace, tables: dict[str, tuple[pd.DataFra
     _write_csv(args.per_user, table[["dataset", *table.columns[:-1]]])
 
 
-COMPRESSION = {".gz": "gzip", ".bz2": "bz2", ".xz": "xz", ".zst": "zstd", ".zip": "zip"}  # as pandas infers
-
-
 def _write_csv(path: Path, frame: pd.DataFrame) -> None:
-    """Write `frame` as CSV, compressed as the extension of `path` says (`.csv.gz`), through `fileio.write_private`:
-    the rows name users."""
-    compression = COMPRESSION.get(path.suffix.lower())
-    fileio.write_private(path, lambda temporary: frame.to_csv(temporary, index=False, compression=compression))
+    """Write `frame` as CSV through `fileio.write_private` (the rows name users), compressed or archived as pandas
+    infers from the name of `path` (`.csv.gz`, `.zip`, `.tar.gz`): pandas writes a file of that name in a private
+    temporary folder, so it also names an archive's member after `path`."""
+    def write(temporary: Path) -> None:
+        with tempfile.TemporaryDirectory(prefix=f"{temporary.name}.", dir=temporary.parent) as folder:
+            named = Path(folder) / path.name
+            frame.to_csv(named, index=False)
+            os.chmod(named, 0o600)
+            os.replace(named, temporary)
+
+    fileio.write_private(path, write)

@@ -282,13 +282,14 @@ def export(out: Path, dataset: str, split: str, *, bench: Benchmark) -> Path:
     the prompt and profiler-input digests, n_users, the package version, and n_fitted and `fitted`: the token counts
     of the users whose profiler inputs were shortened, in sampling order). Incomplete while a shard has not started
     or a user has attempts left; InputError if the run sampled its users from other benchmark files than `bench`,
-    or if no user got a profile, or if `out` is in a clone of the repository and not ignored by git
-    (`fileio.check_private`). The table is checked as ProfileSet checks it before it is written.
+    or if no user got a profile, or if `out` is in the benchmark, or in a clone of the repository and not ignored by
+    git (`link.tables.check_locations`). The table is checked as ProfileSet checks it before it is written.
     """
+    from textprefbench.link.tables import check_locations
     from textprefbench.llm.results import checked_inputs, load_parts, recorded_commit, run_sessions
 
     out, folder = Path(out), Path(out) / dataset / split
-    fileio.check_private(out, "the run folder")
+    check_locations(bench, out, flag="the run folder")
     runs = load_parts(folder, bench=bench)
     run = next(iter(runs.values()))
     if run.get("task", "score") != "profile":

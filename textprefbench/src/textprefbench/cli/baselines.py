@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import sys
 import typing
 from collections import Counter
@@ -124,14 +125,14 @@ def _score(args: argparse.Namespace, keys: list[str], options: Options) -> None:
     for flag, value in (("--save", args.save), ("--export", args.export)):
         if value is not None:
             data.outside(bench, value, flag, linked=args.linked)  # the link output travels in options
-    if args.export is not None:  # the scores name users, which in a dataset directory are source ids
-        fileio.check_private(args.export, "--export", "write it elsewhere")
     names = data.datasets(bench, args.dataset)
     chosen = keys or [*(key for key, found in methods.METHODS.items() if found.kind == "file"),
                       *(["clicks_1m"] if args.linked is not None else []), *options.runs]
+    rows = "matched" if args.matched else "full"
+    if args.export is not None:
+        _check_export(args.export, chosen, split, rows, names)
     if args.save is not None:  # a file save would refuse fails before the fits
-        methods.check_save(args.save, chosen, "matched" if args.matched else "full", split=split, datasets=names,
-                           options=options)
+        methods.check_save(args.save, chosen, rows, split=split, datasets=names, options=options)
     scored = _scored(args, bench, names, chosen, split, options, skip=not keys)
     if not scored:
         print("Nothing scored", file=sys.stderr)
@@ -140,12 +141,25 @@ def _score(args: argparse.Namespace, keys: list[str], options: Options) -> None:
     summary = None if args.save is None else methods.merged(args.save, scored, bench=bench)  # refused before exports
     if args.export is not None:
         for row in scored:  # each file whole or not at all, also on SIGTERM
-            folder = row.split if row.rows == "full" else f"{row.split}-{row.rows}"  # matched scores apart
-            path = args.export / row.method / folder / f"{row.dataset}.parquet"
+            path = _export_path(args.export, row.method, row.split, row.rows, row.dataset)
             frame = row.candidates[PAIR].assign(score=row.scores)
             fileio.write_table_private(datasets.to_arrow(frame, where=str(path)), path, within=args.export)
     if summary is not None:
         fileio.write_json_atomic(args.save, summary)
+
+
+def _export_path(export: Path, method: str, split: str, rows: str, dataset: str) -> Path:
+    """The --export file of a method's scores; matched scores apart."""
+    return export / method / (split if rows == "full" else f"{split}-{rows}") / f"{dataset}.parquet"
+
+
+def _check_export(export: Path, keys: list[str], split: str, rows: str, names: list[str]) -> None:
+    """`fileio.check_private` of --export and of each file it will hold, before the fits: the scores name users,
+    which in a dataset directory are source ids."""
+    fileio.check_private(export, "--export", "write it elsewhere")
+    for key, dataset in itertools.product(keys, names):
+        fileio.check_private(_export_path(export, key, split, rows, dataset), "", "write it elsewhere", file=True,
+                             within=export)
 
 
 def _scored(args: argparse.Namespace, bench: Benchmark, names: list[str], keys: list[str], split: str,

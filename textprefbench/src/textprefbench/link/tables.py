@@ -258,19 +258,22 @@ def protected(bench: Benchmark, linked: Path | None = None) -> list[tuple[Path, 
             (Path(__file__).resolve().parents[1], "the textprefbench package")]
 
 
-def check_locations(bench: Benchmark, out: Path, raw: Path | None = None, *, flag: str = "--out") -> None:
+def check_locations(bench: Benchmark, out: Path, raw: Path | None = None, *, flag: str = "--out",
+                    private: bool = True) -> None:
     """InputError if `out` (named `flag` in messages) or `raw` is inside a `protected` folder or, unless git ignores
-    it, a clone of the repository (`fileio.check_private`), if `out` holds the download, or if `raw` is `out`."""
+    it, a clone of the repository (`fileio.check_private`; for `out` only if `private`: it will hold private text or
+    user ids), if `out` holds the download, or if `raw` is `out`. The writers that take a benchmark check their
+    folder with this before their work."""
     places = protected(bench)
 
-    def check(path: Path, flag: str, fix: str) -> Path:
+    def check(path: Path, flag: str, fix: str, private: bool = True) -> Path:
         path = fileio.resolved(path, flag)
         for place, what in places:
             if path.is_relative_to(place):
                 raise InputError(f"{flag} {path} is inside {what}: {fix}")
-        return fileio.check_private(path, flag, fix)
+        return fileio.check_private(path, flag, fix) if private else path
 
-    out = check(out, flag, "choose a folder outside it")
+    out = check(out, flag, "choose a folder outside it", private)
     if bench.root.is_relative_to(out):
         raise InputError(f"{flag} {out} holds the benchmark download: choose a folder outside it")
     if raw is not None:

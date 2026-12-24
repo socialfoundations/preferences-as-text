@@ -6,6 +6,8 @@ import os
 import re
 import shutil
 import sys
+import tarfile
+import zipfile
 from pathlib import Path
 
 import fakes
@@ -684,14 +686,20 @@ def test_evaluate_outputs_follow_the_exit_contract(predictions, root, tmp_path, 
 
 
 def test_evaluate_per_user_keeps_the_compression_of_its_name(root, stub_run, predictions, tmp_path, capsys):
-    """--per-user users.csv.gz is gzipped, written through a temporary file, from a run and with --candidates."""
+    """--per-user is compressed or archived as pandas infers from its name (a zip member named after it),
+    written through a temporary file, from a run and with --candidates; pandas reads it back."""
     candidates = tmp_path / "c.parquet"
     Benchmark(root).candidates("amazon_x", "test", max_users=5).to_parquet(candidates)
+    names = ["users.csv.gz", "users.csv.tar.gz", "users.csv.zip"]
     for argv in ([stub_run, "--data", root], [predictions / "amazon_x.parquet", "--candidates", candidates]):
-        path = tmp_path / f"{len(argv)}" / "users.csv.gz"
-        code, _, err = textprefbench(capsys, "evaluate", *argv, "--per-user", path)
-        assert code == 0 and path.read_bytes()[:2] == b"\x1f\x8b", err
-        assert len(pd.read_csv(path)) >= 5 and os.listdir(path.parent) == ["users.csv.gz"]
+        for name in names:
+            path = tmp_path / f"{len(argv)}" / name
+            code, _, err = textprefbench(capsys, "evaluate", *argv, "--per-user", path)
+            assert code == 0 and len(pd.read_csv(path)) >= 5, err
+        assert sorted(os.listdir(path.parent)) == names
+        assert (path.parent / names[0]).read_bytes()[:2] == b"\x1f\x8b"
+        assert tarfile.is_tarfile(path.parent / names[1])
+        assert zipfile.ZipFile(path).namelist() == ["users.csv"]
 
 
 def test_evaluate_outputs_never_overwrite_an_export(root, stub_run, tmp_path, capsys):
@@ -735,6 +743,9 @@ def test_python_evaluate_exports_only_where_git_ignores(root, stub_run, tmp_path
     with pytest.raises(InputError, match="leads out of"):
         results.evaluate(bench, stub_run, "test", ["amazon_x"], export=clone / "scores")
     assert not (clone / "raw").exists() and os.listdir(clone / "visible") == []
+    with pytest.raises(InputError, match="export .* is inside the benchmark download"):
+        results.evaluate(bench, stub_run, "test", ["amazon_x"], export=root / "scores")
+    assert not (root / "scores").exists()
 
 
 def test_evaluate_reads_literal_na_ids_from_csv(tmp_path, capsys):

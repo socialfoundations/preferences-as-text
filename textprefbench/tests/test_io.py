@@ -267,3 +267,21 @@ def test_private_write_errors_name_the_destination(tmp_path):
     (tmp_path / "loop").symlink_to(tmp_path / "loop")
     with pytest.raises(InputError, match="is not a valid path"):
         fileio.write_private(tmp_path / "loop" / "x.csv", failing(errno.EIO))
+
+
+def test_atomic_write_errors_name_the_destination(tmp_path):
+    """A failed write of the temporary file, or its replace onto a folder, names the file asked for, with the same
+    errno; an error of another file is kept as it is."""
+    def denied(temporary):
+        raise PermissionError(errno.EACCES, "Permission denied", str(temporary))
+
+    (tmp_path / "folder").mkdir()
+    for path, write, number in [(tmp_path / "a.json", denied, errno.EACCES),
+                                (tmp_path / "folder", lambda temporary: temporary.write_text("x"), errno.EISDIR)]:
+        with pytest.raises(OSError) as raised:
+            fileio.write_atomic(path, write)
+        assert (raised.value.errno, raised.value.filename) == (number, str(path))
+    with pytest.raises(FileNotFoundError) as raised:
+        fileio.write_atomic(tmp_path / "b.json", lambda temporary: open(tmp_path / "missing"))
+    assert raised.value.filename == str(tmp_path / "missing")
+    assert sorted(os.listdir(tmp_path)) == ["folder"]

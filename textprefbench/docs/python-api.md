@@ -122,6 +122,7 @@ rows = tune.collect(bench, "out/study")                  # baselines.Scored rows
 `bench` needs a link output with the pool for the CF grids.
 
 The writers of user ids, profiles, replies and tags (run folders, `results.evaluate(export=...)`, `tags.derive`,
-`tune` predictions, `profiles.export`, `datasets.write_dataset`) check each file they write as the commands do: in
-a clone of the repository only where git ignores it, never through a link out of the folder they were given; new
-folders are 0700 and the files 0600.
+`tune` predictions, `profiles.export`, `datasets.write_dataset`) check their folder before their work and each file
+they write, as the commands do: never inside the benchmark download, its link output, a Hugging Face cache or the
+package (all but `write_dataset`, which takes no benchmark), in a clone of the repository only where git ignores
+it, never through a link out of the folder they were given; new folders are 0700 and the files 0600.
