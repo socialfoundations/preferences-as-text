@@ -87,6 +87,8 @@ run at once, within `--max-rpm` (500) and `--max-tpm` (2,000,000); a request tha
 once after 10 s, and two failures of one request or 20 in a row stop the run. A rerun resumes. `--timeout` (600 s)
 bounds one request, `--max-requests` all of them, resends included: LiteLLM and the OpenAI client make no retries or
 fallbacks of their own, and settings that would add them (`max_retries`, `num_retries`, `fallbacks`, ...) are refused.
+Only a reply whose finish reason, as the provider sent it, is a natural end (`stop`, or a provider's equivalent such as
+`end_turn`) is scored; `length`, `error` or a missing one is not, even though LiteLLM reports some of these as `stop`.
 
 Before the first request, `run` and `profile` print the most requests they can send (open pairs or users times the
 attempts left, and at most twice as many calls with the resends after transport failures, or `--max-requests`) and

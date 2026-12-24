@@ -19,7 +19,7 @@ from api_fakes import KEY, URL, install_api, run_task, user_text
 from textprefbench import fileio, testing
 from textprefbench.data import Benchmark
 from textprefbench.errors import InputError, MissingExtra, RunStopped
-from textprefbench.llm import api, redaction, results, settings, store, tasks
+from textprefbench.llm import api, profiles, redaction, results, settings, store, tasks
 from textprefbench.llm.api import ChatAPIBackend
 from textprefbench.llm.backends import Request
 
@@ -158,7 +158,7 @@ def test_provider_endpoint_and_call_kwargs(monkeypatch):
     backend.submit([request("a")])
     drain(backend)
     assert session["endpoint"] is None
-    assert set(seen[0]) == {"model", "messages", "temperature", "timeout", "max_retries", "num_retries"}
+    assert set(seen[0]) == {"model", "messages", "temperature", "timeout", "max_retries", "num_retries", "logger_fn"}
     assert (seen[0]["max_retries"], seen[0]["num_retries"]) == (0, 0)  # one call, one request
     backend.close()
     gateway = object()
@@ -1042,6 +1042,36 @@ def test_real_client_resend_counts_against_max_requests(monkeypatch, loopback_on
                 found += backend.poll()
         backend.close()
     assert posts == ["a", "b"] and [reply.key[0] for reply in found] == ["b"]
+
+
+@pytest.mark.parametrize("finish, expected", [("stop", "stop"), ("length", "length"), ("error", "error"),
+                                              (None, None), ("absent", None)])
+def test_real_client_scores_only_a_natural_finish(monkeypatch, loopback_only, real_litellm, finish, expected):
+    """LiteLLM makes "stop" of a finish_reason that is "error", null or missing: such a reply, read through the real
+    client, gets no score and no profile tags."""
+    with chat_server(lambda text: (200, completion("[[6]] [tag]", finish), 0)) as (url, _):
+        backend = ChatAPIBackend(MODEL, options(), base_url=url, workers=1, timeout_s=5)
+        backend.start()
+        backend.submit([request("a")])
+        (reply,) = drain(backend)
+        backend.close()
+    assert reply.finish_reason == expected
+    natural = expected == "stop"
+    assert tasks.read_score(reply, options(), backend)[0]["score"] == (0.6 if natural else None)
+    assert profiles.read_profile(reply, options(), backend)[0]["tags"] == (["tag"] if natural else None)
+
+
+def test_native_finish_reasons_that_litellm_maps_to_stop():
+    """Without the response body, LiteLLM's record of the provider's own reason decides."""
+    def choice(native=None):
+        fields = None if native is None else {"native_finish_reason": native}
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="[[6]]"), finish_reason="stop",
+                                                        provider_specific_fields=fields)])
+
+    found = {native: api.to_reply(request("a"), choice(native)).finish_reason
+             for native in (None, "end_turn", "eos", "network_error", "MALFORMED_RESPONSE")}
+    assert found == {None: "stop", "end_turn": "stop", "eos": "stop", "network_error": "network_error",
+                     "MALFORMED_RESPONSE": "MALFORMED_RESPONSE"}
 
 
 def test_real_client_refusals_and_think_tags(monkeypatch, loopback_only, real_litellm):

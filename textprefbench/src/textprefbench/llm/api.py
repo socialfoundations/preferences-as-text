@@ -8,7 +8,7 @@ LiteLLM, the client and the HTTP libraries that quote the key (tracebacks includ
 the process (a call still in flight, or LiteLLM's own background logging, may log after `close`).
 
 Three outcomes of a call:
-- a reply (the response has a choice);
+- a reply (the response has a choice); it is scored only if it ended on its own (`finish_reason`);
 - a refusal: the endpoint answered with an error about this request (the prompt exceeds the model's context, a content
   policy, or another 4xx not in FAILURE_STATUSES). It becomes a Reply with finish_reason "error" and no text: it uses an
   attempt and gives no score or profile, so a prompt the endpoint always refuses cannot stop a run. A refusal that may
@@ -28,6 +28,7 @@ import collections
 import functools
 import heapq
 import itertools
+import json
 import logging
 import os
 import re
@@ -66,6 +67,11 @@ ERROR = "error"  # the finish_reason of a refused request
 # Bound to every call: LiteLLM's retries (num_retries) and the OpenAI client's (max_retries) would send a failed
 # request again within the call, past --max-requests.
 ONCE = {"max_retries": 0, "num_retries": 0}
+# Finish reasons of a reply that ended on its own, as providers write them (LiteLLM maps them to "stop"; it also maps
+# a missing or null one, "error" and others to "stop", which give no score here).
+NATURAL_FINISH = ("stop", "end_turn", "stop_sequence", "STOP", "STOP_SEQUENCE", "COMPLETE", "eos", "eos_token")
+_UNREAD = object()  # the finish reason of a response body that was not read
+_BODY = threading.local()  # .finish: the finish reason in the body of the response of this thread's call
 
 
 def check_base_url(base_url: str) -> str:
@@ -91,8 +97,11 @@ def check_api_key_env(base_url: str | None, api_key_env: str) -> None:
                          "variable (e.g. OPENAI_API_KEY)")
 
 
-def to_reply(request: Request, response, answer_after: str = "") -> Reply | None:
+def to_reply(request: Request, response, answer_after: str = "", raw_finish=_UNREAD) -> Reply | None:
     """The Reply of a Chat Completions response (LiteLLM's shape); None if it holds no choice (a failure).
+
+    Its finish_reason is LiteLLM's, unless LiteLLM made "stop" of another reason: then the provider's own, from
+    `raw_finish` (the response body's: None if missing) or else from LiteLLM's record of it (`_finish`).
 
     The content and the reasoning the provider returns apart (`reasoning_content`) are kept only as text; token
     counts only as integers. With `answer_after` (a model that writes an end-of-reasoning marker), the reasoning is
@@ -110,12 +119,36 @@ def to_reply(request: Request, response, answer_after: str = "") -> Reply | None
     if answer_after and reasoning is not None:
         text, reasoning = reasoning if text is None else reasoning + answer_after + text, None
     return Reply(key=request.key, attempt=request.attempt, text=text, reasoning=reasoning,
-                 finish_reason=_text(getattr(choice, "finish_reason", None)),
+                 finish_reason=_finish(choice, raw_finish),
                  prompt_tokens=_count(usage, "prompt_tokens"),
                  cached_tokens=_count(getattr(usage, "prompt_tokens_details", None), "cached_tokens"),
                  output_tokens=_count(usage, "completion_tokens"),
                  reasoning_tokens=_count(getattr(usage, "completion_tokens_details", None), "reasoning_tokens"),
                  model=_text(getattr(response, "model", None)))
+
+
+def _finish(choice, raw):
+    """The finish reason of a choice: "stop" only if the provider's own reason is a natural end (NATURAL_FINISH)."""
+    mapped = _text(getattr(choice, "finish_reason", None))
+    if raw is _UNREAD:
+        fields = getattr(choice, "provider_specific_fields", None)
+        raw = fields.get("native_finish_reason", mapped) if isinstance(fields, dict) else mapped
+    if mapped == "stop" and raw not in NATURAL_FINISH:
+        return _text(raw)
+    return mapped
+
+
+def _keep_finish(details) -> None:
+    """LiteLLM's `logger_fn`, bound to every call: after the call, keeps in `_BODY` the finish reason of the first
+    choice of an OpenAI-shaped response body as sent (None if missing), before LiteLLM maps it."""
+    if not isinstance(details, dict) or details.get("log_event_type") != "post_api_call":
+        return
+    body = details.get("original_response")
+    try:
+        choice = (json.loads(body) if isinstance(body, (str, bytes)) else body)["choices"][0]
+        _BODY.finish = choice.get("finish_reason")
+    except Exception:  # not that shape: LiteLLM's record of the reason is used
+        pass
 
 
 def _text(value) -> str | None:
@@ -231,6 +264,7 @@ class ChatAPIBackend:
         # request kind (False: first attempts, True: retry_request) -> keys refused since the last reply of that kind
         self._refused: dict[bool, set[tuple[str, ...]]] = {}
         self._errors: dict[int, _Failure] = {}  # id(messages) -> error of a call in flight
+        self._finishes: dict[int, object] = {}  # id(messages) -> finish reason in the response body (`_keep_finish`)
         self._errors_lock = threading.Lock()
         # Threads that may log about this backend's calls: {thread ident: number of calls or workers it runs}
         self._threads: collections.Counter[int] = collections.Counter()
@@ -268,7 +302,7 @@ class ChatAPIBackend:
         client = module.APIClient(max_requests_per_minute=self.max_rpm, max_tokens_per_minute=self.max_tpm,
                                   max_workers=1, max_delay_seconds=self.timeout_s)
         redaction.untrack(client)
-        client.api_call = self._recording(functools.partial(client.api_call, **bound))
+        client.api_call = self._recording(functools.partial(client.api_call, **bound, logger_fn=_keep_finish))
         self._client = client
         for number in range(self.workers):
             threading.Thread(target=self._work, name=f"textprefbench-api-{number}", daemon=True).start()
@@ -394,9 +428,9 @@ class ChatAPIBackend:
         return {**bound, **ONCE}
 
     def _recording(self, call):
-        """`call`, keeping by the id of the call's messages that it was made and the class and status of what it
-        raises (the client returns None for a failed call, and logs only the message)."""
-        errors, lock = self._errors, self._errors_lock
+        """`call`, keeping by the id of the call's messages that it was made, the class and status of what it raises
+        (the client returns None for a failed call) and the finish reason of the response body (`_keep_finish`)."""
+        errors, finishes, lock = self._errors, self._finishes, self._errors_lock
 
         def recorded(**kwargs):
             ident = id(kwargs.get("messages"))
@@ -405,12 +439,16 @@ class ChatAPIBackend:
                 if ident not in self._call_threads:  # counted until `_send` is back: the client logs after the call
                     self._call_threads[ident] = threading.get_ident()
                     self._thread(self._call_threads[ident], 1)
+            _BODY.finish = _UNREAD
             try:
-                return call(**kwargs)
+                response = call(**kwargs)
             except Exception as error:
                 with lock:
                     errors[ident] = _error(error)
                 raise
+            with lock:
+                finishes[ident] = _BODY.finish
+            return response
 
         return recorded
 
@@ -428,14 +466,14 @@ class ChatAPIBackend:
         try:
             while (request := self._next()) is not None:
                 try:
-                    response, error = self._send(request)
+                    response, error, finish = self._send(request)
                 except Exception as raised:  # never lose a request: a failure of this call
-                    response, error = None, _Failure(type(raised).__name__, None, "failed")
+                    response, error, finish = None, _Failure(type(raised).__name__, None, "failed"), _UNREAD
                 with self._lock:
                     self._in_flight -= 1
                     try:
                         if not self._closed:
-                            self._settle(request, response, error)
+                            self._settle(request, response, error, finish)
                     except Exception as raised:  # neither answered nor queued: stop, so that poll cannot hang
                         self._stop(f"the api backend failed on a call ({type(raised).__name__}); rerun to resume")
                     self._lock.notify_all()
@@ -461,12 +499,12 @@ class ChatAPIBackend:
                 self._lock.wait(wait)
         return None
 
-    def _send(self, request: Request) -> tuple[Any, _Failure | None]:
-        """One call: (the response or None if it failed, the error the call raised or None). The client's history is
-        emptied after each call."""
+    def _send(self, request: Request) -> tuple[Any, _Failure | None, object]:
+        """One call: (the response or None if it failed, the error the call raised or None, the finish reason in the
+        response body or _UNREAD). The client's history is emptied after each call."""
         client = self._client
         if client is None:  # closed meanwhile
-            return None, None
+            return None, None, _UNREAD
         messages = list(request.chat)  # its own list: the id that finds the call's error
         payload = {"model": self.model, "messages": messages, **self.settings.request,
                    **(self.settings.retry_request if request.attempt > 1 else {})}
@@ -482,15 +520,15 @@ class ChatAPIBackend:
                 if (thread := self._call_threads.pop(id(messages), None)) is not None:
                     self._thread(thread, -1)
         with self._errors_lock:
-            return response, self._errors.pop(id(messages), None)
+            return response, self._errors.pop(id(messages), None), self._finishes.pop(id(messages), _UNREAD)
 
-    def _settle(self, request: Request, response, error) -> None:
+    def _settle(self, request: Request, response, error, finish=_UNREAD) -> None:
         """Keep the reply of a call, or the refusal, or send a failed request again later, or stop (the caller holds
         the lock)."""
         retry = request.attempt > 1 and bool(self.settings.retry_request)
         ident = (request.key, request.attempt)
         try:
-            reply = None if response is None else to_reply(request, response, self.settings.answer_after)
+            reply = None if response is None else to_reply(request, response, self.settings.answer_after, finish)
         except Exception as raised:  # a response object whose fields raise
             reply, response, error = None, None, _Failure(f"a response that cannot be read: {type(raised).__name__}",
                                                           None, "failed")
