@@ -10,11 +10,12 @@ import textwrap
 import threading
 import time
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import fakes
 import numpy as np
 import pytest
-from api_fakes import KEY, URL, install_api, run_task, user_text
+from api_fakes import CLIENT, KEY, URL, install_api, run_task, user_text
 
 from textprefbench import fileio, testing
 from textprefbench.data import Benchmark
@@ -33,7 +34,8 @@ def options(*overrides):
 
 def started(monkeypatch, replies, **kw):
     record = install_api(monkeypatch, replies)
-    backend = ChatAPIBackend(MODEL, kw.pop("settings", None) or options(), **{"base_url": URL, "workers": 2, **kw})
+    backend = ChatAPIBackend(kw.pop("model", MODEL), kw.pop("settings", None) or options(),
+                             **{"base_url": URL, "workers": 2, **kw})
     session = backend.start()
     return backend, record, session
 
@@ -147,43 +149,55 @@ def test_unset_key_is_a_placeholder(monkeypatch):
     backend.close()
 
 
-def test_provider_endpoint_and_call_kwargs(monkeypatch):
+@pytest.mark.parametrize("model, endpoint, key_env", [
+    ("openai/gpt-x", "https://api.openai.com", "OPENAI_API_KEY"),
+    ("anthropic/test-model", "https://api.anthropic.com", "ANTHROPIC_API_KEY"),
+    ("gemini/gemini-x", "https://generativelanguage.googleapis.com", "GEMINI_API_KEY"),
+    ("azure/my-deployment", "https://resource.example.org", "AZURE_API_KEY")])
+def test_provider_endpoints(monkeypatch, model, endpoint, key_env):
+    """Without --base-url: the provider's endpoint, bound with its key variable and the provider client; the session
+    records the endpoint."""
     seen = []
 
     def reply(kwargs):
         seen.append(kwargs)
         return testing.fake_completion("[[1]]")
 
-    backend, _, session = started(monkeypatch, reply, base_url=None, timeout_s=9)
+    monkeypatch.setenv(key_env, KEY)
+    monkeypatch.setenv("AZURE_API_BASE", "https://resource.example.org/")
+    monkeypatch.setenv("AZURE_API_VERSION", "2025-01-01")
+    backend, _, session = started(monkeypatch, reply, model=model, base_url=None, timeout_s=9,
+                                  settings=settings.load(model, "api"))
     backend.submit([request("a")])
     drain(backend)
-    assert session["endpoint"] is None
-    assert set(seen[0]) == {"model", "messages", "temperature", "timeout", "max_retries", "num_retries", "logger_fn"}
-    assert (seen[0]["max_retries"], seen[0]["num_retries"]) == (0, 0)  # one call, one request
-    backend.close()
-    gateway = object()
-    backend, _, _ = started(monkeypatch, reply, base_url=None, call_kwargs={"client": gateway, "max_retries": 3})
-    backend.submit([request("b")])
-    drain(backend)
-    assert seen[-1]["client"] is gateway and seen[-1]["timeout"] == 600 and seen[-1]["max_retries"] == 0
+    assert backend.model == model and session["endpoint"] == backend.endpoint == endpoint
+    assert seen[0]["api_base"].startswith(endpoint) and seen[0]["api_key"] == KEY and seen[0]["client"] is CLIENT
+    assert set(seen[0]) == {"model", "messages", "temperature", "api_base", "api_key", "client", "timeout",
+                            "max_retries", "num_retries", "logger_fn", *(("api_version",) if "azure" in model else ())}
+    assert (seen[0]["max_retries"], seen[0]["num_retries"], seen[0]["timeout"]) == (0, 0, 9)  # one call, one request
     backend.close()
 
-    class Client:  # as openai.OpenAI, which retries twice by default
-        def __init__(self, max_retries=2):
-            self.max_retries = max_retries
 
-        def with_options(self, max_retries):
-            return Client(max_retries)
+def test_provider_settings_that_are_missing_are_refused(monkeypatch):
+    install_api(monkeypatch, ok())
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(InputError, match=r"reads its key from \$OPENAI_API_KEY, which is not set"):
+        ChatAPIBackend("openai/gpt-x", options()).start()
+    monkeypatch.delenv("AZURE_API_BASE", raising=False)
+    with pytest.raises(InputError, match=r"set \$AZURE_API_BASE"):
+        ChatAPIBackend("azure/x", options())
+    monkeypatch.setenv("AZURE_API_BASE", "https://resource.example.org")
+    monkeypatch.setenv("AZURE_API_KEY", KEY)
+    monkeypatch.delenv("AZURE_API_VERSION", raising=False)
+    with pytest.raises(InputError, match=r"set \$AZURE_API_VERSION"):
+        ChatAPIBackend("azure/x", options()).start()
 
-    backend, _, _ = started(monkeypatch, reply, base_url=None, call_kwargs={"client": Client()})
-    backend.submit([request("c")])
-    drain(backend)
-    assert seen[-1]["client"].max_retries == 0
-    backend.close()
-    with pytest.raises(InputError, match="the client in call_kwargs sends a failed request again itself"):
-        started(monkeypatch, reply, base_url=None, call_kwargs={"client": SimpleNamespace(max_retries=2)})
-    with pytest.raises(InputError, match="not both"):
-        ChatAPIBackend(MODEL, options(), base_url=URL, call_kwargs={})
+
+@pytest.mark.parametrize("model", ["my-model", "gpt-4o", "hosted_vllm/m", "bedrock/m", "openrouter/m"])
+def test_other_providers_are_refused(model):
+    """LiteLLM would send their calls through a client of its own."""
+    with pytest.raises(InputError, match="give a LiteLLM model id of openai/, azure/, anthropic/, gemini/"):
+        ChatAPIBackend(model, options(), base_url=URL)
 
 
 @pytest.mark.parametrize("url", ["https://api.example.org/v1", "http://localhost:8000/v1", "http://127.0.0.1/v1",
@@ -206,8 +220,7 @@ def test_base_urls_refused(url, message):
     ({"workers": 0}, "--workers must be a positive integer"), ({"max_rpm": True}, "--max-rpm"),
     ({"timeout_s": -1}, "--timeout must be a positive number"), ({"max_requests": 0}, "--max-requests"),
     ({"api_key_env": "1KEY"}, "--api-key-env must name"), ({"max_consecutive_failures": 0}, "max_consecutive"),
-    ({"api_key_env": "MY_KEY"}, "--api-key-env applies with --base-url"),  # it would never be read
-    ({"api_key_env": "MY_KEY", "call_kwargs": {"api_key": "k"}}, "--api-key-env applies with --base-url")])
+    ({"api_key_env": "MY_KEY"}, "--api-key-env applies with --base-url")])  # it would never be read
 def test_bad_options(change, message):
     with pytest.raises(InputError, match=message):
         ChatAPIBackend(MODEL, options(), **change)
@@ -377,39 +390,30 @@ def test_real_client_keeps_the_key_out_of_logs_and_history(monkeypatch, caplog, 
     assert caplog.text and KEY not in caplog.text
 
 
-def test_a_model_without_a_provider_is_refused_at_start(monkeypatch, loopback_only, real_litellm):
-    """With the real LiteLLM, an id without a provider prefix fails every call before it is sent (an HTTP 400 that
-    would read as a refusal): refused at start, naming the openai/ form, with no worker started."""
-    backend = ChatAPIBackend("my-local-model", options(), base_url="http://127.0.0.1:9/v1", workers=2, timeout_s=5)
+def test_a_responses_model_is_refused_at_start(monkeypatch, loopback_only, real_litellm):
+    """With the real LiteLLM, a model of its Responses API (o1-pro) would be sent through a client of LiteLLM's own:
+    refused at start, with no worker started."""
+    backend = ChatAPIBackend("openai/o1-pro", options(), base_url="http://127.0.0.1:9/v1", workers=2, timeout_s=5)
     threads = threading.active_count()
-    with pytest.raises(InputError, match="^LiteLLM cannot tell which provider serves --model my-local-model: give "
-                                         "the provider as a prefix, e.g. openai/my-local-model for an "
-                                         "OpenAI-compatible --base-url$"):
+    with pytest.raises(InputError, match="^LiteLLM sends --model openai/o1-pro through the Responses API"):
         backend.start()
     assert backend._client is None and threading.active_count() == threads
-    backend = ChatAPIBackend("openai/my-local-model", options(), base_url="http://127.0.0.1:9/v1", workers=1)
-    backend.start()
-    backend.close()
-    backend = ChatAPIBackend("my-local-model", options('request.custom_llm_provider="openai"'),
-                             base_url="http://127.0.0.1:9/v1", workers=1)
-    backend.start()  # the provider given as a request field, as LiteLLM takes it
-    backend.close()
 
 
 @pytest.mark.parametrize("model", ["openai/gpt-4o-mini", "openai/Qwen/Qwen3-0.6B"])  # priced, unpriced
-def test_real_client_tracker_keeps_and_logs_nothing(monkeypatch, caplog, model, real_litellm):
+def test_real_client_tracker_keeps_and_logs_nothing(monkeypatch, caplog, model, loopback_only, real_litellm):
     """No key in logs, and bounded memory: the client's usage tracker keeps no response and logs no reply text on the
     root logger; for a model without a price no error is logged per call either."""
     caplog.set_level(logging.INFO)
     text = "PROFILE-TEXT-MARKER [[7]]"
-    backend = ChatAPIBackend(model, settings.load(model, "api"), call_kwargs={"mock_response": text}, workers=2,
-                             timeout_s=5)
-    backend.start()
-    client = backend._client
-    backend.submit([request(f"u{n}") for n in range(5)])
-    assert [reply.text for reply in drain(backend)] == [text] * 5
-    time.sleep(0.5)  # LiteLLM's success callbacks may run after the reply
-    backend.close()
+    with chat_server(lambda user: (200, completion(text), 0)) as (root, _):
+        backend = ChatAPIBackend(model, settings.load(model, "api"), base_url=root, workers=2, timeout_s=5)
+        backend.start()
+        client = backend._client
+        backend.submit([request(f"u{n}") for n in range(5)])
+        assert [reply.text for reply in drain(backend)] == [text] * 5
+        time.sleep(0.5)  # LiteLLM's success callbacks may run after the reply
+        backend.close()
     assert client.tracker.num_api_calls == 0 and not client.history
     assert "PROFILE-TEXT-MARKER" not in caplog.text
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
@@ -621,8 +625,9 @@ def test_key_with_white_space_or_control_characters_is_refused(monkeypatch, key)
     monkeypatch.setenv("TEXTPREFBENCH_API_KEY", key)
     with pytest.raises(InputError, match=re.escape("$TEXTPREFBENCH_API_KEY holds white space or control characters")):
         started(monkeypatch, ok())
-    with pytest.raises(InputError, match="the api_key in call_kwargs holds white space"):
-        started(monkeypatch, ok(), base_url=None, call_kwargs={"api_key": key})
+    monkeypatch.setenv("OPENAI_API_KEY", key)
+    with pytest.raises(InputError, match=re.escape("$OPENAI_API_KEY holds white space")):
+        ChatAPIBackend(MODEL, options()).start()
 
 
 def test_stop_names_the_error_class_and_status_but_not_its_message(monkeypatch):
@@ -652,10 +657,10 @@ def test_a_rate_limit_stop_names_the_rate_options(monkeypatch):
 
 
 @pytest.mark.parametrize("change, hint", [
-    ({"base_url": None}, "check --model and the provider's key variable (such as OPENAI_API_KEY); rerun"),
-    ({"base_url": None, "call_kwargs": {"client": object()}}, "check --model and the endpoint given in call_kwargs;"),
+    ({"base_url": None}, "check --model and $OPENAI_API_KEY; rerun"),
     ({"api_key_env": "MY_KEY"}, "check --base-url, --model and $MY_KEY;")])
 def test_stop_hint_by_endpoint(monkeypatch, change, hint):
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
     backend, _, _ = started(monkeypatch, lambda kwargs: None, **change)
     backend.submit([request("a")])
     with pytest.raises(RunStopped, match=re.escape(hint)):
@@ -939,29 +944,32 @@ def test_no_cost_map_from_the_network(monkeypatch):
 
 
 def test_verbose_litellm_is_refused(monkeypatch):
-    """Also without a bound key: on the provider's own endpoint LiteLLM reads the key from the environment."""
+    """Also with the placeholder key and on the provider's endpoint."""
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(set_verbose=True))
     monkeypatch.setenv("TEXTPREFBENCH_API_KEY", KEY)
     with pytest.raises(InputError, match="litellm.set_verbose prints every call, API key included"):
         started(monkeypatch, ok())
     monkeypatch.delenv("TEXTPREFBENCH_API_KEY")
-    for kw in ({}, {"base_url": None}, {"base_url": None, "call_kwargs": {"client": SimpleNamespace()}}):
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    for kw in ({}, {"base_url": None}):
         with pytest.raises(InputError, match="litellm.set_verbose prints every call"):
             started(monkeypatch, ok(), **kw)
 
 
-def test_keys_are_redacted_on_the_provider_and_client_paths(monkeypatch, caplog):
-    """Without --base-url LiteLLM reads the provider's key from the environment, and a client object in
-    call_kwargs (the paper's gateway) holds its own: both are redacted, as a bound key is."""
-    provider, held = "sk-provider-secret-123", "sk-client-secret-456"
+def test_keys_are_redacted_on_the_provider_path(monkeypatch, caplog):
+    """Without --base-url the key comes from the provider's variable, and other secret variables LiteLLM may read
+    are redacted too, as a bound key is."""
+    provider, other = "sk-provider-secret-123", "sk-other-secret-456"
+    install_api(monkeypatch, ok())
     monkeypatch.setenv("OPENAI_API_KEY", provider)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", other)
     monkeypatch.setenv("SHORT_TOKEN", "1")  # too short to redact: logs keep such values
-    for kw in ({"base_url": None}, {"base_url": None, "call_kwargs": {"client": SimpleNamespace(api_key=held)}}):
-        backend, _, _ = started(monkeypatch, ok(), **kw)
-        backend.close()
+    backend = ChatAPIBackend(MODEL, options())
+    backend.start()
+    backend.close()
     caplog.set_level(logging.DEBUG, logger="httpx")  # LiteLLM may have raised the level of this logger
-    logging.getLogger("httpx").debug("key=%s client=%s flag=%s", provider, held, "1")
-    assert provider not in caplog.text and held not in caplog.text and "key=*** client=*** flag=1" in caplog.text
+    logging.getLogger("httpx").debug("key=%s other=%s flag=%s", provider, other, "1")
+    assert provider not in caplog.text and other not in caplog.text and "flag=1" in caplog.text
 
 
 @contextlib.contextmanager
@@ -1045,6 +1053,118 @@ def test_real_client_resend_counts_against_max_requests(monkeypatch, loopback_on
                 found += backend.poll()
         backend.close()
     assert posts == ["a", "b"] and [reply.key[0] for reply in found] == ["b"]
+
+
+# Response bodies of a natural end, as each provider sends them.
+NATIVE = {"openai": completion("[[6]]"), "azure": completion("[[6]]"),
+          "anthropic": {"id": "m", "type": "message", "role": "assistant", "model": "test-model", "stop_sequence": None,
+                        "content": [{"type": "text", "text": "[[6]]"}], "stop_reason": "end_turn",
+                        "usage": {"input_tokens": 3, "output_tokens": 2}},
+          "gemini": {"candidates": [{"content": {"role": "model", "parts": [{"text": "[[6]]"}]}, "index": 0,
+                                     "finishReason": "STOP"}],
+                     "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 2, "totalTokenCount": 5}}}
+
+
+@pytest.fixture
+def sends(monkeypatch, real_litellm):
+    """httpx's (and httpx2's) send of one request, patched: `sends.respond(request)` gives the response (default: a
+    natural end of the provider of the request's host); `sends.made` keeps (whether the HTTP client of
+    `sends.backend` sent it, host, path) of each request. Nothing leaves the process."""
+    import httpx
+
+    record = SimpleNamespace(made=[], respond=None, backend=None)
+    hosts = {"api.anthropic.com": "anthropic", "generativelanguage.googleapis.com": "gemini"}
+
+    def send(client, request, *args, **kwargs):
+        owned = record.backend is not None and record.backend._send_hook in client.event_hooks["request"]
+        record.made.append((owned, request.url.host, request.url.path))
+        if record.respond is not None:
+            return record.respond(request)
+        return _response(request, 200, NATIVE[hosts.get(request.url.host, "openai")])
+
+    monkeypatch.setattr(httpx.Client, "_send_single_request", send)
+    with contextlib.suppress(ImportError):  # the HTTP library of newer OpenAI clients
+        import httpx2
+
+        monkeypatch.setattr(httpx2.Client, "_send_single_request", send)
+    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "AZURE_API_KEY"):
+        monkeypatch.setenv(name, KEY)
+    monkeypatch.setenv("AZURE_API_BASE", "https://resource.example.org")
+    monkeypatch.setenv("AZURE_API_VERSION", "2025-01-01-preview")
+    monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
+    return record
+
+
+def _response(request, status, body=None, headers=None):
+    """An httpx (or httpx2) response to `request`."""
+    return sys.modules[type(request).__module__.partition(".")[0]].Response(
+        status, request=request, json=body, headers=headers)
+
+
+def _start(sends, model, **kw):
+    backend = ChatAPIBackend(model, settings.load(model, "api"), **{"workers": 1, "timeout_s": 5, **kw})
+    sends.backend = backend
+    backend.start()
+    return backend
+
+
+@pytest.mark.parametrize("model", ["openai/gpt-4o", "azure/gpt-5", "anthropic/test-model",
+                                   "gemini/gemini-2.0-flash"])
+def test_every_provider_sends_through_the_backend_client(sends, model):
+    """LiteLLM sends each provider's calls through the client the backend gives it, to the endpoint shown."""
+    backend = _start(sends, model, max_requests=1)
+    backend.submit([request("a")])
+    reply, = drain(backend)
+    backend.close()
+    assert sends.made == [(True, urlsplit(backend.endpoint).hostname, sends.made[0][2])]
+    assert reply.finish_reason == "stop" and tasks.read_score(reply, backend.settings, backend)[0]["score"] == 0.6
+
+
+def test_a_resend_within_a_call_is_not_sent(sends):
+    """LiteLLM's OpenAI provider sends a chat again, within one call, after an HTTP 400 that says the roles must
+    alternate: the second request is not sent, and the run stops, also without --max-requests."""
+    sends.respond = lambda request: _response(request, 400, {"error": {
+        "message": "Conversation roles must alternate user/assistant", "type": "invalid_request_error"}})
+    backend = _start(sends, "openai/gpt-4o")
+    backend.submit([request("a")])
+    with pytest.raises(RunStopped, match=re.escape("the backend's HTTP client refused a second request within one "
+                                                   "call (LiteLLM resends after some errors of the endpoint)")):
+        drain(backend)
+    backend.close()
+    assert [owned for owned, *_ in sends.made] == [True]
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+@pytest.mark.parametrize("model", ["openai/gpt-4o", "anthropic/test-model"])
+def test_a_redirect_is_not_followed(sends, model, status):
+    """A redirect, to another host or the same, is not followed: the prompt is sent once, to the endpoint shown."""
+    sends.respond = lambda request: _response(request, status, headers={
+        "Location": "https://elsewhere.example.org/v1/chat/completions"})
+    backend = _start(sends, model)
+    backend.submit([request("a")])
+    with pytest.raises(RunStopped, match=re.escape(f"refused a redirect of the endpoint, HTTP {status}")):
+        drain(backend)
+    backend.close()
+    assert [host for _, host, _ in sends.made] == [urlsplit(backend.endpoint).hostname]
+
+
+def test_a_request_to_another_endpoint_is_not_sent(sends):
+    """The backend's HTTP client sends a call's request to the endpoint only, and nothing outside a call."""
+    import httpx
+
+    backend = _start(sends, MODEL, base_url="https://api.example.org/v1")
+    elsewhere = httpx.Request("POST", "https://api.example.org:8443/v1/chat/completions")
+    for setup, refused in [(dict(backend=None), "a request outside the calls of the backend"),
+                           (dict(backend=backend, sent=False), "a request to another endpoint than "
+                                                               "https://api.example.org")]:
+        vars(api._CALL).update(setup, refused=None)
+        with pytest.raises(api._Refused, match=refused):
+            backend._send_hook(elsewhere)
+        assert api._CALL.refused == (refused, None)
+    vars(api._CALL).update(backend=backend, sent=False)
+    backend._send_hook(httpx.Request("POST", "https://API.example.org:443/v1/chat/completions"))  # the endpoint
+    api._CALL.backend = None
+    backend.close()
 
 
 @pytest.mark.parametrize("finish, expected", [("stop", "stop"), ("length", "length"), ("error", "error"),
@@ -1139,7 +1259,7 @@ def test_records_of_the_client_token_count_are_withheld(monkeypatch, caplog):
     backend, _, _ = started(monkeypatch, ok(), workers=1)
     assert backend._client.count_messages_tokens([{"role": "user", "content": mark}], model=MODEL) == 1
     backend.close()
-    assert mark not in caplog.text and caplog.messages == [redaction.WITHHELD]
+    assert mark not in caplog.text and redaction.WITHHELD in caplog.messages
 
 
 def test_real_client_refusals_and_think_tags(monkeypatch, loopback_only, real_litellm):

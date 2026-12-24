@@ -91,11 +91,9 @@ def withhold(private: Callable[[int | None], bool]) -> None:
 
 
 def secrets(bound: dict) -> set[str]:
-    """What the logs must not show: the bound api_key, the api_key of a bound client object (e.g. an openai.OpenAI
-    in call_kwargs), and the values of the environment variables named like SECRET_ENV, which LiteLLM reads for
-    the provider's own endpoint."""
-    found = {key for key in (bound.get("api_key"), getattr(bound.get("client"), "api_key", None))
-             if isinstance(key, str) and key and key != "EMPTY"}
+    """What the logs must not show: the bound api_key, and the values of the environment variables named like
+    SECRET_ENV, which LiteLLM may read."""
+    found = {key for key in (bound.get("api_key"),) if isinstance(key, str) and key and key != "EMPTY"}
     for name, value in os.environ.items():
         if SECRET_ENV.search(name) and len(value.strip()) >= SECRET_MIN:
             found |= {value, value.strip()}

@@ -69,9 +69,14 @@ class FakeEmbedder:
         return np.asarray(rows, dtype=np.float32)
 
 
+# The endpoint of azure/ models: the requests of the fake client below go nowhere.
+AZURE = {"AZURE_API_BASE": "https://resource.example.org", "AZURE_API_VERSION": "2025-01-01",
+         "AZURE_API_KEY": "fake-azure-key"}
+
+
 def fake_api(monkeypatch, reply) -> list:
-    """Install a fake `llm_api_client` whose clients answer every request with `reply(messages)`; returns the
-    request list."""
+    """Install a fake `llm_api_client` whose clients answer every request with `reply(messages)`, with no provider
+    client (nothing is sent) and an Azure endpoint; returns the request list."""
     from textprefbench.llm import api
 
     requests: list = []
@@ -86,6 +91,9 @@ def fake_api(monkeypatch, reply) -> list:
     module.APIClient = make
     monkeypatch.setitem(sys.modules, "llm_api_client", module)
     monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
+    monkeypatch.setattr(api.ChatAPIBackend, "_provider_client", lambda backend, bound: None)
+    for name, value in AZURE.items():
+        monkeypatch.setenv(name, value)
     return requests
 
 
@@ -571,6 +579,9 @@ SIGTERMED = """
 import sys, time
 from types import ModuleType
 from textprefbench import testing
+from textprefbench.llm import api
+
+api.ChatAPIBackend._provider_client = lambda backend, bound: None  # nothing is sent
 
 def answer(kwargs):
     time.sleep(0.2)
@@ -597,7 +608,8 @@ def test_a_sigtermed_llm_eval_leaves_no_lock(profiled, tmp_path, monkeypatch):
     script = tmp_path / "child.py"
     script.write_text(SIGTERMED)
     argv = llm_argv(profiled, tmp_path / "r", tmp_path / "run")
-    environment = {**os.environ, "PYTHONPATH": os.pathsep.join([str(repo / "textprefbench" / "src"), str(repo)])}
+    environment = {**os.environ, **AZURE,
+                   "PYTHONPATH": os.pathsep.join([str(repo / "textprefbench" / "src"), str(repo)])}
     child = subprocess.Popen([sys.executable, str(script), str(repo / "scripts"), *argv], env=environment,
                              stderr=subprocess.PIPE, text=True)
     answers = tmp_path / "run" / profiled[1] / "test" / "part-0-of-1" / "answers.jsonl"

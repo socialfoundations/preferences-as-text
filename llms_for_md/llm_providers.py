@@ -6,8 +6,8 @@ proxy in front of several providers).
 
 Usage: set ``model_name="bifrost/<model>"`` (or any model listed by the
 gateway's ``/v1/models`` endpoint, without its ``azure/`` prefix). Requests are
-sent to LiteLLM as ``openai/<model>`` through an OpenAI client pointed at the
-gateway.
+sent to LiteLLM as ``openai/<model>``, with the gateway as the base URL of the
+package's API backend, which makes the HTTP client that sends them.
 
 Environment variables:
 - ``BIFROST_KEY`` (required): the gateway's virtual key.
@@ -60,16 +60,15 @@ def get_ca_bundle_path() -> str | None:
     return None
 
 
-def get_provider_call_kwargs(model_name: str) -> dict:
-    """Extra kwargs to add to every LiteLLM completion call for this model.
+def get_backend_options(model_name: str) -> dict:
+    """Extra options of the package's ChatAPIBackend for this model.
 
-    For Bifrost models, this is a pre-configured ``openai.OpenAI`` client
-    holding the gateway's base URL and key. The key is deliberately NOT passed
-    as an ``api_key`` kwarg: LiteLLM logs all call kwargs at DEBUG level, and
-    request dicts are stored in the API client's history, both of which end up
-    in result files. The client makes no retries of its own (the OpenAI default
-    is two): the package's backend resends a failed request itself, within
-    ``max_requests``.
+    For Bifrost models: the gateway as ``base_url``, the variable that holds its
+    key as ``api_key_env`` (the key itself never enters a call argument, the API
+    client's history or a result file) and the CA bundle that verifies it as
+    ``ca_bundle``. The backend makes the HTTP client, which sends each request
+    once and only to the gateway; a failed request is resent by the backend,
+    within ``max_requests``.
     """
     if not is_bifrost_model(model_name):
         return {}
@@ -89,14 +88,10 @@ def get_provider_call_kwargs(model_name: str) -> dict:
 
     ca_bundle_path = get_ca_bundle_path()
     verify = ssl.create_default_context(cafile=ca_bundle_path) if ca_bundle_path else True
-    client = openai.OpenAI(
-        base_url=api_base,
-        api_key=api_key,
-        http_client=openai.DefaultHttpxClient(verify=verify),
-        max_retries=0,
-    )
-    register_model_info_if_unknown(client, model_name)
-    return dict(client=client)
+    metadata = openai.OpenAI(base_url=api_base, api_key=api_key,  # reads the model listing only, no prompt
+                             http_client=openai.DefaultHttpxClient(verify=verify), max_retries=0)
+    register_model_info_if_unknown(metadata, model_name)
+    return {"base_url": api_base, "api_key_env": BIFROST_KEY_ENV_VAR, "ca_bundle": ca_bundle_path}
 
 
 def register_model_info_if_unknown(client, model_name: str) -> None:

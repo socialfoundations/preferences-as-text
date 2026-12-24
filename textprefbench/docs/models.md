@@ -73,12 +73,17 @@ A 119B model on one 180 GB GPU took 1 to 2 hours per dataset, at about 1,000 out
 ## API endpoints
 
 `--backend api` needs the extra `api` ([install](../README.md#install)) and sends each request through
-[LiteLLM](https://docs.litellm.ai/docs/providers): `--model` is a LiteLLM model id (`openai/<name>` for an
-OpenAI-compatible server). With `--base-url`, the key is read from `$TEXTPREFBENCH_API_KEY` (or `--api-key-env NAME`);
-the URL must be https, or http on localhost. Without it, LiteLLM uses the provider's own endpoint and key variable
-(such as `OPENAI_API_KEY`), and `--api-key-env` is refused. The key never enters `run.json` or the logs, and what
-LiteLLM and the HTTP libraries log during a request is withheld, since an endpoint's error may quote the prompt. LiteLLM
-sends requests to a local server through `http_proxy` too, unless `no_proxy` lists it (`no_proxy=localhost,127.0.0.1`).
+[LiteLLM](https://docs.litellm.ai/docs/providers): `--model` is a LiteLLM model id of OpenAI (`openai/<name>`, also
+for any OpenAI-compatible server), Azure (`azure/<deployment>`), Anthropic (`anthropic/<name>`) or Gemini
+(`gemini/<name>`). With `--base-url`, the key is read from `$TEXTPREFBENCH_API_KEY` (or `--api-key-env NAME`); the URL
+must be https, or http on localhost. Without it, the provider's own endpoint and key variable are used
+(`OPENAI_API_KEY`, `AZURE_API_KEY` with `AZURE_API_BASE` and `AZURE_API_VERSION`, `ANTHROPIC_API_KEY`,
+`GEMINI_API_KEY`), and `--api-key-env` is refused. Requests go to that endpoint only, through an HTTP client of the
+package: a redirect is not followed, and a request LiteLLM would send again within a call (it does after some errors
+of the endpoint) is not sent; either stops the run. The endpoint is verified with the CA certificates of
+`$SSL_CERT_FILE`, if set. The key never enters `run.json` or the logs, and what LiteLLM and the HTTP libraries log
+during a request is withheld, since an endpoint's error may quote the prompt. Requests to a local server go through
+`http_proxy` too, unless `no_proxy` lists it (`no_proxy=localhost,127.0.0.1`).
 
 Settings for API models live in `textprefbench/llm/models/api/`. `default.toml` sends temperature 1.0 and reads the
 whole reply as the answer (providers return the reasoning apart, or not at all). The client sends each request as
@@ -88,14 +93,15 @@ run at once, within `--max-rpm` (500) and `--max-tpm` (2,000,000); a request tha
 once after 10 s, and two failures of one request or 20 in a row stop the run. A rerun resumes. `--timeout` (600 s)
 bounds one request, `--max-requests` all of them, resends included: LiteLLM and the OpenAI client make no retries or
 fallbacks of their own, and settings that would add them (`max_retries`, `num_retries`, `fallbacks`, ...) are refused,
-as are LiteLLM's `mock_*` options, which answer without sending the request.
+as are LiteLLM's `mock_*` options, which answer without sending the request. Models that LiteLLM sends through
+OpenAI's Responses API (such as `o1-pro`) are refused.
 Only a reply whose finish reason, as the provider sent it, is a natural end (`stop`, or a provider's equivalent such as
 `end_turn`) is scored; `length` or `error` is not, even though LiteLLM reports some of these as `stop`. A missing or
 null reason is caught in OpenAI-compatible replies only: from other providers' own formats it is scored as `stop`.
 
 Before the first request, `run` and `profile` print the most requests they can send (open pairs or users times the
 attempts left, and at most twice as many calls with the resends after transport failures, or `--max-requests`) and
-the endpoint's host, and say when the prompts hold community reviews or the users' own reviews.
+the endpoint (scheme, host and port), and say when the prompts hold community reviews or the users' own reviews.
 On a terminal they ask before sending; otherwise they need `--yes`. The endpoint may charge for every request,
 including those cut off when a run stops.
 

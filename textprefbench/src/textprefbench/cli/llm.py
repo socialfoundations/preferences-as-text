@@ -221,7 +221,7 @@ def _execute(args: argparse.Namespace, bench: Benchmark, settings: Settings,
                                          attempts=args.attempts, task=task.name, linked=linked,
                                          own_profiles=own_profiles)
         work.append((task, store.RunFolder(args.out, description, planned, task.keys(), task, bench=bench)))
-    if args.backend == "api" and not _confirm(args, work, sent):
+    if args.backend == "api" and not _confirm(args, work, sent, backend.endpoint):
         return None
     runner.run(work, lambda: backend, settings, steal_lock=args.steal_lock)
     return names
@@ -259,9 +259,10 @@ def _installed(module: str) -> bool:
         return False
 
 
-def _confirm(args: argparse.Namespace, work: Sequence[tuple[Task, RunFolder]], sent: str | None) -> bool:
-    """Say how many requests at most go to which endpoint; ask on a terminal, else require --yes."""
-    from textprefbench.llm.api import check_base_url
+def _confirm(args: argparse.Namespace, work: Sequence[tuple[Task, RunFolder]], sent: str | None,
+             endpoint: str) -> bool:
+    """Say how many requests at most go to which endpoint (the only one the backend sends to); ask on a terminal,
+    else require --yes."""
     from textprefbench.llm.tasks import NOUNS
 
     open_keys = [(folder, key) for task, folder in work for key in task.keys() if folder.open(key)]
@@ -276,7 +277,6 @@ def _confirm(args: argparse.Namespace, work: Sequence[tuple[Task, RunFolder]], s
     else:
         most = (f"up to {counted(bound, 'request')} for {keys} (at most {counted(2 * bound, 'call')}: a request "
                 "that fails in transport is sent once more)")
-    endpoint = check_base_url(args.base_url) if args.base_url else f"the provider's endpoint for {args.model}"
     line = (f"--backend api sends {most} to {endpoint}{', with ' + sent if sent else ''}; the endpoint may charge "
             "for each request")
     if args.yes:

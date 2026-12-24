@@ -12,12 +12,15 @@ from textprefbench.llm import api, runner
 
 KEY = "sk-test-0123456789abcdef"  # a fake API key: must appear nowhere but in the call arguments
 URL = "http://localhost:8000/v1"
+CLIENT = SimpleNamespace(name="the provider client")  # what a stand-in backend binds as `client` (it sends nothing)
 
 
 def install_api(monkeypatch, replies) -> SimpleNamespace:
     """Put a fake `llm_api_client` in sys.modules whose APIClient is a FakeAPIClient answering with
     `replies(kwargs)` (a response, None or an exception = a failed call). Failed requests are sent again at once.
-    Returns a record: `clients` (each made client, with its constructor arguments in `client.options`)."""
+    Returns a record: `clients` (each made client, with its constructor arguments in `client.options`). The
+    backend binds CLIENT as the provider client, so that no HTTP client or provider library is needed, and KEY is
+    the key of OpenAI's own endpoint."""
     record = SimpleNamespace(clients=[])
 
     def make(**options):
@@ -30,6 +33,8 @@ def install_api(monkeypatch, replies) -> SimpleNamespace:
     module.APIClient = make
     monkeypatch.setitem(sys.modules, "llm_api_client", module)
     monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
+    monkeypatch.setattr(api.ChatAPIBackend, "_provider_client", lambda backend, bound: CLIENT)
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
     return record
 
 

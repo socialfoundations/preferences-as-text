@@ -517,10 +517,11 @@ def test_leak_guard_checks_the_pairs_content(fixture_bench, tmp_path):
 
 # ── the API path of run_llm (ChatAPIBackend with a fake llm_api_client) ─────
 
-def _fake_gateway(monkeypatch, reply, *, call_kwargs: dict | None = None, asked: list | None = None):
+def _fake_gateway(monkeypatch, reply, *, options: dict | None = None, asked: list | None = None):
     """A fake llm_api_client whose clients answer with `reply(kwargs)` and keep their options (`client.options`);
-    the patched get_provider_call_kwargs returns `call_kwargs` ({}) and appends the names asked to `asked`. Returns
-    the list of clients made."""
+    the patched get_backend_options returns `options` (a gateway for bifrost/ models, else {}) and appends the names
+    asked to `asked`; the backend binds
+    a stand-in provider client, and an Azure endpoint for azure/ models. Returns the list of clients made."""
     import sys
     from types import ModuleType
 
@@ -536,34 +537,40 @@ def _fake_gateway(monkeypatch, reply, *, call_kwargs: dict | None = None, asked:
         clients[-1].options = options
         return clients[-1]
 
-    def provider_kwargs(name: str) -> dict:
+    def backend_options(name: str) -> dict:
         if asked is not None:
             asked.append(name)
-        return call_kwargs or {}
+        gateway = {"base_url": "https://gateway.example.org/openai", "api_key_env": "BIFROST_KEY"}
+        return options if options is not None else gateway if name.startswith("bifrost/") else {}
 
     module = ModuleType("llm_api_client")
     module.APIClient = make
     monkeypatch.setitem(sys.modules, "llm_api_client", module)
     monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
-    monkeypatch.setattr(llm_providers, "get_provider_call_kwargs", provider_kwargs)
+    monkeypatch.setattr(api.ChatAPIBackend, "_provider_client", lambda backend, bound: "provider client")
+    monkeypatch.setattr(llm_providers, "get_backend_options", backend_options)
+    for name, value in {"AZURE_API_BASE": "https://resource.example.org", "AZURE_API_VERSION": "2025-01-01",
+                        "AZURE_API_KEY": "azure-key-value"}.items():
+        monkeypatch.setenv(name, value)
     return clients
 
 
 def test_run_llm_default_backend_wires_the_gateway(fixture_bench, tmp_path, monkeypatch):
-    """Without backend_factory: the litellm model name of llm_providers, its call kwargs (the gateway client), the
-    client options from params; no key in the requests or the details; api_stats from the stored token counts."""
+    """Without backend_factory: the litellm model name of llm_providers, its backend options (the gateway and its key
+    variable), the client options from params; no key in the requests or the details; api_stats from the stored
+    token counts."""
     import json
 
     from textprefbench import testing
 
     bench, _ = fixture_bench
-    gateway, called, asked = object(), [], []
+    called, asked = [], []
 
     def reply(kwargs: dict):
         called.append(kwargs)
         return testing.fake_completion("Score [[7]]", prompt_tokens=11, completion_tokens=3, reasoning_tokens=2)
 
-    clients = _fake_gateway(monkeypatch, reply, call_kwargs={"client": gateway}, asked=asked)
+    clients = _fake_gateway(monkeypatch, reply, asked=asked)
     monkeypatch.setenv("BIFROST_KEY", "secret-key-value")
     scored = experiments.run_llm("bifrost/fake-model", bench, FIXTURE, "test", tmp_path,
                                  {"attempts": 2, "workers": 2, "max_api_rpm": 50, "max_api_tpm": 9000,
@@ -573,7 +580,8 @@ def test_run_llm_default_backend_wires_the_gateway(fixture_bench, tmp_path, monk
     assert scored.scores.tolist() == [0.7] * n
     requests = clients[0].requests
     assert len(requests) == n and {r["model"] for r in requests} == {"openai/fake-model"}
-    assert all(kwargs.get("client") is gateway for kwargs in called) and len(called) == n   # call_kwargs
+    assert len(called) == n and all(kwargs["api_base"] == "https://gateway.example.org/openai"
+                                    and kwargs["api_key"] == "secret-key-value" for kwargs in called)
     assert not any("client" in r or "api_key" in r for r in requests)
     options = clients[0].options
     assert (options["max_requests_per_minute"], options["max_tokens_per_minute"]) == (50, 9000)

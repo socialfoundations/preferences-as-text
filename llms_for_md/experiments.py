@@ -458,10 +458,9 @@ def api_backend(model_name: str, settings, *, max_rpm: int, max_tpm: int, worker
 
     from llms_for_md import llm_providers
 
-    kwargs = llm_providers.get_provider_call_kwargs(model_name) or None
-    return ChatAPIBackend(llm_providers.to_litellm_model_name(model_name), settings, call_kwargs=kwargs,
-                          max_rpm=max_rpm, max_tpm=max_tpm, workers=workers, timeout_s=timeout_s,
-                          max_requests=max_requests)
+    return ChatAPIBackend(llm_providers.to_litellm_model_name(model_name), settings,
+                          **llm_providers.get_backend_options(model_name), max_rpm=max_rpm, max_tpm=max_tpm,
+                          workers=workers, timeout_s=timeout_s, max_requests=max_requests)
 
 
 def run_llm(model_name: str, bench: Benchmark, dataset: str, split: str, out: Path, params: Mapping | None = None,

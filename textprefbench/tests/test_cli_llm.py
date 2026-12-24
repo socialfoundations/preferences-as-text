@@ -257,7 +257,7 @@ def test_trust_remote_code_needs_the_flag(root, tmp_path, capsys, monkeypatch):
                                                                                     "to --backend api"),
     (["--backend", "vllm", "--model", "m", "--max-rpm", "5", "--max-tpm", "9"], "--max-rpm, --max-tpm apply"),
     (["--backend", "api", "--model", "openai/m", "--api-key-env", "FOO"], "--api-key-env applies with --base-url; "
-                                                                          "without it LiteLLM reads the provider's"),
+                                                                          "without it the key is read from the "),
     (["--backend", "api", "--model", "openai/m", "--offline"], "--backend api sends requests to an endpoint over the "
                                                                "network: leave out --offline"),
     (["--backend", "api", "--model", "openai/m", "--base-url", "http://example.org/v1"], "--base-url: use HTTPS"),
@@ -324,6 +324,10 @@ def test_api_needs_yes_without_a_terminal(root, tmp_path, capsys, monkeypatch):
     assert code == 2 and "sends up to 60 requests for 20 open pairs (at most 120 calls" in err
     code, _, err = textprefbench(capsys, *api_run(root, tmp_path / "out", "--max-requests", 1))
     assert code == 2 and "sends at most 1 request (--max-requests) for 20 open pairs" in err
+    run = [arg for arg in api_run(root, tmp_path / "out") if arg not in ("--base-url", URL)]
+    code, _, err = textprefbench(capsys, *run)  # the provider's endpoint, the only one requests go to
+    assert code == 2 and "for 20 open pairs (at most 120 calls: a request that fails in transport is sent once " \
+                         "more) to https://api.openai.com; the endpoint may charge" in err
 
 
 def test_api_run_with_yes(root, tmp_path, capsys, monkeypatch):

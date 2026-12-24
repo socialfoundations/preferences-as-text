@@ -76,8 +76,8 @@ found = results.evaluate(bench, "runs/stub", "test", ["amazon_movies_tv"])
 ```
 
 `textprefbench.llm.vllm.VLLMBackend(model, settings, gpus=, seed=, trust_remote_code=)` and
-`textprefbench.llm.api.ChatAPIBackend(model, settings, base_url=, api_key_env=, call_kwargs=, ...)` are the other
-backends; `call_kwargs` passes LiteLLM arguments, such as a gateway's client, to every call. Own profiles:
+`textprefbench.llm.api.ChatAPIBackend(model, settings, base_url=, api_key_env=, ca_bundle=, ...)` are the other
+backends; `ca_bundle` names the CA certificates that verify the endpoint. Own profiles:
 `textprefbench.llm.profiles.profile_task`, `export` and `ProfileSet`, with the settings of
 `settings.load(model, backend, task="profile")`: give the task their `max_prompt_tokens` and the `prompt_tokens` of
 the backend that runs it (`count=backend.prompt_tokens`, then `runner.run(work, lambda: backend, options)`).

@@ -32,41 +32,41 @@ def test_to_litellm_model_name():
     assert llm_providers.to_litellm_model_name("openai/gpt-5") == "openai/gpt-5"
 
 
-def test_provider_call_kwargs_non_bifrost_is_empty(monkeypatch):
+def test_backend_options_non_bifrost_is_empty(monkeypatch):
     monkeypatch.delenv("BIFROST_KEY", raising=False)
-    assert llm_providers.get_provider_call_kwargs("azure/gpt-5") == {}
+    assert llm_providers.get_backend_options("azure/gpt-5") == {}
 
 
-def test_provider_call_kwargs_bifrost(bifrost_env):
-    kwargs = llm_providers.get_provider_call_kwargs("bifrost/example-chat")
+def test_backend_options_bifrost(bifrost_env):
+    options = llm_providers.get_backend_options("bifrost/example-chat")
 
-    # Only an OpenAI client is passed: the key must not be a LiteLLM call kwarg (logged at DEBUG)
-    assert set(kwargs) == {"client"}
-    assert kwargs["client"] is bifrost_env.OpenAI.return_value
-    client_kwargs = bifrost_env.OpenAI.call_args.kwargs
+    # The name of the key's variable, not the key: the backend reads it and makes the client that sends requests
+    assert options == {"base_url": "https://gateway.example/openai", "api_key_env": "BIFROST_KEY", "ca_bundle": None}
+    client_kwargs = bifrost_env.OpenAI.call_args.kwargs  # the client that reads the model listing
     assert client_kwargs["base_url"] == "https://gateway.example/openai"
     assert client_kwargs["api_key"] == "fake-test-key"
-    assert client_kwargs["max_retries"] == 0  # the backend resends a failed request itself, within max_requests
+    assert client_kwargs["max_retries"] == 0
     bifrost_env.DefaultHttpxClient.assert_called_once_with(verify=True)  # no CA bundle found
+    llm_providers.register_model_info_if_unknown.assert_called_once_with(bifrost_env.OpenAI.return_value,
+                                                                         "bifrost/example-chat")
 
 
-def test_provider_call_kwargs_bifrost_api_base_override(bifrost_env, monkeypatch):
+def test_backend_options_bifrost_api_base_override(bifrost_env, monkeypatch):
     monkeypatch.setenv("BIFROST_API_BASE", "https://example.org/v1")
-    llm_providers.get_provider_call_kwargs("bifrost/example-chat")
-    assert bifrost_env.OpenAI.call_args.kwargs["base_url"] == "https://example.org/v1"
+    assert llm_providers.get_backend_options("bifrost/example-chat")["base_url"] == "https://example.org/v1"
 
 
-def test_provider_call_kwargs_bifrost_missing_api_base(bifrost_env, monkeypatch):
+def test_backend_options_bifrost_missing_api_base(bifrost_env, monkeypatch):
     monkeypatch.delenv("BIFROST_API_BASE", raising=False)
     with pytest.raises(RuntimeError, match="BIFROST_API_BASE"):
-        llm_providers.get_provider_call_kwargs("bifrost/example-chat")
+        llm_providers.get_backend_options("bifrost/example-chat")
     bifrost_env.OpenAI.assert_not_called()
 
 
-def test_provider_call_kwargs_bifrost_missing_key(monkeypatch):
+def test_backend_options_bifrost_missing_key(monkeypatch):
     monkeypatch.delenv("BIFROST_KEY", raising=False)
     with pytest.raises(RuntimeError, match="BIFROST_KEY"):
-        llm_providers.get_provider_call_kwargs("bifrost/example-model")
+        llm_providers.get_backend_options("bifrost/example-model")
 
 
 def test_ca_bundle_from_system_store(monkeypatch, tmp_path):
@@ -85,9 +85,10 @@ def test_ca_bundle_from_env(monkeypatch):
 def test_ca_bundle_used_for_ssl_verification(bifrost_env, monkeypatch):
     monkeypatch.setenv("SSL_CERT_FILE", "/some/ca-bundle.crt")
     with patch.object(llm_providers.ssl, "create_default_context") as mock_ssl_context:
-        llm_providers.get_provider_call_kwargs("bifrost/example-model")
+        options = llm_providers.get_backend_options("bifrost/example-model")
     mock_ssl_context.assert_called_once_with(cafile="/some/ca-bundle.crt")
     bifrost_env.DefaultHttpxClient.assert_called_once_with(verify=mock_ssl_context.return_value)
+    assert options["ca_bundle"] == "/some/ca-bundle.crt"  # the backend verifies the gateway with it too
 
 
 @pytest.fixture
@@ -152,8 +153,8 @@ def test_register_model_info_failure_only_warns(mock_litellm, caplog):
 
 
 def test_gateway_requests_are_sent_once(monkeypatch):
-    """Counted at a local gateway that answers 503: with max_requests=1 the paper's backend sends one POST (the
-    OpenAI client of the gateway makes no retries of its own), and without a limit one resend."""
+    """Counted at a local gateway: with max_requests=1 the paper's backend sends one POST on a 503, and without a
+    limit one resend; a resend of LiteLLM's own (after a 400 on alternating roles) and a redirect are not sent."""
     pytest.importorskip("openai")
     pytest.importorskip("llm_api_client")
     import json
@@ -166,7 +167,7 @@ def test_gateway_requests_are_sent_once(monkeypatch):
 
     from llms_for_md import experiments
 
-    posts = []
+    posts, answer = [], {}
 
     class Gateway(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -174,11 +175,12 @@ def test_gateway_requests_are_sent_once(monkeypatch):
 
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
-            posts.append(self.path)
-            data = json.dumps({"error": {"message": "busy", "type": "server_error"}}).encode()
-            self.send_response(503)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
+            posts.append((self.server.server_address[1], self.path))
+            data = json.dumps({"error": {"message": answer["message"], "type": "server_error"}}).encode()
+            self.send_response(answer["status"])
+            for name, value in {"Content-Type": "application/json", "Content-Length": str(len(data)),
+                                **answer.get("headers", {})}.items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(data)
 
@@ -188,13 +190,20 @@ def test_gateway_requests_are_sent_once(monkeypatch):
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
     monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
     monkeypatch.setattr(llm_providers, "register_model_info_if_unknown", MagicMock())
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    servers = [ThreadingHTTPServer(("127.0.0.1", 0), Gateway) for _ in range(2)]
+    for server in servers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    gateway, other = (server.server_address[1] for server in servers)
     monkeypatch.setenv("BIFROST_KEY", "fake-test-key")
-    monkeypatch.setenv("BIFROST_API_BASE", f"http://127.0.0.1:{server.server_address[1]}/openai")
+    monkeypatch.setenv("BIFROST_API_BASE", f"http://127.0.0.1:{gateway}/openai")
+    moved = {"Location": f"http://127.0.0.1:{other}/openai/chat/completions"}
     try:
-        for limit, sent in ((1, 1), (None, 2)):
+        for status, message, headers, limit, sent in [
+                (503, "busy", {}, 1, 1), (503, "busy", {}, None, 2),
+                (400, "Conversation roles must alternate user/assistant", {}, None, 1),
+                (307, "moved", moved, None, 1), (308, "moved", moved, None, 1)]:
             posts.clear()
+            answer.update(status=status, message=message, headers=headers)
             backend = experiments.api_backend("bifrost/example-chat", settings.load("openai/example-chat", "api"),
                                               workers=1, max_rpm=500, max_tpm=2_000_000, timeout_s=5,
                                               max_requests=limit)
@@ -204,7 +213,8 @@ def test_gateway_requests_are_sent_once(monkeypatch):
                 while True:
                     backend.poll()
             backend.close()
-            assert len(posts) == sent
+            assert posts == [(gateway, "/openai/chat/completions")] * sent
     finally:
-        server.shutdown()
-        server.server_close()
+        for server in servers:
+            server.shutdown()
+            server.server_close()
