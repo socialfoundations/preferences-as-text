@@ -32,10 +32,13 @@ _DATES = (datetime.date, datetime.time)  # datetime.datetime is a date
 # Request fields the backend sets itself (also in extra_body, which the client merges into the payload), or that
 # would put an endpoint or a credential into run.json.
 _PAYLOAD = {"model": "--model", "messages": "the benchmark's prompts"}
-_TIMEOUT = "timeout"  # bound to every call: --timeout
+# Call arguments the backend binds to every call; a request field of the same name would replace them.
+_BOUND = {"timeout": "--timeout", "client": "the backend",
+          "logger_fn": "the backend, which reads the provider's finish reason with it"}
 # Options of LiteLLM and its clients that resend a request or send it to another model; the backend binds no retries
 # to every call, so that one call is one request, counted by --max-requests and the confirmation.
 _RESENDS = re.compile(r"retr(?:y|ies)|fallback|router|^model_list$", re.IGNORECASE)
+_MOCKS = re.compile(r"^mock_", re.IGNORECASE)  # LiteLLM options that answer a call without sending the request
 _ENDPOINT = {"api_base", "base_url", "headers", "extra_headers", "default_headers", "organization", "project"}
 _SECRET = re.compile(r"(?:api|subscription)[_-]?key|secret|password|passwd|authori[sz]ation|credential|bearer|cookie"
                      r"|access[_-]?token|(?:^|[_-])token$", re.IGNORECASE)  # KEY allows hyphens: x-api-key
@@ -221,15 +224,20 @@ def _names(values, prefix: str) -> list[str]:
 
 
 def _check_request(section: str, values: dict) -> None:
-    """Refuse request fields that replace the model or the prompt, client options that resend a request or route it
-    elsewhere, and endpoints or credentials, which run.json and leaderboard rows would keep."""
+    """Refuse request fields that replace the model, the prompt or the arguments bound to every call, client options
+    that answer a call without sending it, resend a request or route it elsewhere, and endpoints or credentials,
+    which run.json and leaderboard rows would keep."""
     body = values.get("extra_body")
     for key, source in _PAYLOAD.items():
         for name, where in ((key, values), (f"extra_body.{key}", body if isinstance(body, dict) else {})):
             if key in where:
                 raise InputError(f"{section}.{name} is set by {source}: remove it from the settings")
-    if _TIMEOUT in values:
-        raise InputError(f"{section}.{_TIMEOUT} is set by --timeout: remove it from the settings")
+    for key, source in _BOUND.items():
+        if key in values:
+            raise InputError(f"{section}.{key} is set by {source}: remove it from the settings")
+    if found := [key for key in values if _MOCKS.search(key)]:
+        raise InputError(f"{', '.join(f'{section}.{key}' for key in found)}: LiteLLM would answer the call itself, "
+                         f"without sending the request: remove {'it' if len(found) == 1 else 'them'} from the settings")
     if found := [key for key in values if _RESENDS.search(key)]:
         raise InputError(f"{', '.join(f'{section}.{key}' for key in found)}: the backend sends each request once, "
                          "to --model, and resends a failed one itself within --max-requests: remove "

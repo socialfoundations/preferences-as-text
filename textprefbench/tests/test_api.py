@@ -356,16 +356,16 @@ def test_key_never_in_payload_history_logs_runjson(monkeypatch, bench, tmp_path,
 
 
 def test_real_client_keeps_the_key_out_of_logs_and_history(monkeypatch, caplog, loopback_only, real_litellm):
-    """With the real llm_api_client and LiteLLM (a mock response, then a refused local connection): the key is in
-    no log line and no history entry."""
+    """With the real llm_api_client and LiteLLM (a reply of a local server, then a refused local connection): the key
+    is in no log line and no history entry."""
     monkeypatch.setenv("TEXTPREFBENCH_API_KEY", KEY)
     monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
     caplog.set_level(logging.DEBUG)
-    backend = ChatAPIBackend("openai/test-model", options('request.mock_response="[[7]]"'),
-                             base_url="http://127.0.0.1:9/v1", workers=1, timeout_s=5)
-    backend.start()
-    backend.submit([request("a")])
-    (found,) = drain(backend)
+    with chat_server(lambda text: (200, completion("[[7]]"), 0)) as (url, _):
+        backend = ChatAPIBackend("openai/test-model", options(), base_url=url, workers=1, timeout_s=5)
+        backend.start()
+        backend.submit([request("a")])
+        (found,) = drain(backend)
     assert (found.text, found.finish_reason) == ("[[7]]", "stop")
     backend.close()
     backend = ChatAPIBackend("openai/test-model", options(), base_url="http://127.0.0.1:9/v1", workers=1, timeout_s=5)
@@ -1014,7 +1014,8 @@ def failure(text):
 @pytest.mark.parametrize("status, wait", [(503, 0), (429, 0), (500, 0), (200, 3)])  # the last: a timeout
 def test_real_client_sends_one_request_per_call(monkeypatch, capsys, loopback_only, real_litellm, status, wait):
     """Counted at the server: neither LiteLLM nor the OpenAI client sends a failed request again, so a request that
-    fails is sent once more by the backend only, within --max-requests, and the stop counts every POST."""
+    fails is sent once more by the backend only, within --max-requests, and the stop counts every POST. A resend is
+    announced only if --max-requests leaves one."""
     monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
     respond = lambda text: (status, completion() if status == 200 else failure(text), wait)  # noqa: E731
     with chat_server(respond) as (url, posts):
@@ -1027,7 +1028,7 @@ def test_real_client_sends_one_request_per_call(monkeypatch, capsys, loopback_on
                 drain(backend)
             backend.close()
             assert posts == ["a"] * sent and backend._sent == sent
-    assert "a request failed (" in capsys.readouterr().err
+            assert ("sending it again" in capsys.readouterr().err) == (limit is None)  # no resend left at limit 1
 
 
 def test_real_client_resend_counts_against_max_requests(monkeypatch, loopback_only, real_litellm):

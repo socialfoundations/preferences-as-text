@@ -70,7 +70,8 @@ ERROR = "error"  # the finish_reason of a refused request
 # request again within the call, past --max-requests.
 ONCE = {"max_retries": 0, "num_retries": 0}
 # Finish reasons of a reply that ended on its own, as providers write them (LiteLLM maps them to "stop"; it also maps
-# a missing or null one, "error" and others to "stop", which give no score here).
+# a missing or null one, "error" and others to "stop", which give no score here: a missing or null one only in an
+# OpenAI-shaped body, the only one whose reason is read as sent).
 NATURAL_FINISH = ("stop", "end_turn", "stop_sequence", "STOP", "STOP_SEQUENCE", "COMPLETE", "eos", "eos_token")
 _UNREAD = object()  # the finish reason of a response body that was not read
 _BODY = threading.local()  # .finish: the finish reason in the body of the response of this thread's call
@@ -606,9 +607,15 @@ class ChatAPIBackend:
             self._stop(f"{counted(len(self._failed), 'request')} failed ({error}): {advice}; rerun to "
                        "resume")
         else:
+            self._resend(request, error)
+
+    def _resend(self, request: Request, error: _Failure) -> None:
+        """Send a failed request again after RETRY_DELAY_S (the caller holds the lock); the warning is left out once
+        --max-requests is used up, as the run then stops instead."""
+        if self.max_requests is None or self._sent < self.max_requests:
             print(f"textprefbench: warning: a request failed ({error}); sending it again in {RETRY_DELAY_S:g} s",
                   file=sys.stderr, flush=True)
-            heapq.heappush(self._delayed, (time.monotonic() + RETRY_DELAY_S, next(self._order), request))
+        heapq.heappush(self._delayed, (time.monotonic() + RETRY_DELAY_S, next(self._order), request))
 
     def _release(self, retry: bool | None) -> None:
         """Return the refusals held back of one request kind (None: all), once a reply shows that its settings work

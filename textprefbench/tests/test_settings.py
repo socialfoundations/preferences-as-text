@@ -190,6 +190,11 @@ def test_sections_of_the_other_backend_are_refused(backend, override, message):
     ("request.retry_policy={}", "request.retry_policy: "),
     ("request.model_list=[]", "request.model_list: "),
     ("request.timeout=5", "request.timeout is set by --timeout"),
+    # arguments the backend binds to every call, and options with which LiteLLM answers without sending the request
+    ("request.logger_fn='x'", "request.logger_fn is set by the backend"),
+    ("retry_request.client='x'", "retry_request.client is set by the backend"),
+    ("request.mock_response='[[9]]'", "request.mock_response: LiteLLM would answer the call itself"),
+    ("retry_request.mock_timeout=true", "retry_request.mock_timeout: LiteLLM would answer"),
 ])
 def test_requests_hold_no_credentials_and_no_prompt(override, message):
     """run.json and leaderboard rows keep the request settings: an endpoint or key there would be published, and
