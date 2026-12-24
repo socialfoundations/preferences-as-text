@@ -102,10 +102,11 @@ def final_scores(candidates: pd.DataFrame, answers: pd.DataFrame, attempts: int)
 
 def checked_inputs(bench: Benchmark, out: Path, dataset: str, split: str, run: dict,
                    names: Sequence[str]) -> dict:
-    """The run's resolved inputs; InputError unless `names` equal the current download's (user_order only with
-    max_users)."""
+    """The run's resolved inputs; InputError unless `names` equal the current download's (user_order only where the
+    run used it, `identity.uses_user_order`)."""
     inputs = identity.resolve_inputs(run, bench)
-    current = {name: None if name == "user_order" and run.get("max_users") is None
+    ordered = identity.saved_uses_user_order(run, inputs)
+    current = {name: None if name == "user_order" and not ordered
                else bench.input_digest(dataset, name, split) for name in names}
     if differ := identity.differing(inputs, current, names):
         raise InputError(f"{out} was run with another version of the benchmark than --data ({', '.join(differ)} of "

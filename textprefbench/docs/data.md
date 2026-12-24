@@ -72,11 +72,12 @@ users in the order of `linking/keys/<dataset>/user_order_<split>.npy`, then
 
 ## Run inputs
 
-A run records, per dataset and split, the digests of what it read: candidates, sampling order (with `--max-users`),
-profiles, item texts and prompts (`inputs` in `run.json`). A new revision that only adds results or prediction files
-leaves these unchanged, so the run can resume and evaluate on it. `evaluate` compares only the candidates and the
-sampling order with the download. Runs of `prefs-bench` 0.1 to 0.3, which recorded the SHA-256 of `MANIFEST.json`
-only, are resolved through the list of published manifests that ships with the package. See [runs](runs.md).
+A run records, per dataset and split, the digests of what it read: candidates, sampling order (with `--max-users`,
+and always in profile runs, whose users and profiler inputs it orders), profiles, item texts and prompts (`inputs` in
+`run.json`). A new revision that only adds results or prediction files leaves these unchanged, so the run can resume
+and evaluate on it. `evaluate` compares only the candidates and the sampling order with the download. Runs of
+`prefs-bench` 0.1 to 0.3, which recorded the SHA-256 of `MANIFEST.json` only, are resolved through the list of
+published manifests that ships with the package. See [runs](runs.md).
 
 ## Linked tables and own tags
 

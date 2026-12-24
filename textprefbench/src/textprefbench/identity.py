@@ -43,6 +43,25 @@ def canonical_json(value) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
 
 
+def uses_user_order(task: str, max_users: int | None, users: str = "sample", linked: bool = False) -> bool:
+    """Whether user_order decides a run's users or what they are asked, so that it is one of the run's inputs: it
+    samples the users of a score run (`max_users`), orders and shards those of a profile run, and maps the rows of a
+    link output's profiler inputs to public users. Not for a score run of all users, nor for a profile run of a
+    dataset directory's profiler inputs in file order (`users` "profiler_inputs")."""
+    if task == "profile":
+        return users == "sample" or linked
+    return max_users is not None
+
+
+def saved_uses_user_order(run: dict, inputs: Mapping) -> bool:
+    """`uses_user_order` of a saved shard run.json with its resolved `inputs`: a profile run without published
+    profiles took the profiler inputs in file order, of a link output if their digest is "linked:"."""
+    task = run.get("task", "score")
+    by_file = task == "profile" and inputs.get("profiles") is None
+    return uses_user_order(task, run.get("max_users"), "profiler_inputs" if by_file else "sample",
+                           str(inputs.get("profiler_inputs")).startswith("linked:"))
+
+
 def inputs_sha256(inputs: Mapping) -> str:
     """Hex SHA-256 of the canonical JSON of a run's inputs."""
     return hashlib.sha256(canonical_json(dict(inputs))).hexdigest()

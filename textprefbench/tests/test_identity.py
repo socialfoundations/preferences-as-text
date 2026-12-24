@@ -56,6 +56,20 @@ def test_inputs_digest_golden():
     assert identity.inputs_sha256({"a": None, "b": "x"}) == hashlib.sha256(b'{"a":null,"b":"x"}').hexdigest()
 
 
+def test_uses_user_order():
+    """The user order is an input wherever it samples, orders, shards or maps users; not for a score run of all users
+    nor a profile run of a dataset directory's profiler inputs in file order."""
+    assert identity.uses_user_order("score", 5) and not identity.uses_user_order("score", None)
+    assert identity.uses_user_order("profile", None) and identity.uses_user_order("profile", 5)
+    assert identity.uses_user_order("profile", None, "profiler_inputs", linked=True)
+    assert not identity.uses_user_order("profile", 5, "profiler_inputs")
+    run = {"task": "profile", "max_users": None}
+    assert identity.saved_uses_user_order(run, {"profiles": "sha256:p", "profiler_inputs": "sha256:x"})
+    assert identity.saved_uses_user_order(run, {"profiles": None, "profiler_inputs": "linked:tpb-table-v1:x"})
+    assert not identity.saved_uses_user_order(run, {"profiles": None, "profiler_inputs": "sha256:x"})
+    assert not identity.saved_uses_user_order({}, {"profiles": "sha256:p"})
+
+
 def test_differing():
     saved = {"candidates": "x", "user_order": None, "prompt": "p"}
     assert identity.differing(saved, {"candidates": "y", "prompt": "p"}) == ["candidates"]

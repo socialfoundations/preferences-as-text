@@ -152,8 +152,9 @@ def test_read_profile():
 
 def test_users_of_the_profiler_inputs(bench, tmp_path, monkeypatch):
     """`users="profiler_inputs"` asks the users of the profiler inputs in file order (a dataset directory has no
-    sampling order before its profiles); the run records that rule as inputs without user_order and profiles, and
-    `profile_frame` gives the table of the users that got a profile, as `export` writes it."""
+    sampling order before its profiles); the run records that rule as inputs without profiles (user_order stays, as
+    it maps the link output's rows to public users), and `profile_frame` gives the table of the users that got a
+    profile, as `export` writes it."""
     order = bench.profiler_inputs(DS, SPLIT).index.tolist()
     task = profiles.profile_task(bench, DS, SPLIT, max_users=3, shard=(0, 1), users="profiler_inputs")
     assert task.keys() == [(user,) for user in order[:3]] != profiles.profile_task(
@@ -163,8 +164,8 @@ def test_users_of_the_profiler_inputs(bench, tmp_path, monkeypatch):
     options = settings.load(MODEL, "api")
     folder = shard_folder(bench, tmp_path, DS, SPLIT, task, backend="api", model=MODEL, options=options, max_users=3,
                           attempts=2, users="profiler_inputs")
-    assert folder.description["inputs"] == {**bench.inputs(DS, SPLIT, task="profile"), "user_order": None,
-                                            "profiles": None}
+    assert folder.description["inputs"] == {**bench.inputs(DS, SPLIT, task="profile"), "profiles": None}
+    assert folder.description["inputs"]["user_order"] == bench.input_digest(DS, "user_order", SPLIT)
     install_api(monkeypatch, writer(bench, failing={order[1]}))
     runner.run([(task, folder)], lambda: ChatAPIBackend(MODEL, options), options)
     runs = results.load_parts(folder.folder.parent, bench=bench)
@@ -179,6 +180,22 @@ def test_users_of_the_profiler_inputs(bench, tmp_path, monkeypatch):
         profiles.profile_task(bench, DS, SPLIT, max_users=3, shard=(0, 1), users="all")
     with pytest.raises(InputError, match="profiler_inputs for the profile task"):
         bench.inputs(DS, SPLIT, users="profiler_inputs")
+
+
+def test_a_profile_run_of_all_users_is_bound_to_the_user_order(bench, tmp_path, monkeypatch):
+    """Without --max-users the user order still maps the link output's profiler inputs to public users and orders
+    the shards: another order is refused on resume and on export, not given the old profiles."""
+    profile_run(bench, tmp_path, max_users=None, shards=2, monkeypatch=monkeypatch)
+    rel = datasets.user_order_path(DS, SPLIT)
+    np.save(bench.root / rel, np.roll(np.load(bench.root / rel), 1), allow_pickle=False)
+    datasets.register_files(bench.root, [rel])
+    moved = data.Benchmark(bench.root, linked=bench.linked)
+    with pytest.raises(InputError, match="other user_order"):
+        shard_folder(moved, tmp_path, DS, SPLIT, profiles.profile_task(moved, DS, SPLIT, max_users=None, shard=(0, 2)),
+                     backend="api", model=MODEL, options=settings.load(MODEL, "api"), max_users=None, shard=(0, 2),
+                     attempts=2)
+    with pytest.raises(InputError, match=r"another version of the benchmark than --data \(user_order of"):
+        profiles.export(tmp_path, DS, SPLIT, bench=moved)
 
 
 def test_description_of_a_profile_run(bench):

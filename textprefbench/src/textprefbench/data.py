@@ -310,7 +310,8 @@ class Benchmark:
         score: candidates, user_order (None without max_users), profiles (published, or "own:" + digest with
         profiles_writer), items (descriptions, or "linked:" + item text digest), prompt. profile: user_order,
         profiles (they decide the users), profiler_inputs, prompt; with `users` "profiler_inputs" (the users of the
-        profiler inputs in file order, as `llm.profiles.profile_task` takes them) user_order and profiles are None.
+        profiler inputs in file order, as `llm.profiles.profile_task` takes them) profiles is None, and user_order
+        too unless the profiler inputs come from a link output (`identity.uses_user_order`).
         """
         from textprefbench.text import prompts
 
@@ -321,7 +322,7 @@ class Benchmark:
             raise InputError(f"users {users!r}: use sample, or profiler_inputs for the profile task")
         by_file = users == "profiler_inputs"
         user_order = (self._sha256(datasets.user_order_path(dataset, split))
-                      if max_users is not None and not by_file else None)
+                      if identity.uses_user_order(task, max_users, users, self.linked is not None) else None)
         profiles = None if by_file else self._sha256(datasets.table_path(dataset, "profiles", split))
         if task == "profile":
             if linked_items or own_profiles is not None:
