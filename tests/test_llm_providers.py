@@ -46,6 +46,7 @@ def test_provider_call_kwargs_bifrost(bifrost_env):
     client_kwargs = bifrost_env.OpenAI.call_args.kwargs
     assert client_kwargs["base_url"] == "https://gateway.example/openai"
     assert client_kwargs["api_key"] == "fake-test-key"
+    assert client_kwargs["max_retries"] == 0  # the backend resends a failed request itself, within max_requests
     bifrost_env.DefaultHttpxClient.assert_called_once_with(verify=True)  # no CA bundle found
 
 
@@ -148,3 +149,62 @@ def test_register_model_info_failure_only_warns(mock_litellm, caplog):
 
     mock_litellm.register_model.assert_not_called()
     assert "cost tracking will report $0" in caplog.text
+
+
+def test_gateway_requests_are_sent_once(monkeypatch):
+    """Counted at a local gateway that answers 503: with max_requests=1 the paper's backend sends one POST (the
+    OpenAI client of the gateway makes no retries of its own), and without a limit one resend."""
+    pytest.importorskip("openai")
+    pytest.importorskip("llm_api_client")
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from textprefbench.errors import RunStopped
+    from textprefbench.llm import api, settings
+    from textprefbench.llm.backends import Request
+
+    from llms_for_md import experiments
+
+    posts = []
+
+    class Gateway(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            posts.append(self.path)
+            data = json.dumps({"error": {"message": "busy", "type": "server_error"}}).encode()
+            self.send_response(503)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    for name in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+    monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
+    monkeypatch.setattr(llm_providers, "register_model_info_if_unknown", MagicMock())
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("BIFROST_KEY", "fake-test-key")
+    monkeypatch.setenv("BIFROST_API_BASE", f"http://127.0.0.1:{server.server_address[1]}/openai")
+    try:
+        for limit, sent in ((1, 1), (None, 2)):
+            posts.clear()
+            backend = experiments.api_backend("bifrost/example-chat", settings.load("openai/example-chat", "api"),
+                                              workers=1, max_rpm=500, max_tpm=2_000_000, timeout_s=5,
+                                              max_requests=limit)
+            backend.start()
+            backend.submit([Request(("u", "i"), [{"role": "user", "content": "x"}], 1)])
+            with pytest.raises(RunStopped):
+                while True:
+                    backend.poll()
+            backend.close()
+            assert len(posts) == sent
+    finally:
+        server.shutdown()
+        server.server_close()

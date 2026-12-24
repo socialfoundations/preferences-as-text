@@ -85,7 +85,8 @@ configured: it drops no parameter and cuts no prompt (`profile` shortens profile
 100,000, before they reach it: [long profiler inputs](profiles.md#long-profiler-inputs)). `--workers` (16) requests
 run at once, within `--max-rpm` (500) and `--max-tpm` (2,000,000); a request that fails in transport is sent again
 once after 10 s, and two failures of one request or 20 in a row stop the run. A rerun resumes. `--timeout` (600 s)
-bounds one request, `--max-requests` all of them.
+bounds one request, `--max-requests` all of them, resends included: LiteLLM and the OpenAI client make no retries or
+fallbacks of their own, and settings that would add them (`max_retries`, `num_retries`, `fallbacks`, ...) are refused.
 
 Before the first request, `run` and `profile` print the most requests they can send (open pairs or users times the
 attempts left, and at most twice as many calls with the resends after transport failures, or `--max-requests`) and

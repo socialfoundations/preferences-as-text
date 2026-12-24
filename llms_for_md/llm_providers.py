@@ -67,7 +67,9 @@ def get_provider_call_kwargs(model_name: str) -> dict:
     holding the gateway's base URL and key. The key is deliberately NOT passed
     as an ``api_key`` kwarg: LiteLLM logs all call kwargs at DEBUG level, and
     request dicts are stored in the API client's history, both of which end up
-    in result files.
+    in result files. The client makes no retries of its own (the OpenAI default
+    is two): the package's backend resends a failed request itself, within
+    ``max_requests``.
     """
     if not is_bifrost_model(model_name):
         return {}
@@ -91,6 +93,7 @@ def get_provider_call_kwargs(model_name: str) -> dict:
         base_url=api_base,
         api_key=api_key,
         http_client=openai.DefaultHttpxClient(verify=verify),
+        max_retries=0,
     )
     register_model_info_if_unknown(client, model_name)
     return dict(client=client)

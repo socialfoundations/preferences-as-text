@@ -1,4 +1,5 @@
 """The Chat Completions backend around a stand-in client: payloads, replies, transport failures, stops, the key."""
+import contextlib
 import json
 import logging
 import os
@@ -157,14 +158,30 @@ def test_provider_endpoint_and_call_kwargs(monkeypatch):
     backend.submit([request("a")])
     drain(backend)
     assert session["endpoint"] is None
-    assert set(seen[0]) == {"model", "messages", "temperature", "timeout"}
+    assert set(seen[0]) == {"model", "messages", "temperature", "timeout", "max_retries", "num_retries"}
+    assert (seen[0]["max_retries"], seen[0]["num_retries"]) == (0, 0)  # one call, one request
     backend.close()
     gateway = object()
-    backend, _, _ = started(monkeypatch, reply, base_url=None, call_kwargs={"client": gateway})
+    backend, _, _ = started(monkeypatch, reply, base_url=None, call_kwargs={"client": gateway, "max_retries": 3})
     backend.submit([request("b")])
     drain(backend)
-    assert seen[-1]["client"] is gateway and seen[-1]["timeout"] == 600
+    assert seen[-1]["client"] is gateway and seen[-1]["timeout"] == 600 and seen[-1]["max_retries"] == 0
     backend.close()
+
+    class Client:  # as openai.OpenAI, which retries twice by default
+        def __init__(self, max_retries=2):
+            self.max_retries = max_retries
+
+        def with_options(self, max_retries):
+            return Client(max_retries)
+
+    backend, _, _ = started(monkeypatch, reply, base_url=None, call_kwargs={"client": Client()})
+    backend.submit([request("c")])
+    drain(backend)
+    assert seen[-1]["client"].max_retries == 0
+    backend.close()
+    with pytest.raises(InputError, match="the client in call_kwargs sends a failed request again itself"):
+        started(monkeypatch, reply, base_url=None, call_kwargs={"client": SimpleNamespace(max_retries=2)})
     with pytest.raises(InputError, match="not both"):
         ChatAPIBackend(MODEL, options(), base_url=URL, call_kwargs={})
 
@@ -945,12 +962,13 @@ def test_keys_are_redacted_on_the_provider_and_client_paths(monkeypatch, caplog)
     assert provider not in caplog.text and held not in caplog.text and "key=*** client=*** flag=1" in caplog.text
 
 
-def test_real_client_refusals_and_think_tags(monkeypatch, loopback_only, real_litellm):
-    """With the real llm_api_client and LiteLLM against a local server: a prompt over the context (vLLM's 400) and
-    another 400 settle as refusals after a reply; `<think>` content is split at the last marker."""
+@contextlib.contextmanager
+def chat_server(respond):
+    """A local Chat Completions server: `respond(user message)` gives (HTTP status, JSON body, seconds to wait
+    first). Yields (its API root, the user message of each POST it received)."""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    content = "<think>Close the thought with </think> and write [[2]]? No, think more. Done.</think>[[8]]"
+    posts = []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -958,35 +976,94 @@ def test_real_client_refusals_and_think_tags(monkeypatch, loopback_only, real_li
 
         def do_POST(self):
             text = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][-1]["content"]
-            if text == "long":
-                code, body = 400, {"object": "error", "type": "BadRequestError", "code": 400, "message": (
-                    "This model's maximum context length is 32768 tokens. However, you requested 40000 tokens.")}
-            elif text == "bad":
-                code, body = 400, {"error": {"message": "this request is not allowed", "type": "invalid_request"}}
-            else:
-                code, body = 200, {"id": "x", "object": "chat.completion", "created": 1, "model": "m", "choices": [
-                    {"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
-                    "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}}
+            posts.append(text)
+            code, body, wait = respond(text)
+            time.sleep(wait)
             data = json.dumps(body).encode()
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            with contextlib.suppress(OSError):  # the client gave up (its timeout)
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/v1", posts
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def completion(content="[[6]]", finish="stop"):
+    """A Chat Completions body; finish "absent" leaves finish_reason out."""
+    choice = {"index": 0, "message": {"role": "assistant", "content": content}}
+    if finish != "absent":
+        choice["finish_reason"] = finish
+    return {"id": "x", "object": "chat.completion", "created": 1, "model": "m", "choices": [choice],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}}
+
+
+def failure(text):
+    return {"error": {"message": f"the endpoint is busy with {text}", "type": "server_error"}}
+
+
+@pytest.mark.parametrize("status, wait", [(503, 0), (429, 0), (500, 0), (200, 3)])  # the last: a timeout
+def test_real_client_sends_one_request_per_call(monkeypatch, capsys, loopback_only, real_litellm, status, wait):
+    """Counted at the server: neither LiteLLM nor the OpenAI client sends a failed request again, so a request that
+    fails is sent once more by the backend only, within --max-requests, and the stop counts every POST."""
+    monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
+    respond = lambda text: (status, completion() if status == 200 else failure(text), wait)  # noqa: E731
+    with chat_server(respond) as (url, posts):
+        for limit, sent, stop in [(1, 1, "--max-requests reached (1 request sent)"), (None, 2, "1 request failed")]:
+            posts.clear()
+            backend = ChatAPIBackend(MODEL, options(), base_url=url, workers=1, timeout_s=1, max_requests=limit)
+            backend.start()
+            backend.submit([request("a")])
+            with pytest.raises(RunStopped, match=re.escape(stop)):
+                drain(backend)
+            backend.close()
+            assert posts == ["a"] * sent and backend._sent == sent
+    assert "a request failed (" in capsys.readouterr().err
+
+
+def test_real_client_resend_counts_against_max_requests(monkeypatch, loopback_only, real_litellm):
+    """The one resend of a failed request is a request of --max-requests: with 2 allowed, a failed request and
+    another one use them up, and the resend is not sent."""
+    monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
+    with chat_server(lambda text: (503, failure(text), 0) if text == "a" else (200, completion(), 0)) as (url, posts):
+        backend = ChatAPIBackend(MODEL, options(), base_url=url, workers=1, timeout_s=5, max_requests=2)
+        backend.start()
+        backend.submit([request("a"), request("b")])
+        found = []
+        with pytest.raises(RunStopped, match=re.escape("--max-requests reached (2 requests sent)")):
+            while True:
+                found += backend.poll()
+        backend.close()
+    assert posts == ["a", "b"] and [reply.key[0] for reply in found] == ["b"]
+
+
+def test_real_client_refusals_and_think_tags(monkeypatch, loopback_only, real_litellm):
+    """With the real llm_api_client and LiteLLM against a local server: a prompt over the context (vLLM's 400) and
+    another 400 settle as refusals after a reply; `<think>` content is split at the last marker."""
+    content = "<think>Close the thought with </think> and write [[2]]? No, think more. Done.</think>[[8]]"
+
+    def respond(text):
+        if text == "long":
+            return 400, {"object": "error", "type": "BadRequestError", "code": 400, "message": (
+                "This model's maximum context length is 32768 tokens. However, you requested 40000 tokens.")}, 0
+        if text == "bad":
+            return 400, {"error": {"message": "this request is not allowed", "type": "invalid_request"}}, 0
+        return 200, completion(content), 0
+
+    with chat_server(respond) as (url, _):
         found = options('answer_after="</think>"')
-        backend = ChatAPIBackend(MODEL, found, base_url=f"http://127.0.0.1:{server.server_address[1]}/v1", workers=1,
-                                 timeout_s=10)
+        backend = ChatAPIBackend(MODEL, found, base_url=url, workers=1, timeout_s=10)
         backend.start()
         backend.submit([request("bad"), request("long"), request("ok")])
         replies = {reply.key[0]: reply for reply in drain(backend)}
         backend.close()
-    finally:
-        server.shutdown()
-        server.server_close()
     assert {name: reply.finish_reason for name, reply in replies.items()} == {
         "bad": "error", "long": "error", "ok": "stop"}
     assert tasks.read_score(replies["ok"], found, backend)[0]["score"] == 0.8

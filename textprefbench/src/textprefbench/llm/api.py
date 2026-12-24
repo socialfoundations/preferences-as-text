@@ -1,10 +1,11 @@
 """The Chat Completions backend: any endpoint LiteLLM reaches, through llm_api_client ([api] extra).
 
 Worker threads send one request per call, so a slow reply holds up no other, and each call is bounded by the
-timeout. The endpoint and the key are bound to the client's call function, so they never enter a request dict or the
-client's history; log lines of LiteLLM, the client and the HTTP libraries that quote the key (tracebacks included)
-show *** instead, for the rest of the process (a call still in flight, or LiteLLM's own background logging, may log
-after `close`).
+timeout. One call is one request: LiteLLM and the OpenAI client are told to make no retries (`ONCE`), and the settings
+refuse fallbacks, so that --max-requests and the confirmation count every request sent. The endpoint and the key are
+bound to the client's call function, so they never enter a request dict or the client's history; log lines of
+LiteLLM, the client and the HTTP libraries that quote the key (tracebacks included) show *** instead, for the rest of
+the process (a call still in flight, or LiteLLM's own background logging, may log after `close`).
 
 Three outcomes of a call:
 - a reply (the response has a choice);
@@ -62,6 +63,9 @@ FAILURES = ("UnsupportedParamsError", "LiteLLMUnknownProvider", "UnsupportedEndp
             "PermissionDeniedError", "NotFoundError", "RateLimitError", "Timeout", "APITimeoutError",
             "APIConnectionError")
 ERROR = "error"  # the finish_reason of a refused request
+# Bound to every call: LiteLLM's retries (num_retries) and the OpenAI client's (max_retries) would send a failed
+# request again within the call, past --max-requests.
+ONCE = {"max_retries": 0, "num_retries": 0}
 
 
 def check_base_url(base_url: str) -> str:
@@ -373,13 +377,21 @@ class ChatAPIBackend:
     # --- workers ---------------------------------------------------------------------------------------------
 
     def _call_kwargs(self) -> dict:
-        """The arguments bound to every call: the endpoint, the key and the timeout of one call."""
+        """The arguments bound to every call: the endpoint, the key, the timeout of one call, and no retries (`ONCE`;
+        a client object in call_kwargs, such as an openai.OpenAI, is used as a copy with max_retries=0)."""
         if self.call_kwargs is not None:
-            return {"timeout": self.timeout_s, **self.call_kwargs}
-        if self.base_url is None:
-            return {"timeout": self.timeout_s}
-        return {"api_base": self.base_url, "api_key": os.environ.get(self.api_key_env) or "EMPTY",
-                "timeout": self.timeout_s}
+            bound = {"timeout": self.timeout_s, **self.call_kwargs}
+        elif self.base_url is None:
+            bound = {"timeout": self.timeout_s}
+        else:
+            bound = {"api_base": self.base_url, "api_key": os.environ.get(self.api_key_env) or "EMPTY",
+                     "timeout": self.timeout_s}
+        if getattr(client := bound.get("client"), "max_retries", 0):
+            if not callable(getattr(client, "with_options", None)):
+                raise InputError("the client in call_kwargs sends a failed request again itself: give it "
+                                 "max_retries=0")
+            bound["client"] = client.with_options(max_retries=0)
+        return {**bound, **ONCE}
 
     def _recording(self, call):
         """`call`, keeping by the id of the call's messages that it was made and the class and status of what it
@@ -521,6 +533,8 @@ class ChatAPIBackend:
             self._stop(f"{counted(len(self._failed), 'request')} failed ({error}): {advice}; rerun to "
                        "resume")
         else:
+            print(f"textprefbench: warning: a request failed ({error}); sending it again in {RETRY_DELAY_S:g} s",
+                  file=sys.stderr, flush=True)
             heapq.heappush(self._delayed, (time.monotonic() + RETRY_DELAY_S, next(self._order), request))
 
     def _release(self, retry: bool | None) -> None:
