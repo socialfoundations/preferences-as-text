@@ -615,11 +615,13 @@ def test_evaluate_never_writes_over_what_it_reads(root, stub_run, predictions, t
     (tmp_path / "alias.parquet").symlink_to(candidates)
     before = scores.read_bytes()
     for argv, message in [
-        ([scores, "--candidates", candidates, "--save", scores], "--save {} is the file of PATH"),
-        ([scores, "--candidates", candidates, "--per-user", tmp_path / "alias.parquet"], "is the file of --candidates"),
-        ([scores, "--candidates", candidates, "--save", predictions / "amazon_x.parquet"], "is the file of PATH"),
+        ([scores, "--candidates", candidates, "--save", scores], "--save {} is the same file as the input"),
+        ([scores, "--candidates", candidates, "--per-user", tmp_path / "alias.parquet"],
+         "is the same file as --candidates"),
+        ([scores, "--candidates", candidates, "--save", predictions / "amazon_x.parquet"],
+         "is the same file as the input"),
         ([scores, "--candidates", candidates, "--save", tmp_path / "m", "--per-user", tmp_path / "m"],
-         "is the file of --save"),
+         "is the same file as --save"),
         ([predictions, "--data", root, "--per-user", predictions / "goodreads_x.csv"], "inside the predictions folder"),
         ([stub_run, "--data", root, "--save", stub_run / "run-test.json"], "inside the run folder"),
         ([stub_run, "--data", root, "--export", stub_run / "amazon_x"], "inside the run folder"),

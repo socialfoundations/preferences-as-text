@@ -361,7 +361,7 @@ def _check_outputs(args: argparse.Namespace, run: bool) -> None:
     of predictions (.parquet, .csv, .csv.gz) in the folder PATH."""
     named = (("--save", args.save), ("--per-user", args.per_user), ("--export", args.export))
     outputs = [(flag, Path(value)) for flag, value in named if value is not None]
-    inputs = [("PATH", args.path), *([("--candidates", args.candidates)] if args.candidates is not None else [])]
+    inputs = [("the input", args.path), *([("--candidates", args.candidates)] if args.candidates is not None else [])]
     folder = args.path.resolve() if args.path.is_dir() else None
     for n, (flag, output) in enumerate(outputs):
         resolved = output.resolve()
@@ -370,7 +370,7 @@ def _check_outputs(args: argparse.Namespace, run: bool) -> None:
                              f"{args.path}: write it elsewhere")
         for other, path in [*inputs, *outputs[:n]]:
             if resolved == path.resolve() or (output.exists() and path.exists() and os.path.samefile(output, path)):
-                raise InputError(f"{flag} {output} is the file of {other}: write it elsewhere")
+                raise InputError(f"{flag} {output} is the same file as {other}: write it elsewhere")
 
 
 def _evaluate_run(args: argparse.Namespace, bench: Benchmark) -> int | None:
