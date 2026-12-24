@@ -1,8 +1,8 @@
 """`tags` and `tune` on a fake download: item tags with a fake embedder, the printed fit commands run as given,
 select, collect and the study file, exit codes and refused output folders."""
 import json
-import shlex
 import os
+import shlex
 import shutil
 import stat
 import sys
@@ -299,20 +299,27 @@ def test_tune_refusals(root, tmp_path, capsys, small_grids):
 
 @pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
                     reason="needs POSIX permissions that apply to this user")
-def test_collect_stops_on_a_folder_it_cannot_list(root, tmp_path, capsys):
-    """A selection that cannot be read stops the collection (exit 74) before --save is written: a study without
-    its rows would look complete."""
-    study, path = tmp_path / "study", tmp_path / "study.json"
+@pytest.mark.parametrize("mode", [0, 0o444])  # 0o444 lists but cannot be searched: Path.is_dir is False on 3.14
+@pytest.mark.parametrize("hide", ["study/popularity", "run/amazon_x"])
+def test_collect_stops_on_a_folder_it_cannot_read(root, tmp_path, capsys, mode, hide):
+    """A selection or a --runs folder that cannot be read stops the collection (exit 74) before --save is
+    written: a study without its rows would look complete."""
+    from textprefbench import cli
+
+    study, run, path = tmp_path / "study", tmp_path / "run", tmp_path / "study.json"
     for method in ("popularity", "tag_overlap"):
         for step in (["fit", "--all"], ["select"]):
             assert textprefbench(capsys, "tune", *step, "--data", root, "--method", method, "--out", study)[0] == 0
-    hidden = study / "popularity"
-    hidden.chmod(0)
+    assert cli.main(["run", "--data", str(root), "--backend", "stub", "--out", str(run), "--max-users", "3",
+                     "--dataset", "amazon_x"]) == 0
+    hidden = tmp_path / hide
+    hidden.chmod(mode)
     try:
-        code, _, err = textprefbench(capsys, "tune", "collect", "--data", root, "--out", study, "--save", path)
+        code, _, err = textprefbench(capsys, "tune", "collect", "--data", root, "--out", study, "--runs",
+                                     f"text_stub={run}", "--save", path)
     finally:
         hidden.chmod(0o700)
-    assert code == 74 and f"Permission denied: '{hidden}'" in err and not path.exists()
+    assert code == 74 and f"Permission denied: '{hidden}" in err and not path.exists()
 
 
 def test_collect_says_when_only_the_runs_were_found(root, tmp_path, capsys):

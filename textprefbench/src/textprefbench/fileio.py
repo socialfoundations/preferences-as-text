@@ -18,6 +18,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
+from stat import S_ISDIR
 from typing import TYPE_CHECKING
 
 from textprefbench.errors import InputError
@@ -39,6 +40,15 @@ def content_key(path: Path, stat: os.stat_result) -> tuple | None:
     if time.time() - stat.st_mtime < SETTLED_S:
         return None
     return str(path), stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns
+
+
+def is_dir(path: Path) -> bool:
+    """Whether `path` is a folder (symbolic links followed), False only for a path that does not exist: any other
+    OSError (a parent that cannot be searched, say) is raised, where Path.is_dir returns False from Python 3.14."""
+    try:
+        return S_ISDIR(os.stat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def sha256_file(path: Path) -> str:

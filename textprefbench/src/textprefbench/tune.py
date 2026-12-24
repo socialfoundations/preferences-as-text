@@ -371,7 +371,7 @@ def collect(bench: Benchmark, out: Path, *, runs: Mapping[str, Path] | None = No
     ties = modes[0] if modes else "average"
     options = baselines.Options(runs=dict(runs or {}))
     for key, folder in options.runs.items():
-        held = [dataset for dataset in bench.datasets if (folder / dataset / "test").is_dir()]
+        held = [dataset for dataset in bench.datasets if fileio.is_dir(folder / dataset / "test")]
         if not held:
             raise InputError(f"--runs {key}={folder} holds no <dataset>/test folder of a dataset of {bench.root}: "
                              "pass the --out folder of a `textprefbench run` on the test split")
@@ -384,12 +384,12 @@ def collect(bench: Benchmark, out: Path, *, runs: Mapping[str, Path] | None = No
 
 
 def _selections(out: Path) -> list[Path]:
-    """The files <out>/<grid>/<dataset>/selected.json, sorted. A folder that cannot be listed is an OSError, where
-    Path.glob would skip it (and a study its rows)."""
-    if not out.is_dir():
+    """The files <out>/<grid>/<dataset>/selected.json, sorted. A folder that cannot be listed or searched is an
+    OSError, where Path.glob (and Path.is_dir from Python 3.14) would skip it, and a study its rows."""
+    if not fileio.is_dir(out):
         return []
-    return [folder / "selected.json" for grid in sorted(out.iterdir()) if grid.is_dir()
-            for folder in sorted(grid.iterdir()) if folder.is_dir() and "selected.json" in os.listdir(folder)]
+    return [folder / "selected.json" for grid in sorted(out.iterdir()) if fileio.is_dir(grid)
+            for folder in sorted(grid.iterdir()) if fileio.is_dir(folder) and "selected.json" in os.listdir(folder)]
 
 
 def _study_row(bench: Benchmark, path: Path) -> Scored:
