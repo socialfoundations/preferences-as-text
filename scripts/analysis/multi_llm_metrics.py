@@ -28,8 +28,8 @@ V_ALL = "all-selected-models_sel-ndcg-at-10"
 V_FULL = "all-selected-models-cf-full-train_sel-ndcg-at-10"
 
 # label -> (results tree, variant holding MLP / popularity / LLM / CF at 1M, variant holding the full-train CF).
-# The GPT-5-mini and GPT-6-luna trees hold the text model and the categorical MLP only (CF and popularity do not
-# depend on the profile LLM).
+# The CF and popularity runs come from the CF tree in `MODELS` of multi_llm_winrate_figures.py (the GPT-5-mini and
+# GPT-6-luna trees hold the text model and the categorical MLP only); sharing them needs the same candidates (checked).
 TREES = {
     "gpt-5": (W.PAPER_TREE, V_1M, V_FULL),
     "gpt-6.1-sol": (W.SOL_TREE, V_1M, V_ALL),
@@ -90,33 +90,39 @@ def boot_ci(x: np.ndarray, rng, B: int = 2000):
     return np.percentile(m, [2.5, 97.5])
 
 
+def selected_runs(model: str, tree: str, cf_tree: str, split: str, v1: str, v2: str) -> list:
+    """[(component, row label, run, predictions CSV, from the shared CF tree)] of one model's selected runs."""
+    runs, tables = [], {}
+    for comp, pat, vkey in COMPONENTS:
+        source = cf_tree if comp.startswith("CF (") or comp == "Popularity" else tree
+        variant = Path(source) / split / (v1 if vkey == "v1" else v2)
+        if variant not in tables:
+            summary = variant / "SUMMARY.md"
+            tables[variant] = run_dirs_from_summary(variant, split) if summary.exists() else {}
+        hits = [(k, r) for k, r in tables[variant].items() if re.match(pat, k) and r]
+        if not hits:
+            print(f"[skip] {model:16s} {comp:22s} no {split} run in {variant.name}")
+            continue
+        label, run = hits[0]
+        preds = latest_predictions_csv(variant / run)
+        if preds is None:
+            print(f"[skip] {model:16s} {comp:22s} {run}: no matching predictions")
+            continue
+        runs.append((comp, label, run, preds, source != tree))
+    own = [preds for _, _, _, preds, shared in runs if not shared]
+    for _, _, _, preds, shared in runs:
+        if shared and own:
+            check_same_candidates(own[0], preds)  # shared CF and popularity runs need the same candidates
+    return runs
+
+
 def collect(split: str, rng, results_root: Path, multi_llm_root: Path) -> pd.DataFrame:
     rows = []
     trees = TREES if split == "test" else TREES_VALIDATION
     for model, (tree_name, v1, v2) in trees.items():
         tree = W.tree_path(tree_name, results_root, multi_llm_root)
         cf_tree = W.tree_path(cf_tree_of(tree_name), results_root, multi_llm_root)
-        tables, own_preds = {}, None
-        for comp, pat, vkey in COMPONENTS:
-            source = cf_tree if comp.startswith("CF (") or comp == "Popularity" else tree
-            variant = Path(source) / split / (v1 if vkey == "v1" else v2)
-            if variant not in tables:
-                summary = variant / "SUMMARY.md"
-                tables[variant] = run_dirs_from_summary(variant, split) if summary.exists() else {}
-            table = tables[variant]
-            hits = [(k, r) for k, r in table.items() if re.match(pat, k) and r]
-            if not hits:
-                print(f"[skip] {model:16s} {comp:22s} no {split} run in {variant.name}")
-                continue
-            label, run = hits[0]
-            preds = latest_predictions_csv(variant / run)
-            if preds is None:
-                print(f"[skip] {model:16s} {comp:22s} {run}: no matching predictions")
-                continue
-            if source == tree and own_preds is None:
-                own_preds = preds
-            elif source != tree and own_preds is not None:
-                check_same_candidates(own_preds, preds)  # shared CF and popularity runs need the same candidates
+        for comp, label, run, preds, _ in selected_runs(model, tree, cf_tree, split, v1, v2):
             pu = per_user(str(preds))
             row = dict(model=model, component=comp, row_label=label, run=run, n_users=len(pu))
             for k, _, _ in METRICS:

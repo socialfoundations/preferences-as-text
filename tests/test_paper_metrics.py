@@ -204,6 +204,36 @@ def test_multi_llm_metrics_take_cf_from_the_tree_of_the_figures():
     assert multi_llm_metrics.cf_tree_of(figures.PAPER_TREE) == figures.PAPER_TREE
 
 
+def _selected_tree(root, rows, labels):
+    """A results tree whose test selection holds one run per model-row label, each with the predictions of `rows`."""
+    variant = root / "test" / "sel"
+    table = ["## Run Directories", "", "| Model | Validation | Test |", "| --- | --- | --- |"]
+    for k, label in enumerate(labels):
+        (variant / f"run{k}").mkdir(parents=True)
+        _predictions(variant / f"run{k}" / "x_predictions.csv", rows, k)
+        table.append(f"| {label} | - | `run{k}` |")
+    (variant / "SUMMARY.md").write_text("\n".join(table) + "\n")
+    return str(root)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_multi_llm_metrics_refuse_shared_runs_on_other_candidates(tmp_path, monkeypatch, reverse):
+    """The shared CF and popularity runs are checked against the model's own runs in any order of the components."""
+    import multi_llm_metrics as metrics
+
+    if reverse:
+        monkeypatch.setattr(metrics, "COMPONENTS", metrics.COMPONENTS[::-1])
+    rows = [(u, f"i{u}{k}", int(k < 2)) for u in ("a", "b") for k in range(6)]
+    own = _selected_tree(tmp_path / "own", rows, ["LLM (x)", "Supervised Tabular (interaction_mlp)"])
+    labels = ["Collaborative Filtering", "Popularity"]
+    same = _selected_tree(tmp_path / "same", rows, labels)
+    other = _selected_tree(tmp_path / "other", rows[:5] + [("a", "i-new", 0)] + rows[6:], labels)
+    runs = metrics.selected_runs("m", own, same, "test", "sel", "sel")
+    assert [shared for *_, shared in runs].count(True) == 3
+    with pytest.raises(ValueError, match="1 of 2 common users have other candidates"):
+        metrics.selected_runs("m", own, other, "test", "sel", "sel")
+
+
 def test_text_model_scores_rank_alike_in_float32_and_float64():
     """The tag stored n / 10 as float32, main as float64 (docs/paper_reproduction.md): same order and ties, so the
     same per-user ranking metrics."""
