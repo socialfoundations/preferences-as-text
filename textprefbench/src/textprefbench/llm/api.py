@@ -101,19 +101,19 @@ _SILENT = logging.Logger("textprefbench.llm.api.client")  # the client's logger:
 _SILENT.disabled = True
 
 
-def check_base_url(base_url: str) -> str:
-    """The endpoint "scheme://host[:port]" of an API root such as https://host/v1. The root must name a host, hold
-    no credentials, query or fragment, and use https unless the host is local (the checks of the benchmark's
-    text_llm.py)."""
+def check_base_url(base_url: str, name: str = "--base-url") -> str:
+    """The endpoint "scheme://host[:port]" of an API root such as https://host/v1 (given as `name`). The root must
+    name a host, hold no credentials, query or fragment, and use https unless the host is local (the checks of the
+    benchmark's text_llm.py)."""
     try:
         url = urlsplit(base_url)
         url.port  # a malformed port raises here
     except (TypeError, ValueError, AttributeError):
-        raise InputError("--base-url: give the API root, e.g. https://host/v1") from None
+        raise InputError(f"{name}: give the API root, e.g. https://host/v1") from None
     if not url.hostname or url.username or url.password or url.query or url.fragment:
-        raise InputError("--base-url: provide the API base URL without credentials, query or fragment")
+        raise InputError(f"{name}: provide the API base URL without credentials, query or fragment")
     if url.scheme != "https" and not (url.scheme == "http" and url.hostname in LOCAL_HOSTS):
-        raise InputError("--base-url: use HTTPS, or HTTP on a local server (localhost, 127.0.0.1, ::1)")
+        raise InputError(f"{name}: use HTTPS, or HTTP on a local server (localhost, 127.0.0.1, ::1)")
     return f"{url.scheme}://{url.netloc}"
 
 
@@ -351,8 +351,8 @@ class ChatAPIBackend:
         if root is None:
             raise InputError(f"--model {model}: set ${AZURE_BASE_ENV} to the endpoint of the Azure resource, or give "
                              "it as --base-url")
-        self.endpoint = check_base_url(root)  # requests go to it only
-        self._root, self._destination = root, _origin(urlsplit(root))
+        self.endpoint = check_base_url(root, "--base-url" if base_url is not None else f"${AZURE_BASE_ENV}")
+        self._root, self._destination = root, _origin(urlsplit(root))  # requests go to it only
         self.key_env = api_key_env if base_url is not None else PROVIDERS[self.provider][1]
         self._settings = checked(settings, "api")  # what is sent: a later change of `settings` changes nothing
         self.model, self.base_url, self.api_key_env = model, base_url, api_key_env

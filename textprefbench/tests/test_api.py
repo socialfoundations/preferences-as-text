@@ -199,6 +199,9 @@ def test_provider_settings_that_are_missing_are_refused(monkeypatch):
     monkeypatch.delenv("AZURE_API_BASE", raising=False)
     with pytest.raises(InputError, match=r"set \$AZURE_API_BASE"):
         ChatAPIBackend("azure/x", options())
+    monkeypatch.setenv("AZURE_API_BASE", "https://resource.example.org/?api-key=x")
+    with pytest.raises(InputError, match=r"^\$AZURE_API_BASE: provide the API base URL without credentials"):
+        ChatAPIBackend("azure/x", options())
     monkeypatch.setenv("AZURE_API_BASE", "https://resource.example.org")
     monkeypatch.setenv("AZURE_API_KEY", KEY)
     monkeypatch.delenv("AZURE_API_VERSION", raising=False)
