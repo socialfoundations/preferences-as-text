@@ -72,7 +72,7 @@ def configure(command: str, parser: argparse.ArgumentParser) -> None:
     verify.add_argument("--strict", action="store_true",
                         help="also compare file SHA-256s (needs the pinned environment of linking/requirements.txt)")
     _common.add_data(verify)
-    verify.set_defaults(handler=verify_output)
+    verify.set_defaults(handler=verify_output, read_only=("out",))
 
 
 def _datasets(bench: Benchmark, found: Sources, name: str) -> list[str]:

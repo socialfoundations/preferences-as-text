@@ -116,6 +116,7 @@ def _handle(args: argparse.Namespace) -> int:
 
 
 DESTINATIONS = ("out", "save", "per_user", "export", "local_dir")  # the options that name what a command writes
+# A parser that sets the default `read_only` (e.g. ("out",)) only reads those options: they are not destinations.
 
 
 def _system_error(args: argparse.Namespace, error: OSError) -> int:
@@ -137,7 +138,8 @@ def _system_error(args: argparse.Namespace, error: OSError) -> int:
 def _destination(args: argparse.Namespace, path: Path) -> bool:
     """Whether `path` is in a destination of the command, one of its parents, or a temporary file next to it."""
     path = Path(os.path.abspath(path))
-    for value in (getattr(args, name, None) for name in DESTINATIONS):
+    read_only = getattr(args, "read_only", ())
+    for value in (getattr(args, name, None) for name in DESTINATIONS if name not in read_only):
         if isinstance(value, (str, os.PathLike)):
             value = Path(os.path.abspath(value))
             if (path == value or value in path.parents or path in value.parents

@@ -216,7 +216,7 @@ def _configure_collect(parser: argparse.ArgumentParser) -> None:
                        help="add a text run as row KEY (text_<name>), e.g. --runs text_mymodel=runs/study; repeat")
     group.add_argument("--save", type=Path, metavar="FILE",
                        help="write the rows to this JSON file (the shape of reference_results.json)")
-    parser.set_defaults(handler=collect_command)
+    parser.set_defaults(handler=collect_command, read_only=("out",))
 
 
 # --- tune: handlers --------------------------------------------------------------------------------------------

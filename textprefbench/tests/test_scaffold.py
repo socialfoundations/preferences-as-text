@@ -162,6 +162,23 @@ def test_exit_codes_of_system_errors_at_destinations(monkeypatch, capsys, number
                            74: "textprefbench: system error: "}[code]), err
 
 
+def test_a_read_only_out_is_not_a_destination(monkeypatch, capsys):
+    """A command that only reads its --out (link verify, tune collect) prints a failure to read it as a system
+    error, not as a destination to choose again."""
+    from textprefbench.cli import data
+
+    def handler(args):
+        raise OSError(errno.EACCES, os.strerror(errno.EACCES), "/d/x")
+
+    def configure(name, parser):
+        parser.add_argument("--out")
+        parser.set_defaults(handler=handler, read_only=("out",))
+
+    monkeypatch.setattr(data, "configure", configure)
+    assert cli.main(["download", "--out", "/d"]) == 74
+    assert capsys.readouterr().err.startswith("textprefbench: system error: ")
+
+
 def test_unexpected_exception_is_a_bug(command, capsys):
     command(lambda args: 1 / 0)
     assert cli.main(["download"]) == 70
