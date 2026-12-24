@@ -80,7 +80,9 @@ reply again.
 `--save` writes the metrics with 95% intervals and the counts, `--export DIR` writes `<dataset>.parquet` with the
 scores used (unscored pairs as 0.5), and `--per-user` writes one CSV row per dataset and user. `--ties`, `--metrics`:
 see [metrics](metrics.md). `evaluate FILE --candidates CANDIDATES` reads only these two files, prints the means as the
-benchmark's former `evaluate.py` did, and saves the same summary with `--save`.
+benchmark's former `evaluate.py` did, and saves the same summary with `--save`. Outputs are written through a
+temporary file, and one that is an input (also through a link), inside the run folder or a predictions file of the
+folder evaluated is refused.
 
 ## Runs of prefs-bench
 

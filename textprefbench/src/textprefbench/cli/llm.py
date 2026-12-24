@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from textprefbench import fileio
 from textprefbench.cli import _common, data
 from textprefbench.errors import NO_SPACE, NOT_WRITABLE, Incomplete, InputError, RunStopped, counted, missing_extra
 
@@ -336,17 +337,37 @@ def evaluate(args: argparse.Namespace) -> int | None:
     path = args.path
     if not path.exists():
         raise InputError(f"{path}: no such run folder or predictions file")
+    run = path.is_dir() and (any(path.glob("run-*.json")) or any(path.glob("*/*/part-*-of-*")))
+    _check_outputs(args, run)
     if args.candidates is not None:
         return _evaluate_candidates(args)
     bench = data.open_benchmark(args)
     for flag, value in (("--save", args.save), ("--per-user", args.per_user), ("--export", args.export)):
         if value is not None:
             data.outside(bench, value, flag)
-    if path.is_dir() and (any(path.glob("run-*.json")) or any(path.glob("*/*/part-*-of-*"))):
+    if run:
         return _evaluate_run(args, bench)
     if args.export is not None:
         raise InputError("--export writes the scores of a run folder: prediction files hold them already")
     return _evaluate_predictions(args, bench)
+
+
+def _check_outputs(args: argparse.Namespace, run: bool) -> None:
+    """InputError if an output of `evaluate` (--save, --per-user, --export) would overwrite what it reads or another
+    output: PATH or --candidates (also through a symlink or a hard link), a file of the run folder PATH, or a file
+    of predictions (.parquet, .csv, .csv.gz) in the folder PATH."""
+    named = (("--save", args.save), ("--per-user", args.per_user), ("--export", args.export))
+    outputs = [(flag, Path(value)) for flag, value in named if value is not None]
+    inputs = [("PATH", args.path), *([("--candidates", args.candidates)] if args.candidates is not None else [])]
+    folder = args.path.resolve() if args.path.is_dir() else None
+    for n, (flag, output) in enumerate(outputs):
+        resolved = output.resolve()
+        if folder is not None and folder in resolved.parents and (run or resolved.name.endswith(PREDICTION_SUFFIXES)):
+            raise InputError(f"{flag} {output} is inside {'the run folder' if run else 'the predictions folder'} "
+                             f"{args.path}: write it elsewhere")
+        for other, path in [*inputs, *outputs[:n]]:
+            if resolved == path.resolve() or (output.exists() and path.exists() and os.path.samefile(output, path)):
+                raise InputError(f"{flag} {output} is the file of {other}: write it elsewhere")
 
 
 def _evaluate_run(args: argparse.Namespace, bench: Benchmark) -> int | None:
@@ -479,7 +500,7 @@ def _evaluate_candidates(args: argparse.Namespace) -> None:
                                   partial=args.partial, hint="pass --partial")
     per_user, means = metrics_evaluate(candidates, scores, metrics=args.metrics, ties=args.ties)
     if args.per_user is not None:
-        per_user.to_csv(args.per_user)
+        fileio.write_atomic(args.per_user, per_user.to_csv)
     for name, value in means.items():
         print(f"{name}: {value:.6f}" if name != "n_users" else f"{name}: {value}")
     if args.save is not None:
@@ -519,5 +540,4 @@ def _write_per_user(args: argparse.Namespace, tables: dict[str, tuple[pd.DataFra
     frames = [per_user(candidates, scores, metrics=args.metrics, ties=args.ties).reset_index()
               .assign(dataset=dataset) for dataset, (candidates, scores) in tables.items()]
     table = pd.concat(frames, ignore_index=True)
-    args.per_user.parent.mkdir(parents=True, exist_ok=True)
-    table[["dataset", *table.columns[:-1]]].to_csv(args.per_user, index=False)
+    fileio.write_atomic(args.per_user, lambda path: table[["dataset", *table.columns[:-1]]].to_csv(path, index=False))

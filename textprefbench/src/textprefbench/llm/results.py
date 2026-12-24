@@ -5,7 +5,6 @@ counts as UNSCORED (0.5); a pair with attempts left makes its dataset incomplete
 """
 from __future__ import annotations
 
-import json
 import re
 import sys
 from collections.abc import Mapping, Sequence
@@ -17,7 +16,7 @@ import pandas as pd
 
 from textprefbench import identity
 from textprefbench.errors import Incomplete, InputError, counted
-from textprefbench.fileio import iter_jsonl
+from textprefbench.fileio import iter_jsonl, write_json_atomic
 from textprefbench.llm.settings import HUB_ID
 from textprefbench.llm.store import ANSWERS, REASONING, Attempts, load_runs
 from textprefbench.metrics import DEFAULT_METRICS, TieMode, summarise
@@ -218,10 +217,8 @@ def show(results: dict, total: int, *, run_columns: bool = True) -> str:
 
 
 def save(results: dict, path: Path) -> None:
-    """Write `results` as JSON (indent 1)."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8")
+    """Write `results` as JSON (indent 1), through a temporary file: a failed write keeps the file that was there."""
+    write_json_atomic(path, results)
 
 
 def model_id(run: dict, sessions: Sequence[dict]) -> str:

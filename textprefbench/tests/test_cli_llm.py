@@ -4,7 +4,9 @@ import errno
 import json
 import os
 import re
+import shutil
 import sys
+from pathlib import Path
 
 import fakes
 import pandas as pd
@@ -161,6 +163,13 @@ def test_an_out_that_cannot_be_written_is_an_input_error(root, tmp_path, capsys)
         folder.chmod(0o755)
     assert code == 2 and err.startswith(f"textprefbench: error: cannot write {folder / 'out'} (Permission denied): "
                                         "choose an --out you can write"), err
+
+
+def test_an_out_that_is_a_file_is_an_input_error(root, tmp_path, capsys):
+    (tmp_path / "file").write_text("x")
+    code, _, err = textprefbench(capsys, "run", "--data", root, "--backend", "stub", "--out", tmp_path / "file",
+                                 "--max-users", 1, "--dataset", "amazon_x")
+    assert code == 2 and f"cannot write {tmp_path / 'file'}" in err and "choose a destination you can write" in err
 
 
 def test_an_out_without_hard_links_is_an_input_error(root, tmp_path, capsys, monkeypatch):
@@ -594,6 +603,66 @@ def test_evaluate_with_a_candidates_file_is_the_benchmark_script(root, predictio
     code, text, _ = textprefbench(capsys, "evaluate", predictions / "amazon_x.parquet", "--candidates", full,
                                   "--partial")
     assert code == 0 and "evaluated on 5 of 12 users" in text and "n_users: 5" in text
+
+
+def test_evaluate_never_writes_over_what_it_reads(root, stub_run, predictions, tmp_path, capsys):
+    """An output that is PATH, --candidates or another output (also through a symlink or a hard link), a file of the
+    run folder, or a predictions file of the folder PATH is refused before anything is written."""
+    candidates = tmp_path / "c.parquet"
+    Benchmark(root).candidates("amazon_x", "test", max_users=5).to_parquet(candidates)
+    scores = tmp_path / "p.parquet"
+    os.link(predictions / "amazon_x.parquet", scores)
+    (tmp_path / "alias.parquet").symlink_to(candidates)
+    before = scores.read_bytes()
+    for argv, message in [
+        ([scores, "--candidates", candidates, "--save", scores], "--save {} is the file of PATH"),
+        ([scores, "--candidates", candidates, "--per-user", tmp_path / "alias.parquet"], "is the file of --candidates"),
+        ([scores, "--candidates", candidates, "--save", predictions / "amazon_x.parquet"], "is the file of PATH"),
+        ([scores, "--candidates", candidates, "--save", tmp_path / "m", "--per-user", tmp_path / "m"],
+         "is the file of --save"),
+        ([predictions, "--data", root, "--per-user", predictions / "goodreads_x.csv"], "inside the predictions folder"),
+        ([stub_run, "--data", root, "--save", stub_run / "run-test.json"], "inside the run folder"),
+        ([stub_run, "--data", root, "--export", stub_run / "amazon_x"], "inside the run folder"),
+    ]:
+        code, _, err = textprefbench(capsys, "evaluate", *argv)
+        assert code == 2 and message.format(argv[-1]) in err and err.endswith("write it elsewhere\n"), (argv, err)
+    assert scores.read_bytes() == before and not (tmp_path / "m").exists()
+    copy = tmp_path / "copy"
+    shutil.copytree(predictions, copy)
+    code, _, err = textprefbench(capsys, "evaluate", copy, "--data", root, "--max-users", 5, "--save", copy / "m.json")
+    assert code == 0 and (copy / "m.json").is_file(), err   # not a predictions file: a summary may go next to them
+
+
+def test_evaluate_outputs_follow_the_exit_contract(predictions, root, tmp_path, capsys, monkeypatch):
+    """A folder that cannot be written or a file where a folder is needed is an input error (2), a full disk a stop
+    (3) that keeps the file there; missing parents are made, also with --candidates."""
+    candidates = tmp_path / "c.parquet"
+    Benchmark(root).candidates("amazon_x", "test", max_users=5).to_parquet(candidates)
+    argv = ["evaluate", predictions / "amazon_x.parquet", "--candidates", candidates]
+    code, _, err = textprefbench(capsys, *argv, "--per-user", tmp_path / "new" / "users.csv",
+                                 "--save", tmp_path / "new2" / "m.json")
+    assert code == 0 and (tmp_path / "new" / "users.csv").is_file() and (tmp_path / "new2" / "m.json").is_file(), err
+    (tmp_path / "file").write_text("x")
+    code, _, err = textprefbench(capsys, *argv, "--save", tmp_path / "file" / "m.json")
+    assert code == 2 and f"cannot write {tmp_path / 'file'} (" in err and "choose a destination you can write" in err
+    folder = tmp_path / "ro"
+    folder.mkdir()
+    folder.chmod(0o555)
+    try:
+        if not os.access(folder, os.W_OK):
+            code, _, err = textprefbench(capsys, *argv, "--save", folder / "m.json")
+            assert code == 2 and "Permission denied" in err, err
+    finally:
+        folder.chmod(0o755)
+    saved = tmp_path / "new2" / "m.json"
+    before = saved.read_bytes()
+
+    def full(self, *args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device", str(self))
+
+    monkeypatch.setattr(Path, "write_text", full)
+    code, _, err = textprefbench(capsys, *argv, "--save", saved)
+    assert code == 3 and "free some space, then rerun the command" in err and saved.read_bytes() == before, err
 
 
 def test_evaluate_reads_literal_na_ids_from_csv(tmp_path, capsys):
