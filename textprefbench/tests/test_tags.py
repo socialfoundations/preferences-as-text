@@ -239,6 +239,18 @@ def test_derive_resumes_from_its_chunks(linked_bench, tmp_path, monkeypatch):
     assert [call for call in other.model.calls if call[1] is not None] == [] and not work.exists()
 
 
+def test_derive_removes_only_its_checkpoints(linked_bench, tmp_path):
+    out = tmp_path / "tags"
+    tags.derive(linked_bench, "amazon_x", out, embedder(), batch_size=10)
+    work = out / "amazon_x" / ".work"
+    work.mkdir()
+    chunk, temporary, other = work / "emb-0123456789abcdef-0.npy", work / ".emb-0-0.npy.ab12.tmp", work / "notes.txt"
+    for path in (chunk, temporary, other):
+        path.write_bytes(b"x")
+    tags.derive(linked_bench, "amazon_x", out, embedder(), batch_size=10)  # nothing to derive
+    assert not chunk.exists() and not temporary.exists() and other.read_bytes() == b"x"
+
+
 def test_pending_checks_before_the_load_and_redoes_a_stopped_write(linked_bench, tmp_path, capsys):
     out = tmp_path / "tags"
     known = described()

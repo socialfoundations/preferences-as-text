@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import sys
 import time
 from collections.abc import Sequence
@@ -298,9 +297,10 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
 
     A split whose files exist with the same identity (inputs, embedder, k, batch size) is kept; with another identity
     it is an InputError ("use another --out"), as is a split of the folder not written now whose settings
-    (SHARED_SETTINGS) differ. Item embeddings are checkpointed in `<out>/<ds>/.work` and removed
-    once both vocabularies are written, so a stopped job, or the other split's derive later, reuses them. One writer
-    per dataset folder (a lock; `steal` takes over the lock of a job that is gone)."""
+    (SHARED_SETTINGS) differ. Item embeddings are checkpointed in `<out>/<ds>/.work`; these files (and the folder,
+    if nothing else is in it) are removed once both vocabularies are written, so a stopped job, or the other split's
+    derive later, reuses them. One writer per dataset folder (a lock; `steal` takes over the lock of a job that is
+    gone)."""
     from textprefbench.llm.store import ShardLock
 
     folder = Path(out) / dataset
@@ -320,7 +320,7 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
                     "device": embedder.device, "dtype": embedder.dtype,
                     "seconds": round(time.monotonic() - started, 1)})
         if all(tags_path(out, dataset, split).is_file() for split in datasets.SPLITS):
-            shutil.rmtree(folder / _WORK, ignore_errors=True)
+            _remove_checkpoints(folder / _WORK)
     return [tags_path(out, dataset, split) for split in wanted]
 
 
@@ -557,6 +557,16 @@ def _kept(folder: Path, dataset: str, split: str, wanted: dict, *, unknown: Sequ
         return False
     raise InputError(f"{path} holds item tags of other inputs or settings ({', '.join(differ)} differ): use another "
                      "--out")
+
+
+def _remove_checkpoints(work: Path) -> None:
+    """Remove the chunk files of `embed_items` (and their temporaries) from `work`, then `work` if it is empty."""
+    for path in [*work.glob("emb-*.npy"), *work.glob(".emb-*.npy.*.tmp")]:
+        path.unlink(missing_ok=True)
+    try:
+        work.rmdir()
+    except OSError:  # missing, or holds other files
+        pass
 
 
 def _load_chunk(path: Path, rows: int) -> np.ndarray | None:
