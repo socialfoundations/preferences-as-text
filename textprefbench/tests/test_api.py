@@ -414,12 +414,14 @@ def test_real_client_keeps_the_key_out_of_logs_and_history(monkeypatch, caplog, 
     assert caplog.text and KEY not in caplog.text
 
 
-def test_a_responses_model_is_refused_at_start(monkeypatch, loopback_only, real_litellm):
-    """With the real LiteLLM, a model of its Responses API (o1-pro) would be sent through a client of LiteLLM's own:
-    refused at start, with no worker started."""
-    backend = ChatAPIBackend("openai/o1-pro", options(), base_url="http://127.0.0.1:9/v1", workers=2, timeout_s=5)
+@pytest.mark.parametrize("model", ["openai/o1-pro", "openai/responses/gpt-4o", "azure/responses/gpt-4o"])
+def test_a_responses_model_is_refused_at_start(monkeypatch, loopback_only, real_litellm, model):
+    """With the real LiteLLM, a model of its Responses API (o1-pro, or a responses/ model) would be sent through a
+    client of LiteLLM's own: refused at start, with no worker started."""
+    monkeypatch.setenv("AZURE_API_VERSION", "2025-01-01-preview")
+    backend = ChatAPIBackend(model, options(), base_url="http://127.0.0.1:9/v1", workers=2, timeout_s=5)
     threads = threading.active_count()
-    with pytest.raises(InputError, match="^LiteLLM sends --model openai/o1-pro through the Responses API"):
+    with pytest.raises(InputError, match=f"^LiteLLM sends --model {model} through the Responses API"):
         backend.start()
     assert backend._client is None and threading.active_count() == threads
 
@@ -1162,16 +1164,54 @@ def test_every_provider_sends_through_the_backend_client(sends, model):
 
 def test_a_resend_within_a_call_is_not_sent(sends):
     """LiteLLM's OpenAI provider sends a chat again, within one call, after an HTTP 400 that says the roles must
-    alternate: the second request is not sent, and the run stops, also without --max-requests."""
+    alternate: the second request is not sent, and the run stops, also without --max-requests, naming the
+    endpoint's answer."""
     sends.respond = lambda request: _response(request, 400, {"error": {
         "message": "Conversation roles must alternate user/assistant", "type": "invalid_request_error"}})
     backend = _start(sends, "openai/gpt-4o")
     backend.submit([request("a")])
-    with pytest.raises(RunStopped, match=re.escape("the backend's HTTP client refused a second request within one "
-                                                   "call (LiteLLM resends after some errors of the endpoint)")):
+    with pytest.raises(RunStopped, match=re.escape("the endpoint answered HTTP 400, and LiteLLM would send the call "
+                                                   "again, changed")):
         drain(backend)
     backend.close()
     assert [owned for owned, *_ in sends.made] == [True]
+
+
+def test_a_call_through_another_http_client_is_not_sent(sends, monkeypatch):
+    """LiteLLM sends some calls through its Responses API, with an HTTP client of its own, by the model or the
+    request (here a responses/ model, past the check at start): nothing is sent, and the run stops; other threads
+    send as before."""
+    import httpx
+
+    monkeypatch.setattr(ChatAPIBackend, "_check_model", lambda backend: None)
+    backend = _start(sends, "openai/responses/gpt-4o")
+    backend.submit([request("a")])
+    with pytest.raises(RunStopped, match="^LiteLLM would send the call through an HTTP client of its own"):
+        drain(backend)
+    backend.close()
+    assert sends.made == []
+    with httpx.Client() as client:
+        assert client.post("https://api.example.org/v1").status_code == 200
+    assert sends.made == [(False, "api.example.org", "/v1")]
+
+
+@pytest.mark.parametrize("raised", [None, RuntimeError])
+def test_a_call_that_sent_nothing_through_the_backend_client_stops(monkeypatch, raised):
+    """A call that returns or fails without a request through the backend's HTTP client (LiteLLM may have sent it
+    some other way) gives no reply: the run stops."""
+    def elsewhere(kwargs):
+        api._CALL.sent = False  # as a call that the client sent past the backend's HTTP client
+        if raised is not None:
+            raise raised("unreachable")
+        return testing.fake_completion("[[6]]")
+
+    backend, _, _ = started(monkeypatch, elsewhere, workers=1)
+    backend.submit([request("a")])
+    what = "returned" if raised is None else "failed (RuntimeError)"
+    with pytest.raises(RunStopped, match=re.escape(f"a call {what} without sending its request through the "
+                                                   "backend's HTTP client")):
+        drain(backend)
+    backend.close()
 
 
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
@@ -1200,7 +1240,7 @@ def test_a_request_to_another_endpoint_is_not_sent(sends):
         vars(api._CALL).update(setup, refused=None)
         with pytest.raises(api._Refused, match=refused):
             backend._send_hook(elsewhere)
-        assert api._CALL.refused == (refused, None)
+        assert refused in api._CALL.refused
     vars(api._CALL).update(backend=backend, sent=False)
     backend._send_hook(httpx.Request("POST", "https://API.example.org:443/v1/chat/completions"))  # the endpoint
     api._CALL.backend = None

@@ -79,8 +79,10 @@ for any OpenAI-compatible server), Azure (`azure/<deployment>`), Anthropic (`ant
 must be https, or http on localhost. Without it, the provider's own endpoint and key variable are used
 (`OPENAI_API_KEY`, `AZURE_API_KEY` with `AZURE_API_BASE` and `AZURE_API_VERSION`, `ANTHROPIC_API_KEY`,
 `GEMINI_API_KEY`), and `--api-key-env` is refused. Requests go to that endpoint only, through an HTTP client of the
-package: a redirect is not followed, and a request LiteLLM would send again within a call (it does after some errors
-of the endpoint) is not sent; either stops the run. The endpoint is verified with the CA certificates of
+package: a redirect is not followed, a request LiteLLM would send again within a call (it does after some errors of
+the endpoint) is not sent, and neither is a call LiteLLM would send through an HTTP client of its own (it does through
+OpenAI's Responses API, for some models and request settings); each of these stops the run, as does a call that sent
+no request through the package's client. The endpoint is verified with the CA certificates of
 `$SSL_CERT_FILE`, if set. The key never enters `run.json` or the logs, and what LiteLLM and the HTTP libraries log
 during a request is withheld, since an endpoint's error may quote the prompt. Requests to a local server go through
 `http_proxy` too, unless `no_proxy` lists it (`no_proxy=localhost,127.0.0.1`).
@@ -96,7 +98,7 @@ bounds one request, `--max-requests` all of them, resends included: LiteLLM and 
 fallbacks of their own, and settings that would add them (`max_retries`, `num_retries`, `fallbacks`, ...) are refused,
 as are LiteLLM's `mock_*` options, which answer without sending the request, options that send it to another model
 or provider than `--model` (`deployment_id`, `custom_llm_provider`), and `stream`. Models that LiteLLM sends through
-OpenAI's Responses API (such as `o1-pro`) are refused.
+the Responses API whatever the request (such as `o1-pro`, or `openai/responses/<name>`) are refused before the run.
 Only a reply whose finish reason, as the provider wrote it in the response (`finish_reason` of OpenAI,
 `stop_reason` of Anthropic, `finishReason` of Gemini), is a natural end (`stop`, or a provider's equivalent such as
 `end_turn`) is scored or gives tags; `length`, `error`, or a missing or null reason is not, even though LiteLLM reports

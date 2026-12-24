@@ -12,13 +12,14 @@ from types import SimpleNamespace
 class FakeAPIClient:
     """A stand-in for `llm_api_client.APIClient` with the surface the API backend uses.
 
-    `make_requests` calls `self.api_call(**request)` for each request, as the real client does, so a backend that
-    wraps `api_call` with `functools.partial` reaches `replies` with the wrapped kwargs too. `replies(kwargs)` returns
-    a response (see `fake_completion`) or None; None or an exception is a failed request (None in the result). As
-    LiteLLM, it passes the response body (the response as `model_dump()`, in JSON) to a `logger_fn` of the call.
-    Like the real client it logs each request dict at DEBUG and appends to `history` one dict per request: the
-    request, the response as `model_dump()`, its `content` and `created_at` (all None for a failed request).
-    Records: `requests` (every request dict, in call order) and `calls` (the arguments of each make_requests call).
+    `make_requests` calls `self.api_call(**request)` for each request, as the real client does, so a backend that wraps
+    `api_call` with `functools.partial` reaches `replies` with the wrapped kwargs too. `replies(kwargs)` returns a
+    response (see `fake_completion`) or None; None or an exception is a failed request (None in the result). Each call
+    counts as one the API backend's HTTP client sent (`api._CALL`). As LiteLLM, it passes the response body (the
+    response as `model_dump()`, in JSON) to a `logger_fn` of the call. Like the real client it logs each request dict at
+    DEBUG and appends to `history` one dict per request: the request, the response as `model_dump()`, its `content` and
+    `created_at` (all None for a failed request). Records: `requests` (every request dict, in call order) and `calls`
+    (the arguments of each make_requests call).
     """
 
     def __init__(self, replies: Callable[[dict], object | None]) -> None:
@@ -54,6 +55,9 @@ class FakeAPIClient:
         return responses
 
     def _call(self, **kwargs) -> object | None:
+        from textprefbench.llm import api
+
+        api._CALL.sent = True  # as the real client sends the request through the HTTP client of the API backend
         response = self.replies(kwargs)
         if callable(log := kwargs.get("logger_fn")) and hasattr(response, "model_dump"):
             log({"log_event_type": "post_api_call", "original_response": json.dumps(response.model_dump())})

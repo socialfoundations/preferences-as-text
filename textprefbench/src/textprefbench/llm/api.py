@@ -1,17 +1,18 @@
 """The Chat Completions backend: an OpenAI(-compatible), Azure, Anthropic or Gemini endpoint, through LiteLLM and
 llm_api_client ([api] extra).
 
-Worker threads send one request per call, so a slow reply holds up no other, and each call is bounded by the
-timeout. One call is one request, to the endpoint shown before sending, never redirected: LiteLLM sends each call
-through a client the backend gives it (PROVIDERS), around an HTTP client of the backend that sends only the first
-request of a call and only to that endpoint, and follows no redirect (`_send_hook`, `_response_hook`); LiteLLM and the
-OpenAI client are told to make no retries (`ONCE`), and the settings refuse fallbacks. So --max-requests and the
-confirmation count every request sent. The endpoint and the key are bound to the client's call function, so they
-never enter a request dict or the client's history; log lines of LiteLLM, the client and the HTTP libraries that
-quote the key (tracebacks included) show *** instead, for the rest of the process (a call still in flight, or
-LiteLLM's own background logging, may log after `close`). The client logs nothing, and what those libraries log on
-the threads of a call is withheld (`redaction.withhold`): an error of the endpoint, or a debug line, may quote the
-prompt or the reply.
+Worker threads send one request per call, so a slow reply holds up no other, and each call is bounded by the timeout.
+One call is one request, to the endpoint shown before sending, never redirected: LiteLLM sends each call through a
+client the backend gives it (PROVIDERS), around an HTTP client of the backend that sends only the first request of a
+call and only to that endpoint, and follows no redirect (`_send_hook`, `_response_hook`). On the thread of a call, no
+other HTTPX client sends anything (`_guard_sends`: LiteLLM sends some calls through a client of its own, which it picks
+per request), and a call that sent no request through the backend's client gives no reply (`_recording`). LiteLLM and
+the OpenAI client are told to make no retries (`ONCE`), and the settings refuse fallbacks. So --max-requests and the
+confirmation count every request sent. The endpoint and the key are bound to the client's call function, so they never
+enter a request dict or the client's history; log lines of LiteLLM, the client and the HTTP libraries that quote the key
+(tracebacks included) show *** instead, for the rest of the process (a call still in flight, or LiteLLM's own background
+logging, may log after `close`). The client logs nothing, and what those libraries log on the threads of a call is
+withheld (`redaction.withhold`): an error of the endpoint, or a debug line, may quote the prompt or the reply.
 
 Three outcomes of a call:
 - a reply (the response has a choice); it is scored only if it ended on its own (`finish_reason`);
@@ -25,7 +26,7 @@ Three outcomes of a call:
 - a transport failure (no response, a response that cannot be read, a 5xx, the key, the model or the rate limit): no
   row and no attempt; the request is sent once more after RETRY_DELAY_S. A second failure of one request, or
   `max_consecutive_failures` failures in a row, stops sending, as does a request the HTTP client refuses (a redirect, a
-  second request within a call, another endpoint).
+  second request within a call, another endpoint, another client) or a call that sent none.
 After a stop, once the requests in flight are back and returned, `poll` raises RunStopped naming the last error
 (class and HTTP status, never its message, which may quote the key), and a rerun resumes.
 """
@@ -92,8 +93,8 @@ ONCE = {"max_retries": 0, "num_retries": 0}
 NATURAL_FINISH = ("stop", "end_turn", "stop_sequence", "STOP", "STOP_SEQUENCE", "COMPLETE", "eos", "eos_token")
 _UNREAD = object()  # the finish reason of a response body not read, or of a shape `_native_finish` does not know
 _BODY = threading.local()  # .finish: the finish reason in the body of the response of this thread's call
-# The call this thread runs (`_recording`): .backend (None: no call), .sent (its request went out), .refused (why the
-# backend's HTTP client refused a request of the call: (what, HTTP status or None), or None)
+# The call this thread runs (`_recording`): .backend (None: no call), .sent (its request went out), .status (the HTTP
+# status of its last response), .refused (the stop message of a request of the call that was not sent, or None)
 _CALL = threading.local()
 _SILENT = logging.Logger("textprefbench.llm.api.client")  # the client's logger: it would log errors with the prompt
 _SILENT.disabled = True
@@ -123,6 +124,41 @@ def _origin(url) -> tuple:
 
 class _Refused(Exception):
     """A request the backend's HTTP client does not send, or a response it does not pass on (`_CALL.refused`)."""
+
+
+def _refuse(message: str):
+    """Refuse a request of the call of this thread: the run stops with `message` (the first refusal of the call)."""
+    if getattr(_CALL, "refused", None) is None:
+        _CALL.refused = message
+    raise _Refused(message)
+
+
+def _guard_sends() -> None:
+    """Make every HTTPX (and HTTPX2) client refuse to send on the thread of a call, except the HTTP client of the
+    call's backend: LiteLLM sends some calls through a client of its own (its Responses API bridge, which it picks by
+    the model and the request), with none of the checks of the backend's. Installed once; other threads are not
+    affected."""
+    for name in ("httpx", "httpx2"):
+        try:
+            library = importlib.import_module(name)
+        except ImportError:
+            continue
+        for kind in (library.Client, library.AsyncClient):
+            if not getattr(kind.send, "_textprefbench_guard", False):
+                kind.send = _guarded(kind.send)
+
+
+def _guarded(send):
+    @functools.wraps(send)
+    def guarded(client, *args, **kwargs):
+        if (backend := getattr(_CALL, "backend", None)) is not None and client is not backend._http:
+            _refuse("LiteLLM would send the call through an HTTP client of its own, past the checks of the "
+                    "backend's (it does through its Responses API, for some models and request settings, such as "
+                    "tools with reasoning_effort); nothing was sent: choose a chat model, or change --set request.*")
+        return send(client, *args, **kwargs)
+
+    guarded._textprefbench_guard = True  # type: ignore[attr-defined]
+    return guarded
 
 
 def check_api_key_env(base_url: str | None, api_key_env: str) -> None:
@@ -249,7 +285,7 @@ class _Failure(NamedTuple):
 
     name: str
     status: int | None
-    outcome: str  # "refused" | "maybe" | "failed" | "stop" (refused by the backend's HTTP client)
+    outcome: str  # "refused" | "maybe" | "failed" | "stop" (name: the stop message, `_recording`)
 
     def __str__(self) -> str:
         return self.name if self.status is None else f"{self.name}, HTTP {self.status}"
@@ -324,6 +360,7 @@ class ChatAPIBackend:
         self.max_requests, self.max_consecutive_failures = max_requests, max_consecutive_failures
         self.queue_limit = QUEUE_PER_WORKER * workers + 2 * max_consecutive_failures
         self._client: Any = None  # llm_api_client.APIClient once started
+        self._http: Any = None  # the HTTP client that sends the calls (`_provider_client`)
         self._lock = threading.Condition()
         self._ready: collections.deque[Request] = collections.deque()  # to send now, in submit order
         self._delayed: list[tuple[float, int, Request]] = []  # heap of (when to send again, order, request)
@@ -376,6 +413,7 @@ class ChatAPIBackend:
         redaction.redact(*redaction.secrets(bound))
         self._check_model()
         bound["client"] = self._provider_client(bound)
+        _guard_sends()
         client = module.APIClient(max_requests_per_minute=self.max_rpm, max_tokens_per_minute=self.max_tpm,
                                   max_workers=1, max_delay_seconds=self.timeout_s)
         redaction.untrack(client)
@@ -392,11 +430,15 @@ class ChatAPIBackend:
                                                       "workers": self.workers, "timeout_s": self.timeout_s}}
 
     def _check_model(self) -> None:
-        """InputError if LiteLLM would send the calls through its Responses API, with a client of its own (a model
-        whose mode in LiteLLM's model map is "responses")."""
+        """InputError if LiteLLM would send every call through its Responses API, with a client of its own (by the
+        model's mode in its model map, or a `responses/` model); calls it sends there for their request settings are
+        refused as they are sent (`_guard_sends`)."""
+        if (check := getattr(getattr(sys.modules.get("litellm"), "main", None), "responses_api_bridge_check",
+                             None)) is None:
+            return  # a stand-in client
         try:
-            mode = sys.modules["litellm"].get_model_info(self.model).get("mode")
-        except Exception:  # LiteLLM is not loaded (a stand-in client), or it does not know the model: chat
+            mode = check(model=self.model.partition("/")[2], custom_llm_provider=self.provider)[0].get("mode")
+        except Exception:  # it does not know the model: chat
             return
         if mode == "responses":
             raise InputError(f"LiteLLM sends --model {self.model} through the Responses API, which the api backend "
@@ -508,8 +550,8 @@ class ChatAPIBackend:
             verify = ssl.create_default_context(cafile=cafile) if cafile else True
         except OSError as error:
             raise InputError(f"the CA bundle {cafile} cannot be read ({error.strerror or error})") from None
-        http = httpx.Client(timeout=self.timeout_s, follow_redirects=False, verify=verify,
-                            event_hooks={"request": [self._send_hook], "response": [self._response_hook]})
+        http = self._http = httpx.Client(timeout=self.timeout_s, follow_redirects=False, verify=verify, event_hooks={
+            "request": [self._send_hook], "response": [self._response_hook]})
         if self.provider in ("openai", "azure"):
             import openai
 
@@ -527,27 +569,31 @@ class ChatAPIBackend:
         backend (LiteLLM sends a request again within a call after some errors of the endpoint) and goes to the
         endpoint."""
         if getattr(_CALL, "backend", None) is not self:
-            refused = "a request outside the calls of the backend"
-        elif _CALL.sent:
-            refused = "a second request within one call (LiteLLM resends after some errors of the endpoint)"
-        elif _origin(request.url) != self._destination:
-            refused = f"a request to another endpoint than {self.endpoint}"
-        else:
-            _CALL.sent = True
-            return
-        _CALL.refused = (refused, None)
-        raise _Refused(refused)
+            _refuse(f"the backend's HTTP client refused a request outside the calls of the backend: check "
+                    f"{self._hint()}; rerun to resume")
+        if _CALL.sent:
+            answer = "the call failed" if _CALL.status is None else f"the endpoint answered HTTP {_CALL.status}"
+            _refuse(f"{answer}, and LiteLLM would send the call again, changed (it does after some errors of the "
+                    "endpoint, such as one about the order of the roles of a chat), which the backend does not: check "
+                    "that the endpoint accepts the benchmark's chats (a system message, then the user's) and the "
+                    "request settings (--set request.*)")
+        if _origin(request.url) != self._destination:
+            _refuse(f"the backend's HTTP client refused a request to another endpoint than {self.endpoint}: check "
+                    f"{self._hint()}; rerun to resume")
+        _CALL.sent = True
 
     def _response_hook(self, response) -> None:
         """After each response of the backend's HTTP client: refuse a redirect, whose request would go out again."""
+        _CALL.status = response.status_code
         if response.has_redirect_location:
-            _CALL.refused = ("a redirect of the endpoint", response.status_code)
-            raise _Refused(_CALL.refused[0])
+            _refuse(f"the backend's HTTP client refused a redirect of the endpoint, HTTP {response.status_code}: "
+                    f"check {self._hint()}; rerun to resume")
 
     def _recording(self, call):
         """`call`, keeping by the id of the call's messages that it was made, the class and status of what it raises
-        (the client returns None for a failed call), or the request the backend's HTTP client refused (`_CALL`), and
-        the finish reason of the response body (`_keep_finish`)."""
+        (the client returns None for a failed call), and the finish reason of the response body (`_keep_finish`).
+        A call that the backend's HTTP client refused a request of (`_CALL.refused`), whatever LiteLLM made of it,
+        or that sent no request through that client (LiteLLM may have sent it some other way), fails with a stop."""
         errors, finishes, lock = self._errors, self._finishes, self._errors_lock
 
         def recorded(**kwargs):
@@ -558,23 +604,26 @@ class ChatAPIBackend:
                     self._call_threads[ident] = threading.get_ident()
                     self._thread(self._call_threads[ident], 1)
             _BODY.finish = _UNREAD
-            _CALL.backend, _CALL.sent, _CALL.refused = self, False, None
+            _CALL.backend, _CALL.sent, _CALL.status, _CALL.refused = self, False, None, None
+            raised = failure = None
             try:
                 response = call(**kwargs)
             except Exception as error:
-                with lock:
-                    errors[ident] = _error(error)
-                raise
+                raised, failure = error, _error(error)
             finally:
                 _CALL.backend = None
-                if _CALL.refused is not None:  # whatever LiteLLM made of it
-                    with lock:
-                        errors[ident] = _Failure(*_CALL.refused, "stop")
-            if _CALL.refused is not None:
-                return None
+            if (stop := _CALL.refused) is None and not _CALL.sent:
+                stop = (f"a call {'returned' if failure is None else f'failed ({failure})'} without sending its "
+                        "request through the backend's HTTP client, so LiteLLM may have sent it past the checks of "
+                        "that client: check --model and the request settings (--set request.*)")
             with lock:
-                finishes[ident] = _BODY.finish
-            return response
+                if stop is not None or failure is not None:
+                    errors[ident] = failure if stop is None else _Failure(stop, None, "stop")
+                else:
+                    finishes[ident] = _BODY.finish
+            if stop is None and raised is not None:
+                raise raised
+            return None if stop is not None else response
 
         return recorded
 
@@ -667,7 +716,7 @@ class ChatAPIBackend:
             error = _Failure("not sent: a request above --max-tpm, or a rate-limit wait above --timeout", None,
                              "failed")
         if error.outcome == "stop":
-            self._stop(f"the backend's HTTP client refused {error}: check {self._hint()}; rerun to resume")
+            self._stop(error.name)
             return
         if error.outcome != "failed":
             self._failed.discard(ident)
