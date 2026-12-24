@@ -2,8 +2,10 @@
 select, collect and the study file, exit codes and refused output folders."""
 import json
 import shlex
+import os
 import shutil
 import stat
+import sys
 
 import fakes
 import pytest
@@ -293,6 +295,24 @@ def test_tune_refusals(root, tmp_path, capsys, small_grids):
     code, _, err = textprefbench(capsys, "tune", "fit", "--data", root, "--out", root / "o", "--method",
                                  "popularity", "--all")
     assert code == 2 and "inside the benchmark download" in err
+
+
+@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
+                    reason="needs POSIX permissions that apply to this user")
+def test_collect_stops_on_a_folder_it_cannot_list(root, tmp_path, capsys):
+    """A selection that cannot be read stops the collection (exit 74) before --save is written: a study without
+    its rows would look complete."""
+    study, path = tmp_path / "study", tmp_path / "study.json"
+    for method in ("popularity", "tag_overlap"):
+        for step in (["fit", "--all"], ["select"]):
+            assert textprefbench(capsys, "tune", *step, "--data", root, "--method", method, "--out", study)[0] == 0
+    hidden = study / "popularity"
+    hidden.chmod(0)
+    try:
+        code, _, err = textprefbench(capsys, "tune", "collect", "--data", root, "--out", study, "--save", path)
+    finally:
+        hidden.chmod(0o700)
+    assert code == 74 and f"Permission denied: '{hidden}'" in err and not path.exists()
 
 
 def test_collect_says_when_only_the_runs_were_found(root, tmp_path, capsys):

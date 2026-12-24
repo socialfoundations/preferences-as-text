@@ -116,7 +116,8 @@ tie mode of the results. A later `tune select` replaces the selection of the gri
   chosen config on the test split.
 - `tune collect` prints one table per metric (test means, train means in brackets). `--runs text_<name>=DIR` adds
   text runs. `--save` writes the rows in the shape of `reference_results.json` (`"rows": "study"`), each with how its
-  config was chosen (`selection`); the study rows of one file, those saved before included, have one tie mode.
+  config was chosen (`selection`); the study rows of one file, those saved before included, have one tie mode. A
+  folder under `--out` that cannot be read stops it (exit 74) before anything is saved.
 
 ```
 O/<grid>/<dataset>/train/<config id>.json   one per config (--save-predictions: also <config id>.parquet)

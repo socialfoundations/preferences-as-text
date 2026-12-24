@@ -20,6 +20,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import itertools
+import os
 import platform
 import sys
 import time
@@ -362,7 +363,7 @@ def collect(bench: Benchmark, out: Path, *, runs: Mapping[str, Path] | None = No
     Every row is a study row (`rows="study"`)."""
     from textprefbench import baselines
 
-    rows = [_study_row(bench, path) for path in sorted(Path(out).glob("*/*/selected.json"))]
+    rows = [_study_row(bench, path) for path in _selections(Path(out))]
     modes = sorted({row.settings["ties"] for row in rows})
     if len(modes) > 1:
         raise InputError(f"the selections under {out} use different tie modes ({', '.join(modes)}): fit and select "
@@ -380,6 +381,15 @@ def collect(bench: Benchmark, out: Path, *, runs: Mapping[str, Path] | None = No
             rows.append(dataclasses.replace(found, settings={**found.settings, "ties": ties}, result=summary,
                                             rows="study"))
     return rows
+
+
+def _selections(out: Path) -> list[Path]:
+    """The files <out>/<grid>/<dataset>/selected.json, sorted. A folder that cannot be listed is an OSError, where
+    Path.glob would skip it (and a study its rows)."""
+    if not out.is_dir():
+        return []
+    return [folder / "selected.json" for grid in sorted(out.iterdir()) if grid.is_dir()
+            for folder in sorted(grid.iterdir()) if folder.is_dir() and "selected.json" in os.listdir(folder)]
 
 
 def _study_row(bench: Benchmark, path: Path) -> Scored:
