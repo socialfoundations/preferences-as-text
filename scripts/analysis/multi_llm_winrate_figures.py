@@ -2,7 +2,7 @@
 
   * LLM figure:  CF against the text model of each LLM (GPT-5, GPT-6.1-sol, GPT-6-astra, Claude Opus 5.5,
     GPT-6-luna, GPT-5-mini). GPT-6-luna and GPT-5-mini have no CF sweep of their own and are paired with the CF
-    sweep of the GPT-6.1-sol tree (same split).
+    sweep of the GPT-6.1-sol tree (same split; the plotter stops when a common user has other candidates).
   * MLP figure:  CF against the categorical MLP trained on each LLM's tags: the validation-selected MLP test run
     read from ``<tree>/test/all-selected-models-cf-train-interactions-1M_sel-ndcg-at-10/SUMMARY.md``.
 

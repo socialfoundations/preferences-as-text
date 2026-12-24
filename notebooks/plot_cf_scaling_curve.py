@@ -30,6 +30,8 @@ from matplotlib.ticker import FuncFormatter, LogLocator  # noqa: E402
 
 from llms_for_md.utils.user_wise_metrics import (  # noqa: E402
     SUPPORTED_METRICS,
+    candidate_digests,
+    check_same_candidates,
     compute_per_user_metric_from_csv,
     find_predictions_csv,
     latest_predictions_csv,
@@ -1565,6 +1567,8 @@ def run_paper_hero(split: str, metric: str,
 # AUC / NDCG / MRR caches don't collide when one process renders several
 # metrics in sequence.
 _PER_USER_METRIC_CACHE: dict = {}
+_CANDIDATE_DIGESTS: dict = {}   # resolved path -> per-user candidate digests
+_SAME_CANDIDATES: set = set()   # resolved path pairs already checked
 
 
 def _llm_model_value(split: str) -> str:
@@ -1744,25 +1748,38 @@ def _prewarm_per_user_metric(paths: list[Path], metric: str,
         _PER_USER_METRIC_CACHE[(metric, str(p.resolve()))] = values
 
 
-def _winrate_pairwise(cf_csv: Path, llm_csv: Path, metric: str) -> float:
-    """Mean over users of `1[CF_metric > LLM_metric] + 0.5 · 1[tie]`,
-    where ``metric`` is the per-user metric (AUC, NDCG@10, or MRR).
-    Aligned on the intersection of user IDs; eval design guarantees
-    identical sets. NaN per-user values (e.g. single-class AUC) skip
-    the comparison rather than aborting — for NDCG/MRR they don't
-    occur, and for AUC they're rare under the 10/50 sampling design."""
+def _candidate_digests(csv_path: Path):
+    key = str(csv_path.resolve())
+    if key not in _CANDIDATE_DIGESTS:
+        _CANDIDATE_DIGESTS[key] = candidate_digests(csv_path)
+    return _CANDIDATE_DIGESTS[key]
+
+
+def _paired_per_user(cf_csv: Path, llm_csv: Path, metric: str) -> tuple[np.ndarray, np.ndarray]:
+    """Per-user metric values of both CSVs on their common users, without
+    the users where either is NaN (e.g. single-class AUC). Raises
+    ValueError when a common user has other candidates in each file (runs
+    on datasets with other candidate draws)."""
+    pair = (str(cf_csv.resolve()), str(llm_csv.resolve()))
+    if pair not in _SAME_CANDIDATES:
+        check_same_candidates(cf_csv, llm_csv, digests=_candidate_digests)
+        _SAME_CANDIDATES.add(pair)
     cf = _per_user_metric(cf_csv, metric)
     llm = _per_user_metric(llm_csv, metric)
     common = cf.index.intersection(llm.index)
-    if len(common) == 0:
-        return float("nan")
     cf_a = cf.reindex(common).values.astype(float)
     llm_a = llm.reindex(common).values.astype(float)
     valid = ~(np.isnan(cf_a) | np.isnan(llm_a))
-    if not valid.any():
+    return cf_a[valid], llm_a[valid]
+
+
+def _winrate_pairwise(cf_csv: Path, llm_csv: Path, metric: str) -> float:
+    """Mean over users of `1[CF_metric > LLM_metric] + 0.5 · 1[tie]`,
+    where ``metric`` is the per-user metric (AUC, NDCG@10, or MRR), on
+    the users of `_paired_per_user`; NaN when there are none."""
+    cf_a, llm_a = _paired_per_user(cf_csv, llm_csv, metric)
+    if not len(cf_a):
         return float("nan")
-    cf_a = cf_a[valid]
-    llm_a = llm_a[valid]
     wins = (cf_a > llm_a).astype(float)
     ties = (cf_a == llm_a).astype(float)
     return float((wins + 0.5 * ties).mean())
@@ -1771,23 +1788,14 @@ def _winrate_pairwise(cf_csv: Path, llm_csv: Path, metric: str) -> float:
 def _winrate_pairwise_split(cf_csv: Path, llm_csv: Path, metric: str
                             ) -> tuple[float, float, float]:
     """Return (llm_win_frac, tie_frac, cf_win_frac) — three non-negative
-    fractions summing to 1.0. Same alignment / NaN handling as
-    `_winrate_pairwise`. Returns (nan, nan, nan) when no users overlap.
+    fractions summing to 1.0, on the users of `_paired_per_user`.
+    Returns (nan, nan, nan) when there are none.
 
     Used by the stacked-bar plots to expose ties as a separate band
     instead of the half-credit collapse `_winrate_pairwise` applies."""
-    cf = _per_user_metric(cf_csv, metric)
-    llm = _per_user_metric(llm_csv, metric)
-    common = cf.index.intersection(llm.index)
-    if len(common) == 0:
+    cf_a, llm_a = _paired_per_user(cf_csv, llm_csv, metric)
+    if not len(cf_a):
         return (float("nan"), float("nan"), float("nan"))
-    cf_a = cf.reindex(common).values.astype(float)
-    llm_a = llm.reindex(common).values.astype(float)
-    valid = ~(np.isnan(cf_a) | np.isnan(llm_a))
-    if not valid.any():
-        return (float("nan"), float("nan"), float("nan"))
-    cf_a = cf_a[valid]
-    llm_a = llm_a[valid]
     n = float(cf_a.size)
     cf_wins = float((cf_a > llm_a).sum()) / n
     llm_wins = float((llm_a > cf_a).sum()) / n
@@ -1796,14 +1804,10 @@ def _winrate_pairwise_split(cf_csv: Path, llm_csv: Path, metric: str
 
 
 def _gap_series(cf_csv: Path, llm_csv: Path, metric: str) -> np.ndarray:
-    """Per-user `CF_metric - LLM_metric` array. Aligned on intersection of
-    users; NaN entries (e.g. single-class users for AUC) are dropped."""
-    cf = _per_user_metric(cf_csv, metric)
-    llm = _per_user_metric(llm_csv, metric)
-    common = cf.index.intersection(llm.index)
-    diff = (cf.reindex(common).values.astype(float)
-            - llm.reindex(common).values.astype(float))
-    return diff[~np.isnan(diff)]
+    """Per-user `CF_metric - LLM_metric` array on the users of
+    `_paired_per_user`."""
+    cf_a, llm_a = _paired_per_user(cf_csv, llm_csv, metric)
+    return cf_a - llm_a
 
 
 def _draw_winrate_panel(ax, datasets: list[tuple[str, str]], metric: str,

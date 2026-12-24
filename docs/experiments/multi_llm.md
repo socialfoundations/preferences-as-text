@@ -15,7 +15,10 @@ Repeat [steps 0 to 4](../pipeline.md#job-order) for Movies & TV. Start with `scr
 | GPT-6-luna | `amazon_Movies_TV_gpt-6-luna` | `bifrost/gpt-6-luna` |
 | GPT-5-mini | `amazon_Movies_TV_gpt-5-mini` | `bifrost/gpt-5-mini` |
 
-- GPT-6-luna and GPT-5-mini share the CF sweep of GPT-6.1-sol.
+- GPT-6-luna and GPT-5-mini share the CF sweep of GPT-6.1-sol. This holds only while their datasets have the same
+  candidates: a user without a profile in one tree changes the draws of the users after it. The summary scripts stop
+  when a user has other candidates in two compared runs; then run the CF and popularity jobs in that model's tree and
+  set it as the CF tree in `MODELS` (`scripts/analysis/multi_llm_winrate_figures.py`).
 - The `bifrost/` prefix selects an OpenAI-compatible gateway. Set `BIFROST_API_BASE` and `BIFROST_KEY` or use a LiteLLM model available through your provider.
 - Profile generation and scoring incur API charges. Check your provider's prices first.
 
@@ -33,7 +36,7 @@ python scripts/results/summarize_best_results.py \
     --config-filter "CollaborativeFilteringClassifier:n_train_interactions=10000000"
 ```
 
-Generate the summaries from these selections. GPT-5 mini and GPT-6 Luna use the shared CF and popularity results from the GPT-6.1-sol tree.
+Generate the summaries from these selections. GPT-5 mini and GPT-6 Luna use the CF and popularity results of their CF tree in `MODELS`.
 
 ```bash
 python scripts/analysis/multi_llm_winrate_figures.py llm

@@ -20,7 +20,7 @@ import pandas as pd
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from llms_for_md.utils.user_wise_metrics import latest_predictions_csv, user_metric  # noqa: E402
+from llms_for_md.utils.user_wise_metrics import check_same_candidates, latest_predictions_csv, user_metric  # noqa: E402
 import multi_llm_winrate_figures as W  # noqa: E402
 
 V_1M = "all-selected-models-cf-train-interactions-1M_sel-ndcg-at-10"
@@ -52,6 +52,11 @@ COMPONENTS = [
     ("Popularity", r"^Popularity", "v1"),
 ]
 METRICS = [("auc", "User-wise AUC", "auc"), ("p10", "Precision@10", "precision@10"), ("ndcg", "NDCG@10", "ndcg@10")]
+
+
+def cf_tree_of(tree_name: str) -> str:
+    """The tree with the CF and popularity runs used for `tree_name` (`MODELS` of multi_llm_winrate_figures.py)."""
+    return next((cf for cf, llm, _ in W.MODELS.values() if llm == tree_name), tree_name)
 
 
 def run_dirs_from_summary(variant_dir: Path, split: str) -> dict:
@@ -90,10 +95,8 @@ def collect(split: str, rng, results_root: Path, multi_llm_root: Path) -> pd.Dat
     trees = TREES if split == "test" else TREES_VALIDATION
     for model, (tree_name, v1, v2) in trees.items():
         tree = W.tree_path(tree_name, results_root, multi_llm_root)
-        cf_tree = tree
-        if tree_name in ("amazon_Movies_TV_gpt-5-mini", "amazon_Movies_TV_gpt-6-luna"):
-            cf_tree = W.tree_path(W.SOL_TREE, results_root, multi_llm_root)
-        tables = {}
+        cf_tree = W.tree_path(cf_tree_of(tree_name), results_root, multi_llm_root)
+        tables, own_preds = {}, None
         for comp, pat, vkey in COMPONENTS:
             source = cf_tree if comp.startswith("CF (") or comp == "Popularity" else tree
             variant = Path(source) / split / (v1 if vkey == "v1" else v2)
@@ -110,6 +113,10 @@ def collect(split: str, rng, results_root: Path, multi_llm_root: Path) -> pd.Dat
             if preds is None:
                 print(f"[skip] {model:16s} {comp:22s} {run}: no matching predictions")
                 continue
+            if source == tree and own_preds is None:
+                own_preds = preds
+            elif source != tree and own_preds is not None:
+                check_same_candidates(own_preds, preds)  # shared CF and popularity runs need the same candidates
             pu = per_user(str(preds))
             row = dict(model=model, component=comp, row_label=label, run=run, n_users=len(pu))
             for k, _, _ in METRICS:

@@ -67,13 +67,7 @@ def figure_entries(results_root: Path, multi_llm_root: Path) -> dict[str, list[t
 
 
 def per_user_winrate(cf_csv: Path, base_csv: Path, metric: str) -> tuple[float, int]:
-    cf = P._per_user_metric(cf_csv, metric)
-    base = P._per_user_metric(base_csv, metric)
-    common = cf.index.intersection(base.index)
-    a = cf.reindex(common).to_numpy(float)
-    b = base.reindex(common).to_numpy(float)
-    ok = ~(np.isnan(a) | np.isnan(b))
-    a, b = a[ok], b[ok]
+    a, b = P._paired_per_user(cf_csv, base_csv, metric)  # raises when the files score other candidates
     wr = float(((a > b) + 0.5 * (a == b)).mean()) if len(a) else float("nan")
     return wr, int(len(a))
 

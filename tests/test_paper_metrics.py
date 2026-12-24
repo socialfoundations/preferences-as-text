@@ -13,6 +13,7 @@ from llms_for_md.figures.metrics import expected_calibration_error, get_metric_f
 from llms_for_md.metrics import compute_metrics
 from llms_for_md.utils.user_wise_metrics import (
     PACKAGE_NAME,
+    check_same_candidates,
     compute_per_user_metric_from_df,
     paper_user_metrics,
 )
@@ -160,3 +161,45 @@ def test_degenerate_users():
     assert paper_user_metrics(np.ones(4), np.arange(4.0), ("precision@10",), ties="numpy-2.3.5") == {
         "precision@10": 1.0}
     assert all(np.isnan(v) for v in paper_user_metrics(np.zeros(0), np.zeros(0), names).values())
+
+
+def _predictions(path, rows, seed):
+    """A predictions CSV of `rows` [(user, item, label)] in shuffled order with random scores."""
+    frame = pd.DataFrame(rows, columns=["user_id", "item_id", "label"]).sample(frac=1, random_state=seed)
+    frame["score"] = np.random.default_rng(seed).random(len(frame))
+    frame.to_csv(path, index=False)
+    return path
+
+
+def test_per_user_comparisons_refuse_other_candidates(tmp_path):
+    """Runs on datasets with other candidate draws (e.g. one profile missing) are not compared per user; the same
+    candidates in another row order, and users of one file only, are fine."""
+    pytest.importorskip("seaborn")
+    from notebooks import plot_cf_scaling_curve as plot
+
+    import multi_llm_winrate_inputs as inputs
+
+    rows = [(u, f"i{u}{k}", int(k < 2)) for u in ("a", "b", "c") for k in range(6)]
+    cf = _predictions(tmp_path / "cf.csv", rows, 0)
+    same = _predictions(tmp_path / "same.csv", rows[6:], 1)
+    other = _predictions(tmp_path / "other.csv", rows[:5] + [("a", "i-new", 0)] + rows[6:], 2)
+    check_same_candidates(cf, same)
+    assert inputs.per_user_winrate(cf, same, "user_wise_auc")[1] == 2
+    assert 0 <= plot._winrate_pairwise(cf, same, "user_wise_auc") <= 1
+    with pytest.raises(ValueError, match="1 of 3 common users have other candidates"):
+        check_same_candidates(cf, other)
+    for compare in (plot._winrate_pairwise, plot._winrate_pairwise_split, plot._gap_series, inputs.per_user_winrate):
+        with pytest.raises(ValueError, match="other candidates"):
+            compare(cf, other, "user_wise_ndcg_at_10")
+    flipped = [(u, i, 1 - y) if i == "ib0" else (u, i, y) for u, i, y in rows]
+    flipped = _predictions(tmp_path / "flipped.csv", flipped, 3)
+    with pytest.raises(ValueError, match="1 of 3"):
+        check_same_candidates(cf, flipped)
+
+
+def test_multi_llm_metrics_take_cf_from_the_tree_of_the_figures():
+    import multi_llm_metrics
+    import multi_llm_winrate_figures as figures
+
+    assert multi_llm_metrics.cf_tree_of("amazon_Movies_TV_gpt-6-luna") == figures.SOL_TREE
+    assert multi_llm_metrics.cf_tree_of(figures.PAPER_TREE) == figures.PAPER_TREE
