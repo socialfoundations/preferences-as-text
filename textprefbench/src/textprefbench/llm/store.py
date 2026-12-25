@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 
 from textprefbench import fileio
 from textprefbench import identity as inputs_identity
+from textprefbench.datasets import SPLITS
 from textprefbench.errors import InputError, counted
 from textprefbench.fileio import (
     append_private,
@@ -90,9 +91,9 @@ def _read_run(file: Path) -> dict:
 
 
 def part_folders(out: Path, split: str | None = None, datasets: Iterable[str] = ()) -> list[Path]:
-    """The shard folders <out>/<dataset>/<split>/part-i-of-n (folders only, i and n numbers), sorted (of every split
-    if `split` is None). `out` and the folders of `datasets` that cannot be read are an OSError, not a run that looks
-    not started (Path.glob and, from Python 3.14, Path.exists skip them); another folder of `out` that cannot be read
+    """The shard folders <out>/<dataset>/<split>/part-i-of-n (folders only, i and n numbers), sorted (of both splits
+    if `split` is None). `out` and the split folders of `datasets` that cannot be read are an OSError, not a run that
+    looks not started (Path.glob and, from Python 3.14, Path.exists skip them); another folder that cannot be read
     (logs, say) is left out."""
     out, datasets = Path(out), set(datasets)
 
@@ -106,7 +107,7 @@ def part_folders(out: Path, split: str | None = None, datasets: Iterable[str] = 
             return []  # holds no part of the run
 
     folders = sorted({*listed(out), *(out / name for name in datasets)})
-    places = [place for folder in folders for place in (listed(folder) if split is None else [folder / split])]
+    places = [folder / name for folder in folders for name in (SPLITS if split is None else [split])]
     return [part for place in places for part in listed(place, parts=True)]
 
 
