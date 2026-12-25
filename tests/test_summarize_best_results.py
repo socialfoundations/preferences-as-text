@@ -2,6 +2,7 @@
 matching and its fallback, data consistency, metrics, formatting and the selection-folder names."""
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
@@ -481,35 +482,39 @@ def test_cf_run_without_n_train_users_coexists():
 
 
 V, T = "validation", "test"
-FALLBACK = ((V, 0.75, "train_50x_profile-only.pkl"), (V, 0.74, "train_5x_profile-only.pkl", 100, "2026-01-02"),
-            (T, 0.65, "train_5x.pkl"))
+FALLBACK = (suptab(V, 0.75, "train_50x_profile-only.pkl"),
+            suptab(V, 0.74, "train_5x_profile-only.pkl", prefix="2026-01-02"), suptab(T, 0.65, "train_5x.pkl"))
 
 
 @pytest.mark.parametrize("results, val_auc, test_auc, present, absent", [
-    pytest.param(((V, 0.70, "train_5x.pkl"), (T, 0.65, "train_5x.pkl")), 0.70, 0.65, (), (), id="exact_match"),
+    pytest.param((suptab(V, 0.70, "train_5x.pkl"), suptab(T, 0.65, "train_5x.pkl")), 0.70, 0.65, (), (),
+                 id="exact_match"),
     # different (unclustered) vocabularies and the _profile-only suffix still match across splits
-    pytest.param(((V, 0.70, "train_5x_profile-only.pkl", 9393), (T, 0.65, "train_5x.pkl", 7159)), 0.70, 0.65, (), (),
+    pytest.param((suptab(V, 0.70, "train_5x_profile-only.pkl", vocab=9393),
+                  suptab(T, 0.65, "train_5x.pkl", vocab=7159)), 0.70, 0.65, (), (),
                  id="cross_split_vocab_normalization"),
-    pytest.param(((V, 0.70, "train_5x_profile-only.pkl"), (T, 0.65, "train_5x.pkl")), 0.70, 0.65, (), (),
+    pytest.param((suptab(V, 0.70, "train_5x_profile-only.pkl"), suptab(T, 0.65, "train_5x.pkl")), 0.70, 0.65, (), (),
                  id="profile_only_suffix_stripped"),
-    pytest.param(((V, 0.70, "train_5x.pkl"),), 0.70, None, (), (), id="no_test_configs"),
+    pytest.param((suptab(V, 0.70, "train_5x.pkl"),), 0.70, None, (), (), id="no_test_configs"),
     # the best validation config (50x) has no test match: the next best (5x) is used
     pytest.param(FALLBACK, 0.74, 0.65, (), (), id="fallback_to_next_best"),
     pytest.param(FALLBACK, 0.74, 0.65, ("no matching test config", "falling back to next-best"), (),
                  id="fallback_warning_printed"),
-    pytest.param(((V, 0.75, "train_50x_profile-only.pkl"), (T, 0.65, "train_99x.pkl")), 0.75, None,
+    pytest.param((suptab(V, 0.75, "train_50x_profile-only.pkl"), suptab(T, 0.65, "train_99x.pkl")), 0.75, None,
                  ("no fallback found",), (), id="no_fallback_available"),
-    pytest.param(((V, 0.75, "train_5x_profile-only.pkl"), (T, 0.65, "train_5x.pkl")), 0.75, 0.65, (),
+    pytest.param((suptab(V, 0.75, "train_5x_profile-only.pkl"), suptab(T, 0.65, "train_5x.pkl")), 0.75, 0.65, (),
                  ("falling back", "no fallback"), id="no_fallback_when_best_matches"),
-    pytest.param(((V, 0.80, "train_50x_profile-only.pkl"), (V, 0.79, "train_40x_profile-only.pkl", 100, "2026-01-02"),
-                  (V, 0.70, "train_5x_profile-only.pkl", 100, "2026-01-03"), (T, 0.65, "train_5x.pkl")), 0.70, 0.65,
-                 (), (), id="fallback_skips_multiple_unmatched"),
-    pytest.param(((V, 0.80, "train_50x_profile-only.pkl", 9393), (V, 0.78, "train_5x_profile-only.pkl", 9393,
-                  "2026-01-02"), (T, 0.65, "train_5x.pkl", 7159)), 0.78, 0.65, (), (),
+    pytest.param((suptab(V, 0.80, "train_50x_profile-only.pkl"),
+                  suptab(V, 0.79, "train_40x_profile-only.pkl", prefix="2026-01-02"),
+                  suptab(V, 0.70, "train_5x_profile-only.pkl", prefix="2026-01-03"), suptab(T, 0.65, "train_5x.pkl")),
+                 0.70, 0.65, (), (), id="fallback_skips_multiple_unmatched"),
+    pytest.param((suptab(V, 0.80, "train_50x_profile-only.pkl", vocab=9393),
+                  suptab(V, 0.78, "train_5x_profile-only.pkl", vocab=9393, prefix="2026-01-02"),
+                  suptab(T, 0.65, "train_5x.pkl", vocab=7159)), 0.78, 0.65, (), (),
                  id="fallback_with_different_vocabs"),
 ])
 def test_val_to_test_matching(capsys, results, val_auc, test_auc, present, absent):
-    row = best_row([suptab(*result) for result in results])
+    row = best_row(copy.deepcopy(list(results)))
     assert (row["val_metrics"]["user_wise_auc"], row["selected_on"]) == (val_auc, "validation")
     if test_auc is None:
         assert row["test_metrics"] == {}
@@ -528,7 +533,7 @@ def test_non_suptab_models_unaffected():
 
 def test_fallback_preserves_test_only_models():
     """Models with only test results are still reported (selected on test)."""
-    rows = find_best_results([suptab(*result) for result in FALLBACK] + [_make_eval_stats("RandomClassifier", T, 0.50)],
+    rows = find_best_results(copy.deepcopy(list(FALLBACK)) + [_make_eval_stats("RandomClassifier", T, 0.50)],
                              metric="user_wise_auc")
     assert [r["selected_on"] for r in rows if r["model_type_key"] == "Random"] == ["test"]
 
