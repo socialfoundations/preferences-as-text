@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from textprefbench import datasets as layout
-from textprefbench import fileio, identity
 from textprefbench._version import __version__
 from textprefbench.errors import Incomplete, InputError, IntegrityError, check_int, counted
 from textprefbench.fileio import iter_jsonl, write_json_atomic, write_table_private
@@ -141,21 +140,14 @@ def profiles_path(root: Path, dataset: str, split: str) -> Path:
     return Path(root) / dataset / f"profiles-{split}.parquet"
 
 
-class ProfileSet:
+class ProfileSet(layout.TableFolder):
     """Profiles to score with instead of the published ones: a profile run folder (`textprefbench profile --out`,
     once exported) or any folder of `<dataset>/profiles-<split>.parquet` with the columns user_id (unique),
     profile_text (non-empty), tags (lists of text) and writer_model (one value); other columns are left out, of the
     table and of its digest. Files are read once while they stay the same (`fileio.content_key`)."""
 
-    def __init__(self, root: Path | str) -> None:
-        self.root = Path(root)
-        if not self.root.is_dir():
-            raise InputError(f"--profiles {self.root} is not a folder: pass the --out of `textprefbench profile`, or "
-                             "a folder of <dataset>/profiles-<split>.parquet")
-        self._read: dict[tuple[str, str], tuple[tuple | None, pa.Table, str]] = {}  # content key, table, digest
-
-    def __repr__(self) -> str:
-        return f"ProfileSet({str(self.root)!r})"
+    refusal = ("--profiles {root} is not a folder: pass the --out of `textprefbench profile`, or a folder of "
+               "<dataset>/profiles-<split>.parquet")
 
     def table(self, dataset: str, split: str) -> pd.DataFrame:
         """user_id, profile_text, tags, writer_model, in the file's row and column order."""
@@ -175,22 +167,8 @@ class ProfileSet:
 
     def _load(self, dataset: str, split: str) -> tuple[pa.Table, str]:
         layout.check_split(split)
-        path = profiles_path(self.root, dataset, split)
-        try:
-            stat = path.stat()
-        except FileNotFoundError:
-            raise InputError(self._missing(dataset, split)) from None
-        version = fileio.content_key(path, stat)
-        if version is None or (found := self._read.get((dataset, split))) is None or found[0] != version:
-            try:
-                arrow = layout.read_parquet(path).replace_schema_metadata(None)  # no index from pandas metadata
-            except (OSError, ValueError) as error:
-                raise InputError(f"{path} is not a Parquet table ({error}): export it again") from None
-            arrow = layout.without_string_view(arrow)
-            _check_profiles(arrow, path)
-            arrow = arrow.select([name for name in arrow.column_names if name in COLUMNS])
-            found = self._read[dataset, split] = version, arrow, identity.table_digest(arrow)
-        return found[1], found[2]
+        return self._table((dataset, split), profiles_path(self.root, dataset, split), _read_profiles,
+                           lambda: self._missing(dataset, split))
 
     def _missing(self, dataset: str, split: str) -> str:
         path = profiles_path(self.root, dataset, split)
@@ -223,30 +201,22 @@ def check_users(own: ProfileSet, bench: Benchmark, dataset: str, split: str, *,
     return missing
 
 
+def _read_profiles(path: Path) -> pa.Table:
+    """The COLUMNS of the profiles file `path`, in file order, checked."""
+    arrow = layout.read_own(path, "export it again")
+    _check_profiles(arrow, path)
+    return arrow.select([name for name in arrow.column_names if name in COLUMNS])
+
+
 def _check_profiles(arrow: pa.Table, path: Path) -> None:
-    """InputError unless the table has the profile columns with valid values."""
+    """InputError unless the table has the profile columns with valid values (`datasets.check_own`, then non-empty
+    profile texts, the released tag rule and one writer_model)."""
     import pyarrow.compute as pc
 
-    if missing := [name for name in COLUMNS if name not in arrow.column_names]:
-        raise InputError(f"{path} lacks the column {', '.join(missing)}: a profiles table has "
-                         f"{', '.join(COLUMNS)}")
-    if not arrow.num_rows:
-        raise InputError(f"{path} has no profiles")
-    types = {name: arrow.schema.field(name).type for name in COLUMNS}
-    for name in ("user_id", "profile_text", "writer_model"):
-        if not layout.is_string_type(types[name]):
-            raise InputError(f"{path}: {name} must be text, not {types[name]}")
-    tags = types["tags"]
-    if not (layout.is_list_type(tags) and layout.is_string_type(tags.value_type)):
-        raise InputError(f"{path}: tags must be lists of text, not {tags}")
-    users = arrow.column("user_id")
-    if users.null_count or pc.count_distinct(users).as_py() != arrow.num_rows:
-        raise InputError(f"{path}: every row needs its own user_id")
+    layout.check_own(arrow, path, "profiles", what="a profiles table", empty="profiles")
     text = arrow.column("profile_text")
     if text.null_count or pc.any(pc.equal(pc.utf8_trim_whitespace(text), "")).as_py():
         raise InputError(f"{path}: every profile_text must be non-empty")
-    if arrow.column("tags").null_count or pc.list_flatten(arrow.column("tags")).null_count:
-        raise InputError(f"{path}: tags must be lists of text, without missing values")
     _check_tag_rule(arrow.column("tags").to_pylist(), path)
     writers = pc.unique(arrow.column("writer_model")).to_pylist()
     if len(writers) != 1 or not writers[0] or not writers[0].strip():

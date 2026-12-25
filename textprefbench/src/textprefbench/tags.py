@@ -385,20 +385,13 @@ def tags_path(root: Path, dataset: str, split: str) -> Path:
     return Path(root) / dataset / f"item_tags-{split}.parquet"
 
 
-class TagSet:
+class TagSet(datasets.TableFolder):
     """Item tags to use instead of the published ones: a `textprefbench tags --out` folder, holding per dataset
     `item_tags-<split>.parquet` (item_id unique, vocabulary = the split, tags: lists of text) and its provenance
     `item_tags-<split>.json`, which every reader checks against the table; other columns are left out, of the table
     and of its digest. Files are read once while they stay the same (`fileio.content_key`)."""
 
-    def __init__(self, root: Path | str) -> None:
-        self.root = Path(root)
-        if not self.root.is_dir():
-            raise InputError(f"--tags {self.root} is not a folder: pass the --out of `textprefbench tags`")
-        self._read: dict[tuple[str, str], tuple[tuple | None, pa.Table, str]] = {}  # content key, table, digest
-
-    def __repr__(self) -> str:
-        return f"TagSet({str(self.root)!r})"
+    refusal = "--tags {root} is not a folder: pass the --out of `textprefbench tags`"
 
     def item_tags(self, dataset: str, vocabulary: str) -> pd.Series:
         """item_id -> list of tags of one vocabulary, in file order (sorted by item_id)."""
@@ -432,65 +425,32 @@ class TagSet:
         provenance describes the table (its `table` digest)."""
         datasets.check_split(vocabulary, "vocabulary")
         path = tags_path(self.root, dataset, vocabulary)
-        try:
-            stat = path.stat()
-        except FileNotFoundError:
-            raise InputError(f"{self.root} has no {path.relative_to(self.root)}: derive it with `textprefbench tags "
-                             f"--linked DIR --profiles DIR --dataset {dataset} --split {vocabulary} --out {self.root}`"
-                             ", with the --profiles of the other item tags in this folder (none for the published "
-                             "profiles)") from None
-        version = fileio.content_key(path, stat)
-        if version is None or (found := self._read.get((dataset, vocabulary))) is None or found[0] != version:
-            arrow = _read_tags(path, vocabulary)
-            found = self._read[dataset, vocabulary] = version, arrow, identity.table_digest(arrow)
+        arrow, digest = self._table(
+            (dataset, vocabulary), path, lambda path: _read_tags(path, vocabulary),
+            lambda: (f"{self.root} has no {path.relative_to(self.root)}: derive it with `textprefbench tags --linked "
+                     f"DIR --profiles DIR --dataset {dataset} --split {vocabulary} --out {self.root}`, with the "
+                     "--profiles of the other item tags in this folder (none for the published profiles)"))
         meta = path.with_suffix(".json")
         provenance = fileio.read_json(meta)
         if not isinstance(provenance, dict) or provenance.get("dataset") != dataset or (
                 provenance.get("split") != vocabulary):
             raise InputError(f"{meta} is missing or is not the provenance of these tags: derive them again with "
                              "`textprefbench tags`")
-        if provenance.get("table") != found[2]:
+        if provenance.get("table") != digest:
             raise InputError(f"{meta} describes another table than {path.name}: derive them again with "
                              "`textprefbench tags`")
-        return found[1], found[2], provenance
+        return arrow, digest, provenance
 
 
 def _read_tags(path: Path, vocabulary: str) -> pa.Table:
-    """The COLUMNS of the item tags file `path`, checked (other columns are left out, of the table and of its
-    digest); InputError for a file that is not such a table. A failed system call (an OSError with an errno: the file
-    cannot be read, not a bad table) passes unchanged."""
-    try:
-        arrow = datasets.read_parquet(path).replace_schema_metadata(None)
-    except (OSError, ValueError) as error:
-        if fileio.failed_call(error):
-            raise
-        raise InputError(f"{path} is not a Parquet table ({error}): derive it again") from None
-    arrow = datasets.without_string_view(arrow)
-    _check_tag_table(arrow, path, vocabulary)
-    return arrow.select(list(COLUMNS))
-
-
-def _check_tag_table(arrow: pa.Table, path: Path, vocabulary: str) -> None:
+    """The COLUMNS of the item tags file `path`, checked (`datasets.check_own`, then one vocabulary)."""
     import pyarrow.compute as pc
 
-    if missing := [name for name in COLUMNS if name not in arrow.column_names]:
-        raise InputError(f"{path} lacks the column {', '.join(missing)}: an item tags table has {', '.join(COLUMNS)}")
-    if not arrow.num_rows:
-        raise InputError(f"{path} has no rows")
-    for name in ("item_id", "vocabulary"):
-        kind = arrow.schema.field(name).type
-        if not datasets.is_string_type(kind):
-            raise InputError(f"{path}: {name} must be text, not {kind}")
-    kind = arrow.schema.field("tags").type
-    if not (datasets.is_list_type(kind) and datasets.is_string_type(kind.value_type)):
-        raise InputError(f"{path}: tags must be lists of text, not {kind}")
-    items = arrow.column("item_id")
-    if items.null_count or pc.count_distinct(items).as_py() != arrow.num_rows:
-        raise InputError(f"{path}: every row needs its own item_id")
+    arrow = datasets.read_own(path, "derive it again")
+    datasets.check_own(arrow, path, "item_tags", what="an item tags table", empty="rows")
     if pc.unique(arrow.column("vocabulary")).to_pylist() != [vocabulary]:
         raise InputError(f"{path}: every row must be of vocabulary {vocabulary}")
-    if arrow.column("tags").null_count or pc.list_flatten(arrow.column("tags")).null_count:
-        raise InputError(f"{path}: tags must be lists of text, without missing values")
+    return arrow.select(list(COLUMNS))
 
 
 def _splits(splits: Sequence[str]) -> list[str]:

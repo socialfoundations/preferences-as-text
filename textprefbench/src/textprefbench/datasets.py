@@ -12,7 +12,7 @@ import os
 import re
 import uuid
 import zipfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from stat import S_ISREG
 from typing import TYPE_CHECKING
@@ -134,6 +134,74 @@ def is_list_type(arrow_type: pa.DataType) -> bool:
     import pyarrow as pa
 
     return pa.types.is_list(arrow_type) or pa.types.is_large_list(arrow_type) or pa.types.is_fixed_size_list(arrow_type)
+
+
+def read_own(path: Path, fix: str) -> pa.Table:
+    """The own table at `path`; InputError (naming `fix`) for a file that is not a Parquet table. A failed system call
+    (`fileio.failed_call`: not a bad table) passes unchanged."""
+    try:
+        arrow = read_parquet(path).replace_schema_metadata(None)  # no index from pandas metadata
+    except (OSError, ValueError) as error:
+        if fileio.failed_call(error):
+            raise
+        raise InputError(f"{path} is not a Parquet table ({error}): {fix}") from None
+    return without_string_view(arrow)
+
+
+def check_own(arrow: pa.Table, path: Path, table: str, *, what: str, empty: str) -> None:
+    """InputError unless `arrow` (of `path`) has the COLUMNS[table] (`what` names such a table) and rows ("has no
+    `empty`"), as text or lists of text without missing values, and a value of its own in every row of the first."""
+    import pyarrow.compute as pc
+
+    columns = COLUMNS[table]
+    if missing := [name for name in columns if name not in arrow.column_names]:
+        raise InputError(f"{path} lacks the column {', '.join(missing)}: {what} has {', '.join(columns)}")
+    if not arrow.num_rows:
+        raise InputError(f"{path} has no {empty}")
+    lists = [name for name, kind in columns.items() if kind.startswith("list")]
+    for name in sorted(columns, key=lists.__contains__):  # text columns first
+        kind = arrow.schema.field(name).type
+        if name not in lists and not is_string_type(kind):
+            raise InputError(f"{path}: {name} must be text, not {kind}")
+        if name in lists and not (is_list_type(kind) and is_string_type(kind.value_type)):
+            raise InputError(f"{path}: {name} must be lists of text, not {kind}")
+    key = next(iter(columns))
+    if arrow.column(key).null_count or pc.count_distinct(arrow.column(key)).as_py() != arrow.num_rows:
+        raise InputError(f"{path}: every row needs its own {key}")
+    for name in lists:
+        if arrow.column(name).null_count or pc.list_flatten(arrow.column(name)).null_count:
+            raise InputError(f"{path}: {name} must be lists of text, without missing values")
+
+
+class TableFolder:
+    """A folder of own tables (`llm.profiles.ProfileSet`, `tags.TagSet`), each read once while its file stays the same
+    (`fileio.content_key`). `refusal`: the message for a root that is not a folder."""
+
+    refusal = "{root} is not a folder"
+
+    def __init__(self, root: Path | str) -> None:
+        self.root = Path(root)
+        if not self.root.is_dir():
+            raise InputError(self.refusal.format(root=self.root))
+        self._read: dict[tuple, tuple[tuple | None, pa.Table, str]] = {}  # content key, table, digest
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}({str(self.root)!r})"
+
+    def _table(self, key: tuple, path: Path, read: Callable[[Path], pa.Table], missing: Callable[[], str]
+               ) -> tuple[pa.Table, str]:
+        """(`read(path)`, its `identity.table_digest`), kept under `key`; InputError `missing()` without the file."""
+        from textprefbench import identity  # which imports this module
+
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            raise InputError(missing()) from None
+        version = fileio.content_key(path, stat)
+        if version is None or (found := self._read.get(key)) is None or found[0] != version:
+            arrow = read(path)
+            found = self._read[key] = version, arrow, identity.table_digest(arrow)
+        return found[1], found[2]
 
 
 def without_string_view(arrow: pa.Table) -> pa.Table:
