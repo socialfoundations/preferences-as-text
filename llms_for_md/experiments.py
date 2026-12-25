@@ -463,11 +463,13 @@ LLM_FLAGS = MappingProxyType({"max_rpm": "--param max_api_rpm", "max_tpm": "--pa
 def api_backend(model_name: str, settings, *, max_rpm: int, max_tpm: int, workers: int, timeout_s: float,
                 max_requests: int | None, flags: Mapping[str, str] | None = None) -> Backend:
     """The package's ChatAPIBackend for `model_name` with the gateway routing of `llms_for_md.llm_providers`;
-    `flags`: how its messages name the limits, the options of the calling command (ChatAPIBackend)."""
+    `flags`: how its messages name the limits, the options of the calling command (ChatAPIBackend). They name the
+    gateway's root by its variable, from which `llm_providers` takes it."""
     from textprefbench.llm.api import ChatAPIBackend
 
     from llms_for_md import llm_providers
 
+    flags = {"base_url": f"${llm_providers.BIFROST_API_BASE_ENV_VAR}", **(flags or {})}
     return ChatAPIBackend(llm_providers.to_litellm_model_name(model_name), settings,
                           **llm_providers.get_backend_options(model_name), max_rpm=max_rpm, max_tpm=max_tpm,
                           workers=workers, timeout_s=timeout_s, max_requests=max_requests, flags=flags)

@@ -1422,6 +1422,12 @@ def test_a_request_the_client_does_not_send_is_not_counted(sends):
         named.preflight([chat])  # the option of the calling command (flags)
 
 
+def test_flags_name_only_the_options_of_the_backend():
+    """A misspelt parameter in `flags` is refused rather than left to the package's option name."""
+    with pytest.raises(ValueError, match="unknown parameters max_tpms"):
+        ChatAPIBackend(MODEL, options(), base_url=URL, flags={"max_tpms": "--param max_api_tpm"})
+
+
 def test_close_closes_the_http_client_once_no_call_is_out(sends):
     """close() closes the backend's HTTP client, at once with no call out, or once the last call is back."""
     backend = _start(sends, MODEL, base_url="https://api.example.org/v1")

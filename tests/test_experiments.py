@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from textprefbench import datasets
 from textprefbench.data import Benchmark
-from textprefbench.errors import InputError, IntegrityError
+from textprefbench.errors import InputError, IntegrityError, RunStopped
 from textprefbench.models import als, matrix
 
 from llms_for_md import experiments
@@ -565,6 +565,20 @@ def test_run_llm_names_its_params_in_the_messages_of_the_backend(fixture_bench, 
     with pytest.raises(InputError, match=r"exceed --param max_api_tpm .*: raise --param max_api_tpm$"):
         experiments.run_llm("bifrost/fake-model", bench, FIXTURE, "test", tmp_path, {"max_api_tpm": 2})
     assert all(client.requests == [] for client in clients)
+
+
+@pytest.mark.parametrize("gateway, reply, message", [
+    ("http://gateway.example.org/openai", None, r"^\$BIFROST_API_BASE: use HTTPS"),
+    ("https://gateway.example.org/openai", None, r"check \$BIFROST_API_BASE, --model and \$BIFROST_KEY; ")])
+def test_run_llm_names_the_gateway_by_its_variable(fixture_bench, tmp_path, monkeypatch, gateway, reply, message):
+    """The gateway's root comes from $BIFROST_API_BASE, which the backend's messages name (scripts/run_eval.py has
+    no --base-url): an insecure root is refused before a request, and failing requests name it in the advice."""
+    bench, _ = fixture_bench
+    _fake_gateway(monkeypatch, lambda kwargs: reply, options={"base_url": gateway, "api_key_env": "BIFROST_KEY"})
+    monkeypatch.setenv("BIFROST_KEY", "secret-key-value")
+    with pytest.raises((InputError, RunStopped), match=message) as raised:
+        experiments.run_llm("bifrost/fake-model", bench, FIXTURE, "test", tmp_path, {"workers": 1})
+    assert "--base-url" not in str(raised.value)
 
 
 def test_run_llm_default_backend_wires_the_gateway(fixture_bench, tmp_path, monkeypatch):

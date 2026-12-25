@@ -34,7 +34,7 @@ _PAYLOAD = {"model": "--model", "messages": "the benchmark's prompts",
             "stream": "the backend, which reads whole replies"}
 # Call arguments the backend binds to every call (a request field of the same name would replace them), and those
 # that send the request to another model or provider than --model (deployment_id: an Azure deployment).
-_BOUND = {"timeout": "--timeout", "client": "the backend",
+_BOUND = {"timeout": "the backend's timeout", "client": "the backend",
           "logger_fn": "the backend, which reads the provider's finish reason with it",
           "api_version": "$AZURE_API_VERSION", "deployment_id": "--model", "custom_llm_provider": "--model",
           "azure": "--model"}
@@ -276,13 +276,13 @@ def _check_request(section: str, values: dict) -> None:
                          f"without sending the request: remove {'it' if len(found) == 1 else 'them'} from the settings")
     if found := [key for key in values if _RESENDS.search(key)]:
         raise InputError(f"{', '.join(f'{section}.{key}' for key in found)}: the backend sends each request once, "
-                         "to --model, and resends a failed one itself within --max-requests: remove "
+                         "to --model, and resends a failed one itself within its request limit: remove "
                          f"{'it' if len(found) == 1 else 'them'} from the settings")
     if found := [name for name in _names(values, section) if name.partition(".")[2] in _ENDPOINT
                  or _SECRET.search(name.rpartition(".")[2])]:  # credentials at every level
         raise InputError(f"{', '.join(found)}: settings are saved in run.json, so they hold no endpoint or "
-                         "credential; give the endpoint with --base-url and the name of the variable that holds the "
-                         "key with --api-key-env")
+                         "credential; give the endpoint and the name of the variable that holds the key as options "
+                         "of the command (--base-url and --api-key-env of textprefbench run)")
 
 
 def _check_vllm(settings: Settings) -> None:

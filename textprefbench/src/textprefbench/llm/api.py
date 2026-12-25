@@ -91,10 +91,10 @@ ONCE = {"max_retries": 0, "num_retries": 0}
 # (`_native_finish`). LiteLLM maps some of them to "stop" (which ones depends on its version), but also a missing or
 # null one and others, which give no score here.
 NATURAL_FINISH = ("stop", "end_turn", "stop_sequence", "STOP", "STOP_SEQUENCE", "COMPLETE", "eos", "eos_token")
-# How the backend's messages name its limits: the options of `textprefbench run` and `profile` (a caller with other
-# options gives their names as `flags`).
-FLAGS = {"max_rpm": "--max-rpm", "max_tpm": "--max-tpm", "workers": "--workers", "timeout_s": "--timeout",
-         "max_requests": "--max-requests"}
+# How the backend's messages name its API root and limits: the options of `textprefbench run` and `profile` (a
+# caller with other options gives their names as `flags`).
+FLAGS = {"base_url": "--base-url", "max_rpm": "--max-rpm", "max_tpm": "--max-tpm", "workers": "--workers",
+         "timeout_s": "--timeout", "max_requests": "--max-requests"}
 _UNREAD = object()  # the finish reason of a response body not read, or without a list of choices
 _BODY = threading.local()  # .finish: the finish reason in the body of the response of this thread's call
 # The call this thread runs (`_recording`): .backend (None: no call), .sent (its request went out), .status (the HTTP
@@ -390,7 +390,8 @@ class ChatAPIBackend:
     sent as configured: no parameter is dropped and no prompt cut. `max_requests` bounds the calls of this backend,
     failed ones included.
 
-    `flags`: how the messages name the limits, {parameter: option} over FLAGS, for a caller with options of its own.
+    `flags`: how the messages name the API root and limits, {parameter: option} over FLAGS, for a caller with
+    options of its own.
     `queue_limit` leaves room for the refusals held back (fewer than `max_consecutive_failures` of each kind), so
     that they never fill the queue while the runner has requests to send.
     """
@@ -412,6 +413,8 @@ class ChatAPIBackend:
         if not isinstance(api_key_env, str) or not _ENV_NAME.fullmatch(api_key_env):
             raise InputError(f"--api-key-env must name an environment variable, not {api_key_env!r}")
         check_api_key_env(base_url, api_key_env)
+        if unknown := set(flags or {}) - FLAGS.keys():
+            raise ValueError(f"flags: unknown parameters {', '.join(sorted(unknown))}; use those of FLAGS")
         self.flags = flag = {**FLAGS, **(flags or {})}
         # as Python numbers, which the session in run.json records
         max_rpm, max_tpm, workers, max_consecutive_failures = (check_int(value, name, minimum=1) for name, value in (
@@ -424,7 +427,7 @@ class ChatAPIBackend:
         if root is None:
             raise InputError(f"--model {model}: set ${AZURE_BASE_ENV} to the endpoint of the Azure resource, or give "
                              "it as --base-url")
-        self.endpoint = check_base_url(root, "--base-url" if base_url is not None else f"${AZURE_BASE_ENV}")
+        self.endpoint = check_base_url(root, flag["base_url"] if base_url is not None else f"${AZURE_BASE_ENV}")
         self._root, self._destination = root, _origin(urlsplit(root))  # requests go to it only
         self.key_env = api_key_env if base_url is not None else PROVIDERS[self.provider][1]
         self._settings = checked(settings, "api")  # what is sent: a later change of `settings` changes nothing
@@ -742,7 +745,7 @@ class ChatAPIBackend:
 
     def _hint(self) -> str:
         """What to check when calls fail, by how the endpoint is given."""
-        return f"{'' if self.base_url is None else '--base-url, '}--model and ${self.key_env}"
+        return f"{'' if self.base_url is None else self.flags['base_url'] + ', '}--model and ${self.key_env}"
 
     def _work(self) -> None:
         with self._errors_lock:

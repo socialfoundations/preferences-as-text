@@ -77,8 +77,8 @@ found = results.evaluate(bench, "runs/stub", "test", ["amazon_movies_tv"])
 
 `textprefbench.llm.vllm.VLLMBackend(model, settings, gpus=, seed=, trust_remote_code=)` and
 `textprefbench.llm.api.ChatAPIBackend(model, settings, base_url=, api_key_env=, ca_bundle=, ...)` are the other
-backends; `ca_bundle` names the CA certificates that verify the endpoint, and `flags` the options that set its limits,
-as its messages name them (default: those of the command line, such as `--max-tpm`). A backend, `runner.description`
+backends; `ca_bundle` names the CA certificates that verify the endpoint, and `flags` the options that set its API root and
+limits, as its messages name them (default: those of the command line, such as `--base-url` and `--max-tpm`). A backend, `runner.description`
 and `runner.planned_session` check the settings as `settings.load` does and keep a copy as `run.json` stores it (a tuple
 becomes a list; `backend.settings` and the vLLM engine options `backend.engine` give copies, so changing them changes
 nothing): change the settings

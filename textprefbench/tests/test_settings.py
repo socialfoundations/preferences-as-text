@@ -246,7 +246,7 @@ def test_sections_of_the_other_backend_are_refused(backend, override, message):
     ("request.context_window_fallbacks=[]", "request.context_window_fallbacks: "),
     ("request.retry_policy={}", "request.retry_policy: "),
     ("request.model_list=[]", "request.model_list: "),
-    ("request.timeout=5", "request.timeout is set by --timeout"),
+    ("request.timeout=5", "request.timeout is set by the backend's timeout"),
     # arguments the backend binds to every call, and options with which LiteLLM answers without sending the request
     ("request.logger_fn='x'", "request.logger_fn is set by the backend"),
     ("retry_request.client='x'", "retry_request.client is set by the backend"),
