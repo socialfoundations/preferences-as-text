@@ -215,8 +215,8 @@ def test_a_new_shard_next_to_a_prefs_bench_shard_of_an_older_manifest(bench, tmp
     save(bench, out, first_user(bench), shard="0/2", benchmark_manifest_sha256="e" * 64)
     save(bench, out, second_user(bench), shard="1/2", inputs=bench.inputs(DS, "test"))
     folder = out / DS / "test"
-    with pytest.raises(InputError, match="different benchmark_manifest_sha256"):
-        results.load_parts(folder)  # without the benchmark, the prefs-bench rule: one manifest
+    with pytest.raises(InputError, match="compared only with the benchmark"):
+        results.load_parts(folder)
     parts = results.load_parts(folder, bench=bench)
     assert len(parts) == 2
     answers_found, _ = results.load_answers(folder, bench=bench)

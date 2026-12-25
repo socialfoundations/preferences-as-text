@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from textprefbench import datasets as layout
 from textprefbench.cli import _common, data
 from textprefbench.datasets import SPLITS
 from textprefbench.errors import InputError, counted
@@ -78,7 +79,7 @@ def configure(command: str, parser: argparse.ArgumentParser) -> None:
 def _datasets(bench: Benchmark, found: Sources, name: str) -> list[str]:
     """The datasets of DATASET|all that the download links, in benchmark order."""
     linked = [dataset for dataset in bench.datasets if dataset in found.datasets]
-    return linked if name == "all" else data.select([name], linked, f"{bench.root} (linking/sources.json)")
+    return linked if name == "all" else layout.select([name], linked, f"{bench.root} (linking/sources.json)")
 
 
 def list_sources(args: argparse.Namespace) -> None:
@@ -152,7 +153,7 @@ def verify_output(args: argparse.Namespace) -> None:
     """Check every linked table present under --out; say which are missing."""
     bench = data.open_benchmark(args)
     if args.dataset != "all":
-        data.select([args.dataset], bench.datasets, bench.root)
+        layout.select([args.dataset], bench.datasets, bench.root)
     counts = rebuild.verify(bench, args.out, args.dataset, strict=args.strict, partial=True)
     how = "content digest and SHA-256" if args.strict else "content digest"
     print(f"Verified {counted(counts['tables'], 'table')} ({counts['rows']:,} rows) by {how}.")

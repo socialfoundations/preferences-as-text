@@ -75,13 +75,12 @@ Status = Literal["exact", "within", "differs", "reported", "skipped"]
 @dataclass(frozen=True)
 class Options:
     """How methods are scored. `threads`: threads of implicit for clicks_1m (default all cores) and item ALS
-    (default 3); the MLP always fits on one thread. `seed`: of the fits (file methods ignore it). `linked`: an
-    output of `textprefbench link rebuild`, for clicks_1m. `refit`: fit categorical_mlp instead of reading its
-    predictions. `runs`: `text_<name>` -> the --out folder of a `textprefbench run`."""
+    (default 3); the MLP always fits on one thread. `seed`: of the fits (file methods ignore it). `refit`: fit
+    categorical_mlp instead of reading its predictions. `runs`: `text_<name>` -> the --out folder of a `textprefbench
+    run`. clicks_1m reads the link output of the benchmark (`Benchmark(..., linked=...)`)."""
 
     threads: int | None = None
     seed: int = 0
-    linked: Path | None = None
     refit: bool = False
     runs: Mapping[str, Path] = field(default_factory=dict)
 
@@ -91,8 +90,6 @@ class Options:
         check_seed(self.seed)
         if not isinstance(self.refit, bool):
             raise InputError(f"refit must be True or False, not {self.refit!r}")
-        if self.linked is not None:
-            object.__setattr__(self, "linked", Path(self.linked))
         runs = {}
         for key, folder in dict(self.runs).items():
             if not isinstance(key, str) or not _RUN_KEY.fullmatch(key):
@@ -241,10 +238,7 @@ def check(bench: Benchmark, keys: Sequence[str] | None = None, datasets: Sequenc
     for key in keys:  # unknown keys and datasets fail before any work
         if not (key in reference and key.startswith(RUN_PREFIX)):
             method(key, options)
-    if unknown := [dataset for dataset in datasets if dataset not in bench.datasets]:
-        close = difflib.get_close_matches(unknown[0], bench.datasets, n=3)
-        hint = f"did you mean {', '.join(close)}?" if close else f"present: {', '.join(bench.datasets)}"
-        raise InputError(f"{bench.root} has no dataset {unknown[0]!r}: {hint}")
+    layout.select(datasets, bench.datasets, bench.root)
     empty = {key for key in keys if key in options.runs and not any(
         (options.runs[key] / dataset / split).is_dir() for dataset in datasets for split in layout.SPLITS)}
     checks = []
@@ -475,8 +469,7 @@ def _missing_fit(bench: Benchmark, found: Method, dataset: str, split: str, opti
         return _no_clicks_1m_settings(dataset)
     if found.key == "categorical_mlp" and dataset not in mlp.PAPER_SETTINGS:
         return f"categorical_mlp has paper settings for {', '.join(mlp.PAPER_SETTINGS)} only, not {dataset}"
-    if found.key == "clicks_1m" and (
-            missing := _linked(bench, options).missing_linked(dataset, "interactions", "pool")):
+    if found.key == "clicks_1m" and (missing := bench.missing_linked(dataset, "interactions", "pool")):
         return missing
     if found.key in ("item_als", "item_als_alpha40"):
         for table, part in (("cooccurrences", "pool"), ("history", "test"), ("history", "train")):
@@ -572,7 +565,7 @@ def _clicks_1m(found: Method, bench: Benchmark, dataset: str, split: str, frame:
     if dataset not in CLICKS_1M:
         raise InputError(_no_clicks_1m_settings(dataset))
     settings = dict(CLICKS_1M[dataset], seed=options.seed)
-    scores, n_interactions = als.benchmark_scores(_linked(bench, options), dataset, split, frame,
+    scores, n_interactions = als.benchmark_scores(bench, dataset, split, frame,
                                                   threads=0 if options.threads is None else options.threads,
                                                   **settings)
     return scores, {**settings, "n_interactions": n_interactions}
@@ -658,17 +651,6 @@ def _aligned(frame: pd.DataFrame, predictions: pd.DataFrame, what: str) -> np.nd
         raise IntegrityError(f"{what} does not score exactly the candidate pairs of its users ({len(own)} scores "
                              f"for {len(frame)} pairs, {missing} pairs without a score)")
     return scores
-
-
-def _linked(bench: Benchmark, options: Options) -> Benchmark:
-    """`bench` with the link output `options.linked`, if given."""
-    from textprefbench.data import Benchmark
-
-    if options.linked is None or bench.linked == options.linked.resolve():
-        return bench
-    linked = Benchmark(bench.root, linked=options.linked)
-    linked.offline = bench.offline
-    return linked
 
 
 def _memoised(key: tuple, compute: Callable[[], object]):

@@ -80,29 +80,15 @@ def open_benchmark(args: argparse.Namespace, *, linked: Path | None = None) -> B
     return Benchmark.open(args.data, revision=args.revision, linked=linked, offline=offline(args))
 
 
-def select(names: Sequence[str] | None, present: Sequence[str], where: object) -> list[str]:
-    """`names` without repeats, in the order given (all of `present` if none); InputError with close matches for a
-    name not in `present`."""
-    if not names:
-        return list(present)
-    chosen = list(dict.fromkeys(names))
-    for name in chosen:
-        if name not in present:
-            close = difflib.get_close_matches(name, present, n=3)
-            hint = f"did you mean {', '.join(close)}?" if close else f"present: {', '.join(present) or 'none'}"
-            raise InputError(f"{where} has no dataset {name!r}: {hint}")
-    return chosen
-
-
 def datasets(bench: Benchmark, names: Sequence[str] | None) -> list[str]:
     """The --dataset names of a command (default: every dataset of the download, in benchmark order), checked."""
-    return select(names, bench.datasets, bench.root)
+    return layout.select(names, bench.datasets, bench.root)
 
 
-def outside(bench: Benchmark, path: Path, flag: str, *, linked: Path | None = None) -> Path:
-    """`path`, after `link.tables.check_outside` (`linked`: the link output, default `bench.linked`). Outputs with
-    private text are checked by `link.tables.check_locations`."""
-    link_tables.check_outside(bench, path, flag, "write it elsewhere", linked=linked, holds=True)
+def outside(bench: Benchmark, path: Path, flag: str) -> Path:
+    """`path`, after `link.tables.check_outside`. Outputs with private text are checked by
+    `link.tables.check_locations`."""
+    link_tables.check_outside(bench, path, flag, "write it elsewhere", holds=True)
     return Path(path)
 
 

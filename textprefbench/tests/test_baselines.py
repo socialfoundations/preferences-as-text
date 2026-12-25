@@ -54,12 +54,12 @@ def copy_download(source, target):
     return target
 
 
-def with_reference(root, reference, matched=None):
+def with_reference(root, reference, matched=None, linked=None):
     """Write reference_results.json and matched_results.json into the download `root`, listed in its MANIFEST.json."""
     for name, rows in (("reference_results.json", reference), ("matched_results.json", matched or {})):
         (root / name).write_text(json.dumps(rows))
     fakes.register_files(root, ["reference_results.json", "matched_results.json"])
-    return Benchmark(root)
+    return Benchmark(root, linked=linked)
 
 
 def row(results):
@@ -217,14 +217,13 @@ def test_clicks_1m_equals_the_reference_example(root, clicks_settings, monkeypat
     fits = []
     monkeypatch.setattr(als, "fit", lambda *args, _fit=als.fit, **kw: fits.append(1) or _fit(*args, **kw))
     linked = Benchmark(root, linked=fakes.linked_dir(root))
-    options = baselines.Options(linked=fakes.linked_dir(root))
     pool = linked.pool(dataset)
     assert len(pool) > CLICKS["max_interactions"]  # the cap is exercised
     for split in ("test", "train"):
         candidates = linked.candidates(dataset, split)
         expected, n_interactions = example_clicks(pool, linked.profile_interactions(dataset, split), candidates,
                                                   CLICKS)
-        scored = baselines.score(Benchmark(root), "clicks_1m", dataset, split, options=options)
+        scored = baselines.score(linked, "clicks_1m", dataset, split)
         np.testing.assert_array_equal(scored.scores, expected)
         assert scored.settings == {**CLICKS, "seed": 0, "n_interactions": n_interactions}
     assert len(fits) == 1  # one fit for both splits
@@ -237,8 +236,8 @@ def test_clicks_1m_needs_the_pool(fake_benchmark, fake_linked, clicks_settings):
     assert {c.status for c in baselines.check(bench, ["clicks_1m"], ["amazon_x"])} == {"skipped"}
     found = baselines._missing(bench, baselines.METHODS["clicks_1m"], "amazon_x", "test", False, baselines.Options())
     assert "pass --linked DIR" in found
-    with_pool = baselines._missing(bench, baselines.METHODS["clicks_1m"], "amazon_x", "test", False,
-                                   baselines.Options(linked=fake_linked))
+    with_pool = baselines._missing(Benchmark(fake_benchmark, linked=fake_linked), baselines.METHODS["clicks_1m"],
+                                   "amazon_x", "test", False, baselines.Options())
     if installed("implicit"):
         assert with_pool is None
     else:  # a core install: the fit is what is missing
@@ -252,8 +251,8 @@ def test_clicks_1m_needs_only_the_pool_of_the_link_output(fake_benchmark, fake_l
     monkeypatch.setattr(baselines, "require", lambda module, extra: None)  # the [baselines] extra is not tested here
 
     def missing() -> str:
-        return baselines._missing_fit(bench, baselines.METHODS["clicks_1m"], "amazon_x", "test",
-                                      baselines.Options(linked=linked)) or ""
+        return baselines._missing_fit(Benchmark(bench.root, linked=linked), baselines.METHODS["clicks_1m"],
+                                      "amazon_x", "test", baselines.Options()) or ""
 
     (linked / datasets.table_path("amazon_x", "users", "test")).unlink()  # clicks_1m reads the core history
     assert missing() == ""
@@ -263,8 +262,7 @@ def test_clicks_1m_needs_only_the_pool_of_the_link_output(fake_benchmark, fake_l
 
 def test_clicks_1m_has_settings_for_the_benchmark_datasets_only(fake_benchmark, fake_linked):
     with pytest.raises(InputError, match="clicks_1m has settings for amazon_movies_tv"):
-        baselines.score(Benchmark(fake_benchmark), "clicks_1m", "amazon_x", "test",
-                        options=baselines.Options(linked=fake_linked))
+        baselines.score(Benchmark(fake_benchmark, linked=fake_linked), "clicks_1m", "amazon_x", "test")
 
 
 def test_item_als_fits_once_for_both_splits(fake_benchmark, monkeypatch):
@@ -399,14 +397,13 @@ def referenced(root, clicks_settings, tmp_path):
     pytest.importorskip("implicit")  # the clicks_1m rows are fits
     root = copy_download(root, tmp_path / "bench")
     fake_linked = fakes.linked_dir(root)
-    bench = Benchmark(root)
-    options = baselines.Options(linked=fake_linked)
+    bench = Benchmark(root, linked=fake_linked)
     reference, matched = {}, {}
     for key in (*FILE_KEYS, "clicks_1m"):
         results = {}
         for dataset in bench.datasets:
             splits = ["test"] if key == "categorical_mlp" or key in baselines._TEXT_FILES else ["test", "train"]
-            results[dataset] = {split: baselines.score(bench, key, dataset, split, options=options).result
+            results[dataset] = {split: baselines.score(bench, key, dataset, split).result
                                 for split in splits}
         reference[key] = row(results)
         if key != "clicks_1m":
@@ -423,11 +420,11 @@ def referenced(root, clicks_settings, tmp_path):
         rows = json.loads(json.dumps(reference))
         if change:
             change(rows)
-        bench = with_reference(root, rows, matched)
+        bench = with_reference(root, rows, matched, fake_linked)
         run = tmp_path / "run"
         shutil.rmtree(run, ignore_errors=True)
         write_run(bench, run, "amazon_x", values)
-        return bench, baselines.Options(linked=fake_linked, runs={"text_mine": run})
+        return bench, baselines.Options(runs={"text_mine": run})
 
     return make
 
@@ -506,9 +503,8 @@ def test_check_skips_missing_parts(tmp_path):
 
 def test_save_shape_and_refusals(root, tmp_path, clicks_settings):
     pytest.importorskip("implicit")
-    bench = Benchmark(root)
-    options = baselines.Options(linked=fakes.linked_dir(root))
-    rows = [baselines.score(bench, key, "amazon_x", split, options=options)
+    bench = Benchmark(root, linked=fakes.linked_dir(root))
+    rows = [baselines.score(bench, key, "amazon_x", split)
             for key in ("random", "clicks_1m") for split in ("test", "train")]
     path = tmp_path / "out" / "results.json"
     baselines.save(path, rows[:3], bench=bench)
@@ -636,8 +632,8 @@ def test_options_and_method_lookup(tmp_path):
         baselines.Options(seed=2 ** 32)
     with pytest.raises(InputError, match="refit"):
         baselines.Options(refit="yes")
-    options = baselines.Options(runs={"text_mine": str(tmp_path)}, linked=str(tmp_path))
-    assert options.runs["text_mine"] == tmp_path and options.linked == tmp_path
+    options = baselines.Options(runs={"text_mine": str(tmp_path)})
+    assert options.runs["text_mine"] == tmp_path
     with pytest.raises(TypeError):
         options.runs["text_other"] = tmp_path  # read only
     assert baselines.method("als") is baselines.METHODS["als"]
@@ -652,8 +648,8 @@ def test_check_skips_fits_without_the_extra(fake_benchmark, fake_linked, monkeyp
     """A core-only install: the file methods are checked, the fits are skipped and name the extra."""
     for module in ("implicit.als", "sklearn.neural_network"):
         monkeypatch.setitem(sys.modules, module, None)
-    bench = Benchmark(fake_benchmark)
-    checks = baselines.check(bench, datasets=["amazon_x"], options=baselines.Options(linked=fake_linked))
+    bench = Benchmark(fake_benchmark, linked=fake_linked)
+    checks = baselines.check(bench, datasets=["amazon_x"])
     skipped = {c.method: c.detail for c in checks if c.status == "skipped"}
     assert set(skipped) == {"clicks_1m", "item_als", "item_als_alpha40"}
     assert all("pip install './textprefbench[baselines]'" in detail for detail in skipped.values())
@@ -673,7 +669,7 @@ def test_check_skips_a_dataset_the_link_output_lacks(root, clicks_settings, tmp_
     linked = fakes.linked_dir(root)
     for folder in sorted(linked.glob("data/*/goodreads_x")):
         shutil.rmtree(folder)
-    checks = baselines.check(Benchmark(root), ["clicks_1m"], options=baselines.Options(linked=linked))
+    checks = baselines.check(Benchmark(root, linked=linked), ["clicks_1m"])
     assert [(c.dataset, c.split, c.status) for c in checks] == [
         ("amazon_x", "test", "reported"), ("amazon_x", "train", "reported"), ("goodreads_x", "test", "skipped"),
         ("goodreads_x", "train", "skipped")]
@@ -682,8 +678,7 @@ def test_check_skips_a_dataset_the_link_output_lacks(root, clicks_settings, tmp_
 
 
 def test_check_skips_fits_without_settings_or_inputs(fake_benchmark_copy, fake_benchmark, fake_linked):
-    options = baselines.Options(linked=fake_linked)
-    checks = baselines.check(Benchmark(fake_benchmark), ["clicks_1m"], ["amazon_x"], options=options)
+    checks = baselines.check(Benchmark(fake_benchmark, linked=fake_linked), ["clicks_1m"], ["amazon_x"])
     assert {c.status for c in checks} == {"skipped"} and "clicks_1m has settings for" in checks[0].detail
     manifest = json.loads((fake_benchmark_copy / "MANIFEST.json").read_text())
     del manifest["files"][datasets.table_path("goodreads_x", "cooccurrences", "pool")]

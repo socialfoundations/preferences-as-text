@@ -77,9 +77,9 @@ def planned(session=()) -> dict:
 
 
 def description(**changes) -> dict:
-    """A run.json description of SETTINGS."""
+    """A run.json description of SETTINGS (inputs: none, so that runs are compared without a benchmark)."""
     return {"model": "m", "dataset": "d", "split": "test", "max_users": None, "shard": "0/1", "attempts": 3,
-            **describe(SETTINGS), **changes}
+            "inputs": {}, **describe(SETTINGS), **changes}
 
 
 def planned_run(out, session=(), pairs=PAIRS, **changes):

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import pandas as pd
 import pyarrow as pa
 
+from textprefbench import datasets as layout
 from textprefbench import fileio, metrics
 from textprefbench.cli import _common, data, map_os_error
 from textprefbench.errors import Incomplete, InputError, counted, missing_extra
@@ -419,7 +420,7 @@ def _prediction_files(args: argparse.Namespace, bench: Benchmark) -> dict[str, P
     if not files:
         raise InputError(f"{path} holds neither a run (<dataset>/<split>/part-i-of-n) nor predictions "
                          "(<dataset>.parquet, .csv or .csv.gz)")
-    names = data.select(args.dataset, list(files), path)
+    names = layout.select(args.dataset, list(files), path)
     return {name: files[name] for name in names}
 
 

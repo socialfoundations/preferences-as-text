@@ -59,8 +59,7 @@ def configure(command: str, parser: argparse.ArgumentParser) -> None:
 
 def baselines(args: argparse.Namespace) -> int | None:
     keys = list(dict.fromkeys(args.methods))
-    options = methods.Options(threads=args.threads, seed=args.seed, linked=args.linked, refit=args.refit,
-                              runs=_common.runs(args.runs))
+    options = methods.Options(threads=args.threads, seed=args.seed, refit=args.refit, runs=_common.runs(args.runs))
     for key in keys:  # unknown names fail before any work
         methods.method(key, options)
     if args.list:
@@ -115,7 +114,7 @@ def _score(args: argparse.Namespace, keys: list[str], options: methods.Options) 
     bench = data.open_benchmark(args, linked=args.linked)
     for flag, value in (("--save", args.save), ("--export", args.export)):
         if value is not None:
-            data.outside(bench, value, flag, linked=args.linked)  # the link output travels in options
+            data.outside(bench, value, flag)
     names = data.datasets(bench, args.dataset)
     chosen = keys or [*(key for key, found in methods.METHODS.items() if found.kind == "file"),
                       *(["clicks_1m"] if args.linked is not None else []), *options.runs]
@@ -158,7 +157,7 @@ def _check_export(args: argparse.Namespace, bench: Benchmark, keys: list[str], s
     written: dict[Path, Path] = {}  # where a write lands -> the file of --export written there
     for path in files:
         fileio.check_private(path, "", "write it elsewhere", file=True, within=export)
-        data.outside(bench, path, "--export", linked=args.linked)
+        data.outside(bench, path, "--export")
         for place in fileio.destinations(path):
             if (other := written.setdefault(place, path)) != path:
                 raise InputError(f"--export {export} writes {other} and {path} to one file through a link ({place}): "

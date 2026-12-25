@@ -62,6 +62,20 @@ def source_of(dataset: str) -> str:
     return source
 
 
+def select(names: Sequence[str] | None, present: Sequence[str], where: object) -> list[str]:
+    """`names` without repeats, in the order given (all of `present` if none); InputError with close matches for a
+    name not in `present` (`where`: what holds them, in the message)."""
+    if not names:
+        return list(present)
+    chosen = list(dict.fromkeys(names))
+    for name in chosen:
+        if name not in present:
+            close = difflib.get_close_matches(name, present, n=3)
+            hint = f"did you mean {', '.join(close)}?" if close else f"present: {', '.join(present) or 'none'}"
+            raise InputError(f"{where} has no dataset {name!r}: {hint}")
+    return chosen
+
+
 def check_split(split: str, what: str = "split") -> None:
     """InputError unless `split` is one of SPLITS; `what` names it in the message ("split", "vocabulary")."""
     if split not in SPLITS:

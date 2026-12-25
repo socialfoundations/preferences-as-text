@@ -113,7 +113,7 @@ def part_folders(out: Path, split: str | None = None, datasets: Iterable[str] = 
 
 def load_runs(out: Path, split: str, *, bench: Benchmark | None = None) -> dict[Path, dict]:
     """{shard folder: its run.json} of every started shard of one split, refused unless all belong to one run
-    (`check_one_run`: with `bench`, prefs-bench runs are compared by their inputs, without it by their manifest)."""
+    (`check_one_run`)."""
     out = Path(out)
     runs = {}
     for folder in part_folders(out, split, bench.datasets if bench is not None else ()):
@@ -137,11 +137,8 @@ def load_runs(out: Path, split: str, *, bench: Benchmark | None = None) -> dict[
 
 def check_one_run(out: Path, runs: Iterable[dict], bench: Benchmark | None = None) -> None:
     """Refuse settings that differ between any sessions, datasets split into different numbers of shards, and
-    shards of one dataset and split with different inputs.
-
-    Inputs are compared for runs that record them, and with `bench` also for prefs-bench runs, whose inputs
-    `identity.resolve_inputs` derives from their benchmark manifest. Without `bench`, a dataset with a prefs-bench
-    shard keeps the prefs-bench rule: all its shards must name the same benchmark manifest.
+    shards of one dataset and split with different inputs. A prefs-bench run records no inputs: they are derived from
+    its benchmark manifest (`identity.resolve_inputs`), so it is compared only with `bench`.
     """
     runs = list(runs)
     known: dict = {}
@@ -174,25 +171,16 @@ def check_one_run(out: Path, runs: Iterable[dict], bench: Benchmark | None = Non
 def _check_inputs(out: Path, runs: list[dict], bench: Benchmark | None) -> None:
     """Refuse shards of one dataset and split with different inputs (`check_one_run`)."""
     first: dict[tuple[str, str], dict] = {}
-    manifests: dict[tuple[str, str], dict[object, str]] = {}  # {group: {manifest: a shard that names it}}
-    unresolved = set()  # groups with a prefs-bench shard whose inputs are unknown without `bench`
     for run in runs:
         group = (run["dataset"], run["split"])
-        manifests.setdefault(group, {}).setdefault(run.get("benchmark_manifest_sha256"), run["shard"])
-        found = run.get("inputs")
-        if found is None:
+        if (found := run.get("inputs")) is None:
             if bench is None:
-                unresolved.add(group)
-                continue
+                raise InputError(f"{out} holds a prefs-bench run ({group[0]}, shard {run['shard']}), which is "
+                                 "compared only with the benchmark: pass bench (--data)")
             found = inputs_identity.resolve_inputs(run, bench)
         if names := inputs_identity.differing(first.setdefault(group, found), found):
             raise InputError(f"{out}: this run used other {', '.join(names)} for {group[0]} ({group[1]}); use "
                              "another run folder")
-    for group in sorted(unresolved):
-        if len(manifests[group]) > 1:
-            shard = list(manifests[group].values())[-1]
-            raise InputError(f"{out} holds a run with a different benchmark_manifest_sha256 ({group[0]}, shard "
-                             f"{shard}); use one run folder per run")
 
 
 def identity(run: dict, session: dict) -> dict:
@@ -343,8 +331,7 @@ class RunFolder:
 
     `description` and `planned_session`: the content of run.json as far as it is known before the model is
     loaded. A resumed shard keeps its saved description; only its sessions grow. `bench` lets prefs-bench runs be
-    compared by their inputs; without it, a prefs-bench run is continued only on its own benchmark manifest. `keys`:
-    the keys of this shard, in order.
+    compared by their inputs (`check_one_run`). `keys`: the keys of this shard, in order.
     """
 
     folder: Path

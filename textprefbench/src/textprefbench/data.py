@@ -11,7 +11,6 @@ test users are those of the leaderboard's GPT-6 rows, and a sample of n is a pre
 from __future__ import annotations
 
 import collections
-import difflib
 import hashlib
 import json
 from collections.abc import Sequence
@@ -23,6 +22,7 @@ import pandas as pd
 
 from textprefbench import datasets, fileio, hub, identity
 from textprefbench.errors import InputError, IntegrityError, check_int, check_seed, counted
+from textprefbench.link import tables as link_tables
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -31,7 +31,6 @@ if TYPE_CHECKING:
     from textprefbench.tags import TagSet
 
 PREDICTIONS = ("luna", "luna_hub", "astra_hub", "mlp")  # predictions/<ds>/<name>.parquet of the baselines part
-MANIFEST_IN = "linking/local/MANIFEST.json.in"  # full-benchmark tables a link output rebuilds: rows, sizes, SHA-256
 CACHED_TABLES = 8  # verified tables kept in memory per Benchmark
 # (fileio.content_key, reference digest, reference sha256) -> table digest of the link-output files checked so far
 _linked_checked: dict[tuple, str] = {}
@@ -76,7 +75,7 @@ class Benchmark:
         self.datasets = tuple(name for name in datasets.DATASETS if name in present) + tuple(
             sorted(present - set(datasets.DATASETS)))
         self._tables: collections.OrderedDict[str, pa.Table] = collections.OrderedDict()
-        self._manifest_in: dict | None = None
+        self._link_reference: link_tables.Reference | None = None
 
     @classmethod
     def open(cls, data: Path | str | None = None, *, revision: str | None = None,
@@ -240,18 +239,16 @@ class Benchmark:
 
     def link_reference(self, dataset: str, table: str, split: str) -> dict:
         """{"rows", "digest", "sha256"} of a table a link output rebuilds: the package's reference, else the digest
-        or SHA-256 in the download's MANIFEST.json.in."""
+        or SHA-256 in the download's MANIFEST.json.in (`link.tables.reference`, which reads that file)."""
         rel = datasets.table_path(dataset, table, split)
-        entry = self.manifest["files"].get(MANIFEST_IN)
+        entry = self.manifest["files"].get(link_tables.MANIFEST_IN)
         if entry is None:
-            raise InputError(f"{self.root} has no {MANIFEST_IN}: linked inputs need a benchmark download")
-        reference = identity.link_reference(entry.get("sha256"))
-        if reference is not None and rel in reference["tables"]:
-            known = reference["tables"][rel]
-            return {"rows": known.get("rows"), "digest": known.get("digest"), "sha256": None}
-        if self._manifest_in is None:
-            self._manifest_in = json.loads(self.file(MANIFEST_IN).read_text(encoding="utf-8"))
-        known = self._manifest_in.get("files", {}).get(rel)
+            raise InputError(f"{self.root} has no {link_tables.MANIFEST_IN}: linked inputs need a benchmark download")
+        known = (identity.link_reference(entry.get("sha256")) or {"tables": {}})["tables"].get(rel)
+        if known is None:
+            if self._link_reference is None:
+                self._link_reference = link_tables.reference(self)
+            known = self._link_reference.tables.get(rel)
         if not known or not (known.get("digest") or known.get("sha256")):
             raise InputError(f"textprefbench has no reference for {rel} at this benchmark revision: upgrade the "
                              "package")
@@ -498,10 +495,7 @@ class Benchmark:
         return public
 
     def _dataset(self, dataset: str) -> None:
-        if dataset not in self.datasets:
-            close = difflib.get_close_matches(dataset, self.datasets, n=3)
-            hint = f"did you mean {', '.join(close)}?" if close else f"present: {', '.join(self.datasets) or 'none'}"
-            raise InputError(f"{self.root} has no dataset {dataset!r}: {hint}")
+        datasets.select([dataset], self.datasets, self.root)
 
 
 def load(data: Path | str | None = None, **kw) -> Benchmark:

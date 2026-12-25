@@ -231,13 +231,12 @@ def _difference(path: Path, entry: Mapping, strict: bool) -> str | None:
 # --- output folders ----------------------------------------------------------------------------------------------
 
 
-def protected(bench: Benchmark, linked: Path | None = None) -> list[tuple[Path, str]]:
-    """(folder, what it is) of the folders no output may be inside: the download, the link output (`linked`, default
-    `bench.linked`), the download's folder in a Hugging Face cache, that cache and the installed package."""
+def protected(bench: Benchmark) -> list[tuple[Path, str]]:
+    """(folder, what it is) of the folders no output may be inside: the download, its link output, the download's
+    folder in a Hugging Face cache, that cache and the installed package."""
     from huggingface_hub import constants
 
-    root = bench.root.resolve()
-    linked = bench.linked if linked is None else Path(linked)
+    root, linked = bench.root.resolve(), bench.linked
     return [(root, f"the benchmark download {bench.root}"),
             *([(linked.resolve(), f"the link output {linked}")] if linked is not None else []),
             *([(root.parents[1], f"the Hugging Face cache folder of {bench.root}")] if root.parent.name == "snapshots"
@@ -246,12 +245,11 @@ def protected(bench: Benchmark, linked: Path | None = None) -> list[tuple[Path, 
             (Path(__file__).resolve().parents[1], "the textprefbench package")]
 
 
-def check_outside(bench: Benchmark, path: Path, flag: str, fix: str, *, linked: Path | None = None,
-                  holds: bool = False) -> Path:
+def check_outside(bench: Benchmark, path: Path, flag: str, fix: str, *, holds: bool = False) -> Path:
     """`path` resolved; InputError if a write of it would land inside a `protected` folder (at any of
     `fileio.destinations`) or, if `holds` (an output folder), if it holds the download."""
     label = f"{flag} {path}" if flag else str(path)
-    places = protected(bench, linked)
+    places = protected(bench)
     for found in fileio.destinations(path, flag):
         for place, what in places:
             if found.is_relative_to(place):

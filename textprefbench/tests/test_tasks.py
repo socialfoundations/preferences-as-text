@@ -8,6 +8,7 @@ import pytest
 
 from textprefbench import data, datasets, fileio, identity
 from textprefbench.errors import InputError
+from textprefbench.link.tables import MANIFEST_IN
 from textprefbench.llm import runner, settings
 from textprefbench.text import prompts
 
@@ -43,10 +44,10 @@ def test_linked_item_text(fake_benchmark_copy):
     root = fake_benchmark_copy
     linked = fakes.linked_dir(root)
     rel = datasets.table_path(DS, "item_text", "items")
-    manifest_in = json.loads((root / data.MANIFEST_IN).read_text())
+    manifest_in = json.loads((root / MANIFEST_IN).read_text())
     manifest_in["files"][rel]["digest"] = identity.table_digest(linked / rel)
-    fileio.write_json_atomic(root / data.MANIFEST_IN, manifest_in)
-    fakes.register_files(root, [data.MANIFEST_IN])
+    fileio.write_json_atomic(root / MANIFEST_IN, manifest_in)
+    fakes.register_files(root, [MANIFEST_IN])
     with pytest.raises(InputError, match="needs --linked DIR"):
         llm_fakes.task(data.Benchmark(root), DS, "test", max_users=2, linked=True)
     bench = data.Benchmark(root, linked=linked)

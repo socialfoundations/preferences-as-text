@@ -14,6 +14,7 @@ import pytest
 
 from textprefbench import data, datasets, fileio, hub, identity
 from textprefbench.errors import InputError, IntegrityError
+from textprefbench.link.tables import MANIFEST_IN
 from textprefbench.text import prompts
 
 PROMPT = {("amazon", "score"): "sha256:as", ("goodreads", "score"): "sha256:gs",
@@ -39,7 +40,7 @@ def referenced(root, *, sha256=False):
     if not sha256:
         return data.Benchmark(root, linked=fakes.reference_link_output(root))
     linked = fakes.linked_dir(root)
-    path = root / data.MANIFEST_IN
+    path = root / MANIFEST_IN
     manifest_in = json.loads(path.read_text())
     for dataset in ("amazon_x", "goodreads_x"):
         for table, split in LINKED_TABLES:
@@ -48,7 +49,7 @@ def referenced(root, *, sha256=False):
             entry.pop("digest", None)
             entry["sha256"] = fileio.sha256_file(linked / rel)
     fileio.write_json_atomic(path, manifest_in)
-    fakes.register_files(root, [data.MANIFEST_IN])
+    fakes.register_files(root, [MANIFEST_IN])
     return data.Benchmark(root, linked=linked)
 
 
@@ -486,10 +487,12 @@ def test_linked_errors(fake_benchmark_copy, fake_benchmark):
 
 def test_package_reference_is_preferred(fake_benchmark_copy, monkeypatch):
     bench = referenced(fake_benchmark_copy, sha256=True)
-    sha = bench.manifest["files"][data.MANIFEST_IN]["sha256"]
+    sha = bench.manifest["files"][MANIFEST_IN]["sha256"]
     rel = datasets.table_path("amazon_x", "item_text", "items")
-    reference = {"manifest_in_sha256": sha, "tables": {rel: {"rows": 80, "digest": "tpb-table-v1:" + "0" * 64}}}
-    monkeypatch.setattr(identity, "_resource", lambda name: reference)
+    reference = {"manifest_in_sha256": sha, "tables": {rel: {"rows": 80, "digest": "tpb-table-v1:" + "0" * 64}},
+                 "derived": {}}
+    monkeypatch.setattr(identity, "_resource", lambda name, real=identity._resource: reference
+                        if name == "link_reference.json" else real(name))
     assert bench.link_reference("amazon_x", "item_text", "items") == {"rows": 80, "digest": reference["tables"][rel][
         "digest"], "sha256": None}
     with pytest.raises(IntegrityError, match="differs from the reference"):

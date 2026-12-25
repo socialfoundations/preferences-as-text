@@ -204,8 +204,7 @@ def _start(bench: Benchmark, dataset: str, raw: Path, out: Path, task: str, spli
            strict: bool) -> tables.Reference:
     """The checks before any work: the pinned environment, a reference for every output, the folders."""
     datasets.source_of(dataset)
-    if dataset not in bench.datasets:
-        raise InputError(f"{bench.root} has no dataset {dataset!r}: use one of {', '.join(bench.datasets)}")
+    datasets.select([dataset], bench.datasets, bench.root)
     if strict:
         tables.require_strict_environment(bench)
     reference = tables.reference(bench)

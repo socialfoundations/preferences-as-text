@@ -190,7 +190,8 @@ def test_an_unknown_value_does_not_hide_a_difference(tmp_path, name, values):
 def test_pinning_the_loaded_commit_resumes_a_run():
     """A Hub-id run whose branch moved is finished by pinning engine.revision to the commit it loaded."""
     first = {"engine": {"max_model_len": 32768}, "model_commit": "a" * 40}
-    run = {"model": "org/m", "dataset": "d", "split": "test", "shard": "0/1", "attempts": 5, "scoring": 2}
+    run = {"model": "org/m", "dataset": "d", "split": "test", "shard": "0/1", "attempts": 5, "scoring": 2,
+           "inputs": {}}
     for pinned in ({"model_commit": None}, {"model_commit": "a" * 40}):
         session = {"engine": {"max_model_len": 32768, "revision": "a" * 40}, **pinned}
         store.check_one_run(Path("/x"), [{**run, "sessions": [first, session]}])
@@ -345,29 +346,24 @@ def test_legacy_runs_are_compared_by_their_inputs(tmp_path):
     changed = {**second, "inputs": {**second["inputs"], "prompt": "sha256:0"}}
     with pytest.raises(InputError, match="this run used other prompt for amazon_x"):
         store.RunFolder(out, changed, {"model_path": "m"}, other.keys(), other, bench=bench)
-    # Without the benchmark, the inputs of the prefs-bench shard are unknown: its manifest must be the same.
-    store.RunFolder(out, changed, {"model_path": "m"}, other.keys(), other)
-    with pytest.raises(InputError, match="different benchmark_manifest_sha256 .amazon_x, shard 1/2.; use one run "
-                                         "folder"):
-        store.RunFolder(out, {**second, "benchmark_manifest_sha256": "1" * 64}, {"model_path": "m"}, other.keys(),
-                        other)
     legacy["benchmark_manifest_sha256"] = "0" * 64
     with pytest.raises(InputError, match="unknown to textprefbench"):
         store.check_one_run(out, [{**legacy, "sessions": [{}]}], bench)
 
 
-def test_legacy_runs_without_the_benchmark_need_one_manifest():
-    """The prefs-bench rule: without the benchmark, shards of one dataset of a prefs-bench run, or a new shard
-    joining one, must name the same benchmark manifest; datasets may differ."""
+def test_legacy_runs_without_the_benchmark_are_refused():
+    """A prefs-bench run records no inputs: without the benchmark it is refused, alone or next to a new shard; new
+    shards are compared by their inputs."""
     base = {"model": "m", "split": "test", "attempts": 5, "scoring": 2, "sessions": [{"model_path": "m"}]}
     first = {**base, "dataset": "d", "shard": "0/2", "benchmark_manifest_sha256": "a"}
     new = {**base, "dataset": "d", "shard": "1/2", "benchmark_manifest_sha256": "c", "inputs": {"prompt": "sha256:1"}}
-    for second in ({**first, "shard": "1/2", "benchmark_manifest_sha256": "b"}, new):
-        with pytest.raises(InputError, match="different benchmark_manifest_sha256 .d, shard 1/2.; use one run folder"):
-            store.check_one_run(Path("/x"), [first, second])
-    other_dataset = {**first, "dataset": "e", "shard": "0/1", "benchmark_manifest_sha256": "b"}
-    store.check_one_run(Path("/x"), [first, {**first, "shard": "1/2"}, other_dataset])
+    for runs in ([first], [new, first]):
+        with pytest.raises(InputError, match=r"prefs-bench run \(d, shard 0/2\), which is compared only with the "
+                                             r"benchmark: pass bench \(--data\)"):
+            store.check_one_run(Path("/x"), runs)
     store.check_one_run(Path("/x"), [new, {**new, "shard": "0/2", "benchmark_manifest_sha256": "d"}])  # inputs agree
+    with pytest.raises(InputError, match="this run used other prompt for d"):
+        store.check_one_run(Path("/x"), [new, {**new, "shard": "0/2", "inputs": {"prompt": "sha256:2"}}])
 
 
 def test_identity_defaults_of_old_runs():

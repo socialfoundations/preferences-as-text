@@ -10,10 +10,9 @@ import pytest
 from cli_fakes import make_download, textprefbench, write_profiler_inputs
 from test_fit import goodreads_user
 
-from textprefbench import hub
+from textprefbench import datasets, hub
 from textprefbench.cli import data
 from textprefbench.data import Benchmark
-from textprefbench.datasets import table_path
 from textprefbench.errors import InputError
 from textprefbench.llm import vllm
 from textprefbench.llm.backends import estimate_tokens
@@ -81,7 +80,7 @@ def test_preview_shows_the_profiler_input_that_profile_sends(tmp_path, capsys, m
     """With --profiler, the first user's input as `profile` would send it: shortened to the settings' prompt limit,
     counted with the model's tokenizer (vllm with --model) or the byte estimate."""
     root = make_download(tmp_path / "bench")
-    rows = len(pd.read_parquet(fakes.linked_dir(root) / table_path("goodreads_x", "profiler_inputs", "train")))
+    rows = len(pd.read_parquet(fakes.linked_dir(root) / datasets.table_path("goodreads_x", "profiler_inputs", "train")))
     long = goodreads_user(reviews=(2000,) * 10)
     write_profiler_inputs(root, "goodreads_x", "train", [long] * rows)
     args = ["preview", "--data", root, "--linked", fakes.linked_dir(root), "--profiler", "--split", "train",
@@ -136,10 +135,10 @@ def test_preview_templates_read_no_data(capsys, monkeypatch):
 
 
 def test_select_and_outside(root, tmp_path):
-    assert data.select(None, ["a", "b"], "here") == ["a", "b"]
-    assert data.select(["b", "a", "b"], ["a", "b"], "here") == ["b", "a"]
+    assert datasets.select(None, ["a", "b"], "here") == ["a", "b"]
+    assert datasets.select(["b", "a", "b"], ["a", "b"], "here") == ["b", "a"]
     with pytest.raises(InputError, match="here has no dataset 'goodreads_y': did you mean goodreads_x"):
-        data.select(["goodreads_y"], ["amazon_x", "goodreads_x"], "here")
+        datasets.select(["goodreads_y"], ["amazon_x", "goodreads_x"], "here")
     bench = Benchmark(root)
     assert data.outside(bench, tmp_path / "x.json", "--save") == tmp_path / "x.json"
     with pytest.raises(InputError, match="--save .* is inside the benchmark download"):

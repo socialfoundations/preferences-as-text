@@ -40,11 +40,8 @@ PROVIDER_DEFAULT = "the provider's default (none sent)"  # `reasoning` of an API
 
 
 def load_parts(folder: Path, *, bench: Benchmark | None = None) -> dict[Path, dict]:
-    """{shard folder: its run.json} of the folder <out>/<dataset>/<split>, once every shard has started.
-
-    `bench` lets shards of prefs-bench and of this package be compared by their inputs (`store.load_runs`); without
-    it, a dataset with a prefs-bench shard needs one benchmark manifest in all its shards.
-    """
+    """{shard folder: its run.json} of the folder <out>/<dataset>/<split>, once every shard has started. `bench`: as
+    for `store.load_runs`."""
     folder = Path(folder)
     runs = {part: run for part, run in load_runs(folder.parents[1], folder.name, bench=bench).items()
             if part.parent == folder}
