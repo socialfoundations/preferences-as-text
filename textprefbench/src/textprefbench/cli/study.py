@@ -174,7 +174,8 @@ def _configure_grid(parser: argparse.ArgumentParser) -> None:
                        help="one command per part of each grid and dataset (configs with index %% N == i) instead "
                             "of one per config")
     group.add_argument("--json", action="store_true",
-                       help="one JSON object per line: dataset, grid, argv, and config_id and config (a part: part)")
+                       help="one JSON object per line: dataset, grid, argv, and config_id, grid_index and config "
+                            "(a part: part)")
     _add_fit_options(group)
     parser.set_defaults(handler=grid_command)
 

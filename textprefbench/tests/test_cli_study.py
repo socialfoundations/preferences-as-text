@@ -142,6 +142,10 @@ def test_tune_flow(root, tmp_path, capsys, fake_embedder, small_grids, baselines
     lines = out.splitlines()
     assert len(lines) == 2 * (2 + 1 + 2 + 1 + 1)  # per dataset: cf 2, cf_default 1, mlp 2, popularity, tag_overlap
     assert "cf-120: 4 commands" in err and "mlp: 4 commands" in err
+    code, configs, _ = textprefbench(capsys, "tune", "grid", *inputs, *grids, "--json")
+    rows = [json.loads(line) for line in configs.splitlines()]
+    assert [row["argv"] for row in rows] == [shlex.split(line) for line in lines]
+    assert all(set(row) == {"dataset", "grid", "argv", "config_id", "grid_index", "config"} for row in rows)
     code, parts, _ = textprefbench(capsys, "tune", "grid", *inputs, *grids, "--parts", "2", "--json")
     rows = [json.loads(line) for line in parts.splitlines()]
     assert all(set(row) == {"dataset", "grid", "part", "argv"} for row in rows)  # as docs/study.md: no config
