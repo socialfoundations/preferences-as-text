@@ -534,6 +534,7 @@ class ChatAPIBackend:
                   f"{'it' if dropped == 1 else 'them'})", file=sys.stderr, flush=True)
 
     def _close_http(self) -> None:
+        """Close the backend's HTTP client (and its connections); called once no call is out on it."""
         if self._http is not None:
             self._http.close()
 
@@ -650,6 +651,14 @@ class ChatAPIBackend:
 
         return recorded
 
+    def _advice(self, error: _Failure) -> str:
+        """What to do when requests keep failing with `error`."""
+        if error.name.startswith("not sent"):  # the client did not make the call
+            return "raise --max-tpm above the prompt's tokens, or --timeout"
+        if error.status == 429 or "RateLimit" in error.name:
+            return f"lower --max-rpm, --max-tpm or --workers to the endpoint's rate limit, or check {self._hint()}"
+        return f"check {self._hint()}"
+
     def _hint(self) -> str:
         """What to check when calls fail, by how the endpoint is given."""
         return f"{'' if self.base_url is None else '--base-url, '}--model and ${self.key_env}"
@@ -719,8 +728,9 @@ class ChatAPIBackend:
             with self._errors_lock:
                 if (thread := self._call_threads.pop(id(messages), None)) is not None:
                     self._thread(thread, -1)
+        ident = id(messages)
         with self._errors_lock:
-            sent, ident = id(messages) in self._went_out, id(messages)
+            sent = ident in self._went_out
             self._went_out.discard(ident)
             return response, self._errors.pop(ident, None), self._finishes.pop(ident, _UNREAD), sent
 
@@ -757,11 +767,7 @@ class ChatAPIBackend:
         self._failed.add(ident)
         self._in_a_row += 1
         if second or self._in_a_row >= self.max_consecutive_failures:
-            limited = error.status == 429 or "RateLimit" in error.name
-            advice = ("raise --max-tpm above the prompt's tokens, or --timeout" if error.name.startswith("not sent")
-                      else f"lower --max-rpm, --max-tpm or --workers to the endpoint's rate limit, or check "
-                      f"{self._hint()}" if limited else f"check {self._hint()}")
-            self._stop(f"{counted(len(self._failed), 'request')} failed ({error}): {advice}; rerun to "
+            self._stop(f"{counted(len(self._failed), 'request')} failed ({error}): {self._advice(error)}; rerun to "
                        "resume")
         else:
             self._resend(request, error)
