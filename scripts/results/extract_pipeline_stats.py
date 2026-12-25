@@ -13,8 +13,9 @@ Numbers collected per dataset:
   ``*_eval_stats.json`` under the best-config run dirs.
 * **CF train interactions** (test split) — the selected CF run's pool, ``splits.train.interactions_total`` from
   the step-0 log JSON (produced by ``scripts/print_split_stats.py``) or, with a train cap, its
-  ``data_details.n_train_interactions_actual`` (no count when the run did not record it), plus the profile
-  interactions it folded in, ``data_details.n_profile_interactions_actual``. Older runs did not record the latter:
+  ``data_details.n_train_interactions_actual`` (no count when the run did not record it), plus the split's
+  profile-interaction rows, ``data_details.n_profile_interactions_actual``: rated or not, including items the model
+  has no factors for (the fold-in uses the rest), as the pool counts every row. Older runs did not record the latter:
   ``splits.test.interactions_profile`` of the step-0 log stands in, marked as an estimate (it also counts the users
   that step 1.1 filtered out for lack of a profile). No count without a selected CF run. A selected run folder
   with several runs is refused (``run_eval_stats``).

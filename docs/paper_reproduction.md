@@ -172,9 +172,10 @@ Fields that change (their values change only as described on this page):
 - Collaborative filtering: `model_kwargs` no longer holds `calculate_training_loss`; `interactions_matrix_shape` counts
   the training users plus the split's users with a profile, not every user of the split (Goodreads History &
   Biography 130,592 instead of 130,606 rows at the 1M cap, Amazon Movies & TV 418,660 instead of 418,670; users
-  without a profile were never scored). `data_details.n_profile_interactions_actual` is new: the rows of the split's
-  profile interactions given to the fold-in, counted before it leaves out the items the model has no factors for (and
-  rows without a positive rating). `scripts/results/extract_pipeline_stats.py` adds it to the training pool.
+  without a profile were never scored). `data_details.n_profile_interactions_actual` is new: the split's
+  profile-interaction rows, rated or not, including items the model has no factors for (the fold-in uses the rated
+  rows of items with factors). `scripts/results/extract_pipeline_stats.py` adds it to the training pool, which also
+  counts every row.
 - The MLP records its pairs file as `train_pairs` instead of `train_eval_points_path`
   (`scripts/results/summarize_best_results.py` reads both).
 - The run log is `<prefix>_eval.log`.
