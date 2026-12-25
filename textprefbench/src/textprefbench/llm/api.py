@@ -1,35 +1,18 @@
 """The Chat Completions backend: an OpenAI(-compatible) or Azure endpoint, through LiteLLM and llm_api_client ([api]
-extra).
+extra). The user-facing rules are in docs/models.md ("API endpoints").
 
-Worker threads send one request per call, so a slow reply holds up no other, and each call is bounded by the timeout.
-One call is one request, to the endpoint shown before sending, never redirected: LiteLLM sends each call through a
-client the backend gives it (PROVIDERS), around an HTTP client of the backend that sends only the first request of a
-call and only to that endpoint, and follows no redirect (`_send_hook`, `_response_hook`). On the thread of a call, no
-other HTTPX client sends anything (`_guard_sends`: LiteLLM sends some calls through a client of its own, which it picks
-per request), and a call that sent no request through the backend's client gives no reply (`_recording`). LiteLLM and
-the OpenAI client are told to make no retries (`ONCE`), and the settings refuse fallbacks. So --max-requests and the
-confirmation count every request sent. The endpoint and the key are bound to the client's call function, so they never
-enter a request dict or the client's history; log lines of LiteLLM, the client and the HTTP libraries that quote the key
-(tracebacks included) show *** instead, for the rest of the process (a call still in flight, or LiteLLM's own background
-logging, may log after `close`). The client logs nothing, and what those libraries log on the threads of a call is
-withheld (`redaction.withhold`): an error of the endpoint, or a debug line, may quote the prompt or the reply.
-
-Three outcomes of a call:
-- a reply (the response has a choice); it is scored only if it ended on its own (`finish_reason`);
-- a refusal: the endpoint answered with an error about this request (the prompt exceeds the model's context, a content
-  policy, or another 4xx not in FAILURE_STATUSES). It becomes a Reply with finish_reason "error" and no text: it uses an
-  attempt and gives no score or profile, so a prompt the endpoint always refuses cannot stop a run. A refusal that may
-  come from the settings (any 4xx but the first two kinds) is held back until a later request with the same settings
-  (first attempts, or attempts with retry_request) gets a reply, or until nothing else is left to send;
-  `max_consecutive_failures` distinct requests of one kind held back with no reply of that kind in between stop the run
-  (a parameter the endpoint refuses, or an endpoint that refuses everything from some point on) and write nothing;
-- a transport failure (no response, a response that cannot be read, a 5xx, the key, the model or the rate limit): no
-  row and no attempt; the request is sent once more after RETRY_DELAY_S. A second failure of one request, or
-  `max_consecutive_failures` failures in a row, stops sending, as does a request or response the HTTP client refuses
-  (a redirect, a second request within a call, another endpoint, another client, a reply with fields of unexpected
-  types: `odd_fields`) or a call that sent none.
-After a stop, once the requests in flight are back and returned, `poll` raises RunStopped naming the last error
-(class and HTTP status, never its message, which may quote the key), and a rerun resumes.
+Invariants: worker threads send one request per call; LiteLLM sends each call through one HTTP client owned by the
+backend, which sends only the first request of a call, only to the endpoint, and follows no redirect; no retries
+(`ONCE`); the key is bound to the call function and redacted from logs. Three outcomes of a call:
+- a reply (the response has a choice), scored only if it ended on its own (`_finish`);
+- a refusal (an error about this request: REFUSALS, or a 4xx not in FAILURE_STATUSES): a Reply with finish_reason
+  "error" and no text, which uses an attempt. A 4xx that may come from the settings is held back until a reply of the
+  same request kind, or until nothing else is left to send; `max_consecutive_failures` held back of one kind stop the
+  run and write nothing;
+- a transport failure: no row and no attempt; sent once more after RETRY_DELAY_S. A second failure of one request,
+  `max_consecutive_failures` in a row, or a request or response the HTTP client refuses, stops sending.
+After a stop, once the calls in flight are back, `poll` raises RunStopped naming the last error by class and HTTP
+status, never its message (it may quote the key); a rerun resumes.
 """
 from __future__ import annotations
 
@@ -178,17 +161,10 @@ def check_api_key_env(base_url: str | None, api_key_env: str) -> None:
 
 
 def to_reply(request: Request, response, answer_after: str = "", raw_finish=_UNREAD) -> Reply | None:
-    """The Reply of a Chat Completions response (LiteLLM's shape); None if it holds no choice (a failure).
-
-    Its finish_reason is "stop" for every natural end of NATURAL_FINISH, else LiteLLM's, unless LiteLLM made "stop" of
-    another reason: then the provider's own, from `raw_finish` (the response body's: None if missing), or None if the
-    body was not read (`_finish`).
-
-    The content and the reasoning the provider returns apart (`reasoning_content`) are kept only as text; token
-    counts only as integers. With `answer_after` (a model that writes an end-of-reasoning marker), the reasoning is
-    joined back to the content at the marker: LiteLLM, and server-side reasoning parsers, split `<think>...</think>`
-    content at the FIRST marker, while the answer is the text after the last one (`parse.split_reply`), so the task
-    splits the whole output itself, as for vLLM.
+    """The Reply of a Chat Completions response (LiteLLM's shape); None if it holds no choice (a failure). Text is
+    kept only as text, token counts only as integers. With `answer_after`, the reasoning the provider split off is
+    joined back to the content at the marker: LiteLLM and server-side parsers split at the FIRST marker, while the
+    answer is the text after the last one (`parse.split_reply`), so the task splits the whole output, as for vLLM.
     """
     try:
         choice = response.choices[0]
@@ -209,9 +185,8 @@ def to_reply(request: Request, response, answer_after: str = "", raw_finish=_UNR
 
 
 def _finish(choice, raw):
-    """The finish reason of a choice: "stop" if the provider's own reason, in the response body (`raw`) or else as
-    LiteLLM kept it, is a natural end (NATURAL_FINISH: LiteLLM maps some of them to "stop", by version); otherwise
-    LiteLLM's, but for its "stop" of another reason: then the body's, or None if the body was not read."""
+    """"stop" if the provider's own reason, in the response body (`raw`) or else as LiteLLM kept it, is a natural end;
+    otherwise LiteLLM's, but for its "stop" of another reason: then the body's, or None if the body was not read."""
     mapped = _text(getattr(choice, "finish_reason", None))
     natural = (mapped != "stop" and mapped in NATURAL_FINISH) if raw is _UNREAD else raw in NATURAL_FINISH
     if natural:
@@ -244,11 +219,10 @@ def _native_finish(body):
 
 def odd_fields(body: bytes) -> list[str] | None:
     """None if serializing a Chat Completions response body as the OpenAI client reads it gives no warning; else the
-    fields of an unexpected type, as "path (JSON type)", where they are known (perhaps none). The client keeps a field
-    of another type than its model declares (text content as a list of parts, an object as tool arguments), and
-    LiteLLM serializes the response within the call, which pydantic warns about, quoting the value: the reply. The
-    fields are those that strict validation refuses, which also names a value that lax validation converts (a number
-    as a string). The values are never shown. A body that is not a JSON object is left to the client."""
+    fields of an unexpected type, as "path (JSON type)", where known (perhaps none), never their values. Refused
+    because LiteLLM serializes the response within the call, and pydantic warns about such a field quoting its value:
+    the reply. Strict validation names the fields, also a value that lax validation converts (a number as a string).
+    A body that is not a JSON object is left to the client."""
     return _odd_fields(_json(body))
 
 
@@ -413,21 +387,12 @@ def _error(error: BaseException) -> _Failure:
 
 
 class ChatAPIBackend:
-    """Asks a Chat Completions endpoint; `start()` makes the client and its worker threads.
+    """Asks a Chat Completions endpoint (docs/models.md); `start()` makes the client and its worker threads.
 
-    `model` is a LiteLLM model id of one of PROVIDERS (`openai/<name>` for an OpenAI-compatible `base_url`). With
-    `base_url`, the key is read from `$<api_key_env>` ("EMPTY" if unset, so that LiteLLM never sends another
-    provider's key from the environment to that host); without it, the provider's own endpoint and key variable
-    (PROVIDERS) are used. `endpoint` ("scheme://host[:port]") is the only one requests go to. `ca_bundle`: the CA
-    certificates that verify the endpoint (default: $SSL_CERT_FILE, else certifi's). Each request is `{"model",
-    "messages", **settings.request}`, with `settings.retry_request` merged over it from the second attempt on, and is
-    sent as configured: no parameter is dropped and no prompt cut. `max_requests` bounds the calls of this backend,
-    failed ones included.
-
-    `flags`: how the messages name the API root and limits, {parameter: option} over FLAGS, for a caller with
-    options of its own.
-    `queue_limit` leaves room for the refusals held back (fewer than `max_consecutive_failures` of each kind), so
-    that they never fill the queue while the runner has requests to send.
+    With `base_url`, the key is read from `$<api_key_env>`, "EMPTY" if unset, so that LiteLLM never sends another
+    provider's key from the environment to that host. `endpoint` is the only one requests go to. `flags`:
+    {parameter: option} over FLAGS, for a caller whose options have other names. `queue_limit` leaves room for the
+    refusals held back, so that they never fill the queue while the runner has requests to send.
     """
 
     name = "api"
@@ -502,20 +467,13 @@ class ChatAPIBackend:
 
     def start(self) -> dict:
         """Make the client (one rate limit for all workers) and start the workers; the session fields: the endpoint,
-        the API root and (Azure) version, which belong to the run's identity (a deployment or model name means a model
-        at that root only), and the client's limits.
+        the API root and (Azure) version, which belong to the run's identity (a model name means a model at that root
+        only), and the client's limits.
 
-        Sets LITELLM_LOCAL_MODEL_COST_MAP to True unless it is set, so that LiteLLM fetches no cost map from the
-        network; refuses to bind a key while `litellm.set_verbose` is on (it prints every call, key included, to
-        stdout), or a key holding white space or control characters (LiteLLM may log it escaped, past the redaction);
-        takes the client's usage tracker off LiteLLM's callbacks (it keeps every response and logs its text), silences
-        the client's logger (it logs failed calls with the endpoint's error, which may quote the prompt; the backend
-        reports each failure itself) and gives the client its token counts (`_count_tokens`). It also sets
-        `litellm.suppress_debug_info`, for the rest of the process: LiteLLM would print a help banner to stdout for
-        every failed call. Pydantic may warn about serializing a response, quoting the reply: the client keeps no
-        history, LiteLLM's logging thread skips the backend's calls (`_after_call`), and LiteLLM's conversion of the
-        response within the call gets no reply with a field of another type than the OpenAI client declares (the HTTP
-        client refuses it: `odd_fields`).
+        Why each step: no cost map from the network (LITELLM_LOCAL_MODEL_COST_MAP); `litellm.set_verbose` prints the
+        key to stdout; a key with white space or control characters may be logged escaped, past the redaction; the
+        usage tracker keeps every response and logs its text; the client's logger and history would quote the prompt
+        or the reply; `suppress_debug_info` (for the rest of the process) stops a help banner on stdout per failure.
         """
         if self._client is not None:
             raise RuntimeError("ChatAPIBackend.start() was called twice")
@@ -553,9 +511,8 @@ class ChatAPIBackend:
                            "timeout_s": self.timeout_s}}
 
     def _check_model(self) -> None:
-        """InputError if LiteLLM would send every call through its Responses API, with a client of its own (by the
-        model's mode in its model map, or a `responses/` model); calls it sends there for their request settings are
-        refused as they are sent (`_guard_sends`)."""
+        """InputError if LiteLLM would send every call through its Responses API, with a client of its own; calls it
+        sends there for their request settings are refused as they are sent (`_guard_sends`)."""
         if (check := getattr(getattr(sys.modules.get("litellm"), "main", None), "responses_api_bridge_check",
                              None)) is None:
             return  # a stand-in client
@@ -616,10 +573,9 @@ class ChatAPIBackend:
         return estimate_tokens(chat)
 
     def close(self) -> None:
-        """Stop the workers, and close the HTTP client once no call is out. Replies of the requests still in flight,
-        and replies back but not returned by `poll`, are dropped (they write nothing); their number is printed, since
-        the endpoint may charge for them. What the client and LiteLLM log from the backend's own threads while those
-        calls are still out is dropped too (`_Quiet`)."""
+        """Stop the workers, and close the HTTP client once no call is out. Replies in flight or not yet returned by
+        `poll` are dropped, and their number printed, since the endpoint may charge for them; so are the records of
+        the backend's threads while those calls are out (`_silenced`)."""
         with self._lock:
             dropped = self._in_flight + len(self._replies)
             self._closed = True
@@ -655,8 +611,7 @@ class ChatAPIBackend:
     # --- workers ---------------------------------------------------------------------------------------------
 
     def _call_kwargs(self) -> dict:
-        """The arguments bound to every call: the endpoint, the key, the timeout of one call, and no retries (`ONCE`).
-        `start` adds the client (`_provider_client`)."""
+        """The arguments bound to every call: the endpoint, the key, the timeout of one call, and no retries."""
         key = os.environ.get(self.key_env) or ("EMPTY" if self.base_url is not None else None)
         if key is None:
             raise InputError(f"--model {self.model} reads its key from ${self.key_env}, which is not set")
@@ -668,8 +623,7 @@ class ChatAPIBackend:
         return {**bound, **ONCE}
 
     def _provider_client(self, bound: dict):
-        """The OpenAI client LiteLLM sends every call through, around the backend's HTTP client: that sends the first
-        request of a call only, to the endpoint only (`_send_hook`), and follows no redirect (`_response_hook`)."""
+        """The OpenAI client LiteLLM sends every call through, around the backend's HTTP client."""
         import httpx
         import openai
 
@@ -686,9 +640,8 @@ class ChatAPIBackend:
         return openai.OpenAI(base_url=bound["api_base"], api_key=bound["api_key"], http_client=http, max_retries=0)
 
     def _send_hook(self, request) -> None:
-        """Before each request of the backend's HTTP client: send it only if it is the first of a call of this
-        backend (LiteLLM sends a request again within a call after some errors of the endpoint) and goes to the
-        endpoint."""
+        """Send a request only if it is the first of a call of this backend (LiteLLM sends one again within a call
+        after some errors of the endpoint) and goes to the endpoint."""
         if getattr(_CALL, "backend", None) is not self:
             _refuse(f"the backend's HTTP client refused a request outside the calls of the backend: check "
                     f"{self._hint()}; rerun to resume")

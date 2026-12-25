@@ -197,9 +197,8 @@ class VLLMBackend:
                 "model_commit": model_commit(self.model, self._options, llm.model_config.hf_config)}
 
     def preflight(self, chats: Iterable[Chat]) -> None:
-        """Refuse prompts longer than max_model_len - max_tokens, which would make vLLM reject a whole batch. With
-        settings.max_prompt_tokens (a profile run, whose prompts are fitted to it with `prompt_tokens`), a context
-        that holds that limit plus max_tokens passes without reading the prompts; a shorter one checks them fitted."""
+        """Refuse prompts longer than max_model_len - max_tokens, which would make vLLM reject a whole batch. Prompts
+        fitted to settings.max_prompt_tokens pass unread when the context holds that limit plus max_tokens."""
         engine = self._engine()
         max_len, max_tokens = engine.model_config.max_model_len, getattr(self._sampling, "max_tokens", None) or 0
         limit = max_len - max_tokens
@@ -246,10 +245,9 @@ class VLLMBackend:
         return len(self._tokenizer.encode(text, add_special_tokens=False)) if text else 0
 
     def prompt_tokens(self, chat: Chat, limit: int | None = None) -> int:
-        """The chat's tokens as the engine renders it. With `limit`, first a cheap bound: a token covers at least one
-        byte (byte-level BPE, or SentencePiece with byte fallback), so a chat has at most its UTF-8 bytes + one per
-        message + the template's own tokens, measured once on one-character messages (templates may leave out empty
-        ones), plus TEMPLATE_MARGIN. The chat is tokenized only when that bound exceeds `limit`."""
+        """The chat's tokens as the engine renders it. With `limit`, first a cheap bound, and the chat is tokenized
+        only when it exceeds `limit`: a token covers at least one byte (byte-level BPE, or SentencePiece with byte
+        fallback), so a chat has at most its UTF-8 bytes + one per message + the template's own tokens."""
         if limit is not None and (overhead := self._overhead(tuple(message["role"] for message in chat))) is not None:
             bound = overhead + len(chat) + sum(len(message["content"].encode()) for message in chat)
             if bound <= limit:
@@ -278,8 +276,9 @@ class VLLMBackend:
                      reasoning_tokens=None, model=None)
 
     def _overhead(self, roles: tuple[str, ...]) -> int | None:
-        """The template's own tokens for messages with these roles, with TEMPLATE_MARGIN; None if the template
-        refuses such messages (then every prompt is tokenized)."""
+        """The template's own tokens for messages with these roles (measured on one-character messages: templates may
+        leave out empty ones), with TEMPLATE_MARGIN; None if the template refuses such messages (then every prompt is
+        tokenized)."""
         if roles not in self._overheads:
             try:
                 self._overheads[roles] = TEMPLATE_MARGIN + chat_tokens(

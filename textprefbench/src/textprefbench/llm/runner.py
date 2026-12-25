@@ -160,15 +160,12 @@ def run(work: Sequence[tuple[Task, RunFolder]], backend_factory: Callable[[], Ba
         steal_lock: bool = False) -> None:
     """Run every (task, shard folder) of one command with one backend session.
 
-    The backend starts only if some key is open; the shards with open keys are locked first, so that a second job
-    on the same shard stops before it loads a model, and read again once locked, so that a shard another job
-    finished meanwhile is left out. The prompts of every shard pass the backend's preflight before any session is
-    saved, so that a refused command claims no run and can be repeated with other settings in the same output folder.
-    Each shard's lock is released once its keys are done. InputError if a task's prompt limit is not that of
-    `settings` (the run would record a limit it did not apply), if the settings the backend sends (its checked copy,
-    `llm.settings.checked`) are not those a shard folder records (`settings` changed after either was made), or if a
-    run folder is not a place for replies (`RunFolder.check_location`). Shard folders are created 0700 and their reply
-    files 0600: replies may quote private text.
+    The backend starts only if some key is open. Shards with open keys are locked first (a second job stops before it
+    loads a model) and read again once locked; every shard's prompts pass the backend's preflight before any session
+    is saved, so a refused command claims no run. InputError if a task's prompt limit is not that of `settings` (the
+    run would record a limit it did not apply), if the settings the backend sends (`llm.settings.checked`) are not
+    those a shard folder records, or if a run folder is not a place for replies (`RunFolder.check_location`). Shard
+    folders are created 0700 and their reply files 0600: replies may quote private text.
     """
     for task, _ in work:
         if (limit := getattr(task, "max_prompt_tokens", 0)) != settings.max_prompt_tokens:

@@ -264,19 +264,12 @@ def _check_tag_rule(lists: list[list[str]], path: Path) -> None:
 
 
 def export(out: Path, dataset: str, split: str, *, bench: Benchmark) -> Path:
-    """Write the profiles of a complete profile run under `out`: `<out>/<dataset>/profiles-<split>.parquet` and
-    `profiles-<split>.json` next to it; returns the Parquet path.
-
-    One row per sampled user with a profile, in sampling order: profile_text = `parse.clean_profile_text` of the
-    answer without leading and trailing white space (the released rule; a reasoning writer's answer starts with the
-    blank lines after its marker), tags, writer_model = the run's model. Users without a profile after all attempts
-    get no row (counted as n_failed in the JSON, with the settings, the writer's weights commit for vLLM writers,
-    the prompt and profiler-input digests, n_users, the package version, and n_fitted and `fitted`: the token counts
-    of the users whose profiler inputs were shortened, in sampling order). Incomplete while a shard has not started
-    or a user has attempts left; InputError if the run sampled its users from other benchmark files than `bench`,
-    or if no user got a profile, or if `out` or the two files would land in the benchmark or its link output (also
-    through a link in `out`), or in a clone of the repository and not ignored by git (`link.tables.check_locations`).
-    The table is checked as ProfileSet checks it before it is written.
+    """Write `<out>/<dataset>/profiles-<split>.parquet` and `.json` of a complete profile run (docs/profiles.md);
+    returns the Parquet path. profile_text is `parse.clean_profile_text` of the stripped answer (a reasoning writer's
+    answer starts with the blank lines after its marker). Incomplete while a shard has not started or a user has
+    attempts left; InputError if the run sampled its users from other benchmark files than `bench`, if no user got a
+    profile, or if the files would land where `link.tables.check_locations` refuses. The table is checked as
+    ProfileSet checks it before it is written.
     """
     from textprefbench.link.tables import check_locations
     from textprefbench.llm.results import checked_inputs, load_parts, recorded_commit, run_sessions

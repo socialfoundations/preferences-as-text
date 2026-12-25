@@ -143,14 +143,10 @@ def _dataset(bench: Benchmark, out: Path, split: str, dataset: str, run: dict, m
 def evaluate(bench: Benchmark, out: Path, split: str, datasets: Sequence[str], *, max_users: int | None = None,
              ties: TieMode = "average", metrics: Sequence[str] = DEFAULT_METRICS,
              export: Path | None = None) -> dict:
-    """{dataset: metrics and counts} of the complete datasets under `out`, in the order of `datasets`.
-
-    `max_users` defaults to the run's; a smaller number evaluates the first users of the run's sample. The run's
-    candidates and sampling order (`identity.PAIR_INPUTS`; for a sample, also the users in that order) must equal
-    the download's. Prints why a dataset is left out; raises InputError for answers that one run cannot have
-    written. `export`: also writes the scores used, `<export>/<dataset>.parquet` (user_id, item_id, score; candidate
-    order); they name users, so `export` is checked before anything is read (`link.tables.check_locations`), as each
-    file is (`fileio.check_private`).
+    """{dataset: metrics and counts} of the complete datasets under `out`, in the order of `datasets`; prints why a
+    dataset is left out. `max_users` defaults to the run's; a smaller number evaluates the first users of its sample.
+    The run's candidates and sampling order (`identity.PAIR_INPUTS`) must equal the download's. `export`: also write
+    the scores used, `<export>/<dataset>.parquet`; they name users, so `export` is checked before anything is read.
     """
     out = Path(out)
     if export is not None:
@@ -303,12 +299,9 @@ def _optional(bench: Benchmark, runs: dict[Path, dict], first: dict[str, dict], 
 
 
 def leaderboard_entry(bench: Benchmark, out: Path, split: str = "test", *, revision: str | None = None) -> dict:
-    """A row of reference_results.json for a complete run: {"settings": {...}, "results": {dataset: {split:
-    {n_users, auc, ndcg@10, mrr}}}}. Every dataset under `out` must be complete (else Incomplete).
-
-    `revision`: the commit of the model's weights, for a vLLM run on a local folder, where the engine records none
-    (a folder of the Hugging Face cache names its own). Without one, the row has no revision and a warning says so.
-    """
+    """A row of reference_results.json for a complete run (Incomplete unless every dataset under `out` is).
+    `revision`: the commit of the weights of a vLLM run on a local folder, where the engine records none (a folder of
+    the Hugging Face cache names its own); without one, the row has no revision and a warning says so."""
     out = Path(out)
     runs = load_runs(out, split, bench=bench)
     if not runs:

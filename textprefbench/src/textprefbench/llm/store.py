@@ -196,15 +196,11 @@ def _check_inputs(out: Path, runs: list[dict], bench: Benchmark | None) -> None:
 
 
 def identity(run: dict, session: dict) -> dict:
-    """What all datasets, shards and sessions of one run have in common. Runs that lack a key of LEGACY_DEFAULTS
-    have its default (a run.json without a scoring rule has the first).
-
-    engine.revision only selects the weights, whose commit is model_commit: a session pinned to the commit the
-    earlier sessions loaded is the same run (the way to finish one after the Hub branch moved). A pinned commit
-    counts as model_commit before the model is loaded, so another commit is refused without loading it. An API run
-    keeps its API root and (Azure) version: a model or deployment name means a model at that root only.
-    A saved session with an endpoint but no API root (written by an earlier textprefbench) has UNRECORDED as its
-    root, so that no started session continues it."""
+    """What all datasets, shards and sessions of one run have in common (a key of LEGACY_DEFAULTS a run lacks has its
+    default). engine.revision only selects the weights, whose commit is model_commit: a session pinned to the commit
+    the earlier sessions loaded continues the run (after the Hub branch moved), and a pinned commit counts before the
+    model is loaded. An API run keeps its API root and version, since a model name means a model at that root only;
+    a saved session without a root (an earlier textprefbench) gets UNRECORDED, which no started session continues."""
     engine = session.get("engine") or {}
     pinned = engine.get("revision")
     commit = session.get("model_commit") or (pinned if isinstance(pinned, str) and COMMIT.fullmatch(pinned)
@@ -415,10 +411,9 @@ class RunFolder:
         write_json_atomic(self.folder / "run.json", {**self.description, "sessions": self.sessions})
 
     def check_location(self) -> None:
-        """InputError unless the run folder may hold replies, which may quote private text: outside the benchmark
-        download, its link output, a cache and the package (if `bench` is given), also the shard folder, which a link
-        or a protected folder inside the run folder could place there, in a clone of the repository only where git
-        ignores it, and with no link from the shard folder out of it (`fileio.check_private`)."""
+        """InputError unless the run folder may hold replies (private text): with `bench`, outside the download, its
+        link output, a cache and the package, the shard folder too (a link or a protected folder could place it
+        there); in a clone of the repository only where git ignores it; no link from the shard folder out of it."""
         if self.bench is not None:
             from textprefbench.link.tables import check_locations, check_outside
 
@@ -430,13 +425,9 @@ class RunFolder:
 
     @contextlib.contextmanager
     def writer(self) -> Iterator[Callable[..., None]]:
-        """Hold the shard's lock and yield `write(row, reasoning, model=None)`, which checks a reply row with
-        `attempts` and appends its reasoning row, then the row itself, each as one line (`check_location` first;
-        the files are 0600 and checked as `fileio.append_private` checks them before either is changed).
-
-        On entry, the partial last lines a killed writer left are cut and the saved rows are read again, so rows
-        written before this process held the lock are counted.
-        """
+        """Hold the shard's lock and yield `write(row, reasoning, model=None)`, which checks a row with `attempts` and
+        appends its reasoning row, then the row (files 0600, both checked before either is changed). On entry, partial
+        last lines a killed writer left are cut and the saved rows read again, so rows written before are counted."""
         self.check_location()
         make_private_dirs(self.folder)  # before the lock, which creates the folder as the umask says
         with (ShardLock(self.folder),
