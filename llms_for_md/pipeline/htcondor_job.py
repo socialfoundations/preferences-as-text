@@ -12,7 +12,7 @@ import shlex
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import htcondor
@@ -22,11 +22,13 @@ from textprefbench import fileio
 from llms_for_md.pipeline import site_config
 from llms_for_md.pipeline.commons import hash_dict
 
-# Default resources of a job
-DEFAULT_JOB_BID = 200            # priority bid; rendered as ``jobprio = bid - 1000``
-DEFAULT_JOB_CPUS = 32            # number of CPUs per job
-DEFAULT_JOB_MEMORY_GB = 500      # GBs of memory
-DEFAULT_JOB_DISK_GB = 400        # GBs of disk space
+# Default resources of a job (scripts/submit_htcondor_jobs.py; a job file's job_* keys override them)
+DEFAULT_JOB_CPUS = 16
+DEFAULT_JOB_MEMORY_GB = 256
+DEFAULT_JOB_DISK_GB = 400        # must fit a whole database copy
+DEFAULT_JOB_BID = 500            # rendered as ``jobprio = bid - 1000``
+DEFAULT_JOB_GPUS = 0
+DEFAULT_JOB_GPU_MEMORY_GB = 70
 
 
 def excluded_nodes() -> tuple[str, ...]:
@@ -46,70 +48,19 @@ class HtcondorJob:
     job_disk_gb: int = DEFAULT_JOB_DISK_GB
     job_bid: int = DEFAULT_JOB_BID
 
-    job_gpus: int = 0
-    job_gpu_memory_gb: int = 70
+    job_gpus: int = DEFAULT_JOB_GPUS
+    job_gpu_memory_gb: int = DEFAULT_JOB_GPU_MEMORY_GB
     job_gpu_cuda_capability: str = "9.0"
 
-    _all_jobs: ClassVar[list["HtcondorJob"]] = []
-
     def __post_init__(self):
-        # Add job to the class-level list
-        self._all_jobs.append(self)
         # Prepend the site's environment string (``$LLMS_FOR_MD_CONDOR_ENVIRONMENT``). HTCondor uses
         # last-write-wins for duplicate keys, so a job's own ``env_vars`` override the site defaults.
         site_env = site_config.get("CONDOR_ENVIRONMENT", "")
         self.env_vars = " ".join(part for part in (site_env, self.env_vars) if part)
 
-    @classmethod
-    def get_all_jobs(cls):
-        return cls._all_jobs
-
-    @classmethod
-    def _quote_value(cls, value: Any) -> str:
-        """Quote a value for HTCondor's new-style arguments syntax.
-
-        Values containing spaces are wrapped in single quotes so HTCondor
-        treats them as a single argument token.
-        """
-        s = str(value)
-        if " " in s or "&" in s:
-            return f"'{s}'"
-        return s
-
-    @classmethod
-    def parse_param(cls, key: str, value: Any) -> str:
-        # A ``None`` value omits the flag entirely (the target script falls
-        # back to its argparse default). This lets a grid axis carry a
-        # ``null`` element, e.g. ``"n_train_interactions": [null, 1000, ...]``,
-        # where ``null`` is the no-cap / full-train job. Mirrors the
-        # ``False``-bool case below, which also renders nothing.
-        if value is None:
-            return ""
-        if isinstance(value, bool):
-            return f"--{key.replace('_', '-')}" if value else ""
-        elif isinstance(value, list):
-            return " ".join(f"--{key.replace('_', '-')} {cls._quote_value(v)}" for v in value)
-        elif isinstance(value, dict):
-            return " ".join(f"--{key.replace('_', '-')} {k}={cls._quote_value(v)}" for k, v in value.items())
-        else:
-            return f"--{key.replace('_', '-')} {cls._quote_value(value)}"
-
-    def __getattr__(self, name: str):
-        if name in self.kwargs:
-            return self.kwargs[name]
-        else:
-            raise AttributeError(f"Attribute '{name}' not found in HtcondorJob.")
-
     def hash(self) -> str:
-        """Generate a hexadecimal hash that uniquely identifies the job's arguments.
-        """
-        # Get hash of the job's arguments
-        kwargs_for_hash = dict(
-            executable_path=self.script_path,
-            **self.kwargs,
-        )
-
-        # These kwargs shouldn't be used to generate a unique hash
+        """A hexadecimal hash of the script and its arguments (results_dir and hash left out)."""
+        kwargs_for_hash = dict(executable_path=self.script_path, **self.kwargs)
         kwargs_for_hash.pop("results_dir", None)
         kwargs_for_hash.pop("hash", None)
 
@@ -119,21 +70,10 @@ class HtcondorJob:
         return asdict(self)
 
     def get_cmd_line_args(self) -> str:
-        """Build the arguments string for HTCondor submission.
-
-        Uses HTCondor's new-style arguments syntax (double-quoted outer string)
-        so that individual values containing spaces can be single-quoted.
-        """
-        parts = [
-            self.parse_param(key, value)
-            for key, value in self.kwargs.items()
-        ]
-        inner = (
-            f"{Path(self.script_path).as_posix()} "
-            + " ".join(p for p in parts if p)
-        )
-        # Wrap in double quotes for HTCondor new-style argument parsing
-        return f'"{inner}"'
+        """`get_argv` in HTCondor's new-style arguments syntax: double-quoted, a token with a space or "&"
+        single-quoted."""
+        return '"' + " ".join(f"'{token}'" if " " in token or "&" in token else token
+                              for token in self.get_argv()) + '"'
 
     def get_argv(self) -> list[str]:
         """The command as an argument vector: script path, then ``--key value`` tokens (no interpreter)."""
@@ -160,14 +100,12 @@ class HtcondorJob:
 
     def get_requirements(self) -> str:
         """The HTCondor ``requirements`` expression: GPU gates, then one exclusion per excluded node."""
-        # Construct job GPU-specific requirements
         requirements = ""
         if self.job_gpus > 0 and self.job_gpu_memory_gb:
             requirements = f"(TARGET.CUDAGlobalMemoryMb > {self.job_gpu_memory_gb * 1_000})"
         if self.job_gpus > 0 and self.job_gpu_cuda_capability is not None:
             requirements += f" && (TARGET.CUDACapability >= {self.job_gpu_cuda_capability})"
 
-        # Avoid the nodes the site excludes
         for node in excluded_nodes():
             if requirements.strip() != "":
                 requirements += " && "
@@ -186,20 +124,13 @@ class HtcondorJob:
                 "Submitting needs the `htcondor` Python bindings. Use --dry-run to print the commands and run "
                 "them by hand or with another scheduler."
             ) from exc
-        # Name/prefix for the scheduler's log files of this job
         logs_root = site_config.logs_dir()
         logs_dir = Path(results_dir) if logs_root is None else logs_root / Path(results_dir).name
         fileio.make_private_dirs(logs_dir)  # job output may quote what the job read
         cluster_job_log_name = (logs_dir / "log.$(Cluster).$(Process)").as_posix()
 
-        # Parse job arguments
         cmd_line_args = self.get_cmd_line_args()
         print(f"cmd_line_args: {cmd_line_args}")
-
-        # GPU gates and node exclusions
-        requirements = self.get_requirements()
-
-        # Construct job description
         job_description_parameters = {
             "executable": f"{sys.executable}",  # correct env for the python executable
             "arguments": cmd_line_args,
@@ -210,11 +141,8 @@ class HtcondorJob:
             "request_memory": f"{self.job_memory_gb}GB",
             "request_disk": f"{self.job_disk_gb}GB",
             "jobprio": f"{self.job_bid - 1000}",
-
-            # GPU requirements
             "request_gpus": f"{self.job_gpus}",
-            "requirements": requirements,
-
+            "requirements": self.get_requirements(),  # GPU gates and node exclusions
             # Environment variables: only those of the site and the job (no variable of the submitter's shell)
             "environment": self.env_vars or "",
         }
@@ -226,19 +154,11 @@ class HtcondorJob:
         if concurrency_limits:
             job_description_parameters["concurrency_limits"] = concurrency_limits
 
-        # Submit job to the htcondor scheduler
-        job_description = htcondor.Submit(job_description_parameters)
-        schedd = htcondor.Schedd()
-        submit_result = schedd.submit(job_description)
-
-        # Save job description parameters to a file.
+        submit_result = htcondor.Schedd().submit(htcondor.Submit(job_description_parameters))
         cluster_id = submit_result.cluster()
         job_description_path = Path(results_dir) / f"job_description.{cluster_id}.json"
         with open(job_description_path, "w") as f:
             json.dump(job_description_parameters, f, indent=4, sort_keys=True)
 
-        logging.info(
-            f"Launched {submit_result.num_procs()} process(es) with "
-            f"cluster-ID={cluster_id}")
-
+        logging.info(f"Launched {submit_result.num_procs()} process(es) with cluster-ID={cluster_id}")
         return submit_result

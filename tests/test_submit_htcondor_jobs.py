@@ -27,145 +27,38 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 
-def test_substitute_placeholders_basic():
+@pytest.mark.parametrize("kwargs, job_hash, changed", [
+    pytest.param({"hidden_size": 16, "learning_rate": 2e-5,
+                  "output_dir": "/path/r{hidden_size}_lr{learning_rate}_{hash}/"}, "abcd1234ef567890",
+                 {"output_dir": "/path/r16_lr2e-05_abcd1234/"}, id="basic"),
+    pytest.param({"output_dir": "/x/{hash}/"}, "0123456789abcdef" * 4, {"output_dir": "/x/01234567/"},
+                 id="truncates_hash_to_8_chars"),
+    pytest.param({"output_dir": "/runs/{hash}/"}, "abcdef0123456789", {"output_dir": "/runs/abcdef01/"},
+                 id="hash_alone"),
+    pytest.param({"plain": "/no/braces/here", "x": 42}, "deadbeef", {}, id="no_template"),
+    # a typo in a placeholder name leaves the template whole, so it shows on disk rather than as a wrong path
+    pytest.param({"hidden_size": 16, "output_dir": "/path/{not_a_kwarg}/"}, "deadbeef", {}, id="unresolved"),
+    pytest.param({"hidden_size": 16, "output_dir": "/path/r{hidden_size}_x{not_a_kwarg}/"}, "deadbeef", {},
+                 id="partial_failure_leaves_template_untouched"),
+    pytest.param({"weird": "{} unresolved positional"}, "deadbeef", {}, id="empty_braces_positional_index"),
+    pytest.param({"rank": 16, "epochs": 1.0, "modules": ["q", "k"], "thinking": False, "missing": None,
+                  "output_dir": "/x/r{rank}/"}, "deadbeef", {"output_dir": "/x/r16/"}, id="non_string_values_skipped"),
+    pytest.param({"a": "open{ only", "b": "close} only", "c": "neither"}, "deadbeef", {}, id="only_one_brace"),
+    pytest.param({"rank": 16, "a": "/a/r{rank}/", "b": "/b/r{rank}/"}, "deadbeef", {"a": "/a/r16/", "b": "/b/r16/"},
+                 id="templates_resolve_against_the_original_values"),
+    pytest.param({"rank": 16, "output_dir": "/x/r{rank}_{hash}/"}, "deadbeefcafe1234",
+                 {"output_dir": "/x/r16_deadbeef/"}, id="idempotent"),
+])
+def test_substitute_placeholders(kwargs, job_hash, changed):
+    """{kwarg} and {hash} (8 characters) placeholders of string values are filled in; a template that cannot be
+    (an unknown name, `{}`) stays whole. A second call, with another hash, changes nothing."""
     import submit_htcondor_jobs as mod
 
-    kwargs = {
-        "hidden_size": 16,
-        "learning_rate": 2e-5,
-        "output_dir": "/path/r{hidden_size}_lr{learning_rate}_{hash}/",
-    }
-    mod._substitute_placeholders(kwargs, job_hash="abcd1234ef567890")
-    assert kwargs["output_dir"] == "/path/r16_lr2e-05_abcd1234/"
-    # Non-templated kwargs are untouched.
-    assert kwargs["hidden_size"] == 16
-    assert kwargs["learning_rate"] == 2e-5
-
-
-def test_substitute_placeholders_truncates_hash_to_8_chars():
-    import submit_htcondor_jobs as mod
-
-    kwargs = {"output_dir": "/x/{hash}/"}
-    mod._substitute_placeholders(kwargs, job_hash="0123456789abcdef" * 4)
-    assert kwargs["output_dir"] == "/x/01234567/"
-
-
-def test_substitute_placeholders_leaves_no_template_strings_unchanged():
-    import submit_htcondor_jobs as mod
-
-    kwargs = {"plain": "/no/braces/here", "x": 42}
-    mod._substitute_placeholders(kwargs, job_hash="deadbeef")
-    assert kwargs == {"plain": "/no/braces/here", "x": 42}
-
-
-def test_substitute_placeholders_unresolved_placeholder_left_alone():
-    """A typo in a placeholder name produces a KeyError at format time,
-    which the helper swallows. The original templated string survives
-    unchanged so the missing substitution shows up at the filesystem level
-    (`/path/{not_a_kwarg}/...`) rather than as a silently-wrong path."""
-    import submit_htcondor_jobs as mod
-
-    kwargs = {"hidden_size": 16, "output_dir": "/path/{not_a_kwarg}/"}
-    mod._substitute_placeholders(kwargs, job_hash="deadbeef")
-    assert kwargs["output_dir"] == "/path/{not_a_kwarg}/"
-
-
-def test_substitute_placeholders_partial_failure_leaves_template_untouched():
-    """If even one placeholder in the string is unresolvable, str.format
-    raises before substituting any others. The whole string is preserved
-    verbatim — we don't get a half-substituted string."""
-    import submit_htcondor_jobs as mod
-
-    kwargs = {
-        "hidden_size": 16,
-        "output_dir": "/path/r{hidden_size}_x{not_a_kwarg}/",
-    }
-    mod._substitute_placeholders(kwargs, job_hash="deadbeef")
-    assert kwargs["output_dir"] == "/path/r{hidden_size}_x{not_a_kwarg}/"
-
-
-def test_substitute_placeholders_empty_braces_treated_as_positional_index():
-    """`{}` in str.format consumes positional args; format() with only
-    kwargs raises IndexError, which we swallow. Verifies the IndexError
-    branch of the except clause."""
-    import submit_htcondor_jobs as mod
-
-    kwargs = {"weird": "{} unresolved positional"}
-    mod._substitute_placeholders(kwargs, job_hash="deadbeef")
-    assert kwargs["weird"] == "{} unresolved positional"
-
-
-def test_substitute_placeholders_non_string_values_skipped():
-    """Numbers, lists, bools, None are skipped — only strings can carry
-    templates. Guards against TypeError from .format on a non-string."""
-    import submit_htcondor_jobs as mod
-
-    kwargs = {
-        "rank": 16,
-        "epochs": 1.0,
-        "modules": ["q", "k"],
-        "thinking": False,
-        "missing": None,
-        "output_dir": "/x/r{rank}/",
-    }
-    mod._substitute_placeholders(kwargs, job_hash="deadbeef")
-    assert kwargs["rank"] == 16
-    assert kwargs["epochs"] == 1.0
-    assert kwargs["modules"] == ["q", "k"]
-    assert kwargs["thinking"] is False
-    assert kwargs["missing"] is None
-    assert kwargs["output_dir"] == "/x/r16/"
-
-
-def test_substitute_placeholders_only_one_brace_skipped():
-    """The `"{" in v and "}" in v` guard short-circuits before .format,
-    avoiding spurious ValueError from unbalanced braces."""
-    import submit_htcondor_jobs as mod
-
-    kwargs = {"a": "open{ only", "b": "close} only", "c": "neither"}
-    mod._substitute_placeholders(kwargs, job_hash="deadbeef")
-    assert kwargs["a"] == "open{ only"
-    assert kwargs["b"] == "close} only"
-    assert kwargs["c"] == "neither"
-
-
-def test_substitute_placeholders_self_reference_uses_pre_substitution_value():
-    """template_vars is built before iteration starts, so a kwarg's template
-    is resolved against the *original* sibling values — even if a sibling
-    is later overwritten in the same call. This determinism matters for
-    grid sweeps where multiple templated paths might depend on each other."""
-    import submit_htcondor_jobs as mod
-
-    kwargs = {
-        "rank": 16,
-        "a": "/a/r{rank}/",
-        "b": "/b/r{rank}/",
-    }
-    mod._substitute_placeholders(kwargs, job_hash="deadbeef")
-    assert kwargs["a"] == "/a/r16/"
-    assert kwargs["b"] == "/b/r16/"
-
-
-def test_substitute_placeholders_hash_alone():
-    import submit_htcondor_jobs as mod
-
-    kwargs = {"output_dir": "/runs/{hash}/"}
-    mod._substitute_placeholders(kwargs, job_hash="abcdef0123456789")
-    assert kwargs["output_dir"] == "/runs/abcdef01/"
-
-
-def test_substitute_placeholders_idempotent_after_substitution():
-    """Calling the helper a second time on already-substituted kwargs is
-    a no-op (no remaining placeholders). Guards against any future caller
-    that runs the substitution again."""
-    import submit_htcondor_jobs as mod
-
-    kwargs = {"rank": 16, "output_dir": "/x/r{rank}_{hash}/"}
-    mod._substitute_placeholders(kwargs, job_hash="deadbeefcafe1234")
-    expected = "/x/r16_deadbeef/"
-    assert kwargs["output_dir"] == expected
+    expected = {**kwargs, **changed}
+    mod._substitute_placeholders(kwargs, job_hash=job_hash)
+    assert kwargs == expected
     mod._substitute_placeholders(kwargs, job_hash="00000000ffff1111")
-    assert kwargs["output_dir"] == expected
+    assert kwargs == expected
 
 
 # ---------------------------------------------------------------------------
@@ -348,8 +241,20 @@ def test_shell_command_and_htcondor_arguments_agree():
         "eval_params": {"a": "b c", "n": 3}, "name": "plain"})
     condor_arguments = job.get_cmd_line_args()
     assert condor_arguments.startswith('"') and condor_arguments.endswith('"')
+    assert "--category 'Movies & TV'" in condor_arguments and "--eval-params 'a=b c'" in condor_arguments
     assert shlex.split(condor_arguments[1:-1]) == job.get_argv()
     assert shlex.split(job.get_shell_command(python="python3")) == ["python3", *job.get_argv()]
+
+
+def test_a_none_value_omits_its_flag():
+    """A JSON null (the uncapped job of a grid axis such as "n_train_interactions": [null, 1000]) renders no flag,
+    never the string 'None', which the script's type=int would refuse; a value renders its flag."""
+    from llms_for_md.pipeline.htcondor_job import HtcondorJob
+
+    job = HtcondorJob(script_path="/x/run.py", kwargs={"n_train_interactions": None, "seed": 123})
+    assert job.get_argv() == ["/x/run.py", "--seed", "123"] and "None" not in job.get_cmd_line_args()
+    capped = HtcondorJob(script_path="/x/run.py", kwargs={"n_train_interactions": 1000})
+    assert capped.get_cmd_line_args() == '"/x/run.py --n-train-interactions 1000"'
 
 
 def test_excluded_nodes_for_cpu_and_gpu_jobs(monkeypatch):
