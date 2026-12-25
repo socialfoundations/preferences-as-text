@@ -1263,6 +1263,20 @@ def test_a_redirect_is_not_followed(sends, model, status):
     assert [host for _, host, _ in sends.made] == [urlsplit(backend.endpoint).hostname]
 
 
+def test_a_request_the_client_does_not_send_is_not_counted(sends):
+    """A prompt above --max-tpm is refused by the preflight; sent anyway, the client never sends it: it uses none of
+    --max-requests, and the run stops naming the token limit."""
+    backend = _start(sends, MODEL, base_url="https://api.example.org/v1", max_requests=1, max_tpm=10, timeout_s=1)
+    chat = [{"role": "user", "content": "a" * 100}]
+    with pytest.raises(InputError, match=re.escape("1 prompt exceeds --max-tpm (10 tokens; longest prompt about 23)")):
+        backend.preflight([chat, [{"role": "user", "content": "a"}]])
+    backend.submit([Request(("u", "i"), chat, 1)])
+    with pytest.raises(RunStopped, match=re.escape("1 request failed (not sent: a request above --max-tpm")):
+        drain(backend)
+    backend.close()
+    assert sends.made == [] and backend._sent == 0
+
+
 def test_a_request_to_another_endpoint_is_not_sent(sends):
     """The backend's HTTP client sends a call's request to the endpoint only, and nothing outside a call."""
     import httpx

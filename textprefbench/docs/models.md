@@ -92,16 +92,18 @@ Settings for API models live in `textprefbench/llm/models/api/`. `default.toml` 
 whole reply as the answer (providers return the reasoning apart, or not at all). The client sends each request as
 configured: it drops no parameter and cuts no prompt (`profile` shortens profiler inputs over `max_prompt_tokens`,
 100,000, before they reach it: [long profiler inputs](profiles.md#long-profiler-inputs)). `--workers` (16) requests
-run at once, within `--max-rpm` (500) and `--max-tpm` (2,000,000; prompt tokens are estimated as UTF-8 bytes / 4.4); a
-request that fails in transport is sent again once after 10 s, and two failures of one request or 20 in a row stop the
-run. A rerun resumes. `--timeout` (600 s) bounds one request, `--max-requests` all of them, resends included: LiteLLM
-and the OpenAI client make no retries or fallbacks of their own, and settings that would add them (`max_retries`,
-`num_retries`, `fallbacks`, ...) are refused, as are LiteLLM's `mock_*` options, which answer without sending the
-request, options that send it to another model or provider than `--model` (`deployment_id`, `custom_llm_provider`),
-and `stream`. Models that LiteLLM sends through the Responses API whatever the request (such as `o1-pro`, or
-`openai/responses/<name>`) are refused before the run. Only a reply whose finish reason, as the endpoint wrote it in
-the response (`finish_reason`), is a natural end (`stop`, or an equivalent such as `end_turn`) is scored or gives
-tags; `length`, `error`, or a missing or null reason is not, even though LiteLLM reports some of these as `stop`.
+run at once, within `--max-rpm` (500) and `--max-tpm` (2,000,000; prompt tokens are estimated as UTF-8 bytes / 4.4; a
+longer prompt is refused before the run); a request that fails in transport is sent again once after 10 s, and two
+failures of one request or 20 in a row stop the run. A rerun resumes. `--timeout` (600 s) bounds one request,
+`--max-requests` the requests sent, resends included (a request the client holds back for the rate limits is not
+sent): LiteLLM and the OpenAI client make no retries or fallbacks of their own, and settings that would add them
+(`max_retries`, `num_retries`, `fallbacks`, ...) are refused, as are LiteLLM's `mock_*` options, which answer without
+sending the request, options that send it to another model or provider than `--model` (`deployment_id`,
+`custom_llm_provider`), and `stream`. Models that LiteLLM sends through the Responses API whatever the request (such
+as `o1-pro`, or `openai/responses/<name>`) are refused before the run. Only a reply whose finish reason, as the
+endpoint wrote it in the response (`finish_reason`), is a natural end (`stop`, or an equivalent such as `end_turn`) is
+scored or gives tags; `length`, `error`, or a missing or null reason is not, even though LiteLLM reports some of these
+as `stop`.
 
 Before the first request, `run` and `profile` print the most requests they can send (open pairs or users times the
 attempts left, and at most twice as many calls with the resends after transport failures, or `--max-requests`) and

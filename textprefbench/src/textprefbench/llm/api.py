@@ -365,13 +365,14 @@ class ChatAPIBackend:
         self._delayed: list[tuple[float, int, Request]] = []  # heap of (when to send again, order, request)
         self._order = itertools.count()
         self._replies: list[Reply] = []  # back from the endpoint, not yet returned by poll
-        self._pending = self._in_flight = self._sent = self._in_a_row = 0
+        self._pending = self._in_flight = self._sent = self._in_a_row = 0  # _sent: requests that went out
         self._failed: set[tuple[tuple[str, ...], int]] = set()  # (key, attempt) of requests whose last call failed
         self._held: list[tuple[bool, Reply]] = []  # refusals that may come from the settings: (retry kind, reply)
         # request kind (False: first attempts, True: retry_request) -> keys refused since the last reply of that kind
         self._refused: dict[bool, set[tuple[str, ...]]] = {}
         self._errors: dict[int, _Failure] = {}  # id(messages) -> error of a call in flight
         self._finishes: dict[int, object] = {}  # id(messages) -> finish reason in the response body (`_keep_finish`)
+        self._went_out: set[int] = set()  # id(messages) of the calls in flight whose request was sent
         self._errors_lock = threading.Lock()
         # Threads that may log about this backend's calls: {thread ident: number of calls or workers it runs}
         self._threads: collections.Counter[int] = collections.Counter()
@@ -447,9 +448,13 @@ class ChatAPIBackend:
                              "does not use: choose a chat model")
 
     def preflight(self, chats: Iterable[Chat]) -> None:
-        """Nothing to check: the endpoint's tokenizer is unknown here, and a prompt it refuses settles as a reply
+        """Refuse prompts above --max-tpm (by `estimate_tokens`, as the client counts them), which the client never
+        sends. Nothing else: the endpoint's tokenizer is unknown here, and a prompt it refuses settles as a reply
         without text."""
-        return None
+        if over := [tokens for chat in chats if (tokens := estimate_tokens(chat)) > self.max_tpm]:
+            raise InputError(f"{counted(len(over), 'prompt')} {'exceeds' if len(over) == 1 else 'exceed'} --max-tpm "
+                             f"({self.max_tpm} tokens; longest prompt about {max(over)}), which the client never "
+                             "sends: raise --max-tpm")
 
     def submit(self, requests: Sequence[Request]) -> None:
         """Queue requests for the workers (after a stop they stay queued, and `poll` reports the stop)."""
@@ -613,6 +618,8 @@ class ChatAPIBackend:
                         "request through the backend's HTTP client, so LiteLLM may have sent it past the checks of "
                         "that client: check --model and the request settings (--set request.*)")
             with lock:
+                if _CALL.sent:
+                    self._went_out.add(ident)
                 if stop is not None or failure is not None:
                     errors[ident] = failure if stop is None else _Failure(stop, None, "stop")
                 else:
@@ -633,11 +640,12 @@ class ChatAPIBackend:
         try:
             while (request := self._next()) is not None:
                 try:
-                    response, error, finish = self._send(request)
-                except Exception as raised:  # never lose a request: a failure of this call
-                    response, error, finish = None, _Failure(type(raised).__name__, None, "failed"), _UNREAD
+                    response, error, finish, sent = self._send(request)
+                except Exception as raised:  # never lose a request: a failure of this call, which may have sent it
+                    response, error, finish, sent = None, _Failure(type(raised).__name__, None, "failed"), _UNREAD, True
                 with self._lock:
                     self._in_flight -= 1
+                    self._sent += sent
                     try:
                         if not self._closed:
                             self._settle(request, response, error, finish)
@@ -649,29 +657,31 @@ class ChatAPIBackend:
                 self._thread(threading.get_ident(), -1)
 
     def _next(self) -> Request | None:
-        """The next request to send, counted as sent and in flight; waits while there is none. None once closed."""
+        """The next request to send, counted in flight; waits while there is none. None once closed. --max-requests
+        counts the requests sent and those in flight (which may send theirs): a call that sent nothing (the client
+        did not make it) frees its place."""
         with self._lock:
             while not self._closed:
                 now = time.monotonic()
                 while self._delayed and self._delayed[0][0] <= now:
                     self._ready.append(heapq.heappop(self._delayed)[2])
                 if self._ready and self._stopped is None:
-                    if self.max_requests is None or self._sent < self.max_requests:
-                        self._sent += 1
+                    if self.max_requests is None or self._sent + self._in_flight < self.max_requests:
                         self._in_flight += 1
                         return self._ready.popleft()
-                    self._stop(f"--max-requests reached ({counted(self.max_requests, 'request')} sent); rerun "
-                               "to resume")
+                    if not self._in_flight:
+                        self._stop(f"--max-requests reached ({counted(self._sent, 'request')} sent); rerun to "
+                                   "resume")
                 wait = self._delayed[0][0] - now if self._delayed and self._stopped is None else None
                 self._lock.wait(wait)
         return None
 
-    def _send(self, request: Request) -> tuple[Any, _Failure | None, object]:
+    def _send(self, request: Request) -> tuple[Any, _Failure | None, object, bool]:
         """One call: (the response or None if it failed, the error the call raised or None, the finish reason in the
-        response body or _UNREAD). The client's history is emptied after each call."""
+        response body or _UNREAD, whether its request was sent). The client's history is emptied after each call."""
         client = self._client
         if client is None:  # closed meanwhile
-            return None, None, _UNREAD
+            return None, None, _UNREAD, False
         messages = list(request.chat)  # its own list: the id that finds the call's error
         payload = {"model": self.model, "messages": messages, **self._settings.request,
                    **(self._settings.retry_request if request.attempt > 1 else {})}
@@ -687,7 +697,9 @@ class ChatAPIBackend:
                 if (thread := self._call_threads.pop(id(messages), None)) is not None:
                     self._thread(thread, -1)
         with self._errors_lock:
-            return response, self._errors.pop(id(messages), None), self._finishes.pop(id(messages), _UNREAD)
+            sent, ident = id(messages) in self._went_out, id(messages)
+            self._went_out.discard(ident)
+            return response, self._errors.pop(ident, None), self._finishes.pop(ident, _UNREAD), sent
 
     def _settle(self, request: Request, response, error, finish=_UNREAD) -> None:
         """Keep the reply of a call, or the refusal, or send a failed request again later, or stop (the caller holds
@@ -722,9 +734,10 @@ class ChatAPIBackend:
         self._failed.add(ident)
         self._in_a_row += 1
         if second or self._in_a_row >= self.max_consecutive_failures:
-            limited = error.status == 429 or "RateLimit" in error.name or error.name.startswith("not sent")
-            advice = (f"lower --max-rpm, --max-tpm or --workers to the endpoint's rate limit, or check {self._hint()}"
-                      if limited else f"check {self._hint()}")
+            limited = error.status == 429 or "RateLimit" in error.name
+            advice = ("raise --max-tpm above the prompt's tokens, or --timeout" if error.name.startswith("not sent")
+                      else f"lower --max-rpm, --max-tpm or --workers to the endpoint's rate limit, or check "
+                      f"{self._hint()}" if limited else f"check {self._hint()}")
             self._stop(f"{counted(len(self._failed), 'request')} failed ({error}): {advice}; rerun to "
                        "resume")
         else:
@@ -749,7 +762,7 @@ class ChatAPIBackend:
     def _resend(self, request: Request, error: _Failure) -> None:
         """Send a failed request again after RETRY_DELAY_S (the caller holds the lock); the warning is left out once
         --max-requests is used up, as the run then stops instead."""
-        if self.max_requests is None or self._sent < self.max_requests:
+        if self.max_requests is None or self._sent + self._in_flight < self.max_requests:
             print(f"textprefbench: warning: a request failed ({error}); sending it again in {RETRY_DELAY_S:g} s",
                   file=sys.stderr, flush=True)
         heapq.heappush(self._delayed, (time.monotonic() + RETRY_DELAY_S, next(self._order), request))
