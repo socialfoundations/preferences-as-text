@@ -4,6 +4,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import stat
 import sys
 
@@ -233,6 +234,29 @@ def test_collect_marks_selections_by_another_metric_or_partial(root, tmp_path, c
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_select_refuses_a_named_pipe_at_selected_json_without_blocking(root, tmp_path, capsys):
+    """Reading the earlier selection from a pipe would wait for a writer forever (bounded here by an alarm): `tune
+    select` refuses it at once, before the fit."""
+    common = ["--data", root, "--method", "popularity", "--out", tmp_path / "study", "--dataset", "amazon_x"]
+    assert textprefbench(capsys, "tune", "fit", "--all", *common)[0] == 0
+    pipe = tmp_path / "study" / "popularity" / "amazon_x" / "selected.json"
+    os.mkfifo(pipe)
+
+    def expired(*_):
+        raise TimeoutError("blocked on selected.json")
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(10)
+    try:
+        code, _, err = textprefbench(capsys, "tune", "select", *common)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+    assert code == 2 and f"{pipe} is not a file" in err and stat.S_ISFIFO(os.lstat(pipe).st_mode), err
+    assert not list((tmp_path / "study" / "popularity" / "amazon_x").glob("test*"))
+
+
 def test_tags_go_only_to_private_folders(root, tmp_path, capsys, fake_embedder):
     """Tags of own profiles may quote private text: in a clone of the repository, an --out that git does not ignore
     is refused before the embedder loads, and by `tags.derive`; new folders are 0700."""

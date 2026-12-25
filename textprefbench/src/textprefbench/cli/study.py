@@ -337,12 +337,13 @@ def _other_cap_only(grid, dataset: str, grids: list, fitted: dict) -> bool:
 
 
 def _earlier_selection(path: Path) -> dict | None:
-    """The `tune.selection` of an existing selected.json; None if there is none (or it is not one)."""
+    """The `tune.selection` of an existing selected.json; None if there is none (or it is not one). InputError if
+    it is no file (a named pipe, say), before the fit."""
     from textprefbench import tune
 
     try:
-        return tune.selection(json.loads(path.read_text(encoding="utf-8")))
-    except (OSError, ValueError, KeyError, TypeError):
+        return tune.selection(fileio.read_json(path, "choose another --out"))
+    except (KeyError, TypeError):
         return None
 
 
