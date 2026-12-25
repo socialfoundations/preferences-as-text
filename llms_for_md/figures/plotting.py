@@ -68,12 +68,18 @@ DATASET_RESULTS_SUBDIRS: dict[str, Path] = {
     "amazon_digital_music_test": Path("amazon_Digital_Music_gpt-5/test/all-selected-models_sel-auc"),
 }
 
-DEFAULT_PRETTY_MODEL_NAMES: dict[str, str] = {
-    "RandomClassifier": "Random",
-    "PopularityClassifier": "Popularity",
+# Labels of the baseline classifiers, also in ensemble names and the palette.
+CLASS_LABELS: dict[str, str] = {
     "CollaborativeFilteringClassifier": "Interactions",
     "TabularClassifier": "Unsupervised Tabular",
     "SupervisedTabularClassifier": "Categorical",
+}
+# Key of the LLM classifier in a bundle: runs of any class ending with it are mapped to it.
+LLM_KEY = "UserItemInteractionLLMClassifier"
+DEFAULT_PRETTY_MODEL_NAMES: dict[str, str] = {
+    "RandomClassifier": "Random",
+    "PopularityClassifier": "Popularity",
+    **CLASS_LABELS,
 }
 DEFAULT_MODEL_LINESTYLES: dict[str, str] = {
     "Text": "-",
@@ -336,17 +342,6 @@ def resolve_results_base_dir(results_base_dir: str | Path | None = None) -> Path
     return base_dir.expanduser().resolve()
 
 
-def get_dataset_results_subdirs() -> dict[str, Path]:
-    """Return the known dataset -> subdirectory mapping.
-
-    Returns
-    -------
-    dict[str, pathlib.Path]
-        Mapping from dataset keys to subdirectories under the results base.
-    """
-    return dict(DATASET_RESULTS_SUBDIRS)
-
-
 def configure_results_layout(
     *,
     results_root: str | Path | None = None,
@@ -419,12 +414,11 @@ def resolve_results_dir(dataset_name: str | Path, *, results_base_dir: str | Pat
             candidate = base_dir / candidate
         return candidate.resolve()
 
-    subdirs = get_dataset_results_subdirs()
-    if dataset_name not in subdirs:
-        available = ", ".join(sorted(subdirs.keys()))
+    if dataset_name not in DATASET_RESULTS_SUBDIRS:
+        available = ", ".join(sorted(DATASET_RESULTS_SUBDIRS.keys()))
         raise ValueError(f"Unknown dataset '{dataset_name}'. Available keys: {available}")
 
-    return (base_dir / subdirs[dataset_name]).resolve()
+    return (base_dir / DATASET_RESULTS_SUBDIRS[dataset_name]).resolve()
 
 
 def infer_data_name_from_results_dir(results_root_dir: Path) -> str:
@@ -462,22 +456,6 @@ def infer_data_name_from_results_dir(results_root_dir: Path) -> str:
             return "amazon_digital_music"
         return "amazon"
     raise ValueError(f"Could not infer dataset name from '{results_root_dir.as_posix()}'")
-
-
-def get_dataset_display_name(dataset_name: str) -> str:
-    """Return a human-readable dataset name.
-
-    Parameters
-    ----------
-    dataset_name : str
-        Dataset key, e.g. "goodreads_fantasy".
-
-    Returns
-    -------
-    str
-        Human-readable dataset label.
-    """
-    return dataset_name
 
 
 def resolve_images_dir(
@@ -526,54 +504,14 @@ def resolve_images_dir(
         imgs_dir = imgs_base / rel
     except ValueError:
         # results_root_dir is not under the results base — fall back
-        dataset_name = infer_data_name_from_results_dir(results_root_dir)
-        display_name = get_dataset_display_name(dataset_name)
-        imgs_dir = imgs_base / display_name
+        imgs_dir = imgs_base / infer_data_name_from_results_dir(results_root_dir)
 
     if create:
         imgs_dir.mkdir(parents=True, exist_ok=True)
     return imgs_dir
 
 
-def _find_single_file(parent_dir: Path, pattern: str) -> Path:
-    """Find exactly one file that matches a glob pattern.
-
-    Parameters
-    ----------
-    parent_dir : pathlib.Path
-        Directory to search in.
-    pattern : str
-        Glob pattern to match files.
-
-    Returns
-    -------
-    pathlib.Path
-        The single matched file path.
-
-    Raises
-    ------
-    FileNotFoundError
-        If no matching file is found.
-    RuntimeError
-        If more than one matching file is found.
-    """
-    matches = sorted(parent_dir.glob(pattern))
-    if not matches:
-        raise FileNotFoundError(f"No files matching '{pattern}' in {parent_dir.as_posix()}")
-    if len(matches) > 1:
-        raise RuntimeError(
-            f"Multiple files matching '{pattern}' in {parent_dir.as_posix()}: "
-            f"{[m.name for m in matches]}"
-        )
-    return matches[0]
-
-
-def find_and_parse_result_files(
-    root_dir: Path,
-    *,
-    eval_stats_pattern: str = "**/*eval_stats.json",
-    predictions_pattern: str = "*_predictions.csv",
-) -> list[dict]:
+def find_and_parse_result_files(root_dir: Path) -> list[dict]:
     """Find and load all eval stats files under a directory: of a selection folder, the run each of its run folders
     holds directly (`selected_eval_stats`); of any other, every one below it.
 
@@ -581,10 +519,6 @@ def find_and_parse_result_files(
     ----------
     root_dir : pathlib.Path
         Root directory to search.
-    eval_stats_pattern : str, default="**/*eval_stats.json"
-        Glob pattern for evaluation stats files.
-    predictions_pattern : str, default="*_predictions.csv"
-        Glob pattern for predictions CSV files in the same folder.
 
     Returns
     -------
@@ -612,8 +546,7 @@ def find_and_parse_result_files(
             result_dict = json.load(f)
 
         try:
-            preds_path = (find_predictions_csv(file_path) if predictions_pattern == "*_predictions.csv"
-                          else _find_single_file(file_path.parent, predictions_pattern))
+            preds_path = find_predictions_csv(file_path)
             result_dict["predictions_path"] = str(preds_path) if preds_path is not None else None
         except FileNotFoundError:
             result_dict["predictions_path"] = None
@@ -841,7 +774,7 @@ def infer_eval_split(model_results: Mapping[str, dict]) -> str | None:
 def infer_llm_model_details(
     model_results: Mapping[str, dict],
     *,
-    llm_key_substring: str = "UserItemInteractionLLMClassifier",
+    llm_key_substring: str = LLM_KEY,
 ) -> tuple[str | None, str | None]:
     """Infer the LLM model key and label from model results.
 
@@ -869,9 +802,6 @@ def infer_llm_model_details(
 def normalize_llm_model_keys(
     model_results: Mapping[str, dict],
     model_preds: Mapping[str, pd.DataFrame],
-    *,
-    llm_key_suffix: str = "UserItemInteractionLLMClassifier",
-    canonical_key: str = "UserItemInteractionLLMClassifier",
 ) -> tuple[dict[str, dict], dict[str, pd.DataFrame]]:
     """Normalize LLM model keys to a canonical name.
 
@@ -881,17 +811,14 @@ def normalize_llm_model_keys(
         Mapping from model name to stats dictionary.
     model_preds : mapping
         Mapping from model name to predictions DataFrame.
-    llm_key_suffix : str, default="UserItemInteractionLLMClassifier"
-        Suffix used to identify LLM classifier keys.
-    canonical_key : str, default="UserItemInteractionLLMClassifier"
-        Canonical key to assign to the matched LLM classifier.
 
     Returns
     -------
     tuple[dict[str, dict], dict[str, pandas.DataFrame]]
         Updated mappings with the canonical LLM key applied.
     """
-    llm_candidates = [key for key in model_results if key.endswith(llm_key_suffix)]
+    canonical_key = LLM_KEY
+    llm_candidates = [key for key in model_results if key.endswith(LLM_KEY)]
     if not llm_candidates:
         return dict(model_results), dict(model_preds)
 
@@ -947,7 +874,6 @@ def _dedupe_for_merge(
     df: pd.DataFrame,
     *,
     key_cols: Sequence[str],
-    keep: str = "last",
 ) -> pd.DataFrame:
     """Deduplicate predictions to one row per key for 1:1 merges.
 
@@ -957,15 +883,13 @@ def _dedupe_for_merge(
         Predictions DataFrame.
     key_cols : sequence of str
         Columns that form the unique key.
-    keep : str, default="last"
-        Which duplicate to keep ('first' or 'last').
 
     Returns
     -------
     pandas.DataFrame
         Deduplicated DataFrame.
     """
-    df = df.sort_values(list(key_cols)).drop_duplicates(subset=list(key_cols), keep=keep)
+    df = df.sort_values(list(key_cols)).drop_duplicates(subset=list(key_cols), keep="last")
     return df.reset_index(drop=True)
 
 
@@ -973,7 +897,6 @@ def create_ensemble_predictions(
     model_preds: Mapping[str, pd.DataFrame],
     model_keys: Sequence[str],
     *,
-    ensemble_name: str,
     key_cols: Sequence[str] = DEFAULT_ENSEMBLE_KEY_COLS,
 ) -> pd.DataFrame:
     """Create ensemble predictions by averaging scores from multiple models.
@@ -984,8 +907,6 @@ def create_ensemble_predictions(
         Mapping from model name to predictions DataFrame.
     model_keys : sequence of str
         Model keys to include in the ensemble.
-    ensemble_name : str
-        Name for the resulting ensemble.
     key_cols : sequence of str, default=("user_id", "item_id", "num_profile_interactions")
         Columns that form the unique key for merging.
 
@@ -1049,12 +970,8 @@ def _get_short_model_label(
     str
         Short label (e.g., "Text", "Interactions", "Categorical").
     """
-    if model_key == "CollaborativeFilteringClassifier":
-        return "Interactions"
-    if model_key == "SupervisedTabularClassifier":
-        return "Categorical"
-    if model_key == "TabularClassifier":
-        return "Unsupervised Tabular"
+    if model_key in CLASS_LABELS:
+        return CLASS_LABELS[model_key]
     if llm_model_key is not None and model_key == llm_model_key:
         return "Text"
     if pretty_model_names and model_key in pretty_model_names:
@@ -1129,42 +1046,14 @@ def build_ensembles(
     ]
 
     ensembles: dict[str, pd.DataFrame] = {}
-
-    # 2-way combinations
-    for model_a, model_b in combinations(eligible_keys, 2):
-        label_a = _get_short_model_label(model_a, llm_model_key, pretty_model_names)
-        label_b = _get_short_model_label(model_b, llm_model_key, pretty_model_names)
-        ensemble_name = _canonicalize_ensemble_name([label_a, label_b])
-
-        try:
-            ensemble_df = create_ensemble_predictions(
-                model_preds,
-                [model_a, model_b],
-                ensemble_name=ensemble_name,
-                key_cols=key_cols,
-            )
-            ensembles[ensemble_name] = ensemble_df
-        except Exception as e:
-            print(f"Warning: failed to create ensemble {ensemble_name}: {e}")
-
-    # 3-way combinations
-    for model_a, model_b, model_c in combinations(eligible_keys, 3):
-        label_a = _get_short_model_label(model_a, llm_model_key, pretty_model_names)
-        label_b = _get_short_model_label(model_b, llm_model_key, pretty_model_names)
-        label_c = _get_short_model_label(model_c, llm_model_key, pretty_model_names)
-        ensemble_name = _canonicalize_ensemble_name([label_a, label_b, label_c])
-
-        try:
-            ensemble_df = create_ensemble_predictions(
-                model_preds,
-                [model_a, model_b, model_c],
-                ensemble_name=ensemble_name,
-                key_cols=key_cols,
-            )
-            ensembles[ensemble_name] = ensemble_df
-        except Exception as e:
-            print(f"Warning: failed to create ensemble {ensemble_name}: {e}")
-
+    for size in (2, 3):  # all pairs first, then all triples
+        for combo in combinations(eligible_keys, size):
+            ensemble_name = _canonicalize_ensemble_name(
+                [_get_short_model_label(key, llm_model_key, pretty_model_names) for key in combo])
+            try:
+                ensembles[ensemble_name] = create_ensemble_predictions(model_preds, list(combo), key_cols=key_cols)
+            except Exception as e:
+                print(f"Warning: failed to create ensemble {ensemble_name}: {e}")
     return ensembles
 
 
@@ -1202,26 +1091,10 @@ def augment_bundle_with_ensembles(
     for ensemble_name in ensembles:
         bundle.pretty_model_names[ensemble_name] = ensemble_name
 
-    # Update model styles for ensembles
     for ensemble_name in ensembles:
-        # Color from palette
-        if ensemble_name in DEFAULT_MODEL_PALETTE:
-            bundle.model_color[ensemble_name] = to_rgb(DEFAULT_MODEL_PALETTE[ensemble_name])
-        else:
-            # Fallback to a default color
-            bundle.model_color[ensemble_name] = to_rgb("#888888")
-
-        # Line style
-        if ensemble_name in DEFAULT_MODEL_LINESTYLES:
-            bundle.model_line_style[ensemble_name] = DEFAULT_MODEL_LINESTYLES[ensemble_name]
-        else:
-            bundle.model_line_style[ensemble_name] = "--"
-
-        # Marker
-        if ensemble_name in DEFAULT_MODEL_MARKERS:
-            bundle.model_marker[ensemble_name] = DEFAULT_MODEL_MARKERS[ensemble_name]
-        else:
-            bundle.model_marker[ensemble_name] = "+"
+        bundle.model_color[ensemble_name] = to_rgb(DEFAULT_MODEL_PALETTE.get(ensemble_name, "#888888"))
+        bundle.model_line_style[ensemble_name] = DEFAULT_MODEL_LINESTYLES.get(ensemble_name, "--")
+        bundle.model_marker[ensemble_name] = DEFAULT_MODEL_MARKERS.get(ensemble_name, "+")
 
     return bundle
 
@@ -1289,7 +1162,7 @@ def normalize_pretty_model_names(
     return normalized
 
 
-def normalize_model_palette_label(  # noqa: C901  (ported plotting code)
+def normalize_model_palette_label(
     model_name: str,
     *,
     llm_model_key: str | None = None,
@@ -1310,12 +1183,8 @@ def normalize_model_palette_label(  # noqa: C901  (ported plotting code)
     """
     if model_name == "PopularityClassifier":
         return "Popularity"
-    if model_name == "CollaborativeFilteringClassifier":
-        return "Interactions"
-    if model_name == "TabularClassifier":
-        return "Unsupervised Tabular"
-    if model_name == "SupervisedTabularClassifier":
-        return "Categorical"
+    if model_name in CLASS_LABELS:
+        return CLASS_LABELS[model_name]
     if llm_model_key is not None and model_name == llm_model_key:
         return "Text"
 
@@ -1724,9 +1593,7 @@ def load_results_bundle(
     results_base_dir: str | Path | None = None,
     images_base_dir: str | Path | None = None,
     create_images_dir: bool = True,
-    pretty_model_names: Mapping[str, str] | None = None,
     include_models: Iterable[str] | None = None,
-    llm_key_substring: str = "UserItemInteractionLLMClassifier",
     selection_metric: str = "user_wise_auc",
 ) -> ResultsBundle:
     """Load results and metadata into a reusable bundle.
@@ -1741,13 +1608,9 @@ def load_results_bundle(
         Base directory for image outputs.
     create_images_dir : bool, default=True
         Whether to create the images directory.
-    pretty_model_names : mapping or None, default=None
-        Optional pretty label mapping to use.
     include_models : iterable of str or None, default=None
         Explicit model keys to include. If None, uses the default palette
         allowlist.
-    llm_key_substring : str, default="UserItemInteractionLLMClassifier"
-        Substring used to identify the LLM classifier.
 
     Returns
     -------
@@ -1774,18 +1637,11 @@ def load_results_bundle(
     )
     model_preds = load_model_predictions(model_results)
 
-    model_results, model_preds = normalize_llm_model_keys(
-        model_results,
-        model_preds,
-        llm_key_suffix=llm_key_substring,
-        canonical_key=llm_key_substring,
-    )
+    model_results, model_preds = normalize_llm_model_keys(model_results, model_preds)
 
     eval_split = infer_eval_split(model_results)
     inferred_dataset_name = infer_data_name_from_results_dir(results_root_dir)
-    llm_model_key, llm_model_name = infer_llm_model_details(
-        model_results, llm_key_substring=llm_key_substring
-    )
+    llm_model_key, llm_model_name = infer_llm_model_details(model_results)
 
     model_preds, model_results = filter_models_for_plotting(
         model_preds,
@@ -1796,10 +1652,7 @@ def load_results_bundle(
 
     pretty_names = normalize_pretty_model_names(
         model_preds.keys(),
-        pretty_names=pretty_model_names
-        or build_pretty_model_names(
-            llm_model_key=llm_model_key, llm_model_name=llm_model_name
-        ),
+        pretty_names=build_pretty_model_names(llm_model_key=llm_model_key, llm_model_name=llm_model_name),
     )
 
     model_color, model_line_style = build_model_style_maps(

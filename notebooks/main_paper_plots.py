@@ -88,10 +88,9 @@ def _apply_variant(dataset: str, variant: str | None) -> str | Path:
     if dataset.endswith("_test"):
         dataset_key = dataset[:-5]
         split = "test"
-    subdirs = plotting.get_dataset_results_subdirs()
-    if dataset_key not in subdirs:
+    if dataset_key not in plotting.DATASET_RESULTS_SUBDIRS:
         return dataset
-    base_path = subdirs[dataset_key]
+    base_path = plotting.DATASET_RESULTS_SUBDIRS[dataset_key]
     ds_full_name = base_path.parts[0]
     base_dir = plotting.resolve_results_base_dir()
     return base_dir / ds_full_name / split / variant
