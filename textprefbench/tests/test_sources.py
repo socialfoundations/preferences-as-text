@@ -499,10 +499,15 @@ def test_a_part_is_never_written_through_a_link_and_ends_0600(monkeypatch, tmp_p
     assert server.headers == ([] if complete else ["bytes=2-", "bytes=5-"] if ranges else ["bytes=2-"])
 
 
-def test_download_refusals(monkeypatch, tmp_path):
+def test_downloads_and_redirects_are_https_only(monkeypatch, tmp_path):
     monkeypatch.setattr(sources, "_open", Server(b"abcdefg", 3))
     with pytest.raises(InputError, match="https only"):
         sources._download("http://example.org/test.gz", tmp_path / "test.gz", 7)
+    handler = sources._HTTPSOnly()
+    request = urllib.request.Request("https://example.org/a")
+    with pytest.raises(urllib.error.URLError, match="https only"):
+        handler.redirect_request(request, None, 302, "Found", {}, "http://example.org/b")
+    assert handler.redirect_request(request, None, 302, "Found", {}, "https://example.org/b").full_url.endswith("/b")
 
 
 def test_a_part_larger_than_the_file_is_downloaded_again(monkeypatch, tmp_path, capsys):
@@ -731,14 +736,6 @@ def test_download_finished_by_another_process(monkeypatch, tmp_path):
     monkeypatch.setattr(sources, "_claim", claim)
     assert sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7) == tmp_path / "test.gz"
     assert server.urls == [] and sorted(p.name for p in tmp_path.iterdir()) == ["test.gz"]
-
-
-def test_redirects_to_http_refused():
-    handler = sources._HTTPSOnly()
-    request = urllib.request.Request("https://example.org/a")
-    with pytest.raises(urllib.error.URLError, match="https only"):
-        handler.redirect_request(request, None, 302, "Found", {}, "http://example.org/b")
-    assert handler.redirect_request(request, None, 302, "Found", {}, "https://example.org/b").full_url.endswith("/b")
 
 
 @pytest.mark.parametrize("mirror", ["ucsd", "hub"])
