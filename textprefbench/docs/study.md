@@ -21,9 +21,11 @@ flowchart LR
 pip install "./textprefbench[vllm,link,tags,baselines]"                # in a clone: scoring, rebuild, tags, fits
 textprefbench link rebuild all --raw R --out L --download
 textprefbench profile --model M --linked L --out P --split train
+textprefbench profile --model M --linked L --out P --split test
 textprefbench run --model M --linked L --profiles P --out S
-textprefbench tags --linked L --profiles P --out T --dataset D
+textprefbench tags --linked L --profiles P --out T --dataset D                          # one GPU job per dataset
 textprefbench tune grid --linked L --profiles P --tags T --out O --parts 20 > fits.txt
+sh fits.txt                                                                             # tune fit: or one job per line
 textprefbench tune select --linked L --profiles P --tags T --out O
 textprefbench tune collect --linked L --out O --runs text_M=S --save study.json
 ```
@@ -86,38 +88,43 @@ nothing left to write is not touched.
 - The package reads own tags through `--tags T` (`TagSet` in Python); `TagSet(T).table(dataset)` gives both
   vocabularies in the layout of the benchmark's `item_tags` table.
 
-Without `--profiles`, `tags` derives the published vocabularies again, not the published item tags: compare own tags
-with own tags.
+Without `--profiles`, `tags` derives the published vocabularies again, not the published item tags (made otherwise:
+[differences from the paper](#differences-from-the-paper); GPU numerics differ too): compare own tags with own tags.
 
 ## Tuning
 
-`tune` fits every point of a grid on the train split, selects the best, fits it on the test split and reports it:
+`tune` fits every point of a grid on the train split (the paper's validation users), selects the best, fits it on
+the test split and reports it. The grids are those of the paper's job files (`scripts/jobs/<dataset>/` of the
+repository):
 
-| Grid | Points | Values |
-|---|---:|---|
-| `cf-<cap>` | 154 | factors 10, 25, 50, 100, 250, 500, 1000; regularization 0.01, 0.1; alpha 0.4, 1, 4, 10, 40, 100, 400, 1000, 4000, 10000, 40000; 100 iterations |
-| `cf_default-<cap>` | 1 | factors 100, regularization 0.01, alpha 1, 15 iterations |
-| `mlp` | 160 | hidden (32), (64), (128), (64, 32); alpha 1e-4, 1e-3, 1e-2, 0.1, 1; negatives per positive 5, 10, 20, 50; popularity-weighted (T = 1.2) or uniform negatives |
-| `popularity`, `tag_overlap` | 1 | no settings |
+| Grid | Points | Values | Paper's job files |
+|---|---:|---|---|
+| `cf-<cap>` | 154 | factors 10, 25, 50, 100, 250, 500, 1000; regularization 0.01, 0.1; alpha 0.4, 1, 4, 10, 40, 100, 400, 1000, 4000, 10000, 40000; 100 iterations | `3-*CF_grid-search_train-interactions-ablation{,-expanded-alpha-search}_validation.json` |
+| `cf_default-<cap>` | 1 | factors 100, regularization 0.01, alpha 1, 15 iterations | `4-*CF_default-hyperparams_*_test.json` |
+| `mlp` | 160 | hidden (32), (64), (128), (64, 32); alpha 1e-4, 1e-3, 1e-2, 0.1, 1; negatives per positive 5, 10, 20, 50; popularity-weighted (T = 1.2) or uniform negatives | `3-*SupervisedTabular_v2_unclustered-mlp_validation.json` |
+| `popularity`, `tag_overlap` | 1 | no settings | |
 
-The cap is the number of pool interactions CF trains on: 100,000 and 1,000,000 by default (`--max-interactions`,
-repeatable; `none` for the whole pool). `tune fit` fits one cap (1,000,000 by default). With the default caps,
-`tune select` skips (with a note) a cap without results when the other cap has them. CF is the `clicks_1m` path of the baselines: whole pool users in a seeded random order up to the cap, the evaluated
-users' history folded in. The MLP is the benchmark's categorical MLP (learning rate 1e-3, at most 500 epochs, early
-stopping on 10%, both classes weighted equally, one thread). Every fit uses seed 0.
+The cap is the number of pool interactions CF trains on: 100,000 and 1,000,000 by default, as in the paper's
+Table 1 (`--max-interactions`, repeatable; `none` for the whole pool; the paper's scaling figures used 1,000 to
+10,000,000). `tune fit` fits one cap (1,000,000 by default). With the default caps, `tune select` skips (with a note)
+a cap without results when the other cap has them. CF is the `clicks_1m` path of the baselines: whole pool users in
+a seeded random order up to the cap, the evaluated users' history folded in. The MLP is the benchmark's categorical
+MLP (learning rate 1e-3, at most 500 epochs, early stopping on 10%, both classes weighted equally, one thread). Every
+fit uses seed 0.
 
 MLP training pairs: on the train split, the train users' history items are the positives, and their candidates are
 never drawn as negatives. On the test split, the positives are the history items of train and test users plus the
-train users' positive candidates. The negatives are drawn from the benchmark's items. The published rows of
-`categorical_mlp` use this rule.
+train users' positive candidates. The negatives are drawn from the benchmark's items. This is the benchmark's rule by
+design (the other held-out items are not part of it): the published rows of `categorical_mlp` use it.
 
 ### Selection
 
 Per dataset and grid, the config with the highest mean NDCG@10 over all train users (per-user metrics, ties
-averaged), ties to the first config in grid order; CF is selected separately per cap. `--metric` picks another
-column. `tune grid` and `tune fit` take `--ties numpy-2.3.5`, which applies NumPy 2.3.5's tie order to the
-benchmark's candidate row order (sorted by item id); `tune select` and `tune collect` use the tie mode of the results.
-A later `tune select` replaces the selection of the grid and dataset.
+averaged), ties to the first config in grid order; CF is selected separately per cap. This is the paper's rule for
+Table 1 (`summarize_best_results.py --selection-metric user_wise_ndcg_at_10`, per training cap). `--metric` picks
+another column. `tune grid` and `tune fit` take `--ties numpy-2.3.5`, which applies NumPy 2.3.5's tie order to the
+benchmark's candidate row order (sorted by item id), not the paper's row order; `tune select` and `tune collect`
+use the tie mode of the results. A later `tune select` replaces the selection of the grid and dataset.
 
 ### Running a grid
 
@@ -162,3 +169,20 @@ CPU of the fit. Results with other inputs refuse to mix: `select` names the inpu
 | `tags` | 42,000 to 104,000 items per dataset with an 8B embedder (Digital Music: about 80 minutes) | GPU, one job per dataset |
 | `tune fit` | CF 154 x 2 caps x 6 datasets = 1,848 fits; MLP 160 x 6 = 960 one-thread fits; 24 more (CF defaults, popularity, tag overlap) | CPU |
 | `tune select` | one test fit per dataset and grid: 42 | CPU |
+
+The full CF sweep of the paper's scaling figures (nine caps) is 8,316 fits.
+
+## Differences from the paper
+
+The package's study follows the paper's protocol on the benchmark's data, so its numbers differ from the paper's
+also with the paper's profiles. Exact reproduction of the paper: the repository's `docs/paper_reproduction.md`.
+
+| | Package | Paper |
+|---|---|---|
+| MLP pairs, train split | candidates of the train users never drawn as negatives | also every other held-out item of those users excluded (the benchmark does not publish them) |
+| MLP pairs, test split | positives: history of train and test users, train users' positive candidates | positives: every interaction of its validation users (history and all held-out items); so more pairs, e.g. 65,912 and 60,012 instead of 46,867 and 46,185 on Goodreads History and Movies & TV |
+| MLP negatives | drawn from the benchmark's items | drawn from the whole catalogue |
+| Seed | 0 for every fit; the benchmark's cap draw and matrix order for CF | 123; so CF differs also on the paper's data |
+| Item tags | k = 5; vocabularies of the profiles' tags; clean release text; blocks in item id order | k = 5; vocabularies of the paper's tag files, repaired and normalised; Goodreads items on raw text; three Amazon vocabularies on text before the clean rules, a tag map applied after; database order |
+| Users without an own profile | refused, or kept without tags (`--allow-missing-profiles`) | left out of every model (`data_filter_users_without_profiles`) |
+| Profiler inputs over 100,000 tokens | shortened ([long profiler inputs](profiles.md#long-profiler-inputs)) | not shortened; the API client cut the end of the few prompts over the model's input limit |

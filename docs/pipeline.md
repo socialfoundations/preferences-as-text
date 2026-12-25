@@ -21,8 +21,9 @@ Build the [databases](data.md) in the first directory; the other two hold genera
 other paths and provider credentials, see [site.example.env](../site.example.env); the job launcher also reads `.env`.
 Keep credentials out of Git.
 Dataset directories, run folders, results and training pairs hold source user ids, profiles, model requests or paths:
-the scripts write them only to folders git ignores (such as these three), refuse others and links leading out before
-loading a source or model or sending a request, and make new folders (the launcher's too) and files private to you.
+in a clone of the repository the scripts write them only to folders git ignores (such as these three). Before loading
+a source or model or sending a request, they refuse other folders of a clone and links leading out, and they make new
+folders (the launcher's too) and files private to you.
 
 ## Dataset directories
 

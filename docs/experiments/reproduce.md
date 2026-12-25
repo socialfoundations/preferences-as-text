@@ -46,8 +46,9 @@ Open `out-tables/tables/results_tables.pdf`.
 
 - The script compares both LaTeX tables with the paper's: Table 1 (168 cells) and the full appendix table (264
   cells), every score, significance mark and label, and the LaTeX. Keep the archived row order: the rankings replay
-  the original tie order ([order of tied scores](../paper_reproduction.md#order-of-tied-scores), also for
-  `--ties average`).
+  the original tie order ([order of tied scores](../paper_reproduction.md#order-of-tied-scores)). `--ties average`
+  instead ranks tied scores as the benchmark does (independent of the row order), prints how many cells still match
+  and never fails on a difference.
 - It compares the 12 plot PDFs byte for byte after masking their creation times.
 - Missing outputs or table differences cause a nonzero exit.
 
