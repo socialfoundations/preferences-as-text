@@ -9,6 +9,7 @@ reasoning row of a request before its answer row.
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import os
 import socket
@@ -345,9 +346,10 @@ class RunFolder:
         if missing := [key for key in REQUIRED[:-1] if not description.get(key)]:
             raise InputError(f"a run description needs {', '.join(missing)}")
         self.out, self.task, self.bench = Path(out), task, bench
-        self.requested = {key: value for key, value in description.items() if key != "sessions"}
-        self.description = dict(self.requested)
-        self.planned = dict(planned_session)
+        # copies: a later change of the caller's dicts changes neither the checks nor what run.json saves
+        self.requested = copy.deepcopy({key: value for key, value in description.items() if key != "sessions"})
+        self.description = copy.deepcopy(self.requested)
+        self.planned = copy.deepcopy(dict(planned_session))
         split = self.out / description["dataset"] / description["split"]
         self.folder = split / part_name(description["shard"])
         self.claims = [self.out / f"run-{description['split']}.json", split / "run.json"]

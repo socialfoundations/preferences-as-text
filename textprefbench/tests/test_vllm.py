@@ -41,6 +41,40 @@ def test_start_passes_the_settings_to_the_engine(monkeypatch):
     assert engine.submitted[0]["chat_template_kwargs"] == {"enable_thinking": True}
 
 
+def test_the_engine_options_saved_are_those_the_engine_gets(monkeypatch, tmp_path, capsys):
+    """The session saves the engine options the engine gets: settings changed between the run folder and the backend
+    are refused before the model is loaded, and changing the settings once the backend is made, or its copies
+    (`backend.settings`, `backend.engine`), changes neither."""
+    import json
+
+    import llm_fakes
+
+    from textprefbench.llm import runner, store
+
+    record = install_vllm(monkeypatch, lambda text, n: "done</think>[[5]]")
+    task = llm_fakes.pair_task()
+
+    def run(case):
+        options = settings.load("org/m", "vllm", overrides=["engine.dtype=half", "engine.hf_overrides={a=1}"])
+        folder = store.RunFolder(tmp_path / case, llm_fakes.description(**settings.describe(options)),
+                                 runner.planned_session("vllm", "org/m", options), task.keys(), task)
+        if case == "changed before":
+            options.update({"engine": {"dtype": "bfloat16"}})
+        backend = VLLMBackend("org/m", options)
+        options.update({"engine": {"hf_overrides": {"api_key": "MARKER"}}})
+        backend.settings.engine["hf_overrides"]["a"] = backend.engine["hf_overrides"]["a"] = 2
+        runner.run([(task, folder)], lambda: backend, options)
+        return json.loads((folder.folder / "run.json").read_text())["sessions"][0]["engine"]
+
+    with pytest.raises(InputError, match="the engine options of the backend and of the run folder differ"):
+        run("changed before")
+    assert record.engines == []
+    saved = run("changed after")
+    sent = {key: value for key, value in record.engines[0].options.items()
+            if key not in ("model", "tensor_parallel_size", "seed")}
+    assert saved == sent and (saved["dtype"], saved["hf_overrides"]) == ("half", {"a": 1})
+
+
 def test_generation_config_comes_first(monkeypatch):
     install_vllm(monkeypatch, lambda text, n: "[[5]]")
     import vllm
@@ -255,7 +289,7 @@ def test_preflight_reports_template_arguments_the_template_refuses(monkeypatch, 
     """As DeepSeek V4.1's tokenizer in vLLM does for an unknown reasoning_effort: InputError naming template.*,
     before any request, also when every prompt passes the byte bound."""
     backend = started(monkeypatch, max_model_len=1000, max_tokens=10)
-    backend.settings.template["reasoning_effort"] = "extreme"
+    backend._settings.template["reasoning_effort"] = "extreme"  # as if set before the backend was made
     template = backend._tokenizer.apply_chat_template
 
     def refusing(conversation, **options):
@@ -324,7 +358,7 @@ def test_a_prompt_limit_that_fits_the_context_skips_the_prompts(monkeypatch):
     """With max_prompt_tokens (a profile run, whose prompts are fitted to it), a context that holds the limit plus
     max_tokens needs no prompt tokenized; a shorter one refuses only prompts over it, and names the limit."""
     backend = started(monkeypatch, max_model_len=100, max_tokens=10)
-    backend.settings.max_prompt_tokens = 91
+    backend._settings.max_prompt_tokens = 91
     backend.preflight([chat(3), chat(80)])
     with pytest.raises(ContextTooShort) as error:
         backend.preflight([chat(3), chat(100)])
@@ -332,7 +366,7 @@ def test_a_prompt_limit_that_fits_the_context_skips_the_prompts(monkeypatch):
                                 "longest prompt 105): lower max_prompt_tokens (--set max_prompt_tokens=90), set --set "
                                 "engine.max_model_len=115 if the model and the GPUs allow it, lower "
                                 "sampling.max_tokens, or ask fewer users (--max-users)") and error.value.needed == 115
-    backend.settings.max_prompt_tokens = 90
+    backend._settings.max_prompt_tokens = 90
     monkeypatch.setattr(backend, "prompt_tokens", lambda *args: pytest.fail("tokenized a prompt"))
     backend.preflight([chat(500)])
 

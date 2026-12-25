@@ -124,7 +124,7 @@ def test_required_names_are_the_backends():
 NOT_VLLM = frozenset({
     "clear", "get", "keys", "partition", "pop", "update", "encode",  # Python (str.encode, tokenizer.encode)
     "fromkeys", "join", "split", "startswith", "fullmatch", "exists", "parent", "name", "__name__",
-    "contextmanager", "__mro__", "errno",  # contextlib; the classes and errno of an exception
+    "contextmanager", "deepcopy", "__mro__", "errno",  # contextlib, copy; the classes and errno of an exception
     "cuda", "device_count", "get_device_name", "is_available",  # torch
     "apply_chat_template", "_commit_hash",  # transformers: tokenizer, model config
     "AutoTokenizer", "from_pretrained",  # transformers: the tokenizer `preview --profiler` loads

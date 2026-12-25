@@ -210,11 +210,16 @@ def run(work: Sequence[tuple[Task, RunFolder]], backend_factory: Callable[[], Ba
 
 
 def _sent_settings(backend: Backend, settings: Settings, folders: Sequence[RunFolder]) -> Settings:
-    """The settings `backend` sends (its checked copy, else `settings`); InputError unless every folder records them."""
+    """The settings `backend` sends (its checked copy, else `settings`); InputError unless every folder records them,
+    and plans the engine options and seed of the backend (vLLM's), which its session saves."""
     sent = getattr(backend, "settings", settings)
     if not all(llm_settings.same(sent, folder.requested) for folder in folders):
         raise InputError("the settings of the backend are not those of the run folder: make both with the same "
                          "settings, unchanged after llm.settings.load")
+    for name, what in (("engine", "engine options"), ("seed", "engine seed")):
+        if hasattr(backend, name) and any(folder.planned.get(name) != getattr(backend, name) for folder in folders):
+            raise InputError(f"the {what} of the backend and of the run folder differ: make both with the same "
+                             "settings, seed and trust_remote_code, unchanged after llm.settings.load")
     return sent
 
 

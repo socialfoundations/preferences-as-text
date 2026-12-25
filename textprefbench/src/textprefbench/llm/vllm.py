@@ -7,6 +7,7 @@ the reply, because some models mark the end of their reasoning with one.
 from __future__ import annotations
 
 import contextlib
+import copy
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -31,8 +32,8 @@ HF_TOKENIZER_MODES = ("auto", "hf", "slow")  # engine.tokenizer_mode values that
 def engine_options(settings: Settings, trust_remote_code: bool) -> dict:
     """The LLM(...) options of `settings`, with trust_remote_code only when the caller allows it: neither a model's
     settings file nor --set may switch it on. engine.max_num_seqs, which sizes the queue, must be a positive
-    integer."""
-    engine = dict(settings.engine)
+    integer. A copy: changing it changes neither the settings nor what an engine got."""
+    engine = copy.deepcopy(settings.engine)
     check_int(engine.get("max_num_seqs", DEFAULT_MAX_NUM_SEQS), "engine.max_num_seqs", minimum=1)
     if trust_remote_code:
         engine["trust_remote_code"] = True
@@ -144,15 +145,26 @@ class VLLMBackend:
 
     def __init__(self, model: str, settings: Settings, *, gpus: int | None = None, seed: int = 0,
                  trust_remote_code: bool = False) -> None:
-        self.settings = checked(settings, "vllm")  # what is sent: a later change of `settings` changes nothing
+        self._settings = checked(settings, "vllm")  # what is sent: a later change of `settings` changes nothing
         self.model, self.gpus, self.seed = model, gpus, seed
-        self.engine = engine_options(self.settings, trust_remote_code)
-        self.queue_limit = QUEUE_PER_SEQUENCE * self.engine.get("max_num_seqs", DEFAULT_MAX_NUM_SEQS)
+        self._options = engine_options(self._settings, trust_remote_code)  # the engine's LLM(...) options
+        self.queue_limit = QUEUE_PER_SEQUENCE * self._options.get("max_num_seqs", DEFAULT_MAX_NUM_SEQS)
         self._llm: Any = None  # vllm.LLM once started
         self._sampling: Any = None  # vllm.SamplingParams
         self._tokenizer: Any = None
         self._waiting: dict[str, Request] = {}  # engine request id -> request
         self._overheads: dict[tuple[str, ...], int | None] = {}  # message roles -> template tokens
+
+    @property
+    def settings(self) -> Settings:
+        """A copy of the settings the backend sends, as `settings.load` checks them: changing it changes nothing."""
+        return copy.deepcopy(self._settings)
+
+    @property
+    def engine(self) -> dict:
+        """A copy of the options the engine gets (`engine_options`), which the runner compares with the run folder's
+        before the model is loaded: changing it changes nothing."""
+        return copy.deepcopy(self._options)
 
     def start(self) -> dict:
         """Load the model; the session fields: gpus, max_model_len (the engine's context: the one set, or with -1 the
@@ -162,11 +174,11 @@ class VLLMBackend:
         if not hasattr(vllm.LLM, "enqueue_chat"):
             raise InputError(f"vllm {getattr(vllm, '__version__', '')} has no LLM.enqueue_chat: the vllm backend "
                              f"needs vllm>=0.22: {install_hint('vllm')}")
-        _sampling_params(vllm, self.settings.sampling)  # shows a mistake before the slow loading
+        _sampling_params(vllm, self._settings.sampling)  # shows a mistake before the slow loading
         gpus = self.gpus or max(torch.cuda.device_count(), 1)
         device = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
         try:
-            llm = vllm.LLM(model=self.model, tensor_parallel_size=gpus, seed=self.seed, **self.engine)
+            llm = vllm.LLM(model=self.model, tensor_parallel_size=gpus, seed=self.seed, **self.engine)  # a copy
         except (TypeError, ValueError) as error:
             if not _refused_setting(error):
                 raise
@@ -179,11 +191,11 @@ class VLLMBackend:
                              "(see the engine log above); check engine.max_model_len and gpu_memory_utilization "
                              "(--set engine.<name>=<value>) and the GPUs") from error
         defaults = llm.model_config.get_diff_sampling_param()
-        self._sampling = _sampling_params(vllm, {**defaults, **self.settings.sampling, "skip_special_tokens": False})
+        self._sampling = _sampling_params(vllm, {**defaults, **self._settings.sampling, "skip_special_tokens": False})
         self._llm, self._tokenizer = llm, llm.get_tokenizer()
         return {"gpus": f"{gpus} x {device}", "max_model_len": llm.model_config.max_model_len,
                 "sampling": repr(self._sampling),
-                "model_commit": model_commit(self.model, self.engine, llm.model_config.hf_config)}
+                "model_commit": model_commit(self.model, self._options, llm.model_config.hf_config)}
 
     def preflight(self, chats: Iterable[Chat]) -> None:
         """Refuse prompts longer than max_model_len - max_tokens, which would make vLLM reject a whole batch. With
@@ -196,7 +208,7 @@ class VLLMBackend:
             raise ContextTooShort(f"sampling.max_tokens ({max_tokens}) leaves no room for a prompt in "
                                   f"engine.max_model_len ({max_len})", "raise engine.max_model_len (--set "
                                   "engine.max_model_len=N) or lower sampling.max_tokens", max_tokens + 1)
-        if (fitted_to := self.settings.max_prompt_tokens) and fitted_to <= limit:
+        if (fitted_to := self._settings.max_prompt_tokens) and fitted_to <= limit:
             return
         over = [tokens for chat in chats if (tokens := self.prompt_tokens(chat, limit)) > limit]
         if over:
@@ -213,7 +225,7 @@ class VLLMBackend:
             return
         with _engine_errors():
             ids = self._engine().enqueue_chat([request.chat for request in requests], self._sampling,
-                                              chat_template_kwargs=self.settings.template, use_tqdm=False)
+                                              chat_template_kwargs=self._settings.template, use_tqdm=False)
         # vLLM returns "<id>-<random suffix>" here, while the outputs carry "<id>".
         new = dict(zip((request_id.partition("-")[0] for request_id in ids), requests, strict=True))
         if len(new) < len(requests) or new.keys() & self._waiting.keys():
@@ -243,7 +255,7 @@ class VLLMBackend:
             bound = overhead + len(chat) + sum(len(message["content"].encode()) for message in chat)
             if bound <= limit:
                 return bound
-        return chat_tokens(self._tokenizer, chat, self.settings.template)
+        return chat_tokens(self._tokenizer, chat, self._settings.template)
 
     def close(self) -> None:
         self._llm = self._tokenizer = None
@@ -272,7 +284,7 @@ class VLLMBackend:
         if roles not in self._overheads:
             try:
                 self._overheads[roles] = TEMPLATE_MARGIN + chat_tokens(
-                    self._tokenizer, [{"role": role, "content": "x"} for role in roles], self.settings.template)
+                    self._tokenizer, [{"role": role, "content": "x"} for role in roles], self._settings.template)
             except Exception:  # templates may refuse empty or unusual messages: count exactly instead
                 self._overheads[roles] = None
         return self._overheads[roles]
