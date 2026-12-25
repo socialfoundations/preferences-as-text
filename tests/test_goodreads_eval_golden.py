@@ -14,14 +14,20 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 import pytest
+from textprefbench.data import Benchmark
 
 import _goodreads_fixtures as fx
+from llms_for_md import protocol
+from llms_for_md.pipeline import eval_artifacts
+from llms_for_md.sources import goodreads
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GOLDEN_PATH = REPO_ROOT / "tests" / "golden" / "goodreads_eval_default_path.json"
@@ -72,11 +78,8 @@ PAPER_DETAILS = {"classifier_details": ("class_name", "model_name", "seed", "int
                                   "n_validation_users", "n_train_interactions", "n_train_interactions_actual",
                                   "n_train_users_actual")}
 PAPER_MODEL_KWARGS = ("factors", "regularization", "iterations", "alpha", "random_state")
+SPLIT_CONFIG = protocol.SplitConfig(**fx.SPLIT)
 
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def assert_same(actual: Any, expected: Any, path: str = "", *, float32_leaves: re.Pattern[str] | None = None) -> None:
     """Equal structure and key order; floats to 1e-9 relative (numpy/pandas versions differ in the last bits),
@@ -163,16 +166,6 @@ def paper_view(golden: dict[str, Any]) -> dict[str, Any]:
     return view
 
 
-# ---------------------------------------------------------------------------
-# The evaluation path
-# ---------------------------------------------------------------------------
-
-def split_config():
-    from llms_for_md.protocol import SplitConfig
-
-    return SplitConfig(**fx.SPLIT)
-
-
 _TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
 
 
@@ -199,26 +192,19 @@ def collect_run(results_dir: Path, eval_stats: dict[str, Any], root: Path) -> di
 
 def run_scenarios(root: Path) -> dict[str, Any]:
     """Build the fixture DB and its dataset directory, run SCENARIOS, return the collected runs."""
-    from textprefbench.data import Benchmark
-
-    from llms_for_md import protocol
-    from llms_for_md.pipeline import eval_artifacts
-    from llms_for_md.sources import goodreads
-
     db = root / "fixture.db"
     fx.build_fixture_db(db)
     source = goodreads.load(db, fx.GENRE)
-    config = split_config()
-    directory = protocol.build_dataset(source, DATASET, root / "dataset", split_config=config,
+    directory = protocol.build_dataset(source, DATASET, root / "dataset", split_config=SPLIT_CONFIG,
                                        drawn_after_cap={"train": {"n_train_interactions": 150}})
     bench = Benchmark(directory)
-    split = protocol.split_users(source, config, np.random.RandomState(config.seed))
+    split = protocol.split_users(source, SPLIT_CONFIG, np.random.RandomState(SPLIT_CONFIG.seed))
     runs = {}
     for name, model, which, cap in SCENARIOS:
         params = dict(CF_PARAMS) if model == CF else {}
         data_details = {}
         if cap is not None:
-            params["train_users"] = protocol.train_cap(source, split, config, n_train_interactions=cap)
+            params["train_users"] = protocol.train_cap(source, split, SPLIT_CONFIG, n_train_interactions=cap)
             data_details["n_train_interactions"] = cap
         results_dir = root / name
         stats = eval_artifacts.evaluate(model, bench, DATASET, which, params, results_dir=results_dir,
@@ -227,18 +213,10 @@ def run_scenarios(root: Path) -> dict[str, Any]:
     return runs
 
 
-# ---------------------------------------------------------------------------
-# Fixtures (module scope: the DB, the dataset directory and the runs are built once)
-# ---------------------------------------------------------------------------
-
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory) -> dict[str, Any]:
     return run_scenarios(tmp_path_factory.mktemp("goodreads_eval"))
 
-
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
 
 class TestGolden:
     def test_runs_match_golden(self, runs):
@@ -394,15 +372,6 @@ def test_n_eval_users_equals_the_paper(tmp_path):
     users sorted by id, the random baseline's stream over it, CF folded in for the subsample only. The tag's code runs
     with $TEXTPREFBENCH_OLD_PYTHON when set (the tag's pinned libraries: its metrics take NumPy's tie order, which
     NumPy 1.26 changes), else with this Python."""
-    import subprocess
-    import sys
-
-    from textprefbench.data import Benchmark
-
-    from llms_for_md import protocol
-    from llms_for_md.pipeline import eval_artifacts
-    from llms_for_md.sources import goodreads
-
     old = os.environ.get("TEXTPREFBENCH_OLD_CODE")
     if not old:
         pytest.skip("needs $TEXTPREFBENCH_OLD_CODE, a checkout of the tag paper-reproduction")
@@ -419,7 +388,7 @@ def test_n_eval_users_equals_the_paper(tmp_path):
 
     db = tmp_path / "old" / "fixture.db"
     source = goodreads.load(db, fx.GENRE)
-    bench = Benchmark(protocol.build_dataset(source, DATASET, tmp_path / "dataset", split_config=split_config()))
+    bench = Benchmark(protocol.build_dataset(source, DATASET, tmp_path / "dataset", split_config=SPLIT_CONFIG))
     for name, model, which in SUBSAMPLE_SCENARIOS:
         split = "train" if which == "validation" else "test"
         params = dict(CF_PARAMS) if model == CF else {}
@@ -461,6 +430,4 @@ def write_golden(root: Path) -> None:
 
 
 if __name__ == "__main__":
-    import sys
-
     write_golden(Path(sys.argv[1]))

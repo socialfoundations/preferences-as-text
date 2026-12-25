@@ -1,12 +1,6 @@
-"""Tiny Goodreads fixture DB for end-to-end tests of the paper's entry points.
-
-Builds, in a temporary directory, the tables ``reviews_and_interactions_<g>``, ``books_<g>``,
-``book_genres_initial`` and ``book_authors`` (enough for ``llms_for_md.sources.goodreads.load`` and the paper
-protocol). The settings below are the fixture's split (`SplitConfig` arguments) and CF settings.
-
-Everything is deterministic (fixed seeds), so the same DB is rebuilt in every
-test session.
-"""
+"""Tiny Goodreads fixture DB for end-to-end tests of the paper's entry points: the tables that
+``llms_for_md.sources.goodreads.load`` reads, the same in every session (fixed seeds), and the fixture's split
+(`SplitConfig` arguments) and CF settings."""
 from __future__ import annotations
 
 import hashlib
@@ -19,6 +13,7 @@ from typing import Any
 import numpy as np
 
 GENRE = "test_genre"
+DATASET = f"goodreads_{GENRE}"
 INTERACTIONS_TABLE = f"reviews_and_interactions_{GENRE}"
 BOOKS_TABLE = f"books_{GENRE}"
 
@@ -30,11 +25,21 @@ N_USERS = 50
 SPLIT: dict[str, Any] = dict(test_frac=0.1, validation_frac=0.1, n_test_users=4, n_validation_users=4,
                              min_profile_reviews=2, min_profile_review_len=20, min_eval_nonreview_ratings=3, seed=123)
 CF_PARAMS: dict[str, Any] = {"factors": 4, "regularization": 0.01, "iterations": 5, "alpha": 2.0}
+# The tags of the fake profiles and item tags.
+VOCABULARY = ("adventure", "history", "mystery", "poetry", "romance", "science")
 
 
 def split_args() -> list[str]:
     """SPLIT as the split flags of scripts/build_dataset.py."""
     return [arg for key, value in SPLIT.items() for arg in (f"--{key.replace('_', '-')}", str(value))]
+
+
+def build_dataset_dir(db: Path, out: Path, *extra: str) -> int:
+    """scripts/build_dataset.py on the fixture DB `db` with the fixture's split, plus the flags `extra`."""
+    import build_dataset   # scripts/ is on sys.path in pytest only, not when the golden test runs as a script
+
+    return build_dataset.main(["--db-path", str(db), "--category", GENRE, "--dataset", DATASET, "--out", str(out),
+                               *split_args(), "--log-level", "WARNING", *extra])
 
 
 _TZ = timezone(timedelta(hours=-7))
@@ -111,7 +116,6 @@ def build_fixture_db(db_path: Path) -> dict[str, Any]:
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
 
-    # Books, genres and authors
     cur.execute(f"""CREATE TABLE {BOOKS_TABLE} (
         book_id TEXT, work_id TEXT, title TEXT, description TEXT, average_rating REAL,
         ratings_count INTEGER, text_reviews_count INTEGER, language_code TEXT, country_code TEXT,
@@ -135,7 +139,6 @@ def build_fixture_db(db_path: Path) -> dict[str, Any]:
     for a in range(12):
         cur.execute("INSERT INTO book_authors VALUES (?, ?, ?, ?)", (f"a{a}", f"Author {a}", 3.9, 100 + a))
 
-    # Interactions
     cur.execute(f"""CREATE TABLE {INTERACTIONS_TABLE} (
         user_id TEXT, book_id TEXT, review_id TEXT, is_read INTEGER, rating INTEGER,
         date_added TEXT, date_updated TEXT, read_at TEXT, started_at TEXT,

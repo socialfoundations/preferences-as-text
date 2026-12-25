@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import build_dataset
 import numpy as np
 import pandas as pd
 import pytest
@@ -18,7 +17,7 @@ from _amazon_fixtures import DATASET as AMAZON
 from _amazon_fixtures import amazon_dataset
 from llms_for_md import experiments
 
-GOODREADS = f"goodreads_{fx.GENRE}"
+GOODREADS = fx.DATASET
 WHICH = ("train", "test")
 CF_PARAMS = {"factors": 4, "regularization": 0.01, "iterations": 3, "alpha": 1.0, "seed": 123, "threads": 1}
 
@@ -30,8 +29,7 @@ def pairs(frame: pd.DataFrame) -> set[tuple[str, str]]:
 def _goodreads(root: Path) -> tuple[Path, str]:
     db = root / "fixture.db"
     fx.build_fixture_db(db)
-    assert build_dataset.main(["--db-path", str(db), "--category", fx.GENRE, "--dataset", GOODREADS,
-                               "--out", str(root / "dataset"), *fx.split_args(), "--log-level", "WARNING"]) == 0
+    assert fx.build_dataset_dir(db, root / "dataset") == 0
     return root / "dataset", GOODREADS
 
 

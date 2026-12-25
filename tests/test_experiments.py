@@ -1,18 +1,29 @@
 """`llms_for_md.experiments`: the paper's models on dataset directories (synthetic tables and the golden fixture DB)."""
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
-from textprefbench import datasets
+from scipy import sparse
+from textprefbench import datasets, testing
 from textprefbench.data import Benchmark
 from textprefbench.errors import InputError, IntegrityError, RunStopped
-from textprefbench.models import als, matrix
+from textprefbench.llm import results
+from textprefbench.llm.backends import StubBackend
+from textprefbench.models import als, matrix, tag_features
+from textprefbench.text import prompts
 
+import _goodreads_fixtures as fx
+import test_goodreads_eval_golden as golden
 from _fakes import GATEWAY, install_api
-from llms_for_md import experiments
+from llms_for_md import experiments, protocol
+from llms_for_md.figures import plotting
+from llms_for_md.pipeline.eval_artifacts import save_user_interactions_eval_artifacts
+from llms_for_md.sources import goodreads
 
 TINY = "goodreads_tiny"
 FIXTURE = "goodreads_test_genre"   # the golden fixture's dataset (test_goodreads_eval_golden.DATASET)
@@ -177,38 +188,35 @@ def test_popularity_options_of_the_old_classifier_are_refused(tiny, params):
         assert name not in experiments.MODELS
 
 
-class TestValidateTrainPairsForSplit:
-    """Guard against supervised-tabular training-data leaks (split train = the paper's validation users)."""
+@pytest.mark.parametrize("path, split, refused", [
+    pytest.param("/x/eval_points/eval-points_amazon_toys_validation_seed-123.pkl", "train", "eval-points",
+                 id="eval_points_file_rejected_for_any_split-train"),
+    pytest.param("/x/eval_points/eval-points_amazon_toys_validation_seed-123.pkl", "test", "eval-points",
+                 id="eval_points_file_rejected_for_any_split-test"),
+    # eval-inclusive pairs (val_pairs, and val_test_pairs) carry the held-out validation targets as positives
+    pytest.param("/x/train_tabular/val_pairs_random_5x.parquet", "train", "profile-only",
+                 id="train_split_requires_profile_only-val_pairs"),
+    pytest.param("/x/train_tabular/val_test_pairs_random_5x.parquet", "train", "profile-only",
+                 id="train_split_requires_profile_only-val_test_pairs"),
+    pytest.param("/x/train_tabular/val_pairs_random_5x_profile-only.parquet", "train", None,
+                 id="profile_only_accepted_for_the_train_split"),
+    pytest.param("/x/train_tabular/val_test_pairs_random_5x.parquet", "test", None,
+                 id="val_test_pairs_accepted_for_test"),
+    pytest.param(None, "train", None, id="none_disables_the_check"),
+])
+def test_validate_train_pairs_for_split(path, split, refused):
+    """The guard against training-data leaks of the supervised tabular model (split train: the validation users)."""
+    if refused is None:
+        experiments.validate_train_pairs_for_split(path, split)
+    else:
+        with pytest.raises(InputError, match=refused):
+            experiments.validate_train_pairs_for_split(path, split)
 
-    validate = staticmethod(experiments.validate_train_pairs_for_split)
 
-    def test_eval_points_file_rejected_for_any_split(self):
-        ep = "/x/eval_points/eval-points_amazon_toys_validation_seed-123.pkl"
-        for split in ("train", "test"):
-            with pytest.raises(InputError, match="eval-points"):
-                self.validate(ep, split)
-
-    def test_train_split_requires_profile_only(self):
-        # Eval-inclusive val pairs leak the held-out validation targets.
-        with pytest.raises(InputError, match="profile-only"):
-            self.validate("/x/train_tabular/val_pairs_random_5x.parquet", "train")
-        # val_test_pairs also carry validation eval interactions as positives.
-        with pytest.raises(InputError, match="profile-only"):
-            self.validate("/x/train_tabular/val_test_pairs_random_5x.parquet", "train")
-
-    def test_profile_only_accepted_for_the_train_split(self):
-        self.validate("/x/train_tabular/val_pairs_random_5x_profile-only.parquet", "train")
-
-    def test_val_test_pairs_accepted_for_test(self):
-        self.validate("/x/train_tabular/val_test_pairs_random_5x.parquet", "test")
-
-    def test_test_with_non_val_test_pairs_warns_but_passes(self, caplog):
-        # Suboptimal (val-only) but not a leak -> warning, no raise.
-        self.validate("/x/train_tabular/val_pairs_random_5x.parquet", "test")
-        assert "val_test_pairs" in caplog.text
-
-    def test_none_disables_the_check(self):
-        self.validate(None, "train")
+def test_test_with_non_val_test_pairs_warns_but_passes(caplog):
+    """Val-only pairs for the test split are suboptimal, not a leak."""
+    experiments.validate_train_pairs_for_split("/x/train_tabular/val_pairs_random_5x.parquet", "test")
+    assert "val_test_pairs" in caplog.text
 
 
 def test_read_pairs(tmp_path):
@@ -224,31 +232,23 @@ def test_read_pairs(tmp_path):
         experiments.read_pairs(tmp_path / "missing.parquet")
 
 
-# ── the golden fixture DB with profiles, item tags and an LLM run ───────────
-
 def _fixture_dir(root: Path, *, unprofiled: int = 0) -> tuple[Benchmark, Path]:
     """The golden test's dataset directory plus profiles (tags) of both splits (none for the first `unprofiled`
     train users), item tags of both vocabularies and profile-only training pairs of the train split."""
-    import _goodreads_fixtures as fx
-    import test_goodreads_eval_golden as golden
-    from llms_for_md import protocol
-    from llms_for_md.sources import goodreads
-
     fx.build_fixture_db(root / "fixture.db")
     source = goodreads.load(root / "fixture.db", fx.GENRE)
-    out = protocol.build_dataset(source, golden.DATASET, root / "dataset", split_config=golden.split_config())
+    out = protocol.build_dataset(source, golden.DATASET, root / "dataset", split_config=golden.SPLIT_CONFIG)
     bench = Benchmark(out)
     rng = np.random.RandomState(0)
-    vocabulary = ["adventure", "history", "mystery", "poetry", "romance", "science"]
     tables = {}
     for split in ("train", "test"):
         users = pd.unique(bench.candidates(golden.DATASET, split).user_id)[unprofiled if split == "train" else 0:]
         tables["profiles", split] = pd.DataFrame({
             "user_id": users, "profile_text": [f"Reader {k} of {split}" for k in range(len(users))],
-            "tags": [sorted(rng.choice(vocabulary, 2, replace=False).tolist()) for _ in users],
+            "tags": [sorted(rng.choice(fx.VOCABULARY, 2, replace=False).tolist()) for _ in users],
             "writer_model": "fake"})
     items = bench.items(golden.DATASET).item_id.tolist()
-    tags = [sorted(rng.choice(vocabulary, 3, replace=False).tolist()) for _ in items]
+    tags = [sorted(rng.choice(fx.VOCABULARY, 3, replace=False).tolist()) for _ in items]
     tables["item_tags", "items"] = pd.DataFrame({"item_id": items * 2, "tags": tags * 2,
                                                  "vocabulary": ["train"] * len(items) + ["test"] * len(items)})
     datasets.write_dataset(out, golden.DATASET, tables)
@@ -290,12 +290,6 @@ def test_mlp_fits_the_pairs_on_tag_features(fixture_bench):
 def test_llm_run_stores_answers_and_resumes(fixture_bench, tmp_path, capsys):
     """With the stub backend: one stored answer per pair, its score k/10 of the stub rule, no new request on a
     rerun; the run.json is a score run of the api backend on the dataset's item texts."""
-    import hashlib
-    import json
-
-    from textprefbench.llm.backends import StubBackend
-    from textprefbench.text import prompts
-
     bench, _ = fixture_bench
     scored = experiments.run_llm("openai/fake-model", bench, FIXTURE, "test", tmp_path, {"attempts": 2},
                                  backend_factory=StubBackend)
@@ -322,11 +316,6 @@ def test_llm_run_stores_answers_and_resumes(fixture_bench, tmp_path, capsys):
 def test_llm_results_are_the_text_row_of_the_figures(fixture_bench, tmp_path, capsys):
     """An LLM result of run_llm, saved as run_eval.py saves it, is found by the figure code as the Text model, next to
     a CF result (it was dropped without a message when its class name did not end with the paper's)."""
-    from textprefbench.llm.backends import StubBackend
-
-    from llms_for_md.figures import plotting
-    from llms_for_md.pipeline.eval_artifacts import save_user_interactions_eval_artifacts
-
     bench, _ = fixture_bench
     candidates = bench.candidates(FIXTURE, "test")
     llm = experiments.run_llm("openai/fake-model", bench, FIXTURE, "test", tmp_path / "runs",
@@ -342,8 +331,6 @@ def test_llm_results_are_the_text_row_of_the_figures(fixture_bench, tmp_path, ca
     assert bundle.llm_model_key == experiments.LLM_CLASS_NAME
     assert set(bundle.model_predictions) == {"CollaborativeFilteringClassifier", experiments.LLM_CLASS_NAME}
 
-
-# ── the paper's eval-user subsample ─────────────────────────────────────────
 
 def _paper_subsample(users: list[str], n: int, seed: int) -> list[str]:
     """`sample_eval_points_by_user_id` of the paper's scripts/utils/commons.py, on user ids."""
@@ -445,8 +432,6 @@ def test_cf_user_without_a_rated_profile_item_gets_zero_factors(tiny):
     assert scored.scores[(candidates.user_id == "t0").to_numpy()].any()
 
 
-# ── categorical MLP: unprofiled users, leak guard ───────────────────────────
-
 def test_mlp_gives_zero_features_to_users_without_a_profile(fixture_bench, tmp_path, caplog):
     """As the paper: a candidate user without a profile row and items without tags get zero vectors instead of an
     error (the profiles table may cover other users than the candidates)."""
@@ -462,8 +447,6 @@ def test_mlp_gives_zero_features_to_users_without_a_profile(fixture_bench, tmp_p
     assert "1 users without a profile" in caplog.text
     assert len(scored.scores) == len(bench.candidates(FIXTURE, "train"))
     assert scored.details["n_users"] == len(profiles) - 1
-    from textprefbench.models import tag_features
-
     space = tag_features.TagSpace.build(pd.Series([["a", "b"]]))
     encoded = tag_features.encode(["x"], [["a"]], space)
     covered = experiments.with_zero_rows(encoded, np.array(["y", "x", "y"], dtype=object))
@@ -476,9 +459,6 @@ def test_mlp_counts_items_with_an_empty_tag_list_as_untagged(fixture_bench, tmp_
     """An item whose item_tags row has no tag (import_paper_profiles.py writes an empty list for every catalogue
     item a paper tag file lacks) gets zero features as an item without a row does: the warning and n_items count
     it as untagged."""
-    from scipy import sparse
-    from textprefbench.models import tag_features
-
     bench, _ = fixture_bench
     copy, pairs = _fixture_dir(tmp_path)
     real = tag_features.benchmark_features
@@ -523,8 +503,6 @@ def fake_gateway(monkeypatch, reply, *, options: dict = GATEWAY, asked: list | N
 
 def test_run_llm_names_its_params_in_the_messages_of_the_backend(fixture_bench, tmp_path, monkeypatch):
     """A prompt above max_api_tpm is refused before a request, naming the --param of scripts/run_eval.py."""
-    from textprefbench import testing
-
     bench, _ = fixture_bench
     clients = fake_gateway(monkeypatch, lambda kwargs: testing.fake_completion("[[7]]")).clients
     monkeypatch.setenv("BIFROST_KEY", "secret-key-value")
@@ -551,10 +529,6 @@ def test_run_llm_default_backend_wires_the_gateway(fixture_bench, tmp_path, monk
     """Without backend_factory: the litellm model name of llm_providers, its backend options (the gateway and its key
     variable), the client options from params; no key in the requests or the details; api_stats from the stored
     token counts."""
-    import json
-
-    from textprefbench import testing
-
     bench, _ = fixture_bench
     asked = []
     fake = fake_gateway(monkeypatch, lambda kwargs: testing.fake_completion(
@@ -583,8 +557,6 @@ def test_run_llm_default_backend_wires_the_gateway(fixture_bench, tmp_path, monk
                                          "total_completion_tokens": 3 * n, "total_reasoning_tokens": 2 * n}
     run = json.loads((tmp_path / FIXTURE / "test" / "part-0-of-1" / "run.json").read_text())
     assert (run["model"], run["sessions"][0]["model_path"]) == ("bifrost/fake-model", "openai/fake-model")
-    from textprefbench.llm import results
-
     assert results.model_id(run, run["sessions"]) == "bifrost/fake-model"  # the leaderboard's and profiles' name
 
 
@@ -597,8 +569,6 @@ def test_run_llm_default_backend_wires_the_gateway(fixture_bench, tmp_path, monk
 ])
 def test_run_llm_sends_the_paper_seed(fixture_bench, tmp_path, monkeypatch, model, params, seed):
     """Like the paper's LLMClassifier (seed=<job seed> and temperature 1.0 in every request), by default."""
-    from textprefbench import testing
-
     bench, _ = fixture_bench
     clients = fake_gateway(monkeypatch, lambda kwargs: testing.fake_completion("Score [[6]]")).clients
     experiments.run_llm(model, bench, FIXTURE, "test", tmp_path, params)
@@ -610,10 +580,6 @@ def test_run_llm_sends_the_paper_seed(fixture_bench, tmp_path, monkeypatch, mode
 def test_run_llm_allows_the_paper_attempts(fixture_bench, tmp_path, monkeypatch):
     """The paper sent a pair twice at most (max_retries_invalid_answers=1): an answer without a score is asked
     again once, then the pair gets 0.5."""
-    import json
-
-    from textprefbench import testing
-
     bench, _ = fixture_bench
     clients = fake_gateway(monkeypatch, lambda kwargs: testing.fake_completion("no score here")).clients
     scored = experiments.run_llm("azure/fake-model", bench, FIXTURE, "test", tmp_path)

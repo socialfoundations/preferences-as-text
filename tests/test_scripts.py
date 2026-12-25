@@ -45,11 +45,10 @@ from llms_for_md.figures import plotting
 from llms_for_md.pipeline import eval_artifacts
 from llms_for_md.sources import goodreads
 
-DATASET = f"goodreads_{fx.GENRE}"
+DATASET = fx.DATASET
 CAPS = (150, 60)
 SPLIT_ARGS = fx.split_args()
 CF_PARAMS = [f"--param={key}={value}" for key, value in fx.CF_PARAMS.items()]
-VOCABULARY = ("adventure", "history", "mystery", "poetry", "romance", "science")
 
 
 def split_config() -> protocol.SplitConfig:
@@ -57,9 +56,7 @@ def split_config() -> protocol.SplitConfig:
         ["--db-path", "x", "--category", fx.GENRE, "--dataset", DATASET, "--out", "x", *SPLIT_ARGS]))
 
 
-def build(db: Path, out: Path, *extra: str) -> int:
-    return build_dataset.main(["--db-path", str(db), "--category", fx.GENRE, "--dataset", DATASET, "--out", str(out),
-                               *SPLIT_ARGS, "--log-level", "WARNING", *extra])
+build = fx.build_dataset_dir
 
 
 class FakeEmbedder:
@@ -92,7 +89,7 @@ def profile_replies():
         if not failing:
             failing.append(text)
         digest = hashlib.sha256(text.encode()).hexdigest()
-        first, second = VOCABULARY[int(digest[:4], 16) % 6], VOCABULARY[int(digest[4:8], 16) % 6]
+        first, second = fx.VOCABULARY[int(digest[:4], 16) % 6], fx.VOCABULARY[int(digest[4:8], 16) % 6]
         return f"This reader likes {first}." if text == failing[0] else f"Likes {first}.\n\n[{first}, {second}]"
     return reply
 
@@ -203,7 +200,7 @@ def test_profiles_and_item_tags(built, capsys):
         assert set(profiles.user_id) <= set(inputs.index) and len(profiles)
         assert profiles.user_id.tolist() == [u for u in inputs.index if u in set(profiles.user_id)]  # file order
         assert profiles.writer_model.eq("azure/fake-model").all()
-        assert all(set(tags) <= set(VOCABULARY) for tags in profiles.tags)
+        assert all(set(tags) <= set(fx.VOCABULARY) for tags in profiles.tags)
         assert len(profiles) == len(inputs) - 1   # the failed profile
         assert profiles.profile_text.str.startswith("Likes ").all()
         vocabulary = sorted({tag for tags in profiles.tags for tag in tags})
