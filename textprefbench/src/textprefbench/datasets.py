@@ -375,10 +375,12 @@ def _existing_entry(path: Path, rel: str, entry: dict, content, old: dict | None
 
 
 def _same_content(path: Path, content) -> bool:
-    """Whether the file at `path` holds `content`, an Arrow table (floats compared by their bits: NaN equals NaN) or
-    a numpy array."""
+    """Whether the file at `path` holds `content`: a numpy array, or an Arrow table of the same schema and
+    `identity.table_digest` (floats by value, every NaN alike; `equals` for a type the digest refuses)."""
     import numpy as np
     import pyarrow as pa
+
+    from textprefbench import identity  # which imports this module
 
     try:
         if isinstance(content, np.ndarray):
@@ -386,30 +388,14 @@ def _same_content(path: Path, content) -> bool:
             return (isinstance(existing, np.ndarray) and existing.dtype == content.dtype
                     and np.array_equal(existing, content))
         existing = read_parquet(path)
+        if not existing.schema.remove_metadata().equals(content.schema.remove_metadata()):
+            return False
+        try:
+            return identity.table_digest(existing) == identity.table_digest(content)
+        except TypeError:
+            return existing.equals(content)
     except (OSError, ValueError, pa.ArrowException):
         return False
-    if not existing.schema.remove_metadata().equals(content.schema.remove_metadata()):
-        return False
-    return all(_bits(a).equals(_bits(b)) for a, b in zip(existing.columns, content.columns))
-
-
-def _bits(column: pa.ChunkedArray) -> pa.ChunkedArray:
-    """The column with floating-point values viewed as integers of the same width (also inside lists)."""
-    import pyarrow as pa
-
-    def integers(arrow_type: pa.DataType) -> pa.DataType:
-        if pa.types.is_floating(arrow_type):
-            return {16: pa.int16(), 32: pa.int32()}.get(arrow_type.bit_width, pa.int64())
-        if pa.types.is_list(arrow_type):
-            return pa.list_(arrow_type.value_field.with_type(integers(arrow_type.value_type)))
-        if pa.types.is_large_list(arrow_type):
-            return pa.large_list(arrow_type.value_field.with_type(integers(arrow_type.value_type)))
-        return arrow_type
-
-    target = integers(column.type)
-    if target == column.type:
-        return column
-    return pa.chunked_array([chunk.view(target) for chunk in column.chunks], type=target)
 
 
 def manifest_lock(root: Path, timeout: float | None = None, *, waiting: str | None = None
