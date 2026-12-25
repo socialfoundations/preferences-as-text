@@ -23,23 +23,18 @@ from textprefbench import fileio
 from textprefbench import metrics as tb_metrics
 from textprefbench.metrics import TieMode
 
-# metric: (display label, file-name slug, textprefbench.metrics name, SUMMARY.md column suffix); the suffixes must match
-# METRIC_COLUMNS of scripts/results/summarize_best_results.py.
-METRICS: dict[str, tuple[str, str, str, str]] = {
-    "user_wise_auc": ("ROC AUC", "auc", "auc", "AUC"),
-    "user_wise_ndcg_at_10": ("NDCG@10", "ndcg-at-10", "ndcg@10", "NDCG@10"),
-    "user_wise_mrr": ("MRR", "mrr", "mrr", "MRR"),
-    "user_wise_recall_at_10": ("Recall@10", "recall-at-10", "recall@10", "R@10"),
-    "user_wise_precision_at_10": ("Precision@10", "precision-at-10", "precision@10", "P@10"),
+# metric: (display label, file-name slug, textprefbench.metrics name)
+METRICS: dict[str, tuple[str, str, str]] = {
+    "user_wise_auc": ("ROC AUC", "auc", "auc"),
+    "user_wise_ndcg_at_10": ("NDCG@10", "ndcg-at-10", "ndcg@10"),
+    "user_wise_mrr": ("MRR", "mrr", "mrr"),
+    "user_wise_recall_at_10": ("Recall@10", "recall-at-10", "recall@10"),
+    "user_wise_precision_at_10": ("Precision@10", "precision-at-10", "precision@10"),
 }
 SUPPORTED_METRICS: tuple[str, ...] = tuple(METRICS)
 METRIC_DISPLAY_LABEL: dict[str, str] = {metric: row[0] for metric, row in METRICS.items()}
 METRIC_FILENAME_SLUG: dict[str, str] = {metric: row[1] for metric, row in METRICS.items()}
 PACKAGE_NAME: dict[str, str] = {metric: row[2] for metric, row in METRICS.items()}
-SUMMARY_METRIC_COLUMN_LABEL: dict[str, str] = {
-    **{metric: METRICS[metric][3] for metric in ("user_wise_auc", "user_wise_precision_at_10",
-                                                 "user_wise_recall_at_10", "user_wise_mrr", "user_wise_ndcg_at_10")},
-    "ndcg_at_10": "NDCG@10 (CSV)", "stratified_auc": "Strat. AUC (k<80)"}
 
 # Base name of the symlink directories of summarize_best_results.py (variants extend it; see selected_models_dirname).
 DEFAULT_SELECTED_MODELS_BASE = "all-selected-models"
@@ -53,11 +48,6 @@ def metric_display_label(metric: str) -> str:
 def metric_filename_slug(metric: str) -> str:
     """File-name slug, e.g. 'ndcg-at-10'."""
     return METRIC_FILENAME_SLUG.get(metric, metric.replace("_", "-"))
-
-
-def summary_column_label(metric: str) -> str | None:
-    """SUMMARY.md column suffix ('Val <label>', 'Test <label>'), or None for a metric no SUMMARY.md has."""
-    return SUMMARY_METRIC_COLUMN_LABEL.get(metric)
 
 
 RUN_DIRECTORIES = "## Run Directories"  # the SUMMARY.md section of the selected run folders
@@ -85,26 +75,6 @@ def summary_rows(path: Path, section: str | None = None) -> list[dict[str, str |
         row["Model"] = (row.get("Model") or "").removesuffix(" *")
         rows.append(row)
     return rows
-
-
-def parse_summary_metric_value(summary_path: Path, model_label_prefix: str, split: str, metric: str) -> float | None:
-    """`metric` of `split` in the first metrics-table row of a SUMMARY.md whose Model starts with
-    `model_label_prefix`; columns by name. None on any miss (no file, column or row, '-' or no number)."""
-    if split not in ("validation", "test"):
-        raise ValueError(f"split must be 'validation' or 'test', got {split!r}")
-    label = summary_column_label(metric)
-    if label is None:
-        return None
-    column = f"{'Val' if split == 'validation' else 'Test'} {label}"
-    try:
-        rows = summary_rows(summary_path)
-    except OSError:
-        return None
-    cell = next((row.get(column) for row in rows if row["Model"].startswith(model_label_prefix)), None)
-    try:
-        return None if cell is None else float(cell)
-    except ValueError:
-        return None
 
 
 _SEL_SUFFIX_RE = re.compile(r"_sel-([A-Za-z0-9._-]+)$")

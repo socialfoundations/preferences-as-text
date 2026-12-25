@@ -4,7 +4,7 @@ import json
 import extract_pipeline_stats as stats
 import pytest
 
-from llms_for_md.utils.user_wise_metrics import RUN_DIRECTORIES, parse_summary_metric_value, summary_rows
+from llms_for_md.utils.user_wise_metrics import RUN_DIRECTORIES, summary_rows
 
 
 def test_runs_without_a_cost_show_their_calls_and_tokens():
@@ -114,16 +114,9 @@ def test_summary_rows(tmp_path, text, section, expected):
     assert summary_rows(tmp_path / "SUMMARY.md", section) == expected
 
 
-def test_summary_readers(tmp_path):
-    """The metric reader looks columns up by name; the run readers skip '-' and runs of another database hash."""
-    (tmp_path / "test").mkdir()
-    (tmp_path / "test" / "SUMMARY.md").write_text(SELECTION)
-    path = tmp_path / "test" / "SUMMARY.md"
-    assert parse_summary_metric_value(path, "LLM", "test", "user_wise_auc") == 0.7
-    assert parse_summary_metric_value(path, "LLM", "validation", "user_wise_auc") is None
-    assert parse_summary_metric_value(path, "Popularity", "validation", "user_wise_auc") == 0.6
-    assert parse_summary_metric_value(path, "Popularity", "test", "user_wise_mrr") is None
-    assert parse_summary_metric_value(tmp_path / "missing.md", "LLM", "test", "user_wise_auc") is None
-    with pytest.raises(ValueError):
-        parse_summary_metric_value(path, "LLM", "train", "user_wise_auc")
-    assert stats._parse_summary_md(path) == {"LLM (gpt-5)": "llm"}
+@pytest.mark.parametrize("split, expected", [("test", {"LLM (gpt-5)": "llm"}),
+                                             ("validation", {"Popularity (all)": "pv"})])
+def test_run_reader_skips_missing_and_stale_runs(tmp_path, split, expected):
+    (tmp_path / split).mkdir()
+    (tmp_path / split / "SUMMARY.md").write_text(SELECTION)
+    assert stats._parse_summary_md(tmp_path / split / "SUMMARY.md") == expected
