@@ -277,6 +277,17 @@ def test_content_mode_ignores_writer_strict_does_not(linking, rebuilt, tmp_path,
         rebuild.verify(bench, out, strict=True)
 
 
+def test_strict_refused_outside_the_pinned_environment_before_any_work(bench, tmp_path, monkeypatch):
+    monkeypatch.setattr(tables, "check_strict_environment", lambda bench: ["pandas 3.1.2 (needs 2.3.3)"])
+    monkeypatch.setattr(rebuild, "require_extra", lambda: None)  # also in a core install (checked first)
+    for task in (rebuild.items, rebuild.rebuild, rebuild.profiler_inputs, rebuild.reviews):
+        with pytest.raises(InputError, match=r"--strict needs the pinned environment \(pandas 3.1.2 .*pip install -r"):
+            task(bench, "amazon_x", tmp_path / "no-raw", tmp_path / "out", strict=True)
+    with pytest.raises(InputError, match="--strict needs the pinned environment"):
+        rebuild.verify(bench, tmp_path / "out", strict=True)
+    assert not (tmp_path / "out").exists()
+
+
 def test_check_strict_environment(bench, monkeypatch):
     from importlib import metadata
 

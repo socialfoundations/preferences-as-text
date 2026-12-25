@@ -2,6 +2,7 @@
 tables are built independently of link/)."""
 import errno
 import os
+import re
 import shutil
 import sys
 import urllib.error
@@ -198,6 +199,16 @@ def test_download_is_refused_offline(linking, tmp_path, capsys, monkeypatch):
     code, _, err = textprefbench(capsys, *argv)
     assert code == 2 and "and HF_HUB_OFFLINE is set: unset it for this command" in err
     assert not (tmp_path / "out").exists() and not (tmp_path / "raw").exists()
+
+
+def test_folder_refusals_come_before_the_missing_upstream_files(linking, tmp_path, capsys):
+    for raw, out, message in [(linking.raw, linking.root / "out", "--out .* is inside the benchmark download"),
+                              (linking.root / "raw", tmp_path / "out", "--raw .* is inside the benchmark download"),
+                              (tmp_path / "same", tmp_path / "same", "--raw and --out are the same folder")]:
+        code, _, err = textprefbench(capsys, "link", "items", "amazon_x", "--raw", raw, "--out", out, "--data",
+                                     linking.root)
+        assert code == 2 and re.search(message, err), err
+    assert not (linking.root / "out").exists()
 
 
 @pytest.mark.needs_file_modes
