@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
 import time
@@ -256,9 +257,7 @@ def embed_items(embedder: Embedder, texts: Sequence[str], *, prompt: str, batch_
     files = [None if work is None else Path(work) / f"emb-{_key(base, texts[start:start + per_chunk])}-{n}.npy"
              for n, start in enumerate(starts)]
     if work is not None:
-        if Path(work).is_symlink():
-            raise InputError(f"{work} is a link: the checkpoints of a derive go in a folder of its own; remove the "
-                             "link")
+        _check_work(Path(work))
         Path(work).mkdir(parents=True, exist_ok=True)
         for stale in _checkpoints(Path(work)) - set(files):
             stale.unlink(missing_ok=True)
@@ -339,27 +338,46 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
 def pending(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, profiles: ProfileSet | None = None,
             splits: Sequence[str] = datasets.SPLITS, k: int = K, batch_size: int = BATCH_SIZE,
             allow_missing: bool = False) -> list[str]:
-    """The splits `derive` would still write under `out`, after checking where it writes, its inputs and the identity
-    of files already there: the checks of `derive` before the embedder loads (`embedder` may be `describe_embedder`'s,
-    without a model). Its commit is checked only when known: `derive` checks it again with the loaded model."""
-    folder = _check_destination(bench, dataset, out, splits)
+    """The splits `derive` would still write under `out`, after checking its inputs, the identity of files already
+    there and where it writes them (with its lock and checkpoint folder): the checks of `derive` before the embedder
+    loads (`embedder` may be `describe_embedder`'s, without a model). Its commit is checked only when known: `derive`
+    checks it again with the loaded model."""
+    folder = _check_destination(bench, dataset, out, ())
     _, wanted = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing)
     unknown = ("embedder_commit",) if embedder.commit is None else ()
     _check_other_splits(folder, dataset, wanted, unknown=unknown)
-    return [split for split in wanted if not _kept(folder, dataset, split, wanted[split], unknown=unknown,
+    todo = [split for split in wanted if not _kept(folder, dataset, split, wanted[split], unknown=unknown,
                                                    quiet=True)]
+    if todo:
+        _check_destination(bench, dataset, out, todo)
+    return todo
 
 
 def _check_destination(bench: Benchmark, dataset: str, out: Path, splits: Sequence[str]) -> Path:
-    """`link.tables.check_locations` of `out` and of the files `derive` writes for `splits`, and `check_private` of
-    the dataset folder in `out`; returns that folder."""
+    """`link.tables.check_locations` of `out` and of the files `derive` writes for `splits` (with any: also its lock,
+    and its checkpoint folder, `_check_work`), and `check_private` of the dataset folder in `out`; returns that
+    folder."""
     from textprefbench.link.tables import check_locations
+    from textprefbench.llm.store import LOCK
 
     folder = Path(out) / dataset
     tables = [tags_path(out, dataset, split) for split in splits]
-    check_locations(bench, out, files=[*tables, *(path.with_suffix(".json") for path in tables)])
+    check_locations(bench, out, files=[*tables, *(path.with_suffix(".json") for path in tables),
+                                       *([folder / LOCK] if tables else [])])
     fileio.check_private(folder, within=out)
+    if tables:
+        _check_work(folder / _WORK)
     return folder
+
+
+def _check_work(work: Path) -> None:
+    """InputError unless the checkpoint folder `work` of `embed_items` is missing or a folder this user can write,
+    and not a link: the checkpoints of a derive go in a folder of its own."""
+    if work.is_symlink():
+        raise InputError(f"{work} is a link: the checkpoints of a derive go in a folder of its own; remove the link")
+    if fileio.exists(work) and not (fileio.is_dir(work) and os.access(work, os.W_OK | os.X_OK)):
+        raise InputError(f"{work} is not a folder this user can write: the checkpoints of a derive go there; make it "
+                         "writable or remove it")
 
 
 def _wanted(bench: Benchmark, dataset: str, embedder: Embedder, profiles: ProfileSet | None,

@@ -98,10 +98,11 @@ def tags_command(args: argparse.Namespace) -> None:
             for dataset in names]  # fails before the (long) model load
     if any(todo):
         embedder = tags.open_embedder(args.embedder, revision=revision, device=args.device)
-    for dataset in names:
-        for path in tags.derive(bench, dataset, args.out, embedder, profiles=profiles, splits=splits, k=args.k,
-                                batch_size=args.batch_size, allow_missing=args.allow_missing_profiles,
-                                steal=args.steal_lock):
+    for dataset, left in zip(names, todo):
+        found = [tags.tags_path(args.out, dataset, split) for split in splits] if not left else tags.derive(
+            bench, dataset, args.out, embedder, profiles=profiles, splits=splits, k=args.k,
+            batch_size=args.batch_size, allow_missing=args.allow_missing_profiles, steal=args.steal_lock)
+        for path in found:  # a dataset with nothing left to write is not locked: its folder may be read-only
             print(f"{dataset}: item tags in {path}")
 
 

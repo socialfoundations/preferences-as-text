@@ -64,8 +64,9 @@ T/<dataset>/item_tags-<split>.json       profiles digest and writer, embedder, r
 ```
 
 Tags of own profiles may quote their text: as `run --out`, `T` must be outside a clone of the repository or a folder
-git ignores, and its new folders and tag tables are readable by you alone; where every dataset writes is checked
-before the embedder loads. `--split` derives one vocabulary at a time. A stopped job
+git ignores, and its new folders and tag tables are readable by you alone; where every dataset writes (its files,
+lock and `.work` checkpoint folder) is checked before the embedder loads, and a dataset with nothing left to write
+is not touched. `--split` derives one vocabulary at a time. A stopped job
 resumes and a rerun with the same inputs keeps the files (a Parquet that is not the table its .json names is derived
 again, and refused by `--tags` and `TagSet`; one that cannot be read stops the command and is kept); other inputs or
 settings need another `--out` (both vocabularies need the same `--k`, embedder and batch size). The package reads own
