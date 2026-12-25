@@ -89,6 +89,28 @@ def test_tags_writes_the_tag_sets(root, tmp_path, capsys, fake_embedder):
         assert code == 2 and "choose a folder outside it" in err
 
 
+@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
+                    reason="needs POSIX permissions that apply to this user")
+@pytest.mark.parametrize("case", ["link out", "read-only"])
+def test_tags_checks_the_files_of_every_dataset_before_the_load(root, tmp_path, capsys, fake_embedder, case):
+    """A tag file of the second dataset that a link leads out of --out, or a dataset folder this user cannot write,
+    stops `tags` before the embedder loads, with nothing written for the first dataset."""
+    out, folder = tmp_path / "tags", tmp_path / "tags" / "goodreads_x"
+    folder.mkdir(parents=True)
+    if case == "link out":
+        tags.tags_path(out, "goodreads_x", "test").symlink_to(tmp_path / "elsewhere.parquet")
+    else:
+        folder.chmod(0o555)
+    try:
+        code, out_text, err = textprefbench(capsys, "tags", "--data", root, "--linked", fakes.linked_dir(root),
+                                            "--out", out)
+    finally:
+        folder.chmod(0o700)
+    message = "leads out of" if case == "link out" else "is not a folder this user can write"
+    assert code == 2 and message in err and out_text == "", err
+    assert fake_embedder == [] and not (out / "amazon_x").exists() and not (tmp_path / "elsewhere.parquet").exists()
+
+
 def test_another_embedder_gets_its_own_revision(root, tmp_path, capsys, fake_embedder):
     """The default revision is the one of the default embedder only; another Hub model gets its latest, or the
     revision given."""

@@ -310,13 +310,9 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
     takes over the lock of a job that is gone). Tags matched to own profiles may quote private text: `out` must be
     outside the benchmark and a clone of the repository or ignored by git (`link.tables.check_locations`, with no
     link out of it), its new folders are created 0700 and its tag tables 0600."""
-    from textprefbench.link.tables import check_locations
     from textprefbench.llm.store import ShardLock
 
-    folder = Path(out) / dataset
-    tables = [tags_path(out, dataset, split) for split in splits]
-    check_locations(bench, out, files=[*tables, *(path.with_suffix(".json") for path in tables)])
-    fileio.check_private(folder, within=out)
+    folder = _check_destination(bench, dataset, out, splits)
     texts, wanted = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing)
     fileio.make_private_dirs(folder)  # after the inputs are checked: a refused derive leaves no folder
     with ShardLock(folder, steal=steal):
@@ -343,15 +339,27 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
 def pending(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, profiles: ProfileSet | None = None,
             splits: Sequence[str] = datasets.SPLITS, k: int = K, batch_size: int = BATCH_SIZE,
             allow_missing: bool = False) -> list[str]:
-    """The splits `derive` would still write under `out`, after checking its inputs and the identity of files
-    already there: the checks of `derive` before the embedder loads (`embedder` may be `describe_embedder`'s,
+    """The splits `derive` would still write under `out`, after checking where it writes, its inputs and the identity
+    of files already there: the checks of `derive` before the embedder loads (`embedder` may be `describe_embedder`'s,
     without a model). Its commit is checked only when known: `derive` checks it again with the loaded model."""
-    folder = Path(out) / dataset
+    folder = _check_destination(bench, dataset, out, splits)
     _, wanted = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing)
     unknown = ("embedder_commit",) if embedder.commit is None else ()
     _check_other_splits(folder, dataset, wanted, unknown=unknown)
     return [split for split in wanted if not _kept(folder, dataset, split, wanted[split], unknown=unknown,
                                                    quiet=True)]
+
+
+def _check_destination(bench: Benchmark, dataset: str, out: Path, splits: Sequence[str]) -> Path:
+    """`link.tables.check_locations` of `out` and of the files `derive` writes for `splits`, and `check_private` of
+    the dataset folder in `out`; returns that folder."""
+    from textprefbench.link.tables import check_locations
+
+    folder = Path(out) / dataset
+    tables = [tags_path(out, dataset, split) for split in splits]
+    check_locations(bench, out, files=[*tables, *(path.with_suffix(".json") for path in tables)])
+    fileio.check_private(folder, within=out)
+    return folder
 
 
 def _wanted(bench: Benchmark, dataset: str, embedder: Embedder, profiles: ProfileSet | None,
