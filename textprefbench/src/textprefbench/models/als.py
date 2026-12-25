@@ -106,15 +106,15 @@ def fold_in(model: ALSModel, history: pd.DataFrame, *, threads: int = 0) -> ALSM
                     settings=dict(model.settings))
 
 
-def score(model: ALSModel, candidates: pd.DataFrame, *, unseen_item: float = 0.0) -> np.ndarray:
-    """Dot product of the user and item factors per candidate row (float32 arithmetic, returned as float64);
-    `unseen_item` for an item without factors. A user without factors is an InputError (fold it in first)."""
+def score(model: ALSModel, candidates: pd.DataFrame) -> np.ndarray:
+    """Dot product of the user and item factors per candidate row (float32 arithmetic, returned as float64); 0 for
+    an item without factors. A user without factors is an InputError (fold it in first)."""
     check_columns(candidates, ("user_id", "item_id"), "candidates")
     users = positions(model.users, candidates.user_id, "user")
     items = positions(model.items, candidates.item_id, "item", allow_unknown=True)
     scores = np.einsum("nd,nd->n", np.asarray(model.user_factors)[users],
                        np.asarray(model.item_factors)[np.maximum(items, 0)])
-    return np.where(items >= 0, scores.astype(np.float64), float(unseen_item))
+    return np.where(items >= 0, scores.astype(np.float64), 0.0)
 
 
 def cap_pool(pool: pd.DataFrame, max_interactions: int, seed: int = 0) -> pd.DataFrame:

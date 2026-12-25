@@ -48,8 +48,6 @@ def test_balanced_weights(monkeypatch):
     expected = np.where(y == 1, n / (2.0 * positives), n / (2.0 * (n - positives)))
     np.testing.assert_array_equal(seen["weights"], expected)
     assert seen["weights"].dtype == np.float64
-    mlp.fit(X, y, hidden=(4,), max_iter=5, balanced=False)
-    assert seen["weights"] is None
 
 
 def test_fit_checks_labels():

@@ -6,9 +6,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import importlib.util
-import io
 import re
-import tarfile
 import zipfile
 from pathlib import Path
 
@@ -73,17 +71,6 @@ def write_wheel(path: Path, files: dict[str, str]) -> Path:
 
 def test_complete_release(tmp_path):
     assert tool.missing_names(tool.sources(str(write_wheel(tmp_path / "v.whl", RELEASE)), local=True)) == []
-
-
-def test_sdist(tmp_path):
-    path = tmp_path / "vllm-0.0.tar.gz"
-    with tarfile.open(path, "w:gz") as archive:
-        for name, text in RELEASE.items():
-            data = text.encode()
-            info = tarfile.TarInfo(f"vllm-0.0/{name}")
-            info.size = len(data)
-            archive.addfile(info, io.BytesIO(data))
-    assert tool.missing_names(tool.sources(str(path), local=True)) == []
 
 
 @pytest.mark.parametrize("change, expected", [

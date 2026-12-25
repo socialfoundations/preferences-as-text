@@ -121,13 +121,9 @@ def test_render_review():
 
 
 def test_render_review_length():
-    text = "a" * 12_000
-    assert len(render.render_review("goodreads", {"review_text": text}, max_length=None)) == len("Review: ") + 12_000
-    cut = render.render_review("goodreads", {"review_text": text})
+    cut = render.render_review("goodreads", {"review_text": "a" * 12_000})
     assert cut == "Review: " + "a" * 9_997 + "..."
-    assert render.render_review("goodreads", {"review_text": "abc defgh"}, max_length=7) == "Review: abc..."
-    with pytest.raises(InputError, match="max_length"):
-        render.render_review("goodreads", {"review_text": text}, max_length=2)
+    assert render._cut("abc defgh", 7) == "abc..."  # at a word boundary
 
 
 def test_render_refusals():
@@ -378,8 +374,10 @@ def test_equal_to_benchmark_linking(old_linking):
             review = _random_review(rng, source)
             assert render.render_review(source, review) == reviews.render_review(source, review)
             for limit in (5, 50):
-                assert (render.render_review(source, review, max_length=limit)
-                        == reviews.render_review(source, review, max_review_length=limit))
+                with pytest.MonkeyPatch.context() as patch:
+                    patch.setattr(render, "REVIEW_LENGTH", limit)
+                    assert (render.render_review(source, review)
+                            == reviews.render_review(source, review, max_review_length=limit))
     for source in ("amazon", "goodreads"):
         for _ in range(200):
             entries, metadata = [], {}

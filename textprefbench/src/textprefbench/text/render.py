@@ -263,20 +263,17 @@ def _goodreads_review(record: Mapping, text: str | None) -> list[str]:
     return parts
 
 
-def render_review(source: str, record: Mapping, *, max_length: int | None = REVIEW_LENGTH) -> str:
-    """One review, for an item's community reviews or a profiler input; text longer than `max_length` characters is
-    cut to `max_length` with "..." (None: never cut)."""
+def render_review(source: str, record: Mapping) -> str:
+    """One review, for an item's community reviews or a profiler input; text longer than REVIEW_LENGTH characters
+    is cut to REVIEW_LENGTH with "..."."""
     _check_source(source)
-    if max_length is not None and max_length < 3:
-        raise InputError(f"max_length must be at least 3 or None, not {max_length!r}")
     amazon = source == "amazon"
     _require(record, ("text", "rating") if amazon else ("review_text",), f"{source} review")
     text, title = clean.clean_review_fields(source, _get(record, "text" if amazon else "review_text"),
                                             _get(record, "title"))
     if text:
         text = text.strip().replace("\n", " ").replace("   ", " ")
-        if max_length is not None:
-            text = _cut(text, max_length)
+        text = _cut(text, REVIEW_LENGTH)
     return " | ".join(_amazon_review(record, text, title) if amazon else _goodreads_review(record, text))
 
 

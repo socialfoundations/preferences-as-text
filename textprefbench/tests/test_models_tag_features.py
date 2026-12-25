@@ -25,19 +25,6 @@ def test_space_is_sorted_and_skips_missing_lists():
         space.column["new"] = 3  # read only
 
 
-def test_space_with_clusters():
-    clusters = {"dark": "gloomy", "grim": "gloomy", "fun": "light"}
-    space = tag_features.TagSpace.build(pd.Series([["dark", "fun", "solo"], ["grim"]]), clusters=clusters)
-    assert space.tags == ("gloomy", "light", "solo")
-    assert dict(space.column) == {"dark": 0, "fun": 1, "grim": 0, "solo": 2}
-    encoded = tag_features.encode(["u"], [["dark", "grim"]], space)
-    np.testing.assert_array_equal(encoded.matrix.toarray(), [[1, 0, 0]])  # binary, also within a cluster
-    with pytest.raises(InputError, match="rename the cluster"):
-        tag_features.TagSpace.build(pd.Series([["dark", "gloomy"]]), clusters={"dark": "gloomy"})
-    with pytest.raises(InputError, match="cluster names"):
-        tag_features.TagSpace.build(pd.Series([["dark", "fun"]]), clusters={"dark": 0})
-
-
 def test_encode_rows_and_checks():
     space = tag_features.TagSpace.build(pd.Series([["a", "b", "c"]]))
     encoded = tag_features.encode(pd.Series(["x", "y"]), pd.Series([["c", "a", "a", "unseen"], []]), space)

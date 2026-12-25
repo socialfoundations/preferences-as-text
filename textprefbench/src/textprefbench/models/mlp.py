@@ -40,8 +40,8 @@ PAPER_SETTINGS: Mapping[str, tuple[float, float]] = MappingProxyType({
 
 def fit(X: csr_matrix, y: np.ndarray, *, hidden: tuple[int, ...] = (128,), alpha: float = 1e-4,
         learning_rate_init: float = 1e-3, max_iter: int = 500, validation_fraction: float = 0.1,
-        balanced: bool = True, seed: int = 0, threads: int = 1) -> MLPClassifier:
-    """Fit an MLPClassifier (early stopping) on features `X` and 0/1 labels `y`; `balanced`: sample weights
+        seed: int = 0, threads: int = 1) -> MLPClassifier:
+    """Fit an MLPClassifier (early stopping) on features `X` and 0/1 labels `y`, with balanced sample weights
     len(y) / (2 * count of the label), float64. Runs inside `threadpool_limits(threads)`."""
     neural = require("sklearn.neural_network", "baselines")
     y = np.asarray(y)
@@ -56,7 +56,7 @@ def fit(X: csr_matrix, y: np.ndarray, *, hidden: tuple[int, ...] = (128,), alpha
                                  max_iter=check_int(max_iter, "max_iter", minimum=1), early_stopping=True,
                                  validation_fraction=check_number(validation_fraction, "validation_fraction"),
                                  random_state=check_seed(seed))
-    weights = (len(y) / (2.0 * counts))[y.astype(np.intp)] if balanced else None
+    weights = (len(y) / (2.0 * counts))[y.astype(np.intp)]
     with threadpool_limits(check_int(threads, "threads", minimum=1)):
         model.fit(X, y, sample_weight=weights)
     return model

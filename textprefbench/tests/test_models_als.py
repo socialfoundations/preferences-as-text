@@ -155,10 +155,10 @@ def test_fold_in_unknown_items_replaced_users_and_no_mutation(model):
 
 def test_score_is_the_dot_product(model):
     candidates = pd.DataFrame({"user_id": [model.users[1], model.users[0]], "item_id": [model.items[3], "new"]})
-    scores = als.score(model, candidates, unseen_item=-1.0)
+    scores = als.score(model, candidates)
     assert scores.dtype == np.float64
     assert scores[0] == np.einsum("nd,nd->n", model.user_factors[[1]], model.item_factors[[3]])[0]
-    assert scores[1] == -1.0
+    assert scores[1] == 0.0
     assert als.score(model, candidates)[1] == 0.0
     with pytest.raises(InputError, match="2 unknown users"):
         als.score(model, candidates.assign(user_id="nobody"))

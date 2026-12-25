@@ -26,14 +26,14 @@ Sampling = Literal["popularity", "random"]
 SAMPLINGS: tuple[str, ...] = get_args(Sampling)
 
 
-def popularity_weights(counts: np.ndarray, temperature: float = TEMPERATURE, eps: float = EPS) -> np.ndarray:
-    """`(counts + eps) ** (1 / temperature)` as float64; `temperature=inf` gives equal weights (uniform draws)."""
+def popularity_weights(counts: np.ndarray, temperature: float = TEMPERATURE) -> np.ndarray:
+    """`(counts + EPS) ** (1 / temperature)` as float64; `temperature=inf` gives equal weights (uniform draws)."""
     if isinstance(temperature, bool) or not isinstance(temperature, (int, float, np.number)) or not temperature > 0:
         raise InputError(f"temperature must be a positive number (inf: uniform), not {temperature!r}")
     counts = np.asarray(counts, dtype=float)
     if counts.ndim != 1 or not np.isfinite(counts).all() or (counts < 0).any():
         raise InputError("counts must be a 1-d array of finite numbers >= 0, one per item")
-    return (counts + eps) ** (1.0 / temperature)
+    return (counts + EPS) ** (1.0 / temperature)
 
 
 def sample_negatives(rng: np.random.RandomState, weights: np.ndarray, n: int, exclude: np.ndarray) -> np.ndarray:

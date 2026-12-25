@@ -17,7 +17,6 @@ import ast
 import io
 import json
 import sys
-import tarfile
 import urllib.request
 import zipfile
 from collections.abc import Iterable, Iterator, Mapping
@@ -82,13 +81,7 @@ def wheel_url(version: str) -> tuple[str, int]:
 
 
 def sources(path_or_version: str, *, local: bool) -> Iterator[tuple[str, str]]:
-    """(file name, source) of every vllm/*.py file of a wheel or sdist on disk, or of a release's wheel."""
-    if local and not zipfile.is_zipfile(path_or_version):
-        with tarfile.open(path_or_version) as archive:
-            for member in archive.getmembers():
-                if member.isfile() and member.name.endswith(".py") and "/vllm/" in f"/{member.name}":
-                    yield member.name, archive.extractfile(member).read().decode("utf-8", "replace")
-        return
+    """(file name, source) of every vllm/*.py file of a wheel on disk or of a release's wheel."""
     handle = (open(path_or_version, "rb") if local
               else io.BufferedReader(_RemoteFile(*wheel_url(path_or_version)), buffer_size=1 << 16))
     with handle, zipfile.ZipFile(handle) as archive:
@@ -160,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("versions", nargs="*", metavar="VERSION", help="vLLM releases on PyPI, e.g. 0.22.0")
     parser.add_argument("--file", type=Path, action="append", default=[],
-                        help="a vLLM wheel or sdist on disk instead (repeat)")
+                        help="a vLLM wheel on disk instead (repeat)")
     args = parser.parse_args(argv)
     if not args.versions and not args.file:
         parser.error("name at least one VERSION or --file")

@@ -390,13 +390,13 @@ def test_single_user_summary_is_valid_json():
 def test_summarise_rounds_means_and_intervals():
     cand, pred = make_frames(np.random.default_rng(10), n_levels=4)
     table = per_user(cand, pred, metrics=ALL)
-    result = summarise(cand, pred, metrics=ALL, digits=4)
+    result = summarise(cand, pred, metrics=ALL)
     assert list(result) == ["n_users", *ALL]
     for name in ALL:
         values = table[name].to_numpy()
         mean = float(values.mean())
         half = 1.96 * float(values.std(ddof=1)) / np.sqrt(len(values))
-        assert result[name] == {"mean": round(mean, 4), "ci95": [round(mean - half, 4), round(mean + half, 4)]}
+        assert result[name] == {"mean": round(mean, 6), "ci95": [round(mean - half, 6), round(mean + half, 6)]}
         assert all(type(value) is float for value in [result[name]["mean"], *result[name]["ci95"]])
     assert summarise(cand, pred, interval=False)["auc"] == {"mean": round(float(table.auc.mean()), 6)}
     assert json.loads(json.dumps(summarise(cand, pred))) == summarise(cand, pred)

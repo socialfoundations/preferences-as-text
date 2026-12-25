@@ -28,25 +28,17 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class TagSpace:
-    """`tags`: the feature names, sorted; `column`: tag -> column (a clustered tag -> its cluster's column)."""
+    """`tags`: the feature names, sorted; `column`: tag -> its column."""
 
     tags: tuple[str, ...]
     column: Mapping[str, int]
 
     @classmethod
-    def build(cls, *tag_lists: pd.Series, clusters: Mapping[str, str] | None = None) -> TagSpace:
-        """The tags of all lists (Series of lists of str; missing lists skipped). With `clusters` (tag -> cluster
-        name), a listed tag shares its cluster's column; the other tags keep their own."""
-        clusters = dict(clusters or {})
-        if not all(isinstance(key, str) and isinstance(value, str) for key, value in clusters.items()):
-            raise InputError("clusters must map tags (str) to cluster names (str)")
-        seen = sorted({tag for values in tag_lists for tags in pd.Series(values).to_numpy() for tag in tag_list(tags)})
-        named = {clusters[tag] for tag in seen if tag in clusters}
-        if clashes := sorted(named & {tag for tag in seen if tag not in clusters}):
-            raise InputError(f"cluster name {clashes[0]!r} is also a tag outside the clusters: rename the cluster")
-        names = tuple(sorted({clusters.get(tag, tag) for tag in seen}))
-        where = {name: k for k, name in enumerate(names)}
-        return cls(tags=names, column=MappingProxyType({tag: where[clusters.get(tag, tag)] for tag in seen}))
+    def build(cls, *tag_lists: pd.Series) -> TagSpace:
+        """The tags of all lists (Series of lists of str; missing lists skipped)."""
+        names = tuple(sorted({tag for values in tag_lists for tags in pd.Series(values).to_numpy()
+                              for tag in tag_list(tags)}))
+        return cls(tags=names, column=MappingProxyType({tag: k for k, tag in enumerate(names)}))
 
 
 @dataclass(frozen=True)

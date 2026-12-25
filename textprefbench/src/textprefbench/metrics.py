@@ -385,8 +385,8 @@ def confidence_interval(values: np.ndarray) -> tuple[float, float]:
 
 
 def summarise(candidates: pd.DataFrame, scores: pd.DataFrame | np.ndarray, *, metrics: Sequence[str] = DEFAULT_METRICS,
-              ties: TieMode = "average", interval: bool = True, digits: int = 6) -> dict:
-    """{"n_users": n, metric: {"mean": m, "ci95": [low, high]}} rounded to `digits`, as in `reference_results.json`.
+              ties: TieMode = "average", interval: bool = True) -> dict:
+    """{"n_users": n, metric: {"mean": m, "ci95": [low, high]}} rounded to 6 digits, as in `reference_results.json`.
 
     `scores` as in `per_user`. There is no interval with `interval=False` or for a single user (no sample variance).
     Ties as in `per_user`.
@@ -396,10 +396,10 @@ def summarise(candidates: pd.DataFrame, scores: pd.DataFrame | np.ndarray, *, me
     for name in table.columns:
         values = table[name].to_numpy()
         mean = float(values.mean())
-        out[name] = {"mean": round(mean, digits)}
+        out[name] = {"mean": round(mean, 6)}
         if interval and len(values) > 1:
             # The benchmark's summarise rounds the interval ends as NumPy floats: kept, so results match bit for bit.
-            out[name]["ci95"] = [float(round(np.float64(end), digits)) for end in confidence_interval(values)]
+            out[name]["ci95"] = [float(round(np.float64(end), 6)) for end in confidence_interval(values)]
     return out
 
 
