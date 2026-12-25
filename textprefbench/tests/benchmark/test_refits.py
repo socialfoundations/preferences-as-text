@@ -1,10 +1,7 @@
-"""Refits of the rows of reference_results.json and matched_results.json (categorical_mlp, and clicks_1m with a link
-output) and the record of their differences, tests/benchmark/tolerances.json, from which baselines.TOLERANCE follows.
-
-The refit test is long (minutes per dataset): it runs only with TEXTPREFBENCH_REFIT=1 (a cluster job), clicks_1m
-also needs TEXTPREFBENCH_LINKED (a `textprefbench link rebuild` output). With TEXTPREFBENCH_RECORD=FILE it writes
-the observed differences there, one JSON object per refit, for review and merging into tolerances.json; the record
-is written before the statuses are asserted, so a refit outside the tolerance is recorded too.
+"""Refits of the reference and matched rows (categorical_mlp; clicks_1m with a link output) and their record,
+tolerances.json, from which baselines.TOLERANCE follows. The refit test is long: it runs only with
+TEXTPREFBENCH_REFIT=1 (a cluster job; clicks_1m also needs TEXTPREFBENCH_LINKED). TEXTPREFBENCH_RECORD=FILE writes
+the observed differences there, before the statuses are asserted, so a refit outside the tolerance is recorded too.
 """
 from __future__ import annotations
 
@@ -17,9 +14,9 @@ import os
 import platform
 from pathlib import Path
 
-import fakes
 import numpy as np
 import pytest
+from test_baselines import with_reference
 
 from textprefbench import baselines
 from textprefbench import datasets as layout
@@ -52,7 +49,7 @@ def derived(found: dict) -> dict[str, float]:
 
 
 def test_tolerance_follows_the_record():
-    """baselines.TOLERANCE is the value the record gives, and none is above its reviewed initial value."""
+    """baselines.TOLERANCE is the record's value, none above its reviewed initial value."""
     found = record()
     assert set(found["initial"]) == set(baselines.TOLERANCE)
     expected = derived(found)
@@ -67,29 +64,14 @@ def test_tolerance_follows_the_record():
             assert entry["dataset"] in DATASETS and entry["largest"] >= 0 and entry["platform"].get("cpu"), entry
 
 
-def _entries(*observed: tuple[str, float]) -> list[dict]:
-    return [{"largest": largest, "platform": {"cpu": cpu}} for cpu, largest in observed]
-
-
-def test_rule_rounds_up():
+@pytest.mark.parametrize("observed, expected", [
+    ([("amd", 0.0012), ("intel", 0.0004)], 0.003), ([("amd", 0.0015), ("intel", 0.0)], 0.003),  # rounded up
+    ([], 0.01), ([("amd", 0.0), ("amd", 0.0003)], 0.01),  # one CPU (the reference platform) never lowers it
+    ([("amd", 0.0), ("intel", 0.0)], 0.002), ([("amd", 0.0), ("intel", 0.0003)], 0.002)])  # nor two below the minimum
+def test_rule(observed, expected):
     found = {"initial": {"m": 0.01}, "minimum": {"m": 0.002},
-             "observed": {"m": _entries(("amd", 0.0012), ("intel", 0.0004))}}
-    assert derived(found) == {"m": pytest.approx(0.003)}
-    found["observed"]["m"] = _entries(("amd", 0.0015), ("intel", 0.0))
-    assert derived(found) == {"m": pytest.approx(0.003)}
-
-
-def test_rule_keeps_the_initial_value_and_the_minimum():
-    """One CPU (e.g. the reference platform, where refits are equal) never lowers the tolerance, and two never
-    below the minimum."""
-    found = {"initial": {"m": 0.01}, "minimum": {"m": 0.002}, "observed": {"m": []}}
-    assert derived(found) == {"m": 0.01}
-    found["observed"]["m"] = _entries(("amd", 0.0), ("amd", 0.0003))
-    assert derived(found) == {"m": 0.01}
-    found["observed"]["m"] = _entries(("amd", 0.0), ("intel", 0.0))
-    assert derived(found) == {"m": pytest.approx(0.002)}
-    found["observed"]["m"] = _entries(("amd", 0.0), ("intel", 0.0003))
-    assert derived(found) == {"m": pytest.approx(0.002)}
+             "observed": {"m": [{"largest": largest, "platform": {"cpu": cpu}} for cpu, largest in observed]}}
+    assert derived(found) == {"m": pytest.approx(expected)}
 
 
 def _platform() -> dict:
@@ -145,9 +127,8 @@ def observe(bench: Benchmark, keys: list[str], datasets: tuple[str, ...], option
 
 
 def test_observe_fits_each_refit_once_and_keeps_differences(fake_benchmark_copy: Path, monkeypatch):
-    """`observe` on a fake download whose MLP fit is a stub: one fit per split, also when another fitted method
-    (item ALS) follows and when the matched row is checked too; the difference of a refit that differs from its
-    row is observed, of the full and of the matched users."""
+    """With a stub MLP fit: one fit per split, also when item ALS follows and the matched row is checked too; the
+    difference of a refit from its row is observed, of the full and of the matched users."""
     for module in ("scipy.sparse", "threadpoolctl", "sklearn.neural_network", "implicit.als"):  # checked before a fit
         pytest.importorskip(module)
     from textprefbench.models import mlp
@@ -169,15 +150,11 @@ def test_observe_fits_each_refit_once_and_keeps_differences(fake_benchmark_copy:
     matched = baselines.score(bench, "categorical_mlp", "amazon_x", "test", matched=True, options=options).result
     rows["test"]["auc"]["mean"] += 0.05
     matched["mrr"]["mean"] -= 0.02
-    (fake_benchmark_copy / "reference_results.json").write_text(json.dumps(
-        {"categorical_mlp": {"settings": {}, "results": {"amazon_x": rows}}}))
-    (fake_benchmark_copy / "matched_results.json").write_text(json.dumps(
-        {"categorical_mlp": {"results": {"amazon_x": {"test": matched}}}}))
-    fakes.register_files(fake_benchmark_copy, ["reference_results.json", "matched_results.json"])
+    bench = with_reference(bench.root, {"categorical_mlp": {"settings": {}, "results": {"amazon_x": rows}}},
+                           {"categorical_mlp": {"results": {"amazon_x": {"test": matched}}}})
     fits.clear()
     monkeypatch.setattr(baselines, "_memo", collections.OrderedDict())
-    checks, observed = observe(Benchmark(fake_benchmark_copy), ["categorical_mlp", "item_als"], ("amazon_x",),
-                               options, {"cpu": "test"})
+    checks, observed = observe(bench, ["categorical_mlp", "item_als"], ("amazon_x",), options, {"cpu": "test"})
     assert sorted(fits) == sorted(layout.SPLITS)
     assert {(check.method, check.split): check.status for check in checks} == {
         ("categorical_mlp", "test"): "differs", ("categorical_mlp", "train"): "exact",
@@ -191,12 +168,9 @@ def test_observe_fits_each_refit_once_and_keeps_differences(fake_benchmark_copy:
 def test_observe_without_matched_rows(fake_benchmark_copy: Path, monkeypatch):
     """A download without matched_results.json, or without a matched row of the method, checks the full rows only."""
     rows = {"test": baselines.score(Benchmark(fake_benchmark_copy), "popularity", "amazon_x", "test").result}
-    (fake_benchmark_copy / "reference_results.json").write_text(json.dumps(
-        {"popularity": {"results": {"amazon_x": rows}}}))
-    (fake_benchmark_copy / "matched_results.json").write_text(json.dumps({"random": {"results": {"amazon_x": {}}}}))
-    fakes.register_files(fake_benchmark_copy, ["reference_results.json", "matched_results.json"])
-    checks, observed = observe(Benchmark(fake_benchmark_copy), ["popularity"], ("amazon_x",), baselines.Options(),
-                               {"cpu": "test"})
+    bench = with_reference(fake_benchmark_copy, {"popularity": {"results": {"amazon_x": rows}}},
+                           {"random": {"results": {"amazon_x": {}}}})
+    checks, observed = observe(bench, ["popularity"], ("amazon_x",), baselines.Options(), {"cpu": "test"})
     assert [(check.method, check.split, check.status) for check in checks] == [("popularity", "test", "exact")]
     assert [(entry["matched"], entry["largest"]) for entry in observed] == [(False, 0)]
 

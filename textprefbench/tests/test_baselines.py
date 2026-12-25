@@ -1,5 +1,4 @@
-"""Reference methods on a synthetic download: the scores of each method, the matched users, refits, runs, and the
-statuses of `check` against a synthetic reference."""
+"""Reference methods on a synthetic download: scores, matched users, refits, runs, `check` statuses and `save`."""
 import importlib.util
 import inspect
 import json
@@ -47,6 +46,11 @@ def big(tmp_path_factory):
     return Benchmark(root)
 
 
+@pytest.fixture
+def bench(fake_benchmark):
+    return Benchmark(fake_benchmark)
+
+
 def copy_download(source, target):
     """A copy of the download `source` and of its link output (fakes.linked_dir)."""
     shutil.copytree(source, target)
@@ -82,10 +86,8 @@ def test_methods_table():
 
 
 @pytest.mark.parametrize("split", ["test", "train"])
-def test_simple_methods_follow_the_benchmark_formulas(fake_benchmark, split):
-    """random = all ties without ci95, popularity = items.rating_count, tag overlap = shared tags of the user's
-    split vocabulary (as simple_baselines.py)."""
-    bench = Benchmark(fake_benchmark)
+def test_simple_methods_follow_the_benchmark_formulas(bench, split):
+    """As simple_baselines.py: random all ties (no ci95), popularity rating_count, tag overlap the shared tags."""
     for dataset in bench.datasets:
         candidates = bench.candidates(dataset, split)
         counts = dict(zip(bench.items(dataset).item_id, bench.items(dataset).rating_count))
@@ -103,13 +105,12 @@ def test_simple_methods_follow_the_benchmark_formulas(fake_benchmark, split):
         assert "ci95" not in expected["random"]["auc"] and "ci95" in expected["popularity"]["auc"]
 
 
-def test_als_scores_are_the_shipped_factors(fake_benchmark):
-    bench = Benchmark(fake_benchmark)
+def test_als_scores_are_the_shipped_factors(bench):
     users = pd.Index(pd.concat([bench.profiles("amazon_x", split).user_id for split in ("test", "train")]))
     items = pd.Index(bench.items("amazon_x").item_id)
     candidates = bench.candidates("amazon_x", "train")
     for key, alpha in (("als", 1), ("als_alpha40", 40)):
-        with np.load(fake_benchmark / f"weights/amazon_x/als-{alpha}.npz") as weights:
+        with np.load(bench.root / f"weights/amazon_x/als-{alpha}.npz") as weights:
             expected = np.einsum("nd,nd->n", weights["users"][users.get_indexer(candidates.user_id)],
                                  weights["items"][items.get_indexer(candidates.item_id)])
         scores, settings = baselines.METHODS[key].scores(bench, "amazon_x", "train", candidates, baselines.Options())
@@ -229,48 +230,16 @@ def test_clicks_1m_equals_the_reference_example(root, clicks_settings, monkeypat
     assert len(fits) == 1  # one fit for both splits
 
 
-def test_clicks_1m_needs_the_pool(fake_benchmark, fake_linked, clicks_settings):
-    bench = Benchmark(fake_benchmark)
-    with pytest.raises(InputError, match="link rebuild"):
-        baselines.score(bench, "clicks_1m", "amazon_x", "test").result
-    assert {c.status for c in baselines.check(bench, ["clicks_1m"], ["amazon_x"])} == {"skipped"}
-    found = baselines._missing(bench, baselines.METHODS["clicks_1m"], "amazon_x", "test", False, baselines.Options())
-    assert "pass --linked DIR" in found
-    with_pool = baselines._missing(Benchmark(fake_benchmark, linked=fake_linked), baselines.METHODS["clicks_1m"],
-                                   "amazon_x", "test", False, baselines.Options())
-    if installed("implicit"):
-        assert with_pool is None
-    else:  # a core install: the fit is what is missing
-        assert "pip install './textprefbench[baselines]'" in with_pool
-
-
-def test_clicks_1m_needs_only_the_pool_of_the_link_output(fake_benchmark, fake_linked, tmp_path, monkeypatch):
-    bench = Benchmark(fake_benchmark)
-    linked = shutil.copytree(fake_linked, tmp_path / "linked")
-    monkeypatch.setattr(baselines, "CLICKS_1M", {**baselines.CLICKS_1M, "amazon_x": {}})
-    monkeypatch.setattr(baselines, "require", lambda module, extra: None)  # the [baselines] extra is not tested here
-
-    def missing() -> str:
-        return baselines._missing_fit(Benchmark(bench.root, linked=linked), baselines.METHODS["clicks_1m"],
-                                      "amazon_x", "test", baselines.Options()) or ""
-
-    (linked / datasets.table_path("amazon_x", "users", "test")).unlink()  # clicks_1m reads the core history
-    assert missing() == ""
-    (linked / datasets.table_path("amazon_x", "interactions", "pool")).unlink()
-    assert "has no data/core/amazon_x/interactions/pool.parquet: run" in missing()
-
-
 def test_clicks_1m_has_settings_for_the_benchmark_datasets_only(fake_benchmark, fake_linked):
     with pytest.raises(InputError, match="clicks_1m has settings for amazon_movies_tv"):
         baselines.score(Benchmark(fake_benchmark, linked=fake_linked), "clicks_1m", "amazon_x", "test")
 
 
-def test_item_als_fits_once_for_both_splits(fake_benchmark, monkeypatch):
+def test_item_als_fits_once_for_both_splits(bench, monkeypatch):
     pytest.importorskip("implicit")
     calls = []
     fit_score = item_als.fit_score
     monkeypatch.setattr(item_als, "fit_score", lambda *args, **kw: calls.append(kw) or fit_score(*args, **kw))
-    bench = Benchmark(fake_benchmark)
     expected = fit_score(bench, "goodreads_x", alpha=40.0, threads=2)
     for split in ("test", "train"):
         scored = baselines.score(bench, "item_als_alpha40", "goodreads_x", split, options=baselines.Options(threads=2))
@@ -281,22 +250,21 @@ def test_item_als_fits_once_for_both_splits(fake_benchmark, monkeypatch):
     assert {name: defaults[name].default for name in baselines.ITEM_ALS} == baselines.ITEM_ALS
 
 
-def test_categorical_mlp_refit(fake_benchmark, monkeypatch):
+def test_categorical_mlp_refit(bench, monkeypatch):
     pytest.importorskip("sklearn")
     monkeypatch.setattr(mlp, "PAPER_SETTINGS", {"amazon_x": (1e-3, 2)})
-    bench = Benchmark(fake_benchmark)
     options = baselines.Options(refit=True)
     for split in ("train", "test"):
         candidates, scores, settings = mlp.benchmark_mlp(bench, "amazon_x", split)
         scored = baselines.score(bench, "categorical_mlp", "amazon_x", split, options=options)
         np.testing.assert_array_equal(scored.scores, scores)
         assert scored.settings == settings and scored.result == metrics.summarise(candidates, scores)
-    assert baselines._missing(bench, baselines.METHODS["categorical_mlp"], "amazon_x", "test", False, options) is None
+    assert [c.status for c in baselines.check(bench, ["categorical_mlp"], ["amazon_x"], options=options)] == [
+        "reported"] * 2
 
 
 def write_run(bench, out, dataset, scores, *, attempts=2, max_users=None):
-    """A complete one-shard run folder in the run store format (`llm.store`): one answer per candidate pair (None:
-    unscored after every attempt)."""
+    """A complete one-shard run folder (`llm.store`): one answer per pair (None: unscored after every attempt)."""
     candidates = bench.candidates(dataset, "test", max_users=max_users)
     folder = out / dataset / "test" / store.part_name("0/1")
     folder.mkdir(parents=True)
@@ -315,8 +283,7 @@ def write_run(bench, out, dataset, scores, *, attempts=2, max_users=None):
     return candidates
 
 
-def test_a_run_folder_is_scored_by_its_evaluation(fake_benchmark, tmp_path):
-    bench = Benchmark(fake_benchmark)
+def test_a_run_folder_is_scored_by_its_evaluation(bench, tmp_path):
     n = len(bench.candidates("amazon_x", "test"))
     values = [None if k % 7 == 0 else round((k % 11) / 10, 1) for k in range(n)]
     candidates = write_run(bench, tmp_path / "run", "amazon_x", values)
@@ -329,8 +296,7 @@ def test_a_run_folder_is_scored_by_its_evaluation(fake_benchmark, tmp_path):
     assert baselines.method("text_mine", options).label == "mine"
 
 
-def test_a_sampled_run_is_evaluated_on_its_users(fake_benchmark, tmp_path):
-    bench = Benchmark(fake_benchmark)
+def test_a_sampled_run_is_evaluated_on_its_users(bench, tmp_path):
     candidates = write_run(bench, tmp_path / "run", "goodreads_x", [0.3] * 1000, max_users=5)
     options = baselines.Options(runs={"text_mine": tmp_path / "run"})
     assert baselines.candidates(bench, "text_mine", "goodreads_x", "test", options=options).equals(candidates)
@@ -341,23 +307,8 @@ def test_a_sampled_run_is_evaluated_on_its_users(fake_benchmark, tmp_path):
         "reported"]
 
 
-def test_an_incomplete_run_is_skipped(fake_benchmark, tmp_path):
-    bench = Benchmark(fake_benchmark)
-    n = len(bench.candidates("amazon_x", "test"))
-    write_run(bench, tmp_path / "run", "amazon_x", [0.5] * n)
-    answers = tmp_path / "run/amazon_x/test" / store.part_name("0/1") / store.ANSWERS
-    answers.write_text("".join(answers.read_text().splitlines(keepends=True)[1:]))
-    options = baselines.Options(runs={"text_mine": tmp_path / "run"})
-    with pytest.raises(Incomplete, match="1 of .* pairs still need an answer"):
-        baselines.score(bench, "text_mine", "amazon_x", "test", options=options).result
-    checks = baselines.check(bench, ["text_mine"], options=options)
-    assert [(c.dataset, c.split, c.status) for c in checks] == [("amazon_x", "test", "skipped")]
-    assert "still need an answer" in checks[0].detail
-
-
-def test_a_run_that_contradicts_the_benchmark_differs(fake_benchmark, fake_benchmark_copy, tmp_path):
+def test_a_run_that_contradicts_the_benchmark_differs(bench, fake_benchmark_copy, tmp_path):
     """Answers one run cannot have written, or a run of another benchmark version: "differs", not "skipped"."""
-    bench = Benchmark(fake_benchmark)
     n = len(bench.candidates("amazon_x", "test"))
     write_run(bench, tmp_path / "run", "amazon_x", [0.5] * n)
     answers = tmp_path / "run/amazon_x/test" / store.part_name("0/1") / store.ANSWERS
@@ -377,23 +328,147 @@ def test_a_run_that_contradicts_the_benchmark_differs(fake_benchmark, fake_bench
     assert found.status == "differs" and "names benchmark manifest" in found.detail
 
 
-def test_check_skips_the_train_split_of_a_test_only_file(fake_benchmark_copy):
-    """A reference row of the train split for a prediction file of the test split: skipped (refit), not differs."""
-    bench = Benchmark(fake_benchmark_copy)
-    test = {key: baselines.score(bench, key, "amazon_x", "test").result
-            for key in ("categorical_mlp", "text_gpt-6-luna")}
-    rows = {key: row({"amazon_x": dict.fromkeys(datasets.SPLITS, summary)}) for key, summary in test.items()}
-    checks = baselines.check(with_reference(fake_benchmark_copy, rows), list(rows), ["amazon_x"])
-    assert [(c.method, c.split, c.status) for c in checks] == [
-        ("categorical_mlp", "test", "exact"), ("categorical_mlp", "train", "skipped"),
-        ("text_gpt-6-luna", "test", "exact"), ("text_gpt-6-luna", "train", "skipped")]
-    assert "test split only: pass refit=True" in checks[1].detail and "test split only" in checks[3].detail
+def without_the_extra(monkeypatch):
+    """A core-only install: the libraries of the [baselines] extra do not import."""
+    for module in ("implicit.als", "sklearn.neural_network"):
+        monkeypatch.setitem(sys.modules, module, None)
+
+
+def _unlinked(fx):
+    fx("clicks_settings")
+    return Benchmark(fx("fake_benchmark")), baselines.Options()
+
+
+def _linked_without(*patterns):
+    """The download `root` with a copy of its link output without the files or folders `patterns`."""
+    def setup(fx):
+        fx("clicks_settings")
+        linked = shutil.copytree(fakes.linked_dir(fx("root")), fx("tmp_path") / "linked")
+        for path in [found for pattern in patterns for found in linked.glob(pattern)]:
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+        return Benchmark(fx("root"), linked=linked), baselines.Options()
+    return setup
+
+
+def _test_files_with_train_rows(fx):
+    bench = Benchmark(fx("fake_benchmark_copy"))
+    rows = {key: row({"amazon_x": dict.fromkeys(datasets.SPLITS, baselines.score(bench, key, "amazon_x", "test")
+                                                .result)}) for key in ("categorical_mlp", "text_gpt-6-luna")}
+    return with_reference(bench.root, rows), baselines.Options()
+
+
+def _incomplete_run(fx):
+    bench, run = Benchmark(fx("fake_benchmark")), fx("tmp_path") / "run"
+    write_run(bench, run, "amazon_x", [0.5] * len(bench.candidates("amazon_x", "test")))
+    answers = run / "amazon_x/test" / store.part_name("0/1") / store.ANSWERS
+    answers.write_text("".join(answers.read_text().splitlines(keepends=True)[1:]))
+    return bench, baselines.Options(runs={"text_mine": run})
+
+
+def _without_parts(fx):
+    root = fakes.make_dataset_dir(fx("tmp_path") / "bench", datasets=("amazon_x",), baselines=False, linking=False)
+    return with_reference(root, {}), baselines.Options()
+
+
+def _unlisted_cooccurrences(fx):
+    root = fx("fake_benchmark_copy")
+    manifest = json.loads((root / "MANIFEST.json").read_text())
+    del manifest["files"][datasets.table_path("goodreads_x", "cooccurrences", "pool")]
+    (root / "MANIFEST.json").write_text(json.dumps(manifest))
+    return Benchmark(root), baselines.Options()
+
+
+def _runs_parent(fx):
+    """A folder that holds no <dataset>/<split> (e.g. the parent of the run folders)."""
+    (fx("tmp_path") / "runs" / "model_a").mkdir(parents=True)
+    return Benchmark(fx("fake_benchmark")), baselines.Options(runs={"text_mine": fx("tmp_path") / "runs"})
+
+
+def _refit(paper_settings, extra=True):
+    def setup(fx):
+        if paper_settings:
+            fx("monkeypatch").setattr(mlp, "PAPER_SETTINGS", {"amazon_x": (1e-3, 2)})
+        if not extra:
+            without_the_extra(fx("monkeypatch"))
+        return Benchmark(fx("fake_benchmark")), baselines.Options(refit=True)
+    return setup
+
+
+def both(name, status, detail=""):
+    return [(f"{name} {split}", status, detail) for split in datasets.SPLITS]
+
+
+IMPLICIT = installed("implicit")
+EXTRA = "pip install './textprefbench[baselines]'"
+POOL = datasets.table_path("amazon_x", "interactions", "pool")
+SKIPS = [  # (setup, keys, datasets, [("method dataset split", status, a part of the detail)])
+    pytest.param(_unlinked, ["clicks_1m"], ["amazon_x"], both("clicks_1m amazon_x", "skipped", "pass --linked DIR"),
+                 id="clicks_1m without a link output"),
+    pytest.param(_linked_without(datasets.table_path("amazon_x", "users", "test")), ["clicks_1m"], ["amazon_x"],
+                 both("clicks_1m amazon_x", *(("reported", "") if IMPLICIT else ("skipped", EXTRA))),
+                 id="clicks_1m needs only the pool of the link output"),
+    pytest.param(_linked_without(POOL), ["clicks_1m"], ["amazon_x"],
+                 both("clicks_1m amazon_x", "skipped", f"has no {POOL}: run"), id="a link output without the pool"),
+    pytest.param(_linked_without("data/*/goodreads_x"), ["clicks_1m"], None,
+                 both("clicks_1m amazon_x", "reported") + both(
+                     "clicks_1m goodreads_x", "skipped", "has no data/core/goodreads_x/interactions/pool.parquet: run "
+                     "`textprefbench link rebuild goodreads_x --raw RAW --out {tmp_path}/linked`"),
+                 marks=pytest.mark.skipif(not IMPLICIT, reason="needs implicit"), id="a dataset the link output lacks"),
+    pytest.param(_test_files_with_train_rows, ["categorical_mlp", "text_gpt-6-luna"], ["amazon_x"],
+                 [("categorical_mlp amazon_x test", "exact", ""),
+                  ("categorical_mlp amazon_x train", "skipped", "test split only: pass refit=True"),
+                  ("text_gpt-6-luna amazon_x test", "exact", ""),
+                  ("text_gpt-6-luna amazon_x train", "skipped", "test split only")], id="train rows of test files"),
+    pytest.param(_incomplete_run, ["text_mine"], None, [("text_mine amazon_x test", "skipped", "still need an answer")],
+                 id="an incomplete run"),
+    pytest.param(_runs_parent, ["text_mine"], None,
+                 [(f"text_mine {dataset} test", "skipped", f"has no {dataset}/test: pass the --out folder")
+                  for dataset in ("amazon_x", "goodreads_x")], id="a folder without runs"),
+    pytest.param(_without_parts, ["random", "als", "categorical_mlp", "text_gpt-6-luna"], None,
+                 both("random amazon_x", "reported", "no reference row")
+                 + both("als amazon_x", "skipped", "the download has no")
+                 + [("categorical_mlp amazon_x test", "skipped", "the download has no"),
+                    ("text_gpt-6-luna amazon_x test", "skipped", "the download has no")], id="missing parts"),
+    pytest.param(lambda fx: (Benchmark(fx("fake_benchmark"), linked=fx("fake_linked")), baselines.Options()),
+                 ["clicks_1m"], ["amazon_x"], both("clicks_1m amazon_x", "skipped", "clicks_1m has settings for"),
+                 id="clicks_1m without settings for the dataset"),
+    pytest.param(_unlisted_cooccurrences, ["item_als"], ["goodreads_x"],
+                 both("item_als goodreads_x", "skipped", "item ALS reads cooccurrences (pool): the download has no"),
+                 id="item_als without cooccurrences"),
+    pytest.param(_refit(False), ["categorical_mlp"], ["amazon_x"],
+                 both("categorical_mlp amazon_x", "skipped", "paper settings for amazon_movies_tv"),
+                 id="a refit without paper settings"),
+    pytest.param(_refit(True, extra=False), ["categorical_mlp"], ["amazon_x"],
+                 both("categorical_mlp amazon_x", "skipped", f"is not installed: {EXTRA}"),
+                 id="a refit without the extra"),
+]
+
+
+@pytest.mark.parametrize("setup, keys, names, expected", SKIPS)
+def test_check_skips_what_it_cannot_score(request, tmp_path, setup, keys, names, expected):
+    """A missing optional input, setting or extra is "skipped" with the reason, not "differs"."""
+    bench, options = setup(request.getfixturevalue)
+    checks = baselines.check(bench, keys, names, options=options)
+    assert [(f"{c.method} {c.dataset} {c.split}", c.status) for c in checks] == [row[:2] for row in expected]
+    for check, (_, _, detail) in zip(checks, expected):
+        assert detail.format(tmp_path=tmp_path) in check.detail, check.detail
+
+
+def test_score_refuses_what_check_skips(request):
+    with pytest.raises(InputError, match="link rebuild"):
+        baselines.score(_unlinked(request.getfixturevalue)[0], "clicks_1m", "amazon_x", "test").result
+    bench, options = _incomplete_run(request.getfixturevalue)
+    with pytest.raises(Incomplete, match="1 of .* pairs still need an answer"):
+        baselines.score(bench, "text_mine", "amazon_x", "test", options=options).result
 
 
 @pytest.fixture
 def referenced(root, clicks_settings, tmp_path):
-    """A copy of the fake download whose reference rows are the package's own results (perturbed per test), with
-    a complete run of amazon_x for `text_mine` (written after the reference: a run records the manifest)."""
+    """A copy of the download whose reference rows are its own results (perturbed per test) and a run of amazon_x
+    for `text_mine` (written after the reference: a run records the manifest)."""
     pytest.importorskip("implicit")  # the clicks_1m rows are fits
     root = copy_download(root, tmp_path / "bench")
     fake_linked = fakes.linked_dir(root)
@@ -447,9 +522,6 @@ def test_check_exact_against_its_own_rows(referenced):
     first = [(c.method, c.split) for c in checks if c.dataset == "amazon_x"]
     assert first[:3] == [("random", "test"), ("random", "train"), ("popularity", "test")]
     assert first[-2:] == [("text_mine", "test"), ("text_other", "test")]
-    matched = baselines.check(bench, FILE_KEYS, matched=True, options=options)
-    assert {c.status for c in matched} == {"exact"} and {c.split for c in matched} == {"test"}
-    assert len(matched) == len(FILE_KEYS) * len(bench.datasets)
 
 
 def shift(key, dataset, split, metric, delta):
@@ -490,17 +562,6 @@ def test_check_refuses_unknown_keys_before_any_work(referenced):
         baselines.check(bench, ["random"], ["goodreads_x", "amazon_y"], options=options)
 
 
-def test_check_skips_missing_parts(tmp_path):
-    root = fakes.make_dataset_dir(tmp_path / "bench", datasets=("amazon_x",), baselines=False, linking=False)
-    bench = with_reference(root, {})
-    checks = baselines.check(bench, FILE_KEYS)
-    found = {(c.method, c.split): (c.status, c.detail) for c in checks}
-    assert found[("random", "train")][0] == "reported" and "no reference row" in found[("random", "train")][1]
-    for key in ("als", "categorical_mlp", "text_gpt-6-luna"):
-        assert found[(key, "test")][0] == "skipped" and "the download has no" in found[(key, "test")][1]
-    assert ("categorical_mlp", "train") not in found and ("als", "train") in found
-
-
 def test_save_shape_and_refusals(root, tmp_path, clicks_settings):
     pytest.importorskip("implicit")
     bench = Benchmark(root, linked=fakes.linked_dir(root))
@@ -529,12 +590,10 @@ def test_save_shape_and_refusals(root, tmp_path, clicks_settings):
         baselines.save(fakes.linked_dir(root) / "results.json", rows, bench=linked)
 
 
-def test_save_replaces_the_settings_of_a_method_saved_again(fake_benchmark, tmp_path, monkeypatch):
-    """A file row saved after a refit row of the same method and dataset: its results are stored without the
-    refit's settings (as the benchmark's common.save does)."""
+def test_save_replaces_the_settings_of_a_method_saved_again(bench, tmp_path, monkeypatch):
+    """A file row saved after a refit row of its method and dataset drops the refit's settings (as common.save)."""
     pytest.importorskip("sklearn")
     monkeypatch.setattr(mlp, "PAPER_SETTINGS", {"amazon_x": (1e-3, 2), "goodreads_x": (1e-3, 2)})
-    bench = Benchmark(fake_benchmark)
     refit = baselines.score(bench, "categorical_mlp", "amazon_x", "test", options=baselines.Options(refit=True))
     file = baselines.score(bench, "categorical_mlp", "amazon_x", "test")
     other = baselines.score(bench, "categorical_mlp", "goodreads_x", "test", options=baselines.Options(refit=True))
@@ -549,12 +608,10 @@ def test_save_replaces_the_settings_of_a_method_saved_again(fake_benchmark, tmp_
         json.dumps(refit.settings))
 
 
-def test_save_refuses_a_split_of_other_settings(fake_benchmark, tmp_path, monkeypatch):
-    """The settings are kept per dataset: a split of other settings than the dataset's other split saved is refused
-    (it would describe that split's results with its own settings)."""
+def test_save_refuses_a_split_of_other_settings(bench, tmp_path, monkeypatch):
+    """Settings are kept per dataset: a split fitted with other settings than the saved split would be mislabelled."""
     pytest.importorskip("sklearn")
     monkeypatch.setattr(mlp, "PAPER_SETTINGS", {"amazon_x": (1e-3, 2), "goodreads_x": (1e-3, 2)})
-    bench = Benchmark(fake_benchmark)
     train, test = (baselines.score(bench, "categorical_mlp", "amazon_x", split, options=baselines.Options(refit=True))
                    for split in ("train", "test"))
     path = tmp_path / "results.json"
@@ -566,12 +623,10 @@ def test_save_refuses_a_split_of_other_settings(fake_benchmark, tmp_path, monkey
     baselines.save(path, [train])  # the same split again replaces it
 
 
-def test_save_keeps_study_rows_apart(fake_benchmark, tmp_path):
-    """A tune study's row has the key of its grid, which may be a published method's: it never replaces that
-    method's row in a file, nor the other way round, nor joins it in one save; a study row replaces a study row."""
+def test_save_keeps_study_rows_apart(bench, tmp_path):
+    """A study row may have a published method's key: it never replaces, is replaced by or is saved with its rows."""
     import dataclasses
 
-    bench = Benchmark(fake_benchmark)
     full = baselines.score(bench, "tag_overlap", "amazon_x", "test")
     study = dataclasses.replace(full, settings={"grid": "tag_overlap"}, rows="study")
     path = tmp_path / "results.json"
@@ -596,8 +651,7 @@ def test_save_keeps_study_rows_apart(fake_benchmark, tmp_path):
 
 
 def test_save_refuses_a_symlinked_file_of_a_cache_download(tmp_path):
-    """In a Hugging Face cache download the files are symlinks to blobs outside the snapshot folder: saving onto
-    one would replace a file of the download."""
+    """A cache download's files link to blobs outside the snapshot: saving onto one would replace a download file."""
     root = fakes.make_dataset_dir(tmp_path / "hub" / "snapshots" / "rev", datasets=("amazon_x",), linking=False)
     blob = tmp_path / "hub" / "blobs" / "abc"
     blob.parent.mkdir()
@@ -618,20 +672,19 @@ def test_save_refuses_a_symlinked_file_of_a_cache_download(tmp_path):
     assert list(json.loads((tmp_path / "results.json").read_text())) == ["random"]
 
 
+@pytest.mark.parametrize("options, match", [
+    *[({"runs": {key: "."}}, "must be text_<name>")  # a key is a folder name of --export
+      for key in ("mine", "text_", "text_x/../../elsewhere", "text_a b")],
+    ({"runs": {"text_gpt-6-luna": "."}}, "is a published method"),
+    ({"runs": {"text_mine": "missing"}}, "is not a folder"),
+    ({"threads": -1}, "threads"), ({"seed": 2 ** 32}, "seed"), ({"refit": "yes"}, "refit")])
+def test_option_refusals(tmp_path, monkeypatch, options, match):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(InputError, match=match):
+        baselines.Options(**options)
+
+
 def test_options_and_method_lookup(tmp_path):
-    for key in ("mine", "text_", "text_x/../../elsewhere", "text_a b"):  # a key is a folder name of --export
-        with pytest.raises(InputError, match="must be text_<name>"):
-            baselines.Options(runs={key: tmp_path})
-    with pytest.raises(InputError, match="is a published method"):
-        baselines.Options(runs={"text_gpt-6-luna": tmp_path})
-    with pytest.raises(InputError, match="is not a folder"):
-        baselines.Options(runs={"text_mine": tmp_path / "missing"})
-    with pytest.raises(InputError, match="threads"):
-        baselines.Options(threads=-1)
-    with pytest.raises(InputError, match="seed"):
-        baselines.Options(seed=2 ** 32)
-    with pytest.raises(InputError, match="refit"):
-        baselines.Options(refit="yes")
     options = baselines.Options(runs={"text_mine": str(tmp_path)})
     assert options.runs["text_mine"] == tmp_path
     with pytest.raises(TypeError):
@@ -646,56 +699,12 @@ def test_options_and_method_lookup(tmp_path):
 
 def test_check_skips_fits_without_the_extra(fake_benchmark, fake_linked, monkeypatch, clicks_settings):
     """A core-only install: the file methods are checked, the fits are skipped and name the extra."""
-    for module in ("implicit.als", "sklearn.neural_network"):
-        monkeypatch.setitem(sys.modules, module, None)
-    bench = Benchmark(fake_benchmark, linked=fake_linked)
-    checks = baselines.check(bench, datasets=["amazon_x"])
+    without_the_extra(monkeypatch)
+    checks = baselines.check(Benchmark(fake_benchmark, linked=fake_linked), datasets=["amazon_x"])
     skipped = {c.method: c.detail for c in checks if c.status == "skipped"}
     assert set(skipped) == {"clicks_1m", "item_als", "item_als_alpha40"}
     assert all("pip install './textprefbench[baselines]'" in detail for detail in skipped.values())
     assert {c.status for c in checks if c.method in FILE_KEYS} == {"reported"}
-    refit = baselines.check(bench, ["categorical_mlp"], ["amazon_x"], options=baselines.Options(refit=True))
-    monkeypatch.setattr(mlp, "PAPER_SETTINGS", {"amazon_x": (1e-3, 2)})
-    refit += baselines.check(bench, ["categorical_mlp"], ["amazon_x"], options=baselines.Options(refit=True))
-    assert [c.status for c in refit] == ["skipped"] * 4
-    # The first library of the extra that is missing: sklearn.neural_network here, scipy.sparse in a core install.
-    assert "paper settings for amazon_movies_tv" in refit[0].detail
-    assert "is not installed: pip install './textprefbench[baselines]'" in refit[2].detail
-
-
-def test_check_skips_a_dataset_the_link_output_lacks(root, clicks_settings, tmp_path):
-    pytest.importorskip("implicit")
-    root = copy_download(root, tmp_path / "bench")
-    linked = fakes.linked_dir(root)
-    for folder in sorted(linked.glob("data/*/goodreads_x")):
-        shutil.rmtree(folder)
-    checks = baselines.check(Benchmark(root, linked=linked), ["clicks_1m"])
-    assert [(c.dataset, c.split, c.status) for c in checks] == [
-        ("amazon_x", "test", "reported"), ("amazon_x", "train", "reported"), ("goodreads_x", "test", "skipped"),
-        ("goodreads_x", "train", "skipped")]
-    assert "has no data/" in checks[2].detail
-    assert f"link rebuild goodreads_x --raw RAW --out {linked}`" in checks[2].detail
-
-
-def test_check_skips_fits_without_settings_or_inputs(fake_benchmark_copy, fake_benchmark, fake_linked):
-    checks = baselines.check(Benchmark(fake_benchmark, linked=fake_linked), ["clicks_1m"], ["amazon_x"])
-    assert {c.status for c in checks} == {"skipped"} and "clicks_1m has settings for" in checks[0].detail
-    manifest = json.loads((fake_benchmark_copy / "MANIFEST.json").read_text())
-    del manifest["files"][datasets.table_path("goodreads_x", "cooccurrences", "pool")]
-    (fake_benchmark_copy / "MANIFEST.json").write_text(json.dumps(manifest))
-    checks = baselines.check(Benchmark(fake_benchmark_copy), ["item_als"], ["goodreads_x"])
-    assert {c.status for c in checks} == {"skipped"}
-    assert "item ALS reads cooccurrences (pool): the download has no" in checks[0].detail
-
-
-def test_check_names_a_run_folder_without_runs(fake_benchmark, tmp_path):
-    """A folder that holds no <dataset>/<split> (e.g. the parent of the run folders) is skipped, not left out."""
-    (tmp_path / "runs" / "model_a").mkdir(parents=True)
-    options = baselines.Options(runs={"text_mine": tmp_path / "runs"})
-    checks = baselines.check(Benchmark(fake_benchmark), ["text_mine"], options=options)
-    assert [(c.dataset, c.split, c.status) for c in checks] == [("amazon_x", "test", "skipped"),
-                                                                ("goodreads_x", "test", "skipped")]
-    assert "has no amazon_x/test: pass the --out folder" in checks[0].detail
 
 
 def test_check_keys_and_datasets(referenced):
@@ -710,6 +719,7 @@ def test_check_keys_and_datasets(referenced):
     matched = baselines.check(bench, matched=True, options=options)  # no refit of methods without matched rows
     assert list(dict.fromkeys(c.method for c in matched)) == [*FILE_KEYS, "text_mine"]
     assert {c.status for c in matched if c.method != "text_mine"} == {"exact"}
+    assert {c.split for c in matched} == {"test"} and len(matched) == (len(FILE_KEYS) + 1) * len(bench.datasets)
     run = [(c.dataset, c.status) for c in matched if c.method == "text_mine"]
     assert run == [("amazon_x", "reported"), ("goodreads_x", "skipped")]
 

@@ -8,27 +8,20 @@ import fakes
 import pandas as pd
 import pytest
 from cli_fakes import textprefbench
+from test_baselines import row, with_reference
 
-from textprefbench import baselines, fileio
+from textprefbench import baselines
 from textprefbench.data import Benchmark
 
 
 @pytest.fixture
 def referenced(root, tmp_path):
     """A copy of the download with a reference_results.json: popularity and random exact, als changed."""
-    import shutil
-
-    copy = shutil.copytree(root, tmp_path / "bench")
-    bench = Benchmark(copy)
-    reference = {}
-    for key in ("random", "popularity", "als"):
-        rows = {dataset: {"test": baselines.score(bench, key, dataset, "test").result}
-                for dataset in bench.datasets}
-        reference[key] = {"settings": {}, "results": rows}
+    bench = Benchmark(shutil.copytree(root, tmp_path / "bench"))
+    reference = {key: row({dataset: {"test": baselines.score(bench, key, dataset, "test").result}
+                           for dataset in bench.datasets}) for key in ("random", "popularity", "als")}
     reference["als"]["results"]["amazon_x"]["test"]["auc"]["mean"] += 0.01
-    fileio.write_json_atomic(copy / "reference_results.json", reference)
-    fakes.register_files(copy, ["reference_results.json"])
-    return copy
+    return with_reference(bench.root, reference).root
 
 
 def test_list_needs_no_data(capsys, monkeypatch):
@@ -156,9 +149,7 @@ def test_check_says_once_per_method_what_it_skipped(referenced, capsys):
     """A reference row of a run without --runs (the open-weight rows), and reasons that name their dataset: one line
     for all datasets, after the rest."""
     reference = json.loads((referenced / "reference_results.json").read_text())
-    reference["text_other"] = reference["popularity"]
-    fileio.write_json_atomic(referenced / "reference_results.json", reference)
-    fakes.register_files(referenced, ["reference_results.json"])
+    with_reference(referenced, {**reference, "text_other": reference["popularity"]})
     shutil.rmtree(referenced / "weights")
     code, out, _ = textprefbench(capsys, "baselines", "--check", "--data", referenced, "--offline")
     lines = out.splitlines()[:-1]  # the last: the counts
