@@ -1,8 +1,7 @@
 """Keeps secrets out of the logs of the API backend: the key and the provider tokens, shown as *** in the records
 of LiteLLM, llm_api_client and the HTTP libraries (message, traceback and stack) for the rest of the process; the
-records those libraries log during a call, withheld whole (they may quote the prompt or the reply); pydantic's
-serializer warnings, which quote the start of a reply, not shown; and llm_api_client's usage tracker, which logs every
-response, taken off LiteLLM's callbacks."""
+records those libraries log during a call, withheld whole (they may quote the prompt or the reply); and llm_api_client's
+usage tracker, which logs every response, taken off LiteLLM's callbacks."""
 from __future__ import annotations
 
 import logging
@@ -10,7 +9,6 @@ import os
 import re
 import sys
 import threading
-import warnings
 from collections.abc import Callable
 
 # Environment variables whose values are redacted too: the provider keys LiteLLM reads (OPENAI_API_KEY, ...) when
@@ -22,9 +20,6 @@ SECRET_MIN = 8
 REDACTED_LOGGERS = ("LiteLLM", "LiteLLM Router", "LiteLLM Proxy", "llm_api_client.api_client", "openai", "httpx",
                     "httpcore")
 WITHHELD = "(withheld: logged during an API call, it may quote the prompt or the reply)"
-# The start of the warning pydantic shows when an object does not serialize as its model says, quoting the start of
-# the object: with some versions of LiteLLM and pydantic, every response does.
-SERIALIZER_WARNING = "Pydantic serializer warnings"
 
 
 class _Redact:
@@ -94,13 +89,6 @@ def withhold(private: Callable[[int], bool]) -> None:
     with _REDACT_LOCK:
         _REDACT.private = private
         _REDACT.install()
-
-
-def quiet_serializer() -> None:
-    """Show no pydantic serializer warning from now on, for the rest of the process and on every thread: the client's
-    history and LiteLLM's logging thread serialize every response, which may quote the reply. A filter of the
-    warnings module, which comes before every way of showing a warning (logging.captureWarnings included)."""
-    warnings.filterwarnings("ignore", message=SERIALIZER_WARNING)
 
 
 def secrets(bound: dict) -> set[str]:

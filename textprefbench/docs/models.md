@@ -84,9 +84,10 @@ after some errors of the endpoint) is not sent, and neither is a call LiteLLM wo
 own (it does through OpenAI's Responses API, for some models and request settings); each of these stops the run, as
 does a call that sent no request through the package's client. The endpoint is verified with the CA certificates of
 `$SSL_CERT_FILE`, if set. The key never enters `run.json` or the logs, and what LiteLLM and the HTTP libraries log
-during a request is withheld, since an endpoint's error may quote the prompt; pydantic's serializer warnings, which
-quote the start of a reply with some versions, are not shown. Requests to a local server go through
-`http_proxy` too, unless `no_proxy` lists it (`no_proxy=localhost,127.0.0.1`).
+during a request is withheld, since an endpoint's error may quote the prompt. Neither the client nor LiteLLM's logging
+serializes a response (pydantic's warnings about it quote the start of the reply with some versions), so LiteLLM's
+success callbacks do not run for these requests. Requests to a local server go through `http_proxy` too, unless
+`no_proxy` lists it (`no_proxy=localhost,127.0.0.1`).
 
 Settings for API models live in `textprefbench/llm/models/api/`. `default.toml` sends temperature 1.0 and reads the
 whole reply as the answer (providers return the reasoning apart, or not at all). The client sends each request as

@@ -968,13 +968,16 @@ def test_real_client_is_quiet_after_close(tmp_path):
     assert "Give Feedback" not in done.stdout and "LiteLLM.Info" not in done.stdout, done.stdout  # LiteLLM's print()
 
 
-def test_real_client_prints_no_reply_in_a_warning(tmp_path, real_litellm, loopback_only):
-    """With the real llm_api_client and LiteLLM, in a process with the default warning filters: the pydantic warnings
-    of the client's history and of LiteLLM's logging thread, which quote the start of the reply they serialize (with
-    some versions of pydantic), are not shown."""
+@pytest.mark.parametrize("filters", ["default", "restored", "reset"])
+def test_real_client_prints_no_reply_in_a_warning(tmp_path, real_litellm, loopback_only, filters):
+    """With the real llm_api_client and LiteLLM: the pydantic warnings that serializing a response would give, which
+    quote the start of the reply (with some versions of pydantic), are not shown, whatever the warning filters are
+    when LiteLLM's logging thread runs: the default ones, the ones a `catch_warnings` block around the backend
+    restores when it exits, or none at all (`resetwarnings` after the close). LiteLLM's logging thread is kept busy
+    until then."""
     script = tmp_path / "one_reply.py"
-    script.write_text(textwrap.dedent('''
-        import json, sys, threading
+    script.write_text(f"FILTERS = {filters!r}\n" + textwrap.dedent('''
+        import contextlib, json, sys, threading, warnings
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         from textprefbench.llm import settings
         from textprefbench.llm.api import ChatAPIBackend
@@ -1000,11 +1003,19 @@ def test_real_client_prints_no_reply_in_a_warning(tmp_path, real_litellm, loopba
         threading.Thread(target=server.serve_forever, daemon=True).start()
         backend = ChatAPIBackend("openai/m", settings.load("openai/m", "api"), workers=1, timeout_s=30,
                                  base_url=f"http://127.0.0.1:{server.server_address[1]}/v1")
-        backend.start()
-        backend.submit([Request(("u", "i"), [{"role": "user", "content": "hi"}], 1)])
-        replies = backend.poll()
-        backend.close()
-        sys.modules["litellm.utils"].executor.shutdown(wait=True)  # LiteLLM's logging of the call is done
+        gate = threading.Event()
+        with warnings.catch_warnings() if FILTERS == "restored" else contextlib.nullcontext():
+            backend.start()
+            executor = sys.modules["litellm.utils"].executor
+            for _ in range(executor._max_workers):
+                executor.submit(gate.wait)  # LiteLLM's logging of the call waits behind these
+            backend.submit([Request(("u", "i"), [{"role": "user", "content": "hi"}], 1)])
+            replies = backend.poll()
+            backend.close()
+        if FILTERS == "reset":
+            warnings.resetwarnings()
+        gate.set()
+        executor.shutdown(wait=True)  # LiteLLM's logging of the call is done
         print(len(replies), replies[0].text.startswith("Q7R2"))
     '''))
     env = {key: value for key, value in os.environ.items() if key != "PYTHONWARNINGS"}

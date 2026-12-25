@@ -220,16 +220,23 @@ def _finish(choice, raw):
     return mapped
 
 
-def _keep_finish(details) -> None:
-    """LiteLLM's `logger_fn`, bound to every call: after the call, keeps in `_BODY` the finish reason of the response
-    body as sent (`_native_finish`), before LiteLLM maps it."""
+def _after_call(details) -> None:
+    """LiteLLM's `logger_fn`, bound to every call; after the call, on its thread: keeps in `_BODY` the finish reason of
+    the response body as sent (`_native_finish`), before LiteLLM maps it, and marks the call's success as logged, so
+    that LiteLLM's logging thread neither serializes the response (pydantic may warn about it, quoting the reply,
+    whatever the warning filters are by then) nor passes it to callbacks."""
     if not isinstance(details, dict) or details.get("log_event_type") != "post_api_call":
         return
+    details["has_logged_sync_success"] = True
     body = details.get("original_response")
     try:
         _BODY.finish = _native_finish(json.loads(body) if isinstance(body, (str, bytes)) else body)
     except ValueError:  # not JSON: the reason is unknown
         pass
+
+
+def _no_history(**unused) -> None:
+    """Stands in for the client's history writer, which serializes every response and keeps it."""
 
 
 def _native_finish(body):
@@ -381,7 +388,7 @@ class ChatAPIBackend:
         # request kind (False: first attempts, True: retry_request) -> keys refused since the last reply of that kind
         self._refused: dict[bool, set[tuple[str, ...]]] = {}
         self._errors: dict[int, _Failure] = {}  # id(messages) -> error of a call in flight
-        self._finishes: dict[int, object] = {}  # id(messages) -> finish reason in the response body (`_keep_finish`)
+        self._finishes: dict[int, object] = {}  # id(messages) -> finish reason in the response body (`_after_call`)
         self._went_out: set[int] = set()  # id(messages) of the calls in flight whose request was sent
         self._errors_lock = threading.Lock()
         # Threads that may log about this backend's calls: {thread ident: number of calls or workers it runs}
@@ -407,8 +414,8 @@ class ChatAPIBackend:
         the client's logger (it logs failed calls with the endpoint's error, which may quote the prompt; the backend
         reports each failure itself) and gives the client its token counts (`_count_tokens`). It also sets
         `litellm.suppress_debug_info`, for the rest of the process: LiteLLM would print a help banner to stdout for
-        every failed call; and hides pydantic's serializer warnings, which may quote a reply
-        (`redaction.quiet_serializer`).
+        every failed call. Nothing serializes a response, which pydantic may warn about, quoting the reply: the
+        client keeps no history, and LiteLLM's logging thread skips the backend's calls (`_after_call`).
         """
         if self._client is not None:
             raise RuntimeError("ChatAPIBackend.start() was called twice")
@@ -424,7 +431,6 @@ class ChatAPIBackend:
             raise InputError("litellm.set_verbose prints every call, API key included, to stdout: turn it off "
                              "(LITELLM_LOG=DEBUG logs calls without the key)")
         redaction.redact(*redaction.secrets(bound))
-        redaction.quiet_serializer()
         self._check_model()
         bound["client"] = self._provider_client(bound)
         _guard_sends()
@@ -433,10 +439,11 @@ class ChatAPIBackend:
         redaction.untrack(client)
         if hasattr(client, "_logger"):
             client._logger = _SILENT
+        client._APIClient__save_history = _no_history
         client.count_messages_tokens = _count_tokens  # for --max-tpm
         _LIVE.add(self)
         redaction.withhold(_private)
-        client.api_call = self._recording(functools.partial(client.api_call, **bound, logger_fn=_keep_finish))
+        client.api_call = self._recording(functools.partial(client.api_call, **bound, logger_fn=_after_call))
         self._client = client
         for number in range(self.workers):
             threading.Thread(target=self._work, name=f"textprefbench-api-{number}", daemon=True).start()
@@ -613,7 +620,7 @@ class ChatAPIBackend:
 
     def _recording(self, call):
         """`call`, keeping by the id of the call's messages that it was made, the class and status of what it raises
-        (the client returns None for a failed call), and the finish reason of the response body (`_keep_finish`).
+        (the client returns None for a failed call), and the finish reason of the response body (`_after_call`).
         A call that the backend's HTTP client refused a request of (`_CALL.refused`), whatever LiteLLM made of it,
         or that sent no request through that client (LiteLLM may have sent it some other way), fails with a stop."""
         errors, finishes, lock = self._errors, self._finishes, self._errors_lock
@@ -724,7 +731,7 @@ class ChatAPIBackend:
             with self._errors_lock:
                 self._errors.setdefault(id(messages), _Failure(type(raised).__name__, None, "failed"))
         finally:
-            client.history.clear()  # it keeps every request and response otherwise
+            client.history.clear()  # in case the client still keeps one
             with self._errors_lock:
                 if (thread := self._call_threads.pop(id(messages), None)) is not None:
                     self._thread(thread, -1)
