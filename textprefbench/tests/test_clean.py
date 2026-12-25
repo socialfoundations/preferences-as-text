@@ -1,10 +1,10 @@
 """text.clean: the clean rules of the release text, one case per rule, and equality with the benchmark's clean.py."""
 from __future__ import annotations
 
-import importlib.util
 import random
 from pathlib import Path
 
+import fakes
 import pytest
 
 from textprefbench.text import clean
@@ -88,9 +88,7 @@ def _fuzz(rng: random.Random) -> str:
 @pytest.mark.benchmark
 def test_equal_to_benchmark_clean_py(benchmark_root: Path):
     """Every public function equals the benchmark's linking/clean.py on 5,000 seeded fuzz strings."""
-    spec = importlib.util.spec_from_file_location("_tpb_hf_clean", benchmark_root / "linking" / "clean.py")
-    old = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(old)
+    old = fakes.load_file(benchmark_root / "linking" / "clean.py", "_tpb_hf_clean")
     rng = random.Random(0)
     for _ in range(5000):
         text = _fuzz(rng)

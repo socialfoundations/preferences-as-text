@@ -85,21 +85,15 @@ def test_scores_equal_categorical_mlp_script(benchmark_root, fake_benchmark, tmp
     assert settings == expected["settings"]
 
 
-def test_benchmark_mlp_with_own_inputs_and_random_sampling(fake_benchmark_copy, tmp_path):
+def test_benchmark_mlp_with_own_inputs_and_random_sampling(linked_bench, tmp_path):
     import fakes
 
-    from textprefbench import tags
-    from textprefbench.llm.profiles import ProfileSet
-
-    bench = data.Benchmark(fake_benchmark_copy, linked=fakes.reference_link_output(fake_benchmark_copy))
-    own = ProfileSet(fakes.write_own_profiles(bench, tmp_path / "profiles"))
-    tags.derive(bench, "goodreads_x", tmp_path / "tags", tags.Embedder(fakes.FakeEmbedder(), "fake/embedder"),
-                profiles=own)
+    own, own_tags = fakes.own_inputs(linked_bench, tmp_path, ["goodreads_x"])
     found = {}
     for sampling in ("popularity", "random"):
         candidates, scores, settings = mlp.benchmark_mlp(
-            bench, "goodreads_x", "test", alpha=1e-3, negatives_per_positive=2, hidden=[8], sampling=sampling,
-            profiles=own, tags=tags.TagSet(tmp_path / "tags"))
+            linked_bench, "goodreads_x", "test", alpha=1e-3, negatives_per_positive=2, hidden=[8], sampling=sampling,
+            profiles=own, tags=own_tags)
         assert settings.get("sampling", "popularity") == sampling and settings["hidden"] == [8]
         assert ("sampling" in settings) == (sampling == "random") and len(scores) == len(candidates)
         found[sampling] = scores

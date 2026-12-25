@@ -93,12 +93,6 @@ def test_load_embedder_names_the_extra(monkeypatch):
 # --- own item tags ---------------------------------------------------------------------------------------------
 
 
-@pytest.fixture
-def linked_bench(fake_benchmark_copy):
-    """The fake download with its link output referenced (readable)."""
-    return data.Benchmark(fake_benchmark_copy, linked=fakes.reference_link_output(fake_benchmark_copy))
-
-
 def embedder(**options) -> tags.Embedder:
     return tags.Embedder(FakeEmbedder(**options), "fake/embedder", "r1", "c" * 40)
 

@@ -1,6 +1,5 @@
 """Canonical JSON, the table digest tpb-table-v1, known manifests and the inputs of saved runs."""
 import hashlib
-import importlib.util
 import json
 import math
 import os
@@ -362,17 +361,9 @@ def test_open_weight_files_equal_tested_revision_without_download():
     assert all(rel.startswith(("data/core/", "linking/keys/")) for rel in tested["files"])
 
 
-def _known_manifests_tool():
-    path = Path(__file__).parents[1] / "tools" / "known_manifests.py"
-    spec = importlib.util.spec_from_file_location("_tpb_tools_known_manifests", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def test_known_manifests_tool_keeps_every_commit(monkeypatch):
     """A commit that leaves MANIFEST.json unchanged (results rows only) may be the tested revision."""
-    tool = _known_manifests_tool()
+    tool = fakes.load_file(Path(__file__).parents[1] / "tools" / "known_manifests.py", "_tpb_tools_known_manifests")
     files = {datasets.table_path("amazon_x", "candidates", "test"): {"sha256": "1" * 64},
              "predictions/amazon_x/luna.parquet": {"sha256": "2" * 64}}
     first, second = (json.dumps({"files": files | {"README.md": {"sha256": str(n) * 64}}}).encode() for n in (3, 4))

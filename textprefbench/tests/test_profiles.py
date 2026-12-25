@@ -34,19 +34,8 @@ def out(tmp_path):
 
 
 @pytest.fixture
-def bench(fake_benchmark_copy):
-    """The fake download with references for the linked users and profiler inputs, opened with its link output."""
-    root = fake_benchmark_copy
-    linked = fakes.linked_dir(root)
-    manifest_in = json.loads((root / data.MANIFEST_IN).read_text())
-    for dataset in ("amazon_x", DS):
-        for split in datasets.SPLITS:
-            for table in ("users", "profiler_inputs"):
-                rel = datasets.table_path(dataset, table, split)
-                manifest_in["files"][rel]["digest"] = identity.table_digest(linked / rel)
-    fileio.write_json_atomic(root / data.MANIFEST_IN, manifest_in)
-    fakes.register_files(root, [data.MANIFEST_IN])
-    return data.Benchmark(root, linked=linked)
+def bench(linked_bench):
+    return linked_bench
 
 
 def reply(text, finish_reason="stop", *, reasoning=None, key=("u",)):

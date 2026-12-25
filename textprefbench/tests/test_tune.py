@@ -2,7 +2,6 @@
 on the synthetic download with its link output, own profiles and fake-embedder item tags."""
 from __future__ import annotations
 
-import collections
 import json
 
 import fakes
@@ -13,33 +12,24 @@ from test_baselines import CLICKS, write_run
 from textprefbench import baselines, data, datasets, metrics, tags, tune
 from textprefbench.errors import InputError, IntegrityError
 from textprefbench.llm.profiles import ProfileSet
-from textprefbench.models import als, mlp
+from textprefbench.models import mlp
 
 SMALL_CF = tune.Grid("cf", {"factors": (4, 6), "regularization": (0.01,), "alpha": (1.0, 10.0), "iterations": (5,)},
                      {"max_interactions": 120, "seed": 0})
 SMALL_MLP = tune.Grid("mlp", {"hidden": ((8,),), "alpha": (1e-3,), "negatives_per_positive": (2, 3),
                               "sampling": ("popularity", "random")}, {"seed": 0})
-
-
-@pytest.fixture(autouse=True)
-def fresh_memo(monkeypatch):
-    monkeypatch.setattr(als, "_pool_models", {})
-    monkeypatch.setattr(baselines, "_memo", collections.OrderedDict())
+pytestmark = pytest.mark.usefixtures("fresh_memo")
 
 
 @pytest.fixture
-def bench(fake_benchmark_copy):
-    return data.Benchmark(fake_benchmark_copy, linked=fakes.reference_link_output(fake_benchmark_copy))
+def bench(linked_bench):
+    return linked_bench
 
 
 @pytest.fixture
 def own(bench, tmp_path):
     """Own profiles of every user and the item tags derived from them."""
-    profiles = ProfileSet(fakes.write_own_profiles(bench, tmp_path / "profiles"))
-    for dataset in bench.datasets:
-        tags.derive(bench, dataset, tmp_path / "tags", tags.Embedder(fakes.FakeEmbedder(), "fake/embedder"),
-                    profiles=profiles)
-    return profiles, tags.TagSet(tmp_path / "tags")
+    return fakes.own_inputs(bench, tmp_path, bench.datasets)
 
 
 # --- grids -----------------------------------------------------------------------------------------------------

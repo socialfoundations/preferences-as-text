@@ -5,18 +5,16 @@ from __future__ import annotations
 
 import ast
 import dataclasses
-import importlib.util
 import re
 import zipfile
 from pathlib import Path
 
+import fakes
 import pytest
 
 PROJECT = Path(__file__).resolve().parents[1]
 BACKEND = PROJECT / "src" / "textprefbench" / "llm" / "vllm.py"
-spec = importlib.util.spec_from_file_location("_tpb_check_vllm_api", PROJECT / "tools" / "check_vllm_api.py")
-tool = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(tool)
+tool = fakes.load_file(PROJECT / "tools" / "check_vllm_api.py", "_tpb_check_vllm_api")
 
 RELEASE = {
     "vllm/__init__.py": 'MODULE_ATTRS = {"LLM": ".entrypoints.llm:LLM", "SamplingParams": ".sampling_params:X"}\n',

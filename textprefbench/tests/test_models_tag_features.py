@@ -110,31 +110,27 @@ def test_features_equal_categorical_mlp_script(benchmark_root, fake_benchmark, t
         same(X, expected["X"])
 
 
-def test_benchmark_features_with_own_profiles_and_tags(fake_benchmark_copy, tmp_path):
+def test_benchmark_features_with_own_profiles_and_tags(linked_bench, tmp_path):
     import fakes
 
-    from textprefbench import tags
     from textprefbench.llm.profiles import ProfileSet
 
-    bench = data.Benchmark(fake_benchmark_copy, linked=fakes.reference_link_output(fake_benchmark_copy))
-    own = ProfileSet(fakes.write_own_profiles(bench, tmp_path / "profiles"))
-    embedder = tags.Embedder(fakes.FakeEmbedder(), "fake/embedder")
-    tags.derive(bench, "amazon_x", tmp_path / "tags", embedder, profiles=own)
-    own_tags = tags.TagSet(tmp_path / "tags")
-    space, users, items = tag_features.benchmark_features(bench, "amazon_x", "test", profiles=own, tags=own_tags)
+    own, own_tags = fakes.own_inputs(linked_bench, tmp_path, ["amazon_x"])
+    space, users, items = tag_features.benchmark_features(linked_bench, "amazon_x", "test", profiles=own, tags=own_tags)
     assert "own taste 0" in space.tags and "theme 05" not in space.tags  # the own vocabulary
-    assert set(users.ids) == {*bench.user_order("amazon_x", "train"), *bench.user_order("amazon_x", "test")}
+    assert set(users.ids) == {*linked_bench.user_order("amazon_x", "train"),
+                              *linked_bench.user_order("amazon_x", "test")}
     assert list(items.ids) == own_tags.item_tags("amazon_x", "test").index.tolist()
     with pytest.raises(InputError, match="own profiles need own item tags"):
-        tag_features.benchmark_features(bench, "amazon_x", "test", profiles=own)
+        tag_features.benchmark_features(linked_bench, "amazon_x", "test", profiles=own)
     with pytest.raises(InputError, match="were derived from other profiles than the published profiles"):
-        tag_features.benchmark_features(bench, "amazon_x", "test", tags=own_tags)
-    other = ProfileSet(fakes.write_own_profiles(bench, tmp_path / "other", writer="fake/other"))
+        tag_features.benchmark_features(linked_bench, "amazon_x", "test", tags=own_tags)
+    other = ProfileSet(fakes.write_own_profiles(linked_bench, tmp_path / "other", writer="fake/other"))
     with pytest.raises(InputError, match="derived from other profiles than own profiles in"):
-        tag_features.benchmark_features(bench, "amazon_x", "test", profiles=other, tags=own_tags)
+        tag_features.benchmark_features(linked_bench, "amazon_x", "test", profiles=other, tags=own_tags)
     # Users without an own profile: refused, or (allow_missing) a row without tags.
-    fewer = ProfileSet(fakes.write_own_profiles(bench, tmp_path / "fewer", drop=1))
+    fewer = ProfileSet(fakes.write_own_profiles(linked_bench, tmp_path / "fewer", drop=1))
     with pytest.raises(InputError, match="own profiles cover 11 of 12 users"):
-        tag_features.user_tags(bench, "amazon_x", "test", profiles=fewer)
-    found = tag_features.user_tags(bench, "amazon_x", "test", profiles=fewer, allow_missing=True)
-    assert len(found) == 12 and found[bench.user_order("amazon_x", "test")[-1]] == []
+        tag_features.user_tags(linked_bench, "amazon_x", "test", profiles=fewer)
+    found = tag_features.user_tags(linked_bench, "amazon_x", "test", profiles=fewer, allow_missing=True)
+    assert len(found) == 12 and found[linked_bench.user_order("amazon_x", "test")[-1]] == []

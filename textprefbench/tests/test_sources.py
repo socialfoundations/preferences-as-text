@@ -548,7 +548,7 @@ def test_download_failure_is_one_line(monkeypatch, tmp_path):
         sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7)
 
 
-def test_a_part_that_cannot_be_written_is_no_network_failure(tmp_path):
+def test_a_part_that_cannot_be_written_is_no_network_failure(tmp_path, readonly_dir):
     """A rerun would meet a failed write of the part again: the error says what to fix, unlike a network failure."""
     url = "https://example.org/test.gz"
     response = Server(b"abcdefg", 7)(urllib.request.Request(url))
@@ -556,10 +556,10 @@ def test_a_part_that_cannot_be_written_is_no_network_failure(tmp_path):
         sources._receive(response, url, tmp_path / "gone" / "test.gz.part", 0, 7, "retry later")
     assert raised.value.errno == errno.ENOENT
     response = Server(b"abcdefg", 7)(urllib.request.Request(url))
-    (tmp_path / "locked").mkdir(mode=0o500)
-    if not os.access(tmp_path / "locked", os.W_OK):  # not as a user who may write anywhere
+    locked, protected = readonly_dir
+    if protected:
         with pytest.raises(InputError, match="cannot write .*: choose a --raw folder you can write"):
-            sources._receive(response, url, tmp_path / "locked" / "test.gz.part", 0, 7, "retry later")
+            sources._receive(response, url, locked / "test.gz.part", 0, 7, "retry later")
 
     class FullDisk(io.RawIOBase):
         def write(self, block):

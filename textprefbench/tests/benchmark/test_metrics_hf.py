@@ -1,9 +1,9 @@
 """metrics against the benchmark download: its own evaluate.py (loaded by file path) and its reference rows."""
-import importlib.util
 import json
 from pathlib import Path
 
 import _hf_baselines
+import fakes
 import numpy as np
 import pandas as pd
 import pytest
@@ -20,10 +20,7 @@ TEXT_FILES = {"text_gpt-6-luna": "luna", "text_gpt-6-luna_hub": "luna_hub", "tex
 def hf_evaluate(benchmark_root):
     """The download's evaluate.py under a unique module name (no sys.path change)."""
     root = _hf_baselines.hf_code(benchmark_root, scripts=())
-    spec = importlib.util.spec_from_file_location("_textprefbench_hf_evaluate", root / "evaluate.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return fakes.load_file(root / "evaluate.py", "_textprefbench_hf_evaluate")
 
 
 def _core(root: Path, dataset: str, table: str, split: str) -> pd.DataFrame:

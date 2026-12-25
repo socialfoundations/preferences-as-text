@@ -49,6 +49,13 @@ def stub_run(root, tmp_path_factory):
     return out
 
 
+def candidates_file(root, tmp_path, max_users=5):
+    """The amazon_x test candidates of the first `max_users` sampled users (all users: None), as tmp_path/c.parquet."""
+    path = tmp_path / "c.parquet"
+    Benchmark(root).candidates("amazon_x", "test", max_users=max_users).to_parquet(path)
+    return path
+
+
 def stub_scores(bench, dataset, split="test", max_users=5):
     """The stub's scores of the sampled candidates (benchmark --stub rule), as a predictions table."""
     from textprefbench.text import parse
@@ -147,36 +154,59 @@ def test_a_resumed_shard_with_a_shorter_context_says_its_settings_are_fixed(root
     assert code == 2 and "set --set engine.max_model_len=" in err and "saved sessions" not in err
 
 
-def test_an_out_that_cannot_be_written_is_an_input_error(root, tmp_path, capsys):
-    folder = tmp_path / "ro"
-    folder.mkdir()
-    folder.chmod(0o555)
-    try:
-        if os.access(folder, os.W_OK):
-            pytest.skip("runs as a user who may write anywhere")
-        code, _, err = textprefbench(capsys, "run", "--data", root, "--backend", "stub", "--out", folder / "out",
-                                     "--max-users", 1, "--dataset", "amazon_x")
-    finally:
-        folder.chmod(0o755)
-    assert code == 2 and err.startswith(f"textprefbench: error: cannot write {folder / 'out'} (Permission denied): "
-                                        "choose an --out you can write"), err
+def unwritable(tmp_path, monkeypatch, readonly):
+    return readonly / "out"
 
 
-def test_an_out_that_is_a_file_is_an_input_error(root, tmp_path, capsys):
+def a_file(tmp_path, monkeypatch, readonly):
     (tmp_path / "file").write_text("x")
-    code, _, err = textprefbench(capsys, "run", "--data", root, "--backend", "stub", "--out", tmp_path / "file",
-                                 "--max-users", 1, "--dataset", "amazon_x")
-    assert code == 2 and f"--out {tmp_path / 'file'} is a file: choose a folder" in err, err
+    return tmp_path / "file"
 
 
-def test_an_out_without_hard_links_is_an_input_error(root, tmp_path, capsys, monkeypatch):
+def without_hard_links(tmp_path, monkeypatch, readonly):
     def no_links(source, target, **_):
         raise OSError(errno.EPERM, "Operation not permitted", str(source), None, str(target))
 
     monkeypatch.setattr(os, "link", no_links)
-    code, _, err = textprefbench(capsys, "run", "--data", root, "--backend", "stub", "--out", tmp_path / "out",
-                                 "--max-users", 1, "--dataset", "amazon_x")
-    assert code == 2 and "cannot make a hard link in " in err and "runs need a file system with hard links" in err
+    return tmp_path / "out"
+
+
+def an_io_error(tmp_path, monkeypatch, readonly):
+    from textprefbench.llm import store
+
+    def count(self, row):
+        raise OSError(errno.EIO, "Input/output error", str(tmp_path / "out" / ANSWERS))
+
+    monkeypatch.setattr(store.RunFolder, "_count", count)
+    return tmp_path / "out"
+
+
+def no_model(tmp_path, monkeypatch, readonly):
+    """An OSError of no file under --out (here: a model that cannot be found) is not reported as an --out problem."""
+    def missing(self):
+        raise OSError("org/none is not a local folder and is not a valid model identifier")
+
+    monkeypatch.setattr(backends.StubBackend, "start", missing)
+    return tmp_path / "out"
+
+
+@pytest.mark.parametrize("setup, expected, start, parts", [
+    (unwritable, 2, "textprefbench: error: cannot write {out} (Permission denied): choose an --out you can write", ()),
+    (a_file, 2, "", ["--out {out} is a file: choose a folder"]),
+    (without_hard_links, 2, "", ["cannot make a hard link in ", "runs need a file system with hard links"]),
+    (an_io_error, 74, "textprefbench: system error: [Errno 5] Input/output error: ", ()),
+    (no_model, 70, "", ["unexpected error, a bug"])])
+def test_out_problems_and_os_errors_follow_the_exit_contract(root, tmp_path, capsys, monkeypatch, readonly_dir,
+                                                             setup, expected, start, parts):
+    """An --out to fix is an input error (2), other OS errors a system error (74), errors of no file a bug (70)."""
+    readonly, protected = readonly_dir
+    if setup is unwritable and not protected:
+        pytest.skip("runs as a user who may write anywhere")
+    out = setup(tmp_path, monkeypatch, readonly)
+    code, _, err = textprefbench(capsys, "run", "--data", root, "--backend", "stub", "--out", out, "--max-users", 1,
+                                 "--dataset", "amazon_x")
+    assert code == expected and err.startswith(start.format(out=out)), err
+    assert all(part.format(out=out) in err for part in parts), err
 
 
 @pytest.mark.parametrize("command", ["run", "profile"])
@@ -203,30 +233,6 @@ def test_a_full_disk_stops_a_run_and_a_rerun_resumes(root, tmp_path, capsys, mon
     monkeypatch.setattr(store.RunFolder, "_count", real)
     code, _, err = textprefbench(capsys, *args)
     assert code == 0 and len(written) == 1, err
-
-
-def test_an_io_error_under_out_is_a_system_error(root, tmp_path, capsys, monkeypatch):
-    from textprefbench.llm import store
-
-    def count(self, row):
-        raise OSError(errno.EIO, "Input/output error", str(tmp_path / "out" / ANSWERS))
-
-    monkeypatch.setattr(store.RunFolder, "_count", count)
-    code, _, err = textprefbench(capsys, "run", "--data", root, "--backend", "stub", "--out", tmp_path / "out",
-                                 "--max-users", 1, "--dataset", "amazon_x")
-    assert code == 74 and err.startswith("textprefbench: system error: [Errno 5] Input/output error: "), err
-
-
-def test_other_os_errors_stay_unexpected(root, tmp_path, capsys, monkeypatch):
-    """An OSError of no file under --out (here: a model that cannot be found) is not reported as an --out problem."""
-
-    def missing(self):
-        raise OSError("org/none is not a local folder and is not a valid model identifier")
-
-    monkeypatch.setattr(backends.StubBackend, "start", missing)
-    code, _, err = textprefbench(capsys, "run", "--data", root, "--backend", "stub", "--out", tmp_path / "out",
-                                 "--max-users", 1, "--dataset", "amazon_x")
-    assert code == 70 and "unexpected error, a bug" in err
 
 
 def test_trust_remote_code_needs_the_flag(root, tmp_path, capsys, monkeypatch):
@@ -675,8 +681,7 @@ def test_evaluate_with_a_candidates_file_is_the_benchmark_script(root, predictio
 def test_evaluate_never_writes_over_what_it_reads(root, stub_run, predictions, tmp_path, capsys):
     """An output that is PATH, --candidates or another output (also through a symlink or a hard link), a file of the
     run folder, or a predictions file of the folder PATH is refused before anything is written."""
-    candidates = tmp_path / "c.parquet"
-    Benchmark(root).candidates("amazon_x", "test", max_users=5).to_parquet(candidates)
+    candidates = candidates_file(root, tmp_path)
     scores = tmp_path / "p.parquet"
     os.link(predictions / "amazon_x.parquet", scores)
     (tmp_path / "alias.parquet").symlink_to(candidates)
@@ -761,11 +766,10 @@ def test_evaluate_outputs_that_name_users_go_where_git_ignores(root, stub_run, p
     assert code == 0 and (clone / "scores" / "users.csv").is_file() and (clone / "m.json").is_file(), err
 
 
-def test_evaluate_outputs_follow_the_exit_contract(predictions, root, tmp_path, capsys, monkeypatch):
+def test_evaluate_outputs_follow_the_exit_contract(predictions, root, tmp_path, capsys, monkeypatch, readonly_dir):
     """A folder that cannot be written or a file where a folder is needed is an input error (2), a full disk a stop
     (3) that keeps the file there; missing parents are made, also with --candidates."""
-    candidates = tmp_path / "c.parquet"
-    Benchmark(root).candidates("amazon_x", "test", max_users=5).to_parquet(candidates)
+    candidates = candidates_file(root, tmp_path)
     argv = ["evaluate", predictions / "amazon_x.parquet", "--candidates", candidates]
     code, _, err = textprefbench(capsys, *argv, "--per-user", tmp_path / "new" / "users.csv",
                                  "--save", tmp_path / "new2" / "m.json")
@@ -773,15 +777,10 @@ def test_evaluate_outputs_follow_the_exit_contract(predictions, root, tmp_path, 
     (tmp_path / "file").write_text("x")
     code, _, err = textprefbench(capsys, *argv, "--save", tmp_path / "file" / "m.json")
     assert code == 2 and f"cannot write {tmp_path / 'file'} (File exists): choose a --save you can write" in err
-    folder = tmp_path / "ro"
-    folder.mkdir()
-    folder.chmod(0o555)
-    try:
-        if not os.access(folder, os.W_OK):
-            code, _, err = textprefbench(capsys, *argv, "--save", folder / "m.json")
-            assert code == 2 and "Permission denied" in err, err
-    finally:
-        folder.chmod(0o755)
+    folder, protected = readonly_dir
+    if protected:
+        code, _, err = textprefbench(capsys, *argv, "--save", folder / "m.json")
+        assert code == 2 and "Permission denied" in err, err
     saved = tmp_path / "new2" / "m.json"
     before = saved.read_bytes()
 
@@ -796,8 +795,7 @@ def test_evaluate_outputs_follow_the_exit_contract(predictions, root, tmp_path, 
 def test_evaluate_per_user_keeps_the_compression_of_its_name(root, stub_run, predictions, tmp_path, capsys):
     """--per-user is compressed or archived as pandas infers from its name (a zip member named after it),
     written through a temporary file, from a run and with --candidates; pandas reads it back."""
-    candidates = tmp_path / "c.parquet"
-    Benchmark(root).candidates("amazon_x", "test", max_users=5).to_parquet(candidates)
+    candidates = candidates_file(root, tmp_path)
     names = ["users.csv.gz", "users.csv.tar.gz", "users.csv.zip"]
     for argv in ([stub_run, "--data", root], [predictions / "amazon_x.parquet", "--candidates", candidates]):
         for name in names:
@@ -823,20 +821,16 @@ def test_evaluate_outputs_never_overwrite_an_export(root, stub_run, tmp_path, ca
     assert code == 0 and (exports / "amazon_x.parquet").read_bytes()[:4] == b"PAR1", err
 
 
-def test_evaluate_unwritable_destinations_are_input_errors(root, stub_run, tmp_path, capsys):
+def test_evaluate_unwritable_destinations_are_input_errors(root, stub_run, tmp_path, capsys, readonly_dir):
     """An --export folder that cannot be written (PyArrow names no file) and a --save through a loop of links exit
     2, naming the destination."""
     (tmp_path / "loop").symlink_to(tmp_path / "loop")
     code, _, err = textprefbench(capsys, "evaluate", stub_run, "--data", root, "--save", tmp_path / "loop" / "m.json")
     assert code == 2 and "is not a valid path" in err, err
-    folder = tmp_path / "ro"
-    folder.mkdir(mode=0o555)
-    try:
-        if not os.access(folder, os.W_OK):
-            code, _, err = textprefbench(capsys, "evaluate", stub_run, "--data", root, "--export", folder)
-            assert code == 2 and f"cannot write {folder / 'amazon_x.parquet'}" in err, err
-    finally:
-        folder.chmod(0o755)
+    folder, protected = readonly_dir
+    if protected:
+        code, _, err = textprefbench(capsys, "evaluate", stub_run, "--data", root, "--export", folder)
+        assert code == 2 and f"cannot write {folder / 'amazon_x.parquet'}" in err, err
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
@@ -877,8 +871,7 @@ def test_evaluate_run_refusals(root, stub_run, capsys, extra, message):
 
 
 def test_evaluate_other_refusals(root, stub_run, predictions, tmp_path, capsys):
-    candidates = tmp_path / "c.parquet"
-    Benchmark(root).candidates("amazon_x", "test").to_parquet(candidates)
+    candidates = candidates_file(root, tmp_path, max_users=None)
     for argv, message in [
         ([tmp_path / "missing"], "no such run folder or predictions file"),
         ([tmp_path], "holds neither a run"),

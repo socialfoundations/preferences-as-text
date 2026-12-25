@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import sys
 from pathlib import Path
 
+import fakes
 import pytest
 
 from textprefbench.errors import InputError
@@ -87,20 +87,13 @@ def test_templates_are_read_only():
         prompts.SCORING["amazon"] = prompts.SCORING["goodreads"]  # type: ignore[index]
 
 
-def _load(path: Path, name: str):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 @pytest.mark.benchmark
 def test_equal_to_benchmark_text_llm(benchmark_root: Path, monkeypatch: pytest.MonkeyPatch):
     """PROMPTS, the answer pattern and user_message of the benchmark's baselines/text_llm.py."""
     monkeypatch.syspath_prepend(str(benchmark_root / "baselines"))  # text_llm imports its sibling `common`
     had_common = "common" in sys.modules
     try:
-        old = _load(benchmark_root / "baselines" / "text_llm.py", "_tpb_hf_text_llm")
+        old = fakes.load_file(benchmark_root / "baselines" / "text_llm.py", "_tpb_hf_text_llm")
     finally:
         if not had_common:
             sys.modules.pop("common", None)
@@ -119,8 +112,9 @@ def test_equal_to_benchmark_text_llm(benchmark_root: Path, monkeypatch: pytest.M
 @pytest.mark.equivalence
 def test_equal_to_paper_constants(old_code: Path):
     """The paper's prompt constants (goodreads_data/prompts.py, amazon_data/prompts.py)."""
-    goodreads = _load(old_code / "llms_for_md" / "goodreads_data" / "prompts.py", "_tpb_old_goodreads_prompts")
-    amazon = _load(old_code / "llms_for_md" / "amazon_data" / "prompts.py", "_tpb_old_amazon_prompts")
+    package = old_code / "llms_for_md"
+    goodreads = fakes.load_file(package / "goodreads_data" / "prompts.py", "_tpb_old_goodreads_prompts")
+    amazon = fakes.load_file(package / "amazon_data" / "prompts.py", "_tpb_old_amazon_prompts")
     assert prompts.SCORING["goodreads"].system == goodreads.BOOK_USER_INTERACTION_SYSTEM_PROMPT
     assert prompts.SCORING["goodreads"].question == goodreads.BOOK_USER_INTERACTION_QUESTION_TEXT
     assert prompts.PROFILER["goodreads"] == goodreads.USER_READING_PROFILE_SYSTEM_PROMPT

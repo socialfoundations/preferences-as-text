@@ -185,6 +185,40 @@ def fake_benchmark_copy(fake_benchmark: Path, fake_linked: Path, tmp_path: Path)
     return copy
 
 
+@pytest.fixture
+def fresh_memo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fits are memoised per process: a test that uses this starts without them."""
+    import collections
+
+    from textprefbench import baselines
+    from textprefbench.models import als
+
+    monkeypatch.setattr(baselines, "_memo", collections.OrderedDict())
+    monkeypatch.setattr(als, "_pool_models", {})
+
+
+@pytest.fixture
+def readonly_dir(tmp_path: Path):
+    """(a folder of mode 0555, whether that mode keeps this user from writing in it: not for a user who may write
+    anywhere); writable again after the test."""
+    folder = tmp_path / "ro"
+    folder.mkdir()
+    folder.chmod(0o555)
+    try:
+        yield folder, not os.access(folder, os.W_OK)
+    finally:
+        folder.chmod(0o755)
+
+
+@pytest.fixture
+def linked_bench(fake_benchmark_copy: Path):
+    """`fake_benchmark_copy` opened with its link output, whose tables have reference digests
+    (`fakes.reference_link_output`)."""
+    from textprefbench import data
+
+    return data.Benchmark(fake_benchmark_copy, linked=fakes.reference_link_output(fake_benchmark_copy))
+
+
 PROXY_VARIABLES = ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
 LOOPBACK = "127.0.0.1,localhost,::1"
 

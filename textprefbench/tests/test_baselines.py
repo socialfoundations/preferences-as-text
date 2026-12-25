@@ -1,6 +1,5 @@
 """Reference methods on a synthetic download: the scores of each method, the matched users, refits, runs, and the
 statuses of `check` against a synthetic reference."""
-import collections
 import importlib.util
 import inspect
 import json
@@ -13,7 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from textprefbench import baselines, data, datasets, fileio, identity, metrics
+from textprefbench import baselines, datasets, metrics
 from textprefbench.data import Benchmark
 from textprefbench.errors import Incomplete, InputError, IntegrityError
 from textprefbench.llm import store
@@ -31,13 +30,7 @@ def installed(module):
 FILE_KEYS = ("random", "popularity", "tag_overlap", "als", "als_alpha40", "categorical_mlp", "text_gpt-6-luna",
              "text_gpt-6-luna_hub", "text_gpt-6.3-astra_hub")
 CLICKS = {"factors": 6, "regularization": 0.01, "alpha": 10.0, "iterations": 5, "max_interactions": 120}
-
-
-@pytest.fixture(autouse=True)
-def fresh_memo(monkeypatch):
-    """Fits are memoised per process: each test starts without them."""
-    monkeypatch.setattr(baselines, "_memo", collections.OrderedDict())
-    monkeypatch.setattr(als, "_pool_models", {})
+pytestmark = pytest.mark.usefixtures("fresh_memo")
 
 
 @pytest.fixture
@@ -59,20 +52,6 @@ def copy_download(source, target):
     shutil.copytree(source, target)
     shutil.copytree(fakes.linked_dir(source), fakes.linked_dir(target))
     return target
-
-
-@pytest.fixture(scope="module")
-def linked_download(fake_benchmark, tmp_path_factory):
-    """A copy of the fake download whose linking/local/MANIFEST.json.in holds the table digest of every table of
-    its link output, as the package reference does for the real download (the fake one holds row counts only)."""
-    root = copy_download(fake_benchmark, tmp_path_factory.mktemp("linked") / "bench")
-    linked = fakes.linked_dir(root)
-    manifest_in = json.loads((root / data.MANIFEST_IN).read_text())
-    for path in sorted(linked.glob("data/*/*/*/*.parquet")):
-        manifest_in["files"][path.relative_to(linked).as_posix()]["digest"] = identity.table_digest(path)
-    fileio.write_json_atomic(root / data.MANIFEST_IN, manifest_in)
-    fakes.register_files(root, [data.MANIFEST_IN])
-    return root
 
 
 def with_reference(root, reference, matched=None):
@@ -234,19 +213,19 @@ def example_clicks(pool, profile, candidates, settings):
 
 
 @pytest.mark.parametrize("dataset", ["amazon_x", "goodreads_x"])
-def test_clicks_1m_equals_the_reference_example(linked_download, clicks_settings, monkeypatch, dataset):
+def test_clicks_1m_equals_the_reference_example(root, clicks_settings, monkeypatch, dataset):
     pytest.importorskip("implicit")
     fits = []
     monkeypatch.setattr(als, "fit", lambda *args, _fit=als.fit, **kw: fits.append(1) or _fit(*args, **kw))
-    linked = Benchmark(linked_download, linked=fakes.linked_dir(linked_download))
-    options = baselines.Options(linked=fakes.linked_dir(linked_download))
+    linked = Benchmark(root, linked=fakes.linked_dir(root))
+    options = baselines.Options(linked=fakes.linked_dir(root))
     pool = linked.pool(dataset)
     assert len(pool) > CLICKS["max_interactions"]  # the cap is exercised
     for split in ("test", "train"):
         candidates = linked.candidates(dataset, split)
         expected, n_interactions = example_clicks(pool, linked.profile_interactions(dataset, split), candidates,
                                                   CLICKS)
-        scored = baselines.score(Benchmark(linked_download), "clicks_1m", dataset, split, options=options)
+        scored = baselines.score(Benchmark(root), "clicks_1m", dataset, split, options=options)
         np.testing.assert_array_equal(scored.scores, expected)
         assert scored.settings == {**CLICKS, "seed": 0, "n_interactions": n_interactions}
     assert len(fits) == 1  # one fit for both splits
@@ -415,11 +394,11 @@ def test_check_skips_the_train_split_of_a_test_only_file(fake_benchmark_copy):
 
 
 @pytest.fixture
-def referenced(linked_download, clicks_settings, tmp_path):
+def referenced(root, clicks_settings, tmp_path):
     """A copy of the fake download whose reference rows are the package's own results (perturbed per test), with
     a complete run of amazon_x for `text_mine` (written after the reference: a run records the manifest)."""
     pytest.importorskip("implicit")  # the clicks_1m rows are fits
-    root = copy_download(linked_download, tmp_path / "bench")
+    root = copy_download(root, tmp_path / "bench")
     fake_linked = fakes.linked_dir(root)
     bench = Benchmark(root)
     options = baselines.Options(linked=fake_linked)
@@ -526,10 +505,10 @@ def test_check_skips_missing_parts(tmp_path):
     assert ("categorical_mlp", "train") not in found and ("als", "train") in found
 
 
-def test_save_shape_and_refusals(linked_download, tmp_path, clicks_settings):
+def test_save_shape_and_refusals(root, tmp_path, clicks_settings):
     pytest.importorskip("implicit")
-    bench = Benchmark(linked_download)
-    options = baselines.Options(linked=fakes.linked_dir(linked_download))
+    bench = Benchmark(root)
+    options = baselines.Options(linked=fakes.linked_dir(root))
     rows = [baselines.score(bench, key, "amazon_x", split, options=options)
             for key in ("random", "clicks_1m") for split in ("test", "train")]
     path = tmp_path / "out" / "results.json"
@@ -542,7 +521,7 @@ def test_save_shape_and_refusals(linked_download, tmp_path, clicks_settings):
     assert saved["clicks_1m"]["settings"] == {"amazon_x": rows[3].settings}
     assert saved["clicks_1m"]["results"]["amazon_x"]["train"] == rows[3].result
     with pytest.raises(InputError, match="inside the benchmark download"):
-        baselines.save(linked_download / "results.json", rows, bench=bench)
+        baselines.save(root / "results.json", rows, bench=bench)
     for bad in ("[1]", '{"random": [1]}', '{"random": {"settings": [], "results": {}}}',
                 '{"random": {"results": {"amazon_x": 1}}}'):
         (tmp_path / "bad.json").write_text(bad)
@@ -550,9 +529,9 @@ def test_save_shape_and_refusals(linked_download, tmp_path, clicks_settings):
             baselines.save(tmp_path / "bad.json", rows)
     with pytest.raises(InputError, match="is a folder"):
         baselines.save(tmp_path, rows)
-    linked = Benchmark(linked_download, linked=fakes.linked_dir(linked_download))
+    linked = Benchmark(root, linked=fakes.linked_dir(root))
     with pytest.raises(InputError, match="inside the link output"):
-        baselines.save(fakes.linked_dir(linked_download) / "results.json", rows, bench=linked)
+        baselines.save(fakes.linked_dir(root) / "results.json", rows, bench=linked)
 
 
 def test_save_replaces_the_settings_of_a_method_saved_again(fake_benchmark, tmp_path, monkeypatch):
@@ -689,9 +668,9 @@ def test_check_skips_fits_without_the_extra(fake_benchmark, fake_linked, monkeyp
     assert "is not installed: pip install './textprefbench[baselines]'" in refit[2].detail
 
 
-def test_check_skips_a_dataset_the_link_output_lacks(linked_download, clicks_settings, tmp_path):
+def test_check_skips_a_dataset_the_link_output_lacks(root, clicks_settings, tmp_path):
     pytest.importorskip("implicit")
-    root = copy_download(linked_download, tmp_path / "bench")
+    root = copy_download(root, tmp_path / "bench")
     linked = fakes.linked_dir(root)
     for folder in sorted(linked.glob("data/*/goodreads_x")):
         shutil.rmtree(folder)

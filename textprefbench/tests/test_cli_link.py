@@ -201,16 +201,11 @@ def test_download_is_refused_offline(linking, tmp_path, capsys, monkeypatch):
 
 
 @pytest.mark.needs_file_modes
-def test_an_unwritable_out_is_an_input_error(linking, tmp_path, capsys):
+def test_an_unwritable_out_is_an_input_error(linking, readonly_dir, capsys):
     """A file system error on the output (no permission here) is the user's to fix (exit 2)."""
-    locked = tmp_path / "locked"
-    locked.mkdir()
-    os.chmod(locked, 0o500)
-    try:
-        code, _, err = textprefbench(capsys, "link", "items", "amazon_x", "--raw", linking.raw, "--out",
-                                     locked / "out", "--data", linking.root)
-    finally:
-        os.chmod(locked, 0o700)
+    locked, _ = readonly_dir
+    code, _, err = textprefbench(capsys, "link", "items", "amazon_x", "--raw", linking.raw, "--out", locked / "out",
+                                 "--data", linking.root)
     assert code == 2 and f"cannot write {locked / 'out'} (" in err and "choose an --out you can write" in err
 
 

@@ -10,6 +10,7 @@ import contextlib
 import functools
 import gzip
 import hashlib
+import importlib.util
 import io
 import itertools
 import json
@@ -21,7 +22,7 @@ import zlib
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -88,6 +89,14 @@ def register_files(root: Path, rels: Sequence[str]) -> None:
         manifest = json.loads((root / "MANIFEST.json").read_text(encoding="utf-8"))
         manifest["files"] = dict(sorted((manifest["files"] | entries).items()))
         fileio.write_json_atomic(root / "MANIFEST.json", manifest)
+
+
+def load_file(path: Path, name: str) -> ModuleType:
+    """The Python file `path` as a module under the unique `name` (no change to sys.path or sys.modules)."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def dead_pid() -> int:
@@ -174,6 +183,18 @@ def write_own_profiles(bench, root: Path, *, datasets: Sequence[str] | None = No
             path = root / dataset / f"profiles-{split}.parquet"
             fileio.write_table_private(layout.to_arrow(frame, "profiles", where=str(path)), path)
     return root
+
+
+def own_inputs(bench, root: Path, datasets: Sequence[str]) -> tuple:
+    """(own profiles of every user, a TagSet of the item tags of `datasets` derived from them with FakeEmbedder),
+    written under `root`."""
+    from textprefbench import tags
+    from textprefbench.llm.profiles import ProfileSet
+
+    profiles = ProfileSet(write_own_profiles(bench, root / "profiles"))
+    for dataset in datasets:
+        tags.derive(bench, dataset, root / "tags", tags.Embedder(FakeEmbedder(), "fake/embedder"), profiles=profiles)
+    return profiles, tags.TagSet(root / "tags")
 
 
 def make_raw_sources(root: Path, bench: Path, *, archives: bool = False) -> Path:

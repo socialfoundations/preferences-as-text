@@ -2,7 +2,6 @@
 in the pinned environment, before its digests become the derived reference."""
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
 
@@ -16,9 +15,7 @@ from textprefbench._version import __version__
 from textprefbench.link import tables
 
 PROJECT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("_tpb_make_link_reference", PROJECT / "tools" / "make_link_reference.py")
-tool = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(tool)
+tool = fakes.load_file(PROJECT / "tools" / "make_link_reference.py", "_tpb_make_link_reference")
 
 
 @pytest.fixture
