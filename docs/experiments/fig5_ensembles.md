@@ -2,7 +2,7 @@
 
 The plot compares GPT-5 with four ensembles. Each ensemble averages its models' scores for the same user and item.
 
-For the paper results, follow the [reproduction guide](reproduce.md). For new runs, use the [Table 1](table1_base_models.md) predictions selected at one million training interactions. No additional fitting is required.
+Paper results: [reproduction guide](reproduce.md). New runs: use the [Table 1](table1_base_models.md) predictions selected at one million training interactions, with no additional fitting.
 
 ```bash
 python notebooks/main_paper_plots.py --combined --main-only --metric ndcg_at_10 \

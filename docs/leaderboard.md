@@ -17,7 +17,7 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
    from textprefbench.llm import results
 
    entry = results.leaderboard_entry(textprefbench.load(), Path("runs/my-model"))
-   json.dump({"text_my-model": entry}, open("new_model.json", "w"), indent=1)
+   Path("new_model.json").write_text(json.dumps({"text_my-model": entry}, indent=1))
    ```
 
    The entry holds the run's settings (model, revision, sampling, attempts, requests, token counts) and its `test`
@@ -62,13 +62,15 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
 
 ## Check by hand
 
-- [ ] **Logo.** A maker missing from `logos.js` gets a badge with its first letter. Add its logo and colour there, from the developer's own site if possible, and its source and terms to [`logos.md`](../site/js/logos.md).
-- [ ] **Footnotes.** Remove a model's `footnote` when its full run replaces a subsample, as for GPT-6 Luna.
-- [ ] **Retries.** Open **Leaderboard details** below the table and check that the retry policy for open-weight models holds for the new model.
-- [ ] **Scope.** The ranked models are state-of-the-art, open-weight and above 90B parameters. Check that this holds for a new model. The line above the table, set in `leaderboard.js`, leaves out the size limit to keep it simple.
-- [ ] **Rank correlation.** Read the sentence again. It covers the language models, proprietary ones included.
-- [ ] **Baseline text.** If a baseline is refitted, update its `description`, and the paragraph on baselines under **Leaderboard details** in `benchmark.html`.
-- [ ] **1M Clicks (CF).** Its scores are the `clicks_1m` entry of `reference_results.json`. Versions of that file without the entry stop the build with "No results for 'clicks_1m'". In that case, pass the results as one more `--results` file. To get them, rebuild the pool interactions with `textprefbench link rebuild all --raw sources --out full --download` ([linking](../textprefbench/docs/linking.md)), then run `textprefbench baselines clicks_1m --linked full --save clicks_1m.json`, which writes the schema above.
-- [ ] **Datasets.** If the test set changes, update `test_pairs` in the methods file, and the dataset table and the line above it in `benchmark.html`.
-- [ ] **Hugging Face.** Keep `reference_results.json`, `BASELINES.md` and the dataset card in line with the page.
-- [ ] **Layout.** Look at the chart on a phone and in dark mode, especially with long model names.
+| Check | What to do |
+|---|---|
+| Logo | A maker missing from `logos.js` gets a badge with its first letter. Add its logo and colour there, from the developer's own site if possible, and its source and terms to [`logos.md`](../site/js/logos.md). |
+| Footnotes | Remove a model's `footnote` when its full run replaces a subsample, as for GPT-6 Luna. |
+| Retries | Open **Leaderboard details** below the table and check that the retry policy for open-weight models holds for the new model. |
+| Scope | The ranked models are state-of-the-art, open-weight and above 90B parameters. Check that this holds for a new model. The line above the table, set in `leaderboard.js`, leaves out the size limit to keep it simple. |
+| Rank correlation | Read the sentence again. It covers the language models, proprietary ones included. |
+| Baseline text | If a baseline is refitted, update its `description`, and the paragraph on baselines under **Leaderboard details** in `benchmark.html`. |
+| 1M Clicks (CF) | Its scores are the `clicks_1m` entry of `reference_results.json`. Versions of that file without the entry stop the build with "No results for 'clicks_1m'". In that case, pass the results as one more `--results` file. To get them, rebuild the pool interactions with `textprefbench link rebuild all --raw sources --out full --download` ([linking](../textprefbench/docs/linking.md)), then run `textprefbench baselines clicks_1m --linked full --save clicks_1m.json`, which writes the schema above. |
+| Datasets | If the test set changes, update `test_pairs` in the methods file, and the dataset table and the line above it in `benchmark.html`. |
+| Hugging Face | Keep `reference_results.json`, `BASELINES.md` and the dataset card in line with the page. |
+| Layout | Look at the chart on a phone and in dark mode, especially with long model names. |

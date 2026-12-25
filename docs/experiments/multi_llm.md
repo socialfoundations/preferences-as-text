@@ -20,10 +20,16 @@ Repeat [steps 0 to 4](../pipeline.md#job-order) for Movies & TV. Start with `scr
   when a user has other candidates, or the same in another row order, in any two of the runs they compare; then run
   the CF and popularity jobs in that model's tree and set it as the CF tree in `MODELS`
   (`scripts/analysis/multi_llm_winrate_figures.py`).
-- Supported models: `bifrost/<model>` (an OpenAI-compatible gateway: set `BIFROST_API_BASE` and `BIFROST_KEY`),
-  `openai/<model>` (`OPENAI_API_KEY`) and `azure/<deployment>` (`AZURE_API_KEY`, `AZURE_API_BASE`,
-  `AZURE_API_VERSION`). Other LiteLLM providers are refused; reach them through an OpenAI-compatible gateway.
 - Profile generation and scoring incur API charges. Check your provider's prices first.
+
+Supported models; other LiteLLM providers are refused, so reach them through an OpenAI-compatible gateway
+([API endpoints](../../textprefbench/docs/models.md#api-endpoints)):
+
+| Prefix | Variables |
+|---|---|
+| `bifrost/<model>` (an OpenAI-compatible gateway) | `BIFROST_API_BASE`, `BIFROST_KEY` |
+| `openai/<model>` | `OPENAI_API_KEY` |
+| `azure/<deployment>` | `AZURE_API_KEY`, `AZURE_API_BASE`, `AZURE_API_VERSION` |
 
 ## Summaries
 

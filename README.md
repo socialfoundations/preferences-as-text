@@ -18,12 +18,9 @@ Predict user choices from text profiles. The [`textprefbench`](textprefbench/REA
 
 ```bash
 python -m pip install ./textprefbench
-textprefbench download
-textprefbench preview --dataset amazon_movies_tv
-textprefbench evaluate predictions.parquet --dataset amazon_movies_tv   # columns user_id, item_id, score
 ```
 
-See the [package README](textprefbench/README.md) for scoring a model (`textprefbench run`), API models, your own profiles and the baselines. Three example notebooks use the package.
+See the [package README](textprefbench/README.md) for downloading the benchmark, scoring a model (`textprefbench run`), evaluating prediction files, API models, your own profiles and the baselines. Three example notebooks use the package.
 
 | Notebook | What it does |
 |---|---|
@@ -45,29 +42,7 @@ tar -xzf paper-results.tar.gz -C paper
 python notebooks/reproduce_paper.py --archive paper --output out
 ```
 
-This rebuilds **Table 1 and the full appendix results table** from stored predictions, plus all 12 plot PDFs. The script compares both LaTeX tables with the paper, including all 432 scores, significance marks and labels.
-
-| Output | File in `out/tables/` |
-|---|---|
-| Table 1 | `table_base_models_cf-variants.tex` |
-| Full appendix table, including four ensembles | `table_all_models_cf-variants.tex` |
-
-For a shorter run, choose one of these commands. Each needs a fresh output directory.
-
-```bash
-python notebooks/reproduce_paper.py --archive paper --output out-tables --tables
-python notebooks/reproduce_paper.py --archive paper --output out-main --main
-```
-
-| Figure | What it shows | File in `out-main/figures/` |
-|---|---|---|
-| 1 | Ranking quality as the number of training interactions grows | `fig1.pdf` |
-| 4 | How often collaborative filtering beats the text model for a user | `fig4.pdf` |
-| 5 | Ensembles of text, tags and interactions | `fig5.pdf` and `fig5-wide.pdf` |
-
-Figs. 2 and 3 are diagrams in `paper/reference/paper_figures/`. See the [reproduction guide](docs/experiments/reproduce.md) to compile both tables as a PDF. The [benchmark](https://huggingface.co/datasets/acruz/TextPrefBench) uses different candidates and tie handling.
-
-The code that produced the published numbers is kept at the git tag [`paper-reproduction`](https://github.com/socialfoundations/preferences-as-text/tree/paper-reproduction). The code on `main` builds the paper's datasets and runs its models on the `textprefbench` package; [Exact paper reproduction](docs/paper_reproduction.md) lists where its outputs differ, the tie order of the tables and the Amazon metadata fix.
+This rebuilds **Table 1 and the full appendix results table** from stored predictions, plus all 12 plot PDFs. The script compares both LaTeX tables with the paper, including all 432 scores, significance marks and labels. The [reproduction guide](docs/experiments/reproduce.md) lists shorter runs, the output files and how to compile both tables as a PDF. The [benchmark](https://huggingface.co/datasets/acruz/TextPrefBench) uses different candidates and tie handling.
 
 ## Run new experiments
 
@@ -75,7 +50,7 @@ The code that produced the published numbers is kept at the git tag [`paper-repr
 |---|---|
 | Build the Amazon or Goodreads database | [Source files and filters](docs/data.md) |
 | Build dataset directories, preview commands and run jobs | [Pipeline](docs/pipeline.md) |
-| Compare with the code of the published numbers | [Exact paper reproduction](docs/paper_reproduction.md) |
+| Compare with the code of the published numbers, kept at the git tag [`paper-reproduction`](https://github.com/socialfoundations/preferences-as-text/tree/paper-reproduction) | [Exact paper reproduction](docs/paper_reproduction.md) |
 | Compare models and select hyperparameters | [Table 1](docs/experiments/table1_base_models.md) |
 | Vary training size or combine scores | [Figs. 1 and 4](docs/experiments/fig1_fig4_cf_scaling.md) · [Fig. 5](docs/experiments/fig5_ensembles.md) |
 | Compare six language models on Movies & TV | [Supplement](docs/experiments/multi_llm.md) |

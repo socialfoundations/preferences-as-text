@@ -1,12 +1,7 @@
 # Table 1 and the full results table
 
-After [extracting the paper results](../../README.md#reproduce-the-tables-and-figures-from-stored-results), run
-
-```bash
-python notebooks/reproduce_paper.py --archive paper --output out-tables --tables
-```
-
-See the [PDF instructions](reproduce.md#results-tables) to view both tables on one page.
+For the published tables, follow the [reproduction guide](reproduce.md#results-tables), which also compiles both
+tables as a PDF.
 
 ## From new model fits
 
