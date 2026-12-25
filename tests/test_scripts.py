@@ -9,8 +9,11 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +23,7 @@ import pytest
 from textprefbench import datasets, fileio, identity, tags, testing
 from textprefbench.data import Benchmark
 from textprefbench.errors import InputError, counted
+from textprefbench.llm import store, tasks
 from textprefbench.llm.backends import estimate_tokens
 from textprefbench.text import prompts
 
@@ -27,13 +31,17 @@ import _goodreads_fixtures as fx
 from _fakes import AZURE, assert_one_error_line, install_api, os_error, write_selection
 import build_dataset
 import cluster_user_tags_validation_fit
+import extract_pipeline_stats
 import generate_item_tags
 import generate_profiles
 import generate_train_tabular_pairs
 import import_paper_profiles
 import print_split_stats
 import run_eval
+import submit_htcondor_jobs
+import summarize_best_results
 from llms_for_md import protocol
+from llms_for_md.figures import plotting
 from llms_for_md.pipeline import eval_artifacts
 from llms_for_md.sources import goodreads
 
@@ -95,6 +103,20 @@ def profile(out: Path, run_dir: Path, *extra: str, split: str = "test") -> int:
                                    "--log-level", "WARNING", *extra])
 
 
+def item_tags(out: Path, *args: str) -> int:
+    return generate_item_tags.main(["--dataset-dir", str(out), "--dataset", DATASET, *args])
+
+
+def eval_main(dataset_dir: Path, *args: str, results: Path, split: str | None = "test") -> int:
+    return run_eval.main(["--dataset-dir", str(dataset_dir), "--dataset", DATASET, "--results-dir", str(results),
+                          *([] if split is None else ["--split", split]), *args])
+
+
+@pytest.fixture
+def no_model(monkeypatch):
+    monkeypatch.setattr(tags, "load_embedder", lambda *args, **kwargs: pytest.fail("the model was loaded"))
+
+
 @pytest.fixture(scope="module")
 def built(tmp_path_factory) -> dict:
     """The fixture DB, a dataset directory with both train caps, profiles of both splits and item tags."""
@@ -110,8 +132,7 @@ def built(tmp_path_factory) -> dict:
             fake_api(patch, profile_replies())
             assert profile(out, root / f"run_{split}", split=split) == 0
         patch.setattr(generate_item_tags.tags, "load_embedder", lambda *args, **kwargs: FakeEmbedder())
-        assert generate_item_tags.main(["--dataset-dir", str(out), "--dataset", DATASET, "--k", "3",
-                                        "--log-level", "WARNING"]) == 0
+        assert item_tags(out, "--k", "3", "--log-level", "WARNING") == 0
     return {"root": root, "db": db, "out": out, "printed": printed.getvalue()}
 
 
@@ -287,17 +308,13 @@ def test_profiles_ask_four_times_as_the_paper(built, monkeypatch, tmp_path):
     assert sorted(asked.tolist(), reverse=True) == [4] + [1] * (len(asked) - 1)
 
 
-def test_item_tags_written_once_refused_before_the_model(built, monkeypatch, capsys):
-    def load(*args, **kwargs):
-        raise AssertionError("the model was loaded")
-    monkeypatch.setattr(generate_item_tags.tags, "load_embedder", load)
-    assert generate_item_tags.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--k", "4",
-                                    "--log-level", "WARNING"]) == 2
+def test_item_tags_written_once_refused_before_the_model(built, no_model, capsys):
+    assert item_tags(built["out"], "--k", "4", "--log-level", "WARNING") == 2
     assert "already holds the item tags" in capsys.readouterr().err
 
 
 def test_an_unusable_table_destination_is_refused_before_the_requests_and_the_model(built, monkeypatch, tmp_path,
-                                                                                    capsys):
+                                                                                    capsys, no_model):
     """The files a full run would write are checked first: a link out of the dataset directory where the profiles or
     item tags go, or a folder where the table goes, costs no request and no model load."""
     out = tmp_path / "dataset"
@@ -320,11 +337,7 @@ def test_an_unusable_table_destination_is_refused_before_the_requests_and_the_mo
         fake_api(monkeypatch, profile_replies())
         assert profile(out, tmp_path / f"run_{split}", split=split) == 0
     link("item_tags", "items")
-
-    def load(*args, **kwargs):
-        raise AssertionError("the model was loaded")
-    monkeypatch.setattr(generate_item_tags.tags, "load_embedder", load)
-    assert generate_item_tags.main(["--dataset-dir", str(out), "--dataset", DATASET, "--log-level", "WARNING"]) == 2
+    assert item_tags(out, "--log-level", "WARNING") == 2
     err = capsys.readouterr().err
     assert err.count("through a symbolic link") == 2 and err.count("profiles/test.parquet is a folder") == 1
 
@@ -417,8 +430,7 @@ def test_profiles_from_needs_both_splits_and_rows(built, tmp_path, capsys):
 
 def evaluate(built, tmp_path: Path, name: str, *args: str) -> dict:
     results = tmp_path / name
-    assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--results-dir", str(results),
-                          *args]) == 0
+    assert eval_main(built["out"], *args, results=results, split=None) == 0
     (stats_file,) = results.glob("*_eval_stats.json")
     assert len(list(results.glob("*_predictions.csv"))) == len(list(results.glob("*_eval.log"))) == 1
     return json.loads(stats_file.read_text())
@@ -455,8 +467,7 @@ def test_run_eval_equals_evaluate(built, tmp_path):
     (["--model", "unknown_baseline"], "unknown model"),
 ])
 def test_run_eval_refusals(built, tmp_path, capsys, args, message):
-    assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
-                          "--results-dir", str(tmp_path), *args]) == 2
+    assert eval_main(built["out"], *args, results=tmp_path) == 2
     assert message in capsys.readouterr().err
     assert not list(tmp_path.glob("*_eval_stats.json"))
 
@@ -485,19 +496,14 @@ def test_a_selection_refuses_a_folder_of_several_runs(built, tmp_path, monkeypat
     """A selection links run folders, not files: one --results-dir reused for the CF fits of both train caps cannot
     say which fit was selected, so summarize_best_results.py refuses to link it, and the figures and the pipeline
     statistics refuse such a folder. With a folder per configuration all three read the selected fit."""
-    import extract_pipeline_stats
-    import summarize_best_results
-
-    from llms_for_md.figures import plotting
-
     stamps = iter(range(10))
     monkeypatch.setattr(eval_artifacts, "results_file_prefix", lambda model, split: f"2026-01-01_0{next(stamps)}_cf")
     root = tmp_path / "goodreads_history-and-biography_gpt-5"
     for split, folder in (("train", "validation"), ("test", "test")):
         for cap in CAPS:
-            assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", split,
-                                  "--model", "collaborative_filtering_baseline", *CF_PARAMS, "--n-train-interactions",
-                                  str(cap), "--results-dir", str(root / folder / "cf"), "--log-level", "WARNING"]) == 0
+            assert eval_main(built["out"], "--model", "collaborative_filtering_baseline", *CF_PARAMS,
+                             "--n-train-interactions", str(cap), "--log-level", "WARNING", split=split,
+                             results=root / folder / "cf") == 0
 
     def select(cap: int) -> Path:
         monkeypatch.setattr(sys, "argv", [
@@ -545,10 +551,6 @@ def test_a_selection_reads_the_run_each_of_its_folders_holds(built, tmp_path, mo
     later) in its place. Two selected run folders of one name (cf/current, popularity/current) would share one link:
     the selection refuses them before it changes a link of either split, also when their names differ only in case
     (one link on a case-insensitive file system)."""
-    import summarize_best_results
-
-    from llms_for_md.figures import plotting
-
     stamps = iter(range(10))
     monkeypatch.setattr(eval_artifacts, "results_file_prefix", lambda model, split: f"2026-01-01_0{next(stamps)}_x")
     root = tmp_path / "goodreads_history-and-biography_gpt-5"
@@ -557,9 +559,8 @@ def test_a_selection_reads_the_run_each_of_its_folders_holds(built, tmp_path, mo
     for split, folder in (("train", "validation"), ("test", "test")):
         for model, cap, where in runs:
             extra = [*CF_PARAMS, "--n-train-interactions", str(cap)] if cap else []
-            assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", split,
-                                  "--model", model, *extra, "--results-dir", str(root / folder / where),
-                                  "--log-level", "WARNING"]) == 0
+            assert eval_main(built["out"], "--model", model, *extra, "--log-level", "WARNING", split=split,
+                             results=root / folder / where) == 0
     monkeypatch.setattr(sys, "argv", [
         "summarize_best_results.py", "--results-dir", str(root), "--selection-metric", "user_wise_ndcg_at_10",
         "--update-symlinks", "--symlinks-dir", "cap-60",
@@ -610,8 +611,6 @@ def llm_argv(profiled, results: Path, run_dir: Path, *extra: str) -> list[str]:
 
 def lock_of_another_node(run_dir: Path, dataset: str) -> None:
     """The lock a job left when it was killed on another execute node."""
-    from textprefbench.llm import store
-
     folder = run_dir / dataset / "test" / "part-0-of-1"
     folder.mkdir(parents=True)
     (folder / store.LOCK).write_text(json.dumps({"host": "other-node", "pid": 1, "started": "2026-01-01T00:00:00Z"}))
@@ -623,9 +622,7 @@ def test_llm_scripts_take_over_a_lock_with_steal_lock(built, profiled, tmp_path,
     assert run_eval.main(llm_argv(profiled, tmp_path / "r", tmp_path / "scores")) == 2
     assert "is written by other-node pid 1" in capsys.readouterr().err
     assert run_eval.main(llm_argv(profiled, tmp_path / "r", tmp_path / "scores", "--steal-lock")) == 0
-    assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
-                          "--results-dir", str(tmp_path / "pop"), "--model", "review_count_baseline",
-                          "--steal-lock"]) == 2
+    assert eval_main(built["out"], "--model", "review_count_baseline", "--steal-lock", results=tmp_path / "pop") == 2
     assert "steal_lock is for the run folders of API LLMs" in capsys.readouterr().err
     fake_api(monkeypatch, profile_replies())
     lock_of_another_node(tmp_path / "profiles", DATASET)
@@ -635,8 +632,6 @@ def test_llm_scripts_take_over_a_lock_with_steal_lock(built, profiled, tmp_path,
 
 def test_the_requests_of_an_llm_eval_can_be_rebuilt(profiled, tmp_path, monkeypatch):
     """answers.jsonl keeps no messages: the recipe of docs/paper_reproduction.md renders the ones sent."""
-    from textprefbench.llm import tasks
-
     requests = fake_api(monkeypatch, lambda messages: "[[7]]")
     assert run_eval.main(llm_argv(profiled, tmp_path / "r", tmp_path / "run")) == 0
     rows = list(fileio.iter_jsonl(tmp_path / "run" / profiled[1] / "test" / "part-0-of-1" / "answers.jsonl"))
@@ -665,13 +660,12 @@ def make_clone(root: Path) -> Path:
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
-def test_private_outputs_go_only_to_ignored_folders(built, profiled, tmp_path, monkeypatch, capsys):
+def test_private_outputs_go_only_to_ignored_folders(built, profiled, tmp_path, monkeypatch, capsys, no_model):
     """Dataset directories, run folders, predictions and training pairs hold source ids or text: in a clone of the
     repository, each script refuses a folder git does not ignore before it loads a source or a model or sends a
     request."""
     clone = make_clone(tmp_path / "clone")
     requests = fake_api(monkeypatch, lambda messages: "[[7]]")
-    monkeypatch.setattr(tags, "load_embedder", lambda *args, **kwargs: pytest.fail("loaded"))
     shutil.copytree(built["out"], clone / "scratch")
     users = Benchmark(built["out"]).profiler_inputs(DATASET, "test").index
     (tmp_path / "profiles.json").write_text(json.dumps({user: {"text_profile": "x\n[war]", "tags": ["war"]}
@@ -679,12 +673,11 @@ def test_private_outputs_go_only_to_ignored_folders(built, profiled, tmp_path, m
     refused = {
         "build": build(built["db"], clone / "other"),
         "profiles": profile(clone / "scratch", tmp_path / "run"),
-        "tags": generate_item_tags.main(["--dataset-dir", str(clone / "scratch"), "--dataset", DATASET]),
+        "tags": item_tags(clone / "scratch"),
         "import": import_paper_profiles.main(["--dataset-dir", str(clone / "scratch"), "--dataset", DATASET,
                                               "--profiles", f"test={tmp_path / 'profiles.json'}"]),
         "pairs": pairs(built, clone / "pairs", "--user-source", "validation"),
-        "predictions": run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
-                                      "--results-dir", str(clone / "res"), "--model", "random_baseline"]),
+        "predictions": eval_main(built["out"], "--model", "random_baseline", results=clone / "res"),
         "llm run": run_eval.main(llm_argv(profiled, tmp_path / "r", clone / "llm")),
         "clusters": cluster_user_tags_validation_fit.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET,
                                                            "--n-clusters", "2", "--out-dir", str(clone / "clusters")]),
@@ -695,8 +688,7 @@ def test_private_outputs_go_only_to_ignored_folders(built, profiled, tmp_path, m
     assert not (clone / "res").exists() and not (clone / "llm").exists()  # not even the log file
     assert not (clone / "clusters").exists()
     assert build(built["db"], clone / "data" / "x") == 0   # an ignored folder takes them
-    assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
-                          "--results-dir", str(clone / "results" / "r"), "--model", "random_baseline"]) == 0
+    assert eval_main(built["out"], "--model", "random_baseline", results=clone / "results" / "r") == 0
     for folder in (clone / "data" / "x", clone / "results" / "r"):  # readable by the owner alone
         assert (os.stat(folder).st_mode & 0o777) == 0o700, folder
 
@@ -721,8 +713,6 @@ def test_links_in_ignored_folders_lead_nowhere(built, profiled, tmp_path, monkey
 def test_scheduled_results_are_private(built, tmp_path, monkeypatch):
     """The launcher creates the results folders 0700 and run_eval writes predictions 0600, whatever the umask; a
     file as --results-dir is an input error (2), before any fit."""
-    import submit_htcondor_jobs
-
     launched = []
 
     def launch(self, results_dir):  # no scheduler: the folder made for the job
@@ -738,16 +728,14 @@ def test_scheduled_results_are_private(built, tmp_path, monkeypatch):
     try:
         submit_htcondor_jobs.main()
         folder = Path(launched[0])
-        assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
-                              "--model", "random_baseline", "--results-dir", str(folder)]) == 0
+        assert eval_main(built["out"], "--model", "random_baseline", results=folder) == 0
     finally:
         os.umask(previous)
     for path in (tmp_path / "results", root.parent, root, folder):
         assert (path.stat().st_mode & 0o777) == 0o700, path
     assert all((path.stat().st_mode & 0o777) == 0o600 for path in folder.glob("*predictions.csv"))
     (tmp_path / "file").write_text("x")
-    assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
-                          "--model", "random_baseline", "--results-dir", str(tmp_path / "file")]) == 2
+    assert eval_main(built["out"], "--model", "random_baseline", results=tmp_path / "file") == 2
 
 
 def test_a_failed_dataset_write_leaves_no_partial_file(built, tmp_path, monkeypatch, capsys):
@@ -800,8 +788,7 @@ def test_a_failed_results_write_is_one_line(built, tmp_path, monkeypatch, capsys
         suffix = "_predictions.csv" if target == "predictions" else "_eval_stats.json"
         monkeypatch.setattr(eval_artifacts.fileio, "write_atomic", lambda path, fn: reject(path) if str(
             path).endswith(suffix) else write(path, fn))
-    assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
-                          "--model", "random_baseline", "--results-dir", str(tmp_path / "r")]) == status
+    assert eval_main(built["out"], "--model", "random_baseline", results=tmp_path / "r") == status
     assert_one_error_line(capsys.readouterr().err)
     assert not list(tmp_path.rglob("*_eval_stats.json"))
 
@@ -830,11 +817,6 @@ sys.exit(run_eval.main(sys.argv[2:]))
 def test_a_sigtermed_llm_eval_leaves_no_lock(profiled, tmp_path, monkeypatch):
     """condor_rm or an eviction sends SIGTERM: the script exits with 3 through its `finally` blocks, so the run
     folder keeps no lock and the job resumes on any node."""
-    import os
-    import signal
-    import subprocess
-    import time
-
     repo = Path(__file__).resolve().parents[1]
     script = tmp_path / "child.py"
     script.write_text(SIGTERMED)
@@ -981,25 +963,20 @@ def test_catalogue_tags_give_every_pair_item_its_tags(built, tmp_path, caplog, c
     assert build(built["db"], tmp_path / "items_only", "--profiles-from", str(built["out"])) == 0
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(generate_item_tags.tags, "load_embedder", lambda *args, **kwargs: FakeEmbedder())
-        assert generate_item_tags.main(["--dataset-dir", str(tmp_path / "items_only"), "--dataset", DATASET,
-                                        "--catalogue", "--log-level", "WARNING"]) == 2
+        assert item_tags(tmp_path / "items_only", "--catalogue", "--log-level", "WARNING") == 2
         assert "--catalogue-texts" in capsys.readouterr().err
-        assert generate_item_tags.main(["--dataset-dir", str(out), "--dataset", DATASET, "--k", "3", "--catalogue",
-                                        "--log-level", "WARNING"]) == 0
+        assert item_tags(out, "--k", "3", "--catalogue", "--log-level", "WARNING") == 0
     bench = Benchmark(out)
     for split in ("train", "test"):
         tagged, before = bench.item_tags(DATASET, split), plain.item_tags(DATASET, split)
         assert sorted(tagged.index) == sorted(catalogue)
         assert tagged[items].tolist() == before[items].tolist()
-    assert generate_train_tabular_pairs.main(["--dataset-dir", str(out), "--dataset", DATASET, "--output-path",
-                                              str(tmp_path / "pairs"), "--neg-pos-ratio", "2",
-                                              "--user-source", "validation_test"]) == 0
+    assert pairs({"out": out}, tmp_path / "pairs", "--user-source", "validation_test") == 0
     path = tmp_path / "pairs" / "val_test_pairs_popularity_weighted_2x.parquet"
     assert json.loads(path.with_suffix(".json").read_text())["n_items_outside_items_table"] > 0
     caplog.set_level("WARNING", logger="llms_for_md.experiments")
-    assert run_eval.main(["--dataset-dir", str(out), "--dataset", DATASET, "--results-dir", str(tmp_path / "mlp"),
-                          "--split", "test", "--model", "supervised_tabular_baseline", f"--param=train_pairs={path}",
-                          "--param=hidden_layer_sizes=[8]", "--param=max_iter=30"]) == 0
+    assert eval_main(out, "--model", "supervised_tabular_baseline", f"--param=train_pairs={path}",
+                     "--param=hidden_layer_sizes=[8]", "--param=max_iter=30", results=tmp_path / "mlp") == 0
     assert "items without tags get zero features" not in caplog.text
 
 
@@ -1107,8 +1084,6 @@ def test_a_pairs_record_without_its_pairs_is_kept(built, tmp_path, monkeypatch, 
 def test_two_runs_that_write_the_same_pairs_never_mix_them(built, tmp_path, monkeypatch, capsys):
     """Two runs with other seeds and the same destination, the second started while the first writes its pairs: the
     second waits for the folder's lock, finds both files and is refused, so the record describes the pairs there."""
-    import threading
-
     args = ("--user-source", "validation", "--no-eval-interactions")
     assert pairs(built, tmp_path / "control", *args, "--seed", "2") == 0
     (control,) = (tmp_path / "control").glob("*.parquet")
