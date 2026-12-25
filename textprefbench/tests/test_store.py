@@ -10,7 +10,6 @@ import sys
 import textwrap
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import fakes
@@ -243,16 +242,6 @@ def test_a_run_that_run_json_cannot_store_claims_nothing(tmp_path, session, chan
     with pytest.raises(InputError, match="run.json cannot store"):
         folder.add_session(full)
     assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
-
-
-def test_one_of_many_jobs_claims_a_file(tmp_path):
-    for n in range(20):
-        with ThreadPoolExecutor(8) as pool:
-            file = tmp_path / str(n) / "run.json"
-            found = list(pool.map(
-                lambda job: (fileio.claim_json(file, {"job": job}), json.loads(file.read_text()))[1], range(8)))
-        assert all(value == found[0] for value in found)
-        assert [path.name for path in (tmp_path / str(n)).iterdir()] == ["run.json"]
 
 
 CLAIMING = """

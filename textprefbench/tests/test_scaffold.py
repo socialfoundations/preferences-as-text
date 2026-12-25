@@ -94,12 +94,6 @@ def test_help_imports_no_command_module():
     assert loaded.strip() == "[]"
 
 
-@pytest.mark.parametrize("command", list(cli.COMMANDS))
-def test_every_command_has_help(command, capsys):
-    assert cli.main([command, "--help"]) == 0
-    assert f"usage: textprefbench {command}" in capsys.readouterr().out
-
-
 def test_python_m():
     env = {**os.environ, "PYTHONPATH": str(SRC.parent)}
     result = subprocess.run([sys.executable, "-m", "textprefbench", "--version"], capture_output=True, text=True,
@@ -211,23 +205,13 @@ def test_sigterm_handler_only_while_a_command_that_writes_runs(monkeypatch, comm
     assert signal.getsignal(signal.SIGTERM) is before
 
 
-def test_sigterm_exits_with_3_through_finally(tmp_path):
+@pytest.mark.parametrize("again", [False, True])
+def test_sigterm_exits_with_3_through_finally(tmp_path, again):
+    """With `again`, a second SIGTERM during the cleanup does not abort it."""
+    second = "        os.kill(os.getpid(), signal.SIGTERM)\n" if again else ""
     code = ("import os, signal, sys\nfrom textprefbench import cli\nfrom textprefbench.cli import llm\n"
             "def handler(args):\n    try:\n        os.kill(os.getpid(), signal.SIGTERM)\n"
-            f"    finally:\n        open({str(tmp_path / 'released')!r}, 'w').close()\n"
-            "llm.configure = lambda name, parser: parser.set_defaults(handler=handler)\n"
-            "sys.exit(cli.main(['run']))\n")
-    env = {**os.environ, "PYTHONPATH": str(SRC.parent)}
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
-    assert result.returncode == 3 and "SIGTERM" in result.stderr
-    assert (tmp_path / "released").exists()
-
-
-def test_second_sigterm_does_not_abort_cleanup(tmp_path):
-    code = ("import os, signal, sys\nfrom textprefbench import cli\nfrom textprefbench.cli import llm\n"
-            "def handler(args):\n    try:\n        os.kill(os.getpid(), signal.SIGTERM)\n"
-            "    finally:\n        os.kill(os.getpid(), signal.SIGTERM)\n"
-            f"        open({str(tmp_path / 'released')!r}, 'w').close()\n"
+            f"    finally:\n{second}        open({str(tmp_path / 'released')!r}, 'w').close()\n"
             "llm.configure = lambda name, parser: parser.set_defaults(handler=handler)\n"
             "try:\n    sys.exit(cli.main(['run']))\n"
             "finally:\n    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL\n")

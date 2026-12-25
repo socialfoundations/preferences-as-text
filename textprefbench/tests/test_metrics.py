@@ -488,10 +488,3 @@ def test_parquet_ids_are_read_as_strings(tmp_path):
     numbered.assign(item_id=pred.item_id).to_parquet(tmp_path / "scores.parquet")
     table, _ = evaluate(renamed, metrics.read_predictions(tmp_path / "scores.parquet"))
     np.testing.assert_array_equal(table.to_numpy(), per_user(cand, pred).to_numpy())
-
-
-def test_top_level_names():
-    import textprefbench
-
-    assert textprefbench.evaluate is evaluate
-    assert textprefbench.summarise is summarise

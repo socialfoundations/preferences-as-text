@@ -50,12 +50,16 @@ def test_claim_json_creates_once(tmp_path):
 
 
 def test_claim_json_one_winner_among_concurrent_claims(tmp_path):
-    path = tmp_path / "claim.json"
-    with ThreadPoolExecutor(16) as pool:
-        won = list(pool.map(lambda n: fileio.claim_json(path, {"n": n}), range(64)))
-    assert won.count(True) == 1
-    assert json.loads(path.read_text()) == {"n": won.index(True)}
-    assert [p.name for p in tmp_path.iterdir()] == ["claim.json"]
+    """In a missing folder, round after round: one claim wins, and every claimer reads the winner's whole file."""
+    for n in range(20):
+        path = tmp_path / str(n) / "claim.json"
+        with ThreadPoolExecutor(16) as pool:
+            claims = list(pool.map(lambda k: (fileio.claim_json(path, {"n": k}), json.loads(path.read_text())),
+                                   range(64)))
+        won = [claimed for claimed, _ in claims]
+        assert won.count(True) == 1
+        assert all(read == {"n": won.index(True)} for _, read in claims)
+        assert [p.name for p in path.parent.iterdir()] == ["claim.json"]
 
 
 def test_iter_jsonl_ignores_partial_last_line(tmp_path):

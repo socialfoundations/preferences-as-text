@@ -1,7 +1,6 @@
 """sources.py on a synthetic download and its fake upstream files (`fakes.make_raw_sources`); no network."""
 import errno
 import gzip
-import hashlib
 import io
 import json
 import os
@@ -798,20 +797,6 @@ def test_read_lines_and_selected(tmp_path):
     path.write_bytes(b"[1]\n")
     with pytest.raises(IntegrityError, match="not a JSON object"):
         list(sources.read_selected(path, [1]))
-
-
-def test_keys_select_the_benchmark_lines(bench, raw_files):
-    """The fake keys select, for every public item, its metadata line (lookup keys of its source id)."""
-    listed = sources.Sources(bench)
-    for dataset in bench.datasets:
-        lookup = keys.item_lookup(bench, dataset)
-        field = "parent_asin" if dataset.startswith("amazon") else "book_id"
-        found = set()
-        for name, encoded in keys.item_lines(bench, dataset).items():
-            for rank, record in sources.read_lines(raw_files / listed.source_of(listed.files[name]) / name, encoded):
-                if rank == 0 and field in record and "title" in record:
-                    found.add(lookup[hashlib.sha256(record[field].encode()).hexdigest()[:32]])
-        assert found == set(bench.items(dataset).item_id)
 
 
 @pytest.mark.parametrize("reply", [

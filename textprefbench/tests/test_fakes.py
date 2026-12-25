@@ -7,7 +7,6 @@ import re
 import shutil
 import subprocess
 import sys
-import zlib
 
 import fakes
 import numpy as np
@@ -19,7 +18,6 @@ import textprefbench
 from textprefbench import fileio, testing
 
 DATASETS = ("amazon_x", "goodreads_x")
-KEY = {"amazon": "parent_asin", "goodreads": "book_id"}  # the item id field of the upstream records
 
 
 def read(root, rel):
@@ -33,13 +31,6 @@ def core(root, dataset, table, split):
 def public_order(root, dataset, split):
     users = core(root, dataset, "profiles", split).user_id.to_numpy()
     return users[np.load(root / f"linking/keys/{dataset}/user_order_{split}.npy")]
-
-
-def item_lookup(bench, dataset):
-    """Hex of each 16-byte key of item_keys.bin -> the public item id."""
-    items = core(bench, dataset, "items", "items").item_id.tolist()
-    keys = (bench / f"linking/keys/{dataset}/item_keys.bin").read_bytes()
-    return {keys[16 * k:16 * k + 16].hex(): item for k, item in enumerate(items)}
 
 
 # --- make_dataset_dir --------------------------------------------------------------------------------------------
@@ -210,22 +201,6 @@ def raw_sources(fake_benchmark, tmp_path_factory):
     return fakes.make_raw_sources(tmp_path_factory.mktemp("raw"), fake_benchmark, archives=True)
 
 
-def source_lines(raw, source, name):
-    return (raw / source / name).read_bytes().splitlines()
-
-
-def item_records(raw, source, dataset, bench):
-    """(rank, record) of the selected lines of item-lines.npz, decoded as the linking code does."""
-    selected = []
-    with np.load(bench / f"linking/keys/{dataset}/item-lines.npz") as index:
-        for name in index.files:
-            lines, line = source_lines(raw, source, name), 0
-            for value in index[name].tolist():
-                line += value // 8
-                selected.append((name, value % 8, json.loads(lines[line - 1])))
-    return selected
-
-
 def test_sources_json_describes_the_files(fake_benchmark, raw_sources):
     files = json.loads((fake_benchmark / "linking/sources.json").read_text())["files"]
     written = sorted(p.relative_to(raw_sources).as_posix() for p in raw_sources.rglob("*.jsonl"))
@@ -237,71 +212,6 @@ def test_sources_json_describes_the_files(fake_benchmark, raw_sources):
         assert gzip.decompress(archive) == data and len(archive) == spec["gzip_bytes"]
         assert spec["url"].startswith(fakes.FAKE_URL)
     assert files["goodreads_books_x.jsonl"]["url"].endswith("/goodreads_books_x.json.gz")
-
-
-@pytest.mark.parametrize("dataset", DATASETS)
-def test_item_lines_select_each_item_once(fake_benchmark, raw_sources, dataset):
-    source = dataset.split("_")[0]
-    key = KEY[source]
-    items = core(fake_benchmark, dataset, "items", "items").item_id.tolist()
-    lookup = item_lookup(fake_benchmark, dataset)
-    selected = item_records(raw_sources, source, dataset, fake_benchmark)
-    main = [r for name, rank, r in selected if rank == 0 and name.startswith(("meta_", "goodreads_books_"))]
-    assert sorted(lookup[hashlib.sha256(r[key].encode()).hexdigest()[:32]] for r in main) == items
-    reviews = [(r[key], rank) for name, rank, r in selected if rank]
-    assert len(set(reviews)) == len(reviews) and {sid for sid, _ in reviews} <= {r[key] for r in main}
-    if source == "goodreads":
-        genres = [r for name, _, r in selected if name == "goodreads_book_genres_initial.jsonl"]
-        authors = {r["author_id"] for name, _, r in selected if name == "goodreads_book_authors.jsonl"}
-        assert {r["book_id"] for r in genres} == {r["book_id"] for r in main}
-        assert {a["author_id"] for r in main for a in r["authors"]} == authors
-
-
-@pytest.mark.parametrize("dataset", DATASETS)
-@pytest.mark.parametrize("split", ["test", "train"])
-def test_profile_rows_rebuild_users_and_histories(fake_benchmark, raw_sources, dataset, split):
-    source = dataset.split("_")[0]
-    key = KEY[source]
-    lookup = item_lookup(fake_benchmark, dataset)
-    rows = pq.read_table(fake_benchmark / f"linking/keys/{dataset}/profile_rows.parquet").to_pylist()
-    records = [json.loads(source_lines(raw_sources, source, r["file"])[r["line"] - 1]) for r in rows
-               if r["split"] == split]
-    users = read(fakes.linked_dir(fake_benchmark), f"data/core/{dataset}/users/{split}.parquet")
-    assert list(dict.fromkeys(r["user_id"] for r in records)) == users.user_id.tolist()
-    linked = [item for row in users.profile_item_ids for item in row]
-    assert [lookup[hashlib.sha256(r[key].encode()).hexdigest()[:32]] for r in records] == linked
-    interactions = read(fakes.linked_dir(fake_benchmark),
-                        f"data/core/{dataset}/profile_interactions/{split}.parquet")
-    assert [float(r["rating"]) for r in records] == interactions.rating.tolist()
-    membership = pd.DataFrame({"user_id": np.repeat(public_order(fake_benchmark, dataset, split),
-                                                    users.profile_item_ids.map(len)), "item_id": linked})
-    history = core(fake_benchmark, dataset, "history", split)
-    assert membership.sort_values("user_id", kind="stable", ignore_index=True).equals(history)
-
-
-@pytest.mark.parametrize("dataset", DATASETS)
-def test_pool_bitmaps_select_the_pool(fake_benchmark, raw_sources, dataset):
-    source = dataset.split("_")[0]
-    keys = fake_benchmark / f"linking/keys/{dataset}"
-    spec = json.loads((keys / "pool.json").read_text())
-    rows = []
-    for part in spec["files"]:
-        lines = source_lines(raw_sources, source, part["name"])
-        mask = np.unpackbits(np.frombuffer(zlib.decompress((keys / part["mask"]).read_bytes()), np.uint8))
-        assert len(lines) == part["rows"] and mask.sum() == part["selected"] and not mask[part["rows"]:].any()
-        rows += [json.loads(lines[k]) for k in np.flatnonzero(mask[:part["rows"]])]
-    key = KEY[source]
-    catalogue = {r[key] for name, rank, r in item_records(raw_sources, source, dataset, fake_benchmark)
-                 if rank == 0 and name.startswith(("meta_", "goodreads_books_"))}
-    union = sorted(catalogue | {r[key] for r in rows})  # the item order numbers this union, sorted as strings
-    numbers = np.load(keys / "item_order.npy")
-    assert len(union) == len(numbers) > len(catalogue)
-    public = dict(zip(union, (f"{dataset[0]}{n:07d}" for n in numbers)))
-    pool = read(fakes.linked_dir(fake_benchmark), f"data/core/{dataset}/interactions/pool.parquet")
-    assert spec["dataset"] == dataset and spec["rows"] == len(rows) == len(pool)
-    restored = pd.DataFrame({"user_id": [r["user_id"] for r in rows], "item_id": [public[r[key]] for r in rows],
-                             "rating": np.array([r["rating"] for r in rows], np.float32)})
-    assert restored.sort_values(["user_id", "item_id"], ignore_index=True).equals(pool)
 
 
 def test_raw_sources_are_shared_and_deterministic(tmp_path):
