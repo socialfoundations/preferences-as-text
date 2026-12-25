@@ -25,7 +25,7 @@ from llm_fakes import (
 from textprefbench import metrics
 from textprefbench.data import Benchmark
 from textprefbench.errors import InputError, RunStopped
-from textprefbench.fileio import read_jsonl
+from textprefbench.fileio import iter_jsonl
 from textprefbench.llm import results, runner, settings, store, tasks
 from textprefbench.llm.backends import Reply, StubBackend, stub_answer
 from textprefbench.llm.vllm import VLLMBackend
@@ -47,7 +47,7 @@ def started(monkeypatch, replies, **options):
 
 def score(folder, backend):
     runner.execute(pair_task(), folder, backend, SETTINGS)
-    return {(row["user_id"], row["item_id"]): row["score"] for row in read_jsonl(folder.folder / store.ANSWERS)}
+    return {(row["user_id"], row["item_id"]): row["score"] for row in list(iter_jsonl(folder.folder / store.ANSWERS))}
 
 
 def asked(record):
@@ -101,7 +101,7 @@ def test_replies_match_their_pairs_and_failures_are_retried(tmp_path, monkeypatc
 def test_reasoning_and_answer_tokens_are_separated(tmp_path, monkeypatch):
     backend, _ = started(monkeypatch, lambda text, n: "a b c</think> d [[5]]")
     score(new_run(tmp_path), backend)
-    row = read_jsonl(part(tmp_path) / store.ANSWERS)[0]
+    row = list(iter_jsonl(part(tmp_path) / store.ANSWERS))[0]
     # the fake tokenizer counts words: 5 output tokens, 2 in the answer; the prompt "u1 a" with its template has 5
     assert (row["prompt_tokens"], row["cached_tokens"], row["output_tokens"], row["reasoning_tokens"]) == (5, 0, 5, 3)
     assert list(row) == ["user_id", "item_id", "attempt", "score", "answer", "finish_reason", "prompt_tokens",
@@ -112,7 +112,7 @@ def test_each_reply_is_on_disk_before_the_next(tmp_path, monkeypatch):
     seen = []
 
     def replies(text, n):
-        seen.append([len(read_jsonl(part(tmp_path) / name)) for name in (store.REASONING, store.ANSWERS)])
+        seen.append([len(list(iter_jsonl(part(tmp_path) / name))) for name in (store.REASONING, store.ANSWERS)])
         return "r</think>[[5]]"
 
     backend, _ = started(monkeypatch, replies, max_num_seqs=1)
@@ -136,7 +136,7 @@ def test_resume_after_a_crash(tmp_path, monkeypatch):
             file.write('{"user_id": "u1", "it')  # a row cut off by the crash
     backend, record = started(monkeypatch, lambda text, n: "r</think>[[7]]")
     assert score(new_run(tmp_path), backend) == {PAIRS[0]: 0.7, PAIRS[1]: 0.5, PAIRS[2]: 0.5}
-    assert asked(record) == ["u1 a"] and len(read_jsonl(part(tmp_path) / store.REASONING)) == 3
+    assert asked(record) == ["u1 a"] and len(list(iter_jsonl(part(tmp_path) / store.REASONING))) == 3
 
 
 def test_rows_written_before_the_lock_are_counted(tmp_path, monkeypatch):
@@ -201,7 +201,7 @@ def test_a_run_with_fewer_keys_than_the_marker_check_is_checked(tmp_path, monkey
     folder = new_run(tmp_path)
     with pytest.raises(InputError, match=message):
         score(folder, backend)
-    assert len(read_jsonl(folder.folder / store.ANSWERS)) == len(PAIRS)
+    assert len(list(iter_jsonl(folder.folder / store.ANSWERS))) == len(PAIRS)
 
 
 def test_the_marker_check_counts_saved_answers(tmp_path, monkeypatch):
@@ -225,7 +225,7 @@ def test_the_queue_is_topped_up_in_key_order(tmp_path, monkeypatch):
     runner.execute(pair_task(pairs), folder, backend, SETTINGS)
     sizes = [call["n"] for call in record.engines[0].submitted]
     assert sizes[0] == 16 and max(sizes) == 16 and sum(sizes) == 40
-    rows = read_jsonl(folder.folder / store.ANSWERS)
+    rows = list(iter_jsonl(folder.folder / store.ANSWERS))
     assert sorted((row["user_id"], row["item_id"]) for row in rows) == sorted(pairs)
 
 

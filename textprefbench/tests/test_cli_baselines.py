@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 from cli_fakes import textprefbench
 
-from textprefbench import baselines, datasets, fileio
+from textprefbench import baselines, fileio
 from textprefbench.data import Benchmark
 
 
@@ -27,7 +27,7 @@ def referenced(root, tmp_path):
         reference[key] = {"settings": {}, "results": rows}
     reference["als"]["results"]["amazon_x"]["test"]["auc"]["mean"] += 0.01
     fileio.write_json_atomic(copy / "reference_results.json", reference)
-    datasets.register_files(copy, ["reference_results.json"])
+    fakes.register_files(copy, ["reference_results.json"])
     return copy
 
 
@@ -158,7 +158,7 @@ def test_check_says_once_per_method_what_it_skipped(referenced, capsys):
     reference = json.loads((referenced / "reference_results.json").read_text())
     reference["text_other"] = reference["popularity"]
     fileio.write_json_atomic(referenced / "reference_results.json", reference)
-    datasets.register_files(referenced, ["reference_results.json"])
+    fakes.register_files(referenced, ["reference_results.json"])
     shutil.rmtree(referenced / "weights")
     code, out, _ = textprefbench(capsys, "baselines", "--check", "--data", referenced, "--offline")
     lines = out.splitlines()[:-1]  # the last: the counts

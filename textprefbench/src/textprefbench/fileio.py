@@ -624,11 +624,6 @@ def iter_jsonl(path: Path) -> Iterator[dict]:
                 yield row
 
 
-def read_jsonl(path: Path) -> list[dict]:
-    """Rows of a JSON Lines file in file order (`iter_jsonl`)."""
-    return list(iter_jsonl(path))
-
-
 def _cut_incomplete_line(descriptor: int) -> None:
     """Cut the partial last line a killed writer left; for the file's single writer only."""
     end = position = os.fstat(descriptor).st_size

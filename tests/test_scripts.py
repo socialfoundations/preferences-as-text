@@ -234,7 +234,7 @@ def test_profiles_shorten_the_prompts_over_the_limit(built, tmp_path, monkeypatc
     part = tmp_path / "run" / DATASET / "test" / "part-0-of-1"
     run = json.loads((part / "run.json").read_text())
     assert (run["max_prompt_tokens"], run["token_estimate"]) == (limit, "utf8_bytes/4.4")
-    fitted = {row["user_id"] for row in fileio.read_jsonl(part / "answers.jsonl") if "fitted" in row}
+    fitted = {row["user_id"] for row in list(fileio.iter_jsonl(part / "answers.jsonl")) if "fitted" in row}
     assert fitted and f"; {counted(len(fitted), 'user')} with shortened profiler inputs" in capsys.readouterr().out
 
 
@@ -656,7 +656,7 @@ def test_the_requests_of_an_llm_eval_can_be_rebuilt(profiled, tmp_path, monkeypa
 
     requests = fake_api(monkeypatch, lambda messages: "[[7]]")
     assert run_eval.main(llm_argv(profiled, tmp_path / "r", tmp_path / "run")) == 0
-    rows = fileio.read_jsonl(tmp_path / "run" / profiled[1] / "test" / "part-0-of-1" / "answers.jsonl")
+    rows = list(fileio.iter_jsonl(tmp_path / "run" / profiled[1] / "test" / "part-0-of-1" / "answers.jsonl"))
     assert not any("messages" in row for row in rows)
     sent = {json.dumps(request["messages"]) for request in requests}
     for row in rows[:3]:

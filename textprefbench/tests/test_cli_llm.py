@@ -429,8 +429,6 @@ def test_the_order_of_the_published_profile_rows_binds_every_sample_of_a_score_r
     evaluates on fewer users, nor does a full run on fewer users; a full run is still evaluated in full."""
     import pyarrow.parquet as pq
 
-    from textprefbench import datasets
-
     root = fakes.make_dataset_dir(tmp_path / "bench", datasets=["amazon_x"], baselines=False)
     bench = Benchmark(root)
     own = fakes.write_own_profiles(bench, tmp_path / "own")
@@ -447,7 +445,7 @@ def test_the_order_of_the_published_profile_rows_binds_every_sample_of_a_score_r
     first, second = rows.index(sample[0]), rows.index(sample[1])
     order[first], order[second] = second, first
     pq.write_table(table.take(order), root / rel)
-    datasets.register_files(root, [rel])
+    fakes.register_files(root, [rel])
     reordered = Benchmark(root).sample_users("amazon_x", "test", 5).tolist()
     assert sorted(reordered) == sorted(sample) and reordered != sample
     code, _, err = textprefbench(capsys, "run", "--data", root, "--backend", "stub", "--out", tmp_path / "own",

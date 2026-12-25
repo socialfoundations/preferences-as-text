@@ -278,19 +278,6 @@ def _is_order_file(path: Path) -> bool:
     return order.ndim == 1 and order.dtype == _order_type(len(order)) and is_permutation(order, len(order))
 
 
-def register_files(root: Path, rels: Iterable[str]) -> None:
-    """Add files already under `root` (e.g. weights, predictions) to its MANIFEST.json with bytes and SHA-256."""
-    root = Path(root)
-    entries = {}
-    for rel in rels:
-        path = root / rel
-        if not path.is_file() or fileio.outside_paths([Path(rel).as_posix()]):
-            raise InputError(f"{rel} is not a file inside {root}")
-        entries[Path(rel).as_posix()] = {"bytes": path.stat().st_size, "sha256": fileio.sha256_file(path)}
-    with manifest_lock(root):
-        _update_manifest(root / "MANIFEST.json", _read_manifest(root / "MANIFEST.json"), entries)
-
-
 def _existing_entry(path: Path, rel: str, entry: dict, content, old: dict | None) -> dict:
     """The MANIFEST entry of the file at `rel`: its `old` one if the file still matches it, else `entry` with the
     file's size and SHA-256. InputError if its content differs from `content` (bytes may differ, by writer version or

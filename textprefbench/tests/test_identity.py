@@ -258,7 +258,7 @@ def test_results_only_commit_keeps_identity(fake_benchmark_copy, prompt_digests)
     inputs = {split: before.inputs("amazon_x", split, max_users=3) for split in datasets.SPLITS}
     extra = fake_benchmark_copy / "predictions/amazon_x/new_model.parquet"
     extra.write_bytes((fake_benchmark_copy / "predictions/amazon_x/luna.parquet").read_bytes())
-    datasets.register_files(fake_benchmark_copy, ["predictions/amazon_x/new_model.parquet"])
+    fakes.register_files(fake_benchmark_copy, ["predictions/amazon_x/new_model.parquet"])
     after = data.Benchmark(fake_benchmark_copy)
     assert after.manifest_sha256() != before.manifest_sha256()
     assert {split: after.inputs("amazon_x", split, max_users=3) for split in datasets.SPLITS} == inputs

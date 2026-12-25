@@ -87,7 +87,7 @@ def write_reference(root, entries):
     for rel, fields in entries.items():
         manifest_in["files"][rel].update(fields)
     fileio.write_json_atomic(path, manifest_in)
-    datasets.register_files(root, [tables.MANIFEST_IN])
+    fakes.register_files(root, [tables.MANIFEST_IN])
 
 
 @pytest.fixture(scope="module")

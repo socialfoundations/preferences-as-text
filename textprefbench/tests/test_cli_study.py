@@ -4,7 +4,6 @@ import json
 import os
 import shlex
 import shutil
-import signal
 import stat
 
 import fakes
@@ -241,17 +240,8 @@ def test_select_refuses_a_named_pipe_at_selected_json_without_blocking(root, tmp
     assert textprefbench(capsys, "tune", "fit", "--all", *common)[0] == 0
     pipe = tmp_path / "study" / "popularity" / "amazon_x" / "selected.json"
     os.mkfifo(pipe)
-
-    def expired(*_):
-        raise TimeoutError("blocked on selected.json")
-
-    previous = signal.signal(signal.SIGALRM, expired)
-    signal.alarm(10)
-    try:
+    with fakes.bounded():
         code, _, err = textprefbench(capsys, "tune", "select", *common)
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous)
     assert code == 2 and f"{pipe} is not a file" in err and stat.S_ISFIFO(os.lstat(pipe).st_mode), err
     assert not list((tmp_path / "study" / "popularity" / "amazon_x").glob("test*"))
 

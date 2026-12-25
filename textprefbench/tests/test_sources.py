@@ -154,10 +154,10 @@ def test_sources_json_checked_against_manifest(bench, tmp_path):
     path.write_text(json.dumps(spec))
     with pytest.raises(IntegrityError, match="differs from MANIFEST.json"):
         sources.Sources(data.Benchmark(root))
-    datasets.register_files(root, [sources.SOURCES_JSON])  # consistent, but an http url is refused
+    fakes.register_files(root, [sources.SOURCES_JSON])  # consistent, but an http url is refused
     spec["files"][next(iter(spec["files"]))]["url"] = "http://example.org/x.jsonl.gz"
     path.write_text(json.dumps(spec))
-    datasets.register_files(root, [sources.SOURCES_JSON])
+    fakes.register_files(root, [sources.SOURCES_JSON])
     with pytest.raises(IntegrityError, match="not a sources list"):
         sources.Sources(data.Benchmark(root))
 
@@ -338,7 +338,7 @@ def test_leftovers_of_interrupted_transfers_are_removed(bench, raw_files, tmp_pa
     """A killed extraction of this host and the part of either mirror go once the file is in place; a temporary of
     another host is only named."""
     listed, f, archive, folder = archive_only(bench, raw_files, tmp_path / "raw", "amazon")
-    dead = folder / f"{f.name}.{fileio.host_tag()}-{dead_pid()}-0123abcd.extracting"
+    dead = folder / f"{f.name}.{fileio.host_tag()}-{fakes.dead_pid()}-0123abcd.extracting"
     other_host = folder / f"{f.name}.ffffffff-1-0123abcd.extracting"
     parts = [folder / (f.name + ".part"), folder / (archive + ".part")]
     for path in (dead, other_host, *parts):
@@ -355,7 +355,7 @@ def test_a_temporary_of_another_pid_namespace_is_kept(tmp_path, monkeypatch, cap
     means nothing here, even one that is unused here."""
     dest = tmp_path / "X.jsonl"
     monkeypatch.setattr(fileio, "pid_namespace", lambda: "pid:[1]")
-    other = tmp_path / f"X.jsonl.{fileio.host_tag()}-{dead_pid()}-deadbeef{sources.EXTRACTING}"
+    other = tmp_path / f"X.jsonl.{fileio.host_tag()}-{fakes.dead_pid()}-deadbeef{sources.EXTRACTING}"
     monkeypatch.undo()
     other.write_bytes(b"partial")
     sources._remove_orphans(dest)
@@ -612,12 +612,6 @@ def test_a_file_the_mirror_no_longer_serves_names_the_other_ways(bench, monkeypa
         listed.prepare(tmp_path, f, download=True, mirror=mirror)
 
 
-def dead_pid():
-    process = subprocess.Popen([sys.executable, "-c", ""])
-    process.wait()
-    return process.pid
-
-
 HERE = {"host": socket.gethostname(), "pid_namespace": fileio.pid_namespace()}
 
 
@@ -630,7 +624,7 @@ HERE = {"host": socket.gethostname(), "pid_namespace": fileio.pid_namespace()}
 def test_one_download_per_part_file(monkeypatch, tmp_path, holder, taken_over):
     """A second process refuses to write a part file that another download holds."""
     if holder["pid"] == "dead":
-        holder = holder | {"pid": dead_pid()}
+        holder = holder | {"pid": fakes.dead_pid()}
     (tmp_path / "test.gz.part").write_bytes(b"abc")
     lock = tmp_path / "test.gz.part.lock"
     lock.write_text(json.dumps(holder))
@@ -650,7 +644,7 @@ def test_one_download_per_part_file(monkeypatch, tmp_path, holder, taken_over):
 def test_one_download_takes_over_a_dead_lock(tmp_path):
     """Two downloads of this host that find the same dead lock: one takes it over, the other is refused."""
     lock = tmp_path / "test.gz.part.lock"
-    lock.write_text(json.dumps(HERE | {"pid": dead_pid()}))
+    lock.write_text(json.dumps(HERE | {"pid": fakes.dead_pid()}))
     start, results = threading.Barrier(2), []
 
     def download():

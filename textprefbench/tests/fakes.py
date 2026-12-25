@@ -6,17 +6,20 @@ hashes, so the same arguments give the same files on every platform.
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import gzip
 import hashlib
 import io
 import itertools
 import json
+import signal
 import subprocess
+import sys
 import zipfile
 import zlib
 from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -71,10 +74,47 @@ def make_dataset_dir(root: Path, *, datasets: Sequence[str] = ("amazon_x", "good
         _, files = _upstream(_fakes(spec))
         for rel, data in files.items():
             _write_bytes(root / rel, data)
-        layout.register_files(root, files)
+        register_files(root, files)
     if linked:
         _write_linked_marker(out, root)
     return root
+
+
+def register_files(root: Path, rels: Sequence[str]) -> None:
+    """Add files already under `root` (weights, predictions, ...) to its MANIFEST.json with bytes and SHA-256."""
+    root = Path(root)
+    entries = {rel: {"bytes": (root / rel).stat().st_size, "sha256": fileio.sha256_file(root / rel)} for rel in rels}
+    with layout.manifest_lock(root):
+        manifest = json.loads((root / "MANIFEST.json").read_text(encoding="utf-8"))
+        manifest["files"] = dict(sorted((manifest["files"] | entries).items()))
+        fileio.write_json_atomic(root / "MANIFEST.json", manifest)
+
+
+def dead_pid() -> int:
+    """The pid of a process that has exited."""
+    process = subprocess.Popen([sys.executable, "-c", ""])
+    process.wait()
+    return process.pid
+
+
+@contextlib.contextmanager
+def bounded(seconds: int = 10) -> Iterator[None]:
+    """TimeoutError if the block takes longer than `seconds`, where it would block or loop forever (unbounded where
+    there is no SIGALRM). The previous handler is restored."""
+    if not hasattr(signal, "SIGALRM"):
+        yield
+        return
+
+    def expired(*_):
+        raise TimeoutError("blocked")
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def make_clone(root: Path, ignored: Sequence[str] = ()) -> Path:
@@ -109,7 +149,7 @@ def reference_link_output(root: Path, *, linked: Path | None = None) -> Path:
             entry.pop("sha256", None)
             entry["digest"] = identity.table_digest(linked / rel)
     fileio.write_json_atomic(path, manifest_in)
-    layout.register_files(root, ["linking/local/MANIFEST.json.in"])
+    register_files(root, ["linking/local/MANIFEST.json.in"])
     return linked
 
 
@@ -584,7 +624,7 @@ def _write_baselines(root: Path, fake: _FakeDataset) -> None:
         rel = f"predictions/{fake.name}/{name}.parquet"
         _write_parquet(root / rel, frame)
         rels.append(rel)
-    layout.register_files(root, rels)
+    register_files(root, rels)
 
 
 def _write_linked(out: Path, fake: _FakeDataset) -> None:

@@ -1,5 +1,4 @@
 import errno
-import hashlib
 import json
 import os
 import shutil
@@ -375,8 +374,6 @@ def test_refuses_foreign_manifest(tmp_path, text):
     (tmp_path / "MANIFEST.json").write_text(text)
     with pytest.raises(InputError, match="not a benchmark MANIFEST.json"):
         datasets.write_dataset(tmp_path, "amazon_x", {("candidates", "test"): candidates()})
-    with pytest.raises(InputError, match="not a benchmark MANIFEST.json"):
-        datasets.register_files(tmp_path, [])
 
 
 def test_refuses_bad_names(tmp_path):
@@ -384,16 +381,6 @@ def test_refuses_bad_names(tmp_path):
         datasets.write_dataset(tmp_path / "z", "movies", {("candidates", "test"): candidates()})
     with pytest.raises(InputError, match="unique strings"):
         datasets.write_dataset(tmp_path / "z", "amazon_x", {("x", "y"): pd.DataFrame([[1, 2]], columns=["a", "a"])})
-
-
-def test_register_files(tmp_path):
-    (tmp_path / "weights").mkdir()
-    (tmp_path / "weights" / "w.npz").write_bytes(b"abc")
-    datasets.register_files(tmp_path, ["weights/w.npz"])
-    assert manifest(tmp_path) == {"weights/w.npz": {"bytes": 3, "sha256": hashlib.sha256(b"abc").hexdigest()}}
-    for rel in ("weights/none.npz", "../outside", "weights"):
-        with pytest.raises(InputError, match="is not a file inside"):
-            datasets.register_files(tmp_path, [rel])
 
 
 def rewrite_bytes(root, rel, **options):
@@ -549,7 +536,7 @@ def test_lock_held_elsewhere_times_out(tmp_path, monkeypatch):
     assert not list(tmp_path.rglob("*.partial"))
     (tmp_path / datasets.LOCK).write_text("not json")
     with pytest.raises(InputError, match="is held by process None"):
-        datasets.register_files(tmp_path, [])
+        datasets.write_dataset(tmp_path, "amazon_x", {("candidates", "test"): candidates()})
 
 
 @pytest.mark.benchmark

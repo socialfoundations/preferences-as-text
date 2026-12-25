@@ -58,7 +58,7 @@ def test_cut_partial_line(tmp_path):
     with (folder.folder / store.ANSWERS).open("a") as file:
         file.write('{"user_id": "u1", "it')
     write_rows(new_run(tmp_path), [row(item="b")])
-    rows = fileio.read_jsonl(folder.folder / store.ANSWERS)
+    rows = list(fileio.iter_jsonl(folder.folder / store.ANSWERS))
     assert [found["item_id"] for found in rows] == ["a", "b"]
 
 
@@ -96,10 +96,10 @@ def test_reasoning_before_answer(tmp_path):
     seen = []
     with folder.writer() as write:
         write(row(), "thought", "provider/model-1")
-        seen.append([len(fileio.read_jsonl(folder.folder / name)) for name in (store.REASONING, store.ANSWERS)])
+        seen.append([len(list(fileio.iter_jsonl(folder.folder / name))) for name in (store.REASONING, store.ANSWERS)])
         write(row(item="b", score=None), "more")
     assert seen == [[1, 1]]
-    assert fileio.read_jsonl(folder.folder / store.REASONING) == [
+    assert list(fileio.iter_jsonl(folder.folder / store.REASONING)) == [
         {"user_id": "u1", "item_id": "a", "attempt": 1, "reasoning": "thought", "model": "provider/model-1"},
         {"user_id": "u1", "item_id": "b", "attempt": 1, "reasoning": "more"}]
 
@@ -403,12 +403,6 @@ def lock_file(folder, **content):
                                                  "pid_namespace": fileio.pid_namespace(), **content}))
 
 
-def dead_pid() -> int:
-    gone = subprocess.Popen([sys.executable, "-c", "pass"])
-    gone.wait()
-    return gone.pid
-
-
 def test_lock_refuses_live_writer(tmp_path):
     lock_file(tmp_path / "d" / "test" / "part-1-of-4", host=socket.gethostname(), pid=os.getppid())
     with pytest.raises(InputError, match=r"shard 1/4 of d is written by .* pid \d+ since 2026-01-01T00:00:00Z; if "
@@ -420,7 +414,7 @@ def test_lock_refuses_live_writer(tmp_path):
 
 
 def test_lock_takes_over_dead_pid(tmp_path, capsys):
-    lock_file(tmp_path, host=socket.gethostname(), pid=dead_pid())
+    lock_file(tmp_path, host=socket.gethostname(), pid=fakes.dead_pid())
     with store.ShardLock(tmp_path):
         held = json.loads((tmp_path / store.LOCK).read_text())
         assert held["pid"] == os.getpid() and held["host"] == socket.gethostname()
@@ -431,7 +425,7 @@ def test_lock_takes_over_dead_pid(tmp_path, capsys):
 def test_a_lock_of_another_pid_namespace_is_never_stale(tmp_path):
     """A container with the same host name but its own PID namespace: its pid means nothing here."""
     for namespace in ("pid:[1]", None):  # another namespace, or a lock that does not name one
-        lock_file(tmp_path, host=socket.gethostname(), pid=dead_pid(), pid_namespace=namespace)
+        lock_file(tmp_path, host=socket.gethostname(), pid=fakes.dead_pid(), pid_namespace=namespace)
         with pytest.raises(InputError, match="--steal-lock"):
             store.ShardLock(tmp_path).__enter__()
 
@@ -473,7 +467,7 @@ except InputError as error:
 
 def test_one_of_two_jobs_takes_over_a_stale_lock(tmp_path):
     """Two jobs that find the same stale lock: one takes it over, the other stops."""
-    lock_file(tmp_path, host=socket.gethostname(), pid=dead_pid(), token="stale")
+    lock_file(tmp_path, host=socket.gethostname(), pid=fakes.dead_pid(), token="stale")
     jobs = []
     for delay in ("1", "0"):
         jobs.append(subprocess.Popen([sys.executable, "-c", textwrap.dedent(TAKING_OVER), str(tmp_path), delay,
@@ -487,7 +481,7 @@ def test_one_of_two_jobs_takes_over_a_stale_lock(tmp_path):
 def test_a_takeover_killed_midway_does_not_block_the_shard(tmp_path, capsys):
     """A job killed while it took over a dead writer's lock leaves its marker (`fileio.take_over`): once that marker is
     old and its process gone, the next run takes the lock over instead of asking for --steal-lock."""
-    lock_file(tmp_path, host=socket.gethostname(), pid=dead_pid(), token="stale")
+    lock_file(tmp_path, host=socket.gethostname(), pid=fakes.dead_pid(), token="stale")
     stale = json.loads((tmp_path / store.LOCK).read_text())
     digest = hashlib.sha256(json.dumps(stale, sort_keys=True).encode()).hexdigest()[:16]
     marker = tmp_path / f"{store.LOCK}.taken-{digest}"

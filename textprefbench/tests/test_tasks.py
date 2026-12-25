@@ -46,7 +46,7 @@ def test_linked_item_text(fake_benchmark_copy):
     manifest_in = json.loads((root / data.MANIFEST_IN).read_text())
     manifest_in["files"][rel]["digest"] = identity.table_digest(linked / rel)
     fileio.write_json_atomic(root / data.MANIFEST_IN, manifest_in)
-    datasets.register_files(root, [data.MANIFEST_IN])
+    fakes.register_files(root, [data.MANIFEST_IN])
     with pytest.raises(InputError, match="needs --linked DIR"):
         tasks.score_task(data.Benchmark(root), DS, "test", max_users=2, shard=(0, 1), linked=True, own_profiles=None)
     bench = data.Benchmark(root, linked=linked)

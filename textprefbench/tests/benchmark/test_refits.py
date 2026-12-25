@@ -17,6 +17,7 @@ import os
 import platform
 from pathlib import Path
 
+import fakes
 import numpy as np
 import pytest
 
@@ -172,7 +173,7 @@ def test_observe_fits_each_refit_once_and_keeps_differences(fake_benchmark_copy:
         {"categorical_mlp": {"settings": {}, "results": {"amazon_x": rows}}}))
     (fake_benchmark_copy / "matched_results.json").write_text(json.dumps(
         {"categorical_mlp": {"results": {"amazon_x": {"test": matched}}}}))
-    layout.register_files(fake_benchmark_copy, ["reference_results.json", "matched_results.json"])
+    fakes.register_files(fake_benchmark_copy, ["reference_results.json", "matched_results.json"])
     fits.clear()
     monkeypatch.setattr(baselines, "_memo", collections.OrderedDict())
     checks, observed = observe(Benchmark(fake_benchmark_copy), ["categorical_mlp", "item_als"], ("amazon_x",),
@@ -194,7 +195,7 @@ def test_observe_without_matched_rows(fake_benchmark_copy: Path, monkeypatch):
     (fake_benchmark_copy / "reference_results.json").write_text(json.dumps(
         {"popularity": {"results": {"amazon_x": rows}}}))
     (fake_benchmark_copy / "matched_results.json").write_text(json.dumps({"random": {"results": {"amazon_x": {}}}}))
-    layout.register_files(fake_benchmark_copy, ["reference_results.json", "matched_results.json"])
+    fakes.register_files(fake_benchmark_copy, ["reference_results.json", "matched_results.json"])
     checks, observed = observe(Benchmark(fake_benchmark_copy), ["popularity"], ("amazon_x",), baselines.Options(),
                                {"cpu": "test"})
     assert [(check.method, check.split, check.status) for check in checks] == [("popularity", "test", "exact")]

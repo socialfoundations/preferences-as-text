@@ -48,7 +48,7 @@ def referenced(root, *, sha256=False):
             entry.pop("digest", None)
             entry["sha256"] = fileio.sha256_file(linked / rel)
     fileio.write_json_atomic(path, manifest_in)
-    datasets.register_files(root, [data.MANIFEST_IN])
+    fakes.register_files(root, [data.MANIFEST_IN])
     return data.Benchmark(root, linked=linked)
 
 
@@ -56,7 +56,7 @@ def rewrite(root, rel, frame):
     """Replace a table file with other content and record it in MANIFEST.json (a consistent but different copy)."""
     path = root / rel
     pq.write_table(pa.Table.from_pandas(frame, preserve_index=False), path)
-    datasets.register_files(root, [rel])
+    fakes.register_files(root, [rel])
 
 
 def hand_dir(tmp_path, order, *, labels=None, users=None):
@@ -270,7 +270,7 @@ def test_user_order_must_be_permutation(fake_benchmark_copy):
     for order in (np.array([0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], np.uint16), np.arange(11, dtype=np.uint16),
                   np.arange(12, dtype=np.uint16).reshape(3, 4), np.linspace(0, 11, 12)):
         np.save(fake_benchmark_copy / rel, order)
-        datasets.register_files(fake_benchmark_copy, [rel])
+        fakes.register_files(fake_benchmark_copy, [rel])
         with pytest.raises(IntegrityError, match=f"{rel} is not a permutation of the 12 profile rows"):
             data.Benchmark(fake_benchmark_copy).sample_users("amazon_x", "test", 3)
 
@@ -312,7 +312,7 @@ def test_reference_results(tmp_path):
     root = hand_dir(tmp_path, [0, 1, 2, 3, 4])
     for name, value in (("reference_results.json", {"random": {}}), ("matched_results.json", {"m": {}})):
         (root / name).write_text(json.dumps(value))
-    datasets.register_files(root, ["reference_results.json", "matched_results.json"])
+    fakes.register_files(root, ["reference_results.json", "matched_results.json"])
     bench = data.Benchmark(root)
     assert bench.reference_results() == {"random": {}} and bench.reference_results(matched=True) == {"m": {}}
 

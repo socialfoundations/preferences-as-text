@@ -71,7 +71,7 @@ def linked_download(fake_benchmark, tmp_path_factory):
     for path in sorted(linked.glob("data/*/*/*/*.parquet")):
         manifest_in["files"][path.relative_to(linked).as_posix()]["digest"] = identity.table_digest(path)
     fileio.write_json_atomic(root / data.MANIFEST_IN, manifest_in)
-    datasets.register_files(root, [data.MANIFEST_IN])
+    fakes.register_files(root, [data.MANIFEST_IN])
     return root
 
 
@@ -80,7 +80,7 @@ def with_reference(root, reference, matched=None):
     MANIFEST.json."""
     for name, rows in (("reference_results.json", reference), ("matched_results.json", matched or {})):
         (root / name).write_text(json.dumps(rows))
-    datasets.register_files(root, ["reference_results.json", "matched_results.json"])
+    fakes.register_files(root, ["reference_results.json", "matched_results.json"])
     return Benchmark(root)
 
 
@@ -395,7 +395,7 @@ def test_a_run_that_contradicts_the_benchmark_differs(fake_benchmark, fake_bench
     frame = pd.read_parquet(path)
     frame.label = 1 - frame.label
     frame.to_parquet(path, index=False)
-    datasets.register_files(fake_benchmark_copy, [path.relative_to(fake_benchmark_copy).as_posix()])
+    fakes.register_files(fake_benchmark_copy, [path.relative_to(fake_benchmark_copy).as_posix()])
     options = baselines.Options(runs={"text_mine": tmp_path / "other"})
     [found] = baselines.check(Benchmark(fake_benchmark_copy), ["text_mine"], ["amazon_x"], options=options)
     assert found.status == "differs" and "names benchmark manifest" in found.detail

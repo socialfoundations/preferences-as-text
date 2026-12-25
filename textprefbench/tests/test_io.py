@@ -1,10 +1,8 @@
-import contextlib
 import errno
 import hashlib
 import json
 import os
 import shutil
-import signal
 import socket
 import stat
 import threading
@@ -60,15 +58,15 @@ def test_claim_json_one_winner_among_concurrent_claims(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["claim.json"]
 
 
-def test_read_jsonl_ignores_partial_last_line(tmp_path):
+def test_iter_jsonl_ignores_partial_last_line(tmp_path):
     path = tmp_path / "answers.jsonl"
-    assert fileio.read_jsonl(path) == []
+    assert list(fileio.iter_jsonl(path)) == []
     path.write_text('{"a": 1}\n{"a": 2}\n{"a": ')
-    assert fileio.read_jsonl(path) == [{"a": 1}, {"a": 2}]
+    assert list(fileio.iter_jsonl(path)) == [{"a": 1}, {"a": 2}]
     path.write_text('{"a": 1}\n')
-    assert fileio.read_jsonl(path) == [{"a": 1}]
+    assert list(fileio.iter_jsonl(path)) == [{"a": 1}]
     path.write_text('{"a": 1}')
-    assert fileio.read_jsonl(path) == []
+    assert list(fileio.iter_jsonl(path)) == []
 
 
 @pytest.mark.parametrize("content, expected", [
@@ -155,15 +153,6 @@ def test_take_over_replaces_a_stale_lock_once(tmp_path):
     assert not fileio.take_over(lock, stale, {"token": "gone"}) and not lock.exists()  # released: nothing to replace
 
 
-def _dead_pid() -> int:
-    import subprocess
-    import sys
-
-    process = subprocess.Popen([sys.executable, "-c", ""])
-    process.wait()
-    return process.pid
-
-
 def marker_of(lock, held):
     """The first takeover marker of the lock file `lock` read as `held` (the name is a protocol between processes)."""
     digest = hashlib.sha256(json.dumps(held, sort_keys=True).encode()).hexdigest()[:16]
@@ -179,7 +168,7 @@ def test_take_over_passes_a_marker_left_by_a_killed_takeover(tmp_path):
     fileio.claim_json(lock, stale)
     marker = marker_of(lock, stale)
     old = time.time() - 2 * fileio.MARKER_STALE_S
-    for content, mtime in ((str(os.getpid()), old), (str(_dead_pid()), time.time())):
+    for content, mtime in ((str(os.getpid()), old), (str(fakes.dead_pid()), time.time())):
         marker.write_text(content)
         os.utime(marker, (mtime, mtime))
         assert not fileio.take_over(lock, stale, {"token": "mine"})
@@ -196,7 +185,8 @@ def test_manifest_lock_of_a_killed_takeover_is_taken_over(tmp_path):
     at once."""
     from textprefbench import datasets
 
-    held = {"host": socket.gethostname(), "pid": _dead_pid(), "token": "dead", "pid_namespace": fileio.pid_namespace()}
+    held = {"host": socket.gethostname(), "pid": fakes.dead_pid(), "token": "dead",
+            "pid_namespace": fileio.pid_namespace()}
     fileio.claim_json(tmp_path / datasets.LOCK, held)
     marker = marker_of(tmp_path / datasets.LOCK, held)
     marker.write_text(str(held["pid"]))
@@ -218,28 +208,13 @@ def _lock(kind, folder):
             "manifest": (datasets.LOCK, lambda: datasets.manifest_lock(folder, timeout=0.5))}[kind]
 
 
-@contextlib.contextmanager
-def _bounded(seconds=10):
-    """TimeoutError if the block takes longer than `seconds` (it would block or loop forever)."""
-    def expired(*_):
-        raise TimeoutError("blocked")
-
-    previous = signal.signal(signal.SIGALRM, expired)
-    signal.alarm(seconds)
-    try:
-        yield
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous)
-
-
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
 @pytest.mark.parametrize("kind", ["shard", "download", "manifest"])
 def test_a_named_pipe_in_place_of_a_lock_is_refused_without_blocking(tmp_path, kind):
     """Reading a pipe would wait for a writer forever (bounded here by an alarm): each lock refuses it at once."""
     name, lock = _lock(kind, tmp_path)
     os.mkfifo(tmp_path / name)
-    with _bounded(), pytest.raises(InputError, match=f"{name} is not a file"), lock():
+    with fakes.bounded(), pytest.raises(InputError, match=f"{name} is not a file"), lock():
         pass
 
 
@@ -249,7 +224,7 @@ def test_a_link_to_nothing_in_place_of_a_lock_is_refused_at_once(tmp_path, kind)
     refuses it at once (bounded here by an alarm), where reading it as just released would try again forever."""
     name, lock = _lock(kind, tmp_path)
     (tmp_path / name).symlink_to(tmp_path / "missing")
-    with _bounded(), pytest.raises(InputError, match="is a symbolic link to a missing file"), lock():
+    with fakes.bounded(), pytest.raises(InputError, match="is a symbolic link to a missing file"), lock():
         pass
 
 
@@ -267,7 +242,7 @@ def test_a_lock_that_cannot_be_read_is_a_read_error_not_a_holder(tmp_path, monke
         return real(path, flags, *args, **kwargs)
 
     monkeypatch.setattr(os, "open", failing)
-    with _bounded(), pytest.raises(OSError) as raised, lock():
+    with fakes.bounded(), pytest.raises(OSError) as raised, lock():
         pass
     assert raised.value.errno == errno.EIO and not isinstance(raised.value, InputError)
 
@@ -278,7 +253,7 @@ def test_the_manifest_lock_times_out_while_its_holder_keeps_vanishing(tmp_path, 
 
     monkeypatch.setattr(fileio, "claim_json", lambda *args: False)
     monkeypatch.setattr(fileio, "read_holder", lambda *args: None)
-    with _bounded(), pytest.raises(InputError, match="was taken by other writers each time"):
+    with fakes.bounded(), pytest.raises(InputError, match="was taken by other writers each time"):
         with datasets.manifest_lock(tmp_path, timeout=0.05):
             pass
 
@@ -295,18 +270,8 @@ def test_a_named_pipe_in_place_of_a_json_file_is_refused_without_blocking(tmp_pa
                   "dataset": ("MANIFEST.json", lambda: datasets.check_destination(tmp_path, "goodreads_x", [])),
                   "json": ("item_tags-test.json", lambda: fileio.read_json(tmp_path / "item_tags-test.json"))}[kind]
     os.mkfifo(tmp_path / name)
-
-    def expired(*_):
-        raise TimeoutError(f"blocked on {name}")
-
-    previous = signal.signal(signal.SIGALRM, expired)
-    signal.alarm(10)
-    try:
-        with pytest.raises(InputError, match=f"{name} is not a file"):
-            read()
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous)
+    with fakes.bounded(), pytest.raises(InputError, match=f"{name} is not a file"):
+        read()
 
 
 def test_holder_gone_only_in_this_host_and_pid_namespace():
@@ -314,15 +279,15 @@ def test_holder_gone_only_in_this_host_and_pid_namespace():
     the same host name, another namespace's pids mean nothing here. A live pid that a later process took (another
     start time) is gone too."""
     here = {"host": socket.gethostname(), "pid_namespace": fileio.pid_namespace()}
-    assert fileio.holder_gone(here | {"pid": _dead_pid()})
+    assert fileio.holder_gone(here | {"pid": fakes.dead_pid()})
     assert not fileio.holder_gone(here | {"pid": os.getpid()})
     assert not fileio.holder_gone(fileio.lock_owner())
-    assert not fileio.holder_gone(here | {"pid": _dead_pid(), "host": "elsewhere"})
+    assert not fileio.holder_gone(here | {"pid": fakes.dead_pid(), "host": "elsewhere"})
     for pid in ("1", True, 0, -5, None):
         assert not fileio.holder_gone(here | {"pid": pid})
     if fileio.pid_namespace() is not None:
-        assert not fileio.holder_gone(here | {"pid": _dead_pid(), "pid_namespace": "pid:[1]"})
-        assert not fileio.holder_gone({"host": socket.gethostname(), "pid": _dead_pid()})  # names no namespace
+        assert not fileio.holder_gone(here | {"pid": fakes.dead_pid(), "pid_namespace": "pid:[1]"})
+        assert not fileio.holder_gone({"host": socket.gethostname(), "pid": fakes.dead_pid()})  # names no namespace
     if fileio.process_start(os.getpid()) is not None:
         assert fileio.holder_gone(here | {"pid": os.getpid(), "process_start": fileio.process_start(os.getpid()) + 1})
 

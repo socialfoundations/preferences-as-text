@@ -44,7 +44,7 @@ def bench(fake_benchmark_copy):
                 rel = datasets.table_path(dataset, table, split)
                 manifest_in["files"][rel]["digest"] = identity.table_digest(linked / rel)
     fileio.write_json_atomic(root / data.MANIFEST_IN, manifest_in)
-    datasets.register_files(root, [data.MANIFEST_IN])
+    fakes.register_files(root, [data.MANIFEST_IN])
     return data.Benchmark(root, linked=linked)
 
 
@@ -208,7 +208,7 @@ def test_profiler_inputs_of_a_link_output_bind_the_public_users_they_map_to(benc
     rel = datasets.table_path(DS, "profiles", SPLIT)
     rows = pq.read_table(bench.root / rel)
     pq.write_table(rows.take([*range(1, rows.num_rows), 0]), bench.root / rel)
-    datasets.register_files(bench.root, [rel])
+    fakes.register_files(bench.root, [rel])
     bench = data.Benchmark(bench.root, linked=bench.linked)
     with pytest.raises(InputError, match="public_users"):
         run()
@@ -224,7 +224,7 @@ def test_a_profile_run_of_all_users_is_bound_to_the_user_order(bench, out, monke
     profile_run(bench, out, max_users=None, shards=2, monkeypatch=monkeypatch)
     rel = datasets.user_order_path(DS, SPLIT)
     np.save(bench.root / rel, np.roll(np.load(bench.root / rel), 1), allow_pickle=False)
-    datasets.register_files(bench.root, [rel])
+    fakes.register_files(bench.root, [rel])
     moved = data.Benchmark(bench.root, linked=bench.linked)
     with pytest.raises(InputError, match="other user_order"):
         shard_folder(moved, out, DS, SPLIT, profiles.profile_task(moved, DS, SPLIT, max_users=None, shard=(0, 2)),
@@ -270,7 +270,7 @@ def test_export(bench, out, monkeypatch):
                        "prompt": prompts.prompts_sha256("goodreads", "profile"),
                        "profiler_inputs": bench.inputs(DS, SPLIT, task="profile", max_users=5)["profiler_inputs"],
                        "n_users": 5, "n_failed": 1, "n_fitted": 0, "fitted": {}, "version": profiles.__version__}
-    reasoning = fileio.read_jsonl(out / DS / SPLIT / "part-0-of-2" / store.REASONING)
+    reasoning = list(fileio.iter_jsonl(out / DS / SPLIT / "part-0-of-2" / store.REASONING))
     assert {row["reasoning"] for row in reasoning} == {"thinking"} and {row["model"] for row in reasoning} == {
         "fake/model"}
     with pytest.raises(InputError, match="profiles for 4 of 5 sampled users: profile again with more --attempts"):
@@ -340,7 +340,7 @@ def test_own_profiles_end_to_end(bench, tmp_path, monkeypatch):
     assert found[DS]["n_users"] == 5 and found[DS]["unscored_pairs"] == 0
     entry = results.leaderboard_entry(bench, tmp_path / "scores", SPLIT)
     assert entry["settings"]["profiles"] == f"own, written by {MODEL}"
-    requests = fileio.read_jsonl(tmp_path / "profiles" / DS / SPLIT / "part-0-of-1" / store.ANSWERS)
+    requests = list(fileio.iter_jsonl(tmp_path / "profiles" / DS / SPLIT / "part-0-of-1" / store.ANSWERS))
     assert len(requests) == 5
 
 

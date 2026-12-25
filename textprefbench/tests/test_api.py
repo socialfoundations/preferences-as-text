@@ -388,7 +388,7 @@ def test_transport_failure_writes_no_row(monkeypatch, bench, tmp_path):
     folder = run_task(bench, tmp_path, DS, "test", task,
                       lambda: ChatAPIBackend(MODEL, options(), base_url=URL, max_consecutive_failures=1000),
                       backend="api", model=MODEL, options=options(), max_users=3)
-    rows = fileio.read_jsonl(folder.folder / store.ANSWERS)
+    rows = list(fileio.iter_jsonl(folder.folder / store.ANSWERS))
     assert sorted((row["user_id"], row["item_id"]) for row in rows) == sorted(task.keys())
     assert {row["attempt"] for row in rows} == {1} and {row["score"] for row in rows} == {0.6}
     found = results.evaluate(bench, tmp_path, "test", [DS])
@@ -418,12 +418,12 @@ def test_stop_after_second_failure(monkeypatch, bench, tmp_path):
     with pytest.raises(RunStopped, match=r"^1 request failed \(no response\): check --base-url, --model and "
                                          r"\$TEXTPREFBENCH_API_KEY; rerun to resume$"):
         run()
-    rows = fileio.read_jsonl(tmp_path / DS / "test" / "part-0-of-1" / store.ANSWERS)
+    rows = list(fileio.iter_jsonl(tmp_path / DS / "test" / "part-0-of-1" / store.ANSWERS))
     assert 0 < len(rows) < len(task.keys()) and task.keys()[3] not in {(r["user_id"], r["item_id"]) for r in rows}
     assert not (tmp_path / DS / "test" / "part-0-of-1" / store.LOCK).exists()
     install_api(monkeypatch, lambda kwargs: testing.fake_completion("[[4]]"))
     run()
-    rows = fileio.read_jsonl(tmp_path / DS / "test" / "part-0-of-1" / store.ANSWERS)
+    rows = list(fileio.iter_jsonl(tmp_path / DS / "test" / "part-0-of-1" / store.ANSWERS))
     assert sorted((row["user_id"], row["item_id"]) for row in rows) == sorted(task.keys())
     assert len(json.loads((tmp_path / DS / "test" / "part-0-of-1" / "run.json").read_text())["sessions"]) == 2
 
@@ -591,13 +591,13 @@ def test_refused_prompt_settles_without_stopping(monkeypatch, bench, tmp_path):
                         backend="api", model=MODEL, options=options(), max_users=2, attempts=2)
 
     folder = run()
-    rows = fileio.read_jsonl(folder.folder / store.ANSWERS)
+    rows = list(fileio.iter_jsonl(folder.folder / store.ANSWERS))
     refused = [row for row in rows if (row["user_id"], row["item_id"]) == task.keys()[0]]
     assert [(row["attempt"], row["finish_reason"], row["score"], row["answer"]) for row in refused] == [
         (1, "error", None, None), (2, "error", None, None)]
     assert len(rows) == len(task.keys()) + 1
     run()
-    assert len(fileio.read_jsonl(folder.folder / store.ANSWERS)) == len(rows)
+    assert len(list(fileio.iter_jsonl(folder.folder / store.ANSWERS))) == len(rows)
     assert results.evaluate(bench, tmp_path, "test", [DS])[DS]["unscored_pairs"] == 1
 
 
@@ -664,7 +664,7 @@ def test_endpoint_refusing_everything_after_a_reply_stops(monkeypatch, bench, tm
         run_task(bench, tmp_path, DS, "test", task,
                  lambda: ChatAPIBackend(MODEL, options(), base_url=URL, workers=1, max_consecutive_failures=3),
                  backend="api", model=MODEL, options=options(), max_users=2)
-    rows = fileio.read_jsonl(next(tmp_path.rglob(store.ANSWERS)))
+    rows = list(fileio.iter_jsonl(next(tmp_path.rglob(store.ANSWERS))))
     assert [row["finish_reason"] for row in rows] == ["stop"]
 
 
@@ -706,7 +706,7 @@ def test_held_refusals_never_fill_the_queue(monkeypatch, bench, tmp_path):
         run_task(bench, tmp_path, DS, "test", task,
                  lambda: ChatAPIBackend(MODEL, found, base_url=URL, workers=1, max_consecutive_failures=failures),
                  backend="api", model=MODEL, options=found, max_users=2)
-    rows = fileio.read_jsonl(next(tmp_path.rglob(store.ANSWERS)))
+    rows = list(fileio.iter_jsonl(next(tmp_path.rglob(store.ANSWERS))))
     assert rows and all(row["attempt"] == 1 for row in rows)
 
 
