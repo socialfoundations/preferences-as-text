@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import time
+from pathlib import Path
 
 import fakes
 import numpy as np
@@ -19,9 +20,6 @@ from textprefbench.text import prompts
 
 PROMPT = {("amazon", "score"): "sha256:as", ("goodreads", "score"): "sha256:gs",
           ("amazon", "profile"): "sha256:ap", ("goodreads", "profile"): "sha256:gp"}
-LINKED_TABLES = (("users", "test"), ("users", "train"), ("profile_interactions", "test"),
-                 ("profile_interactions", "train"), ("profiler_inputs", "test"), ("profiler_inputs", "train"),
-                 ("item_text", "items"), ("interactions", "pool"))
 
 
 @pytest.fixture
@@ -35,22 +33,8 @@ def bench(fake_benchmark):
 
 
 def referenced(root, *, sha256=False):
-    """Give the fake download's MANIFEST.json.in a reference for every table of its link output: the table digest
-    (or, with `sha256`, the file SHA-256 only), as the package reference does for the real download."""
-    if not sha256:
-        return data.Benchmark(root, linked=fakes.reference_link_output(root))
-    linked = fakes.linked_dir(root)
-    path = root / MANIFEST_IN
-    manifest_in = json.loads(path.read_text())
-    for dataset in ("amazon_x", "goodreads_x"):
-        for table, split in LINKED_TABLES:
-            rel = datasets.table_path(dataset, table, split)
-            entry = manifest_in["files"][rel]
-            entry.pop("digest", None)
-            entry["sha256"] = fileio.sha256_file(linked / rel)
-    fileio.write_json_atomic(path, manifest_in)
-    fakes.register_files(root, [MANIFEST_IN])
-    return data.Benchmark(root, linked=linked)
+    """A Benchmark of `root` with its link output, whose tables get a reference (fakes.reference_link_output)."""
+    return data.Benchmark(root, linked=fakes.reference_link_output(root, sha256=sha256))
 
 
 def rewrite(root, rel, frame):
@@ -125,14 +109,15 @@ def test_table_lru_is_bounded(bench):
     assert len(bench._tables) == data.CACHED_TABLES
 
 
-def test_files_are_checked(fake_benchmark_copy):
+def test_files_are_checked(fake_benchmark_copy, prompt_digests):
     bench = data.Benchmark(fake_benchmark_copy)
-    rel = datasets.table_path("amazon_x", "history", "test")
+    rel = datasets.table_path("amazon_x", "candidates", "test")
     path = fake_benchmark_copy / rel
     content = path.read_bytes()
     path.write_bytes(content[:-1] + bytes([content[-1] ^ 1]))  # same size, other bytes
-    with pytest.raises(IntegrityError, match=f"{rel} differs from MANIFEST.json: copy it again from where "):
-        bench.history("amazon_x", "test")
+    for read in (lambda: bench.candidates("amazon_x", "test"), lambda: bench.inputs("amazon_x", "test")):
+        with pytest.raises(IntegrityError, match=f"{rel} differs from MANIFEST.json: copy it again from where "):
+            read()
     path.unlink()
     with pytest.raises(InputError, match=r"is missing from .*--include core"):
         bench.file(rel)
@@ -172,45 +157,46 @@ def test_manifest_columns_are_checked(fake_benchmark_copy):
 # --- candidates checks ----------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("change, message", [
-    (lambda c: c.assign(label=np.where(np.arange(len(c)) == 0, 2, c.label)), "labels other than 0 and 1"),
-    (lambda c: pd.concat([c, c.iloc[:1]], ignore_index=True), "lists a pair twice"),
-    (lambda c: c.assign(label=np.where(c.user_id == c.user_id[0], 0, c.label)), "1 users lack a positive"),
-    (lambda c: c.assign(item_id=c.item_id.where(np.arange(len(c)) != 1, None)), "missing values"),
-    (lambda c: c[c.user_id != c.user_id[0]], "name different users"),
+READ = {"candidates": lambda bench: bench.candidates("goodreads_x", "test"),
+        "unchecked": lambda bench: bench.candidates("goodreads_x", "test", check_profiles=False),
+        "profiles": lambda bench: bench.profiles("amazon_x", "train"),
+        "user_order": lambda bench: bench.user_order("amazon_x", "train"),  # sampling and link outputs use it
+        "sample": lambda bench: bench.sample_users("amazon_x", "train", 3),
+        "items": lambda bench: bench.items("amazon_x")}
+CANDIDATES, PROFILES, ITEMS = ("goodreads_x", "candidates", "test"), ("amazon_x", "profiles", "train"), (
+    "amazon_x", "items", "items")
+
+
+@pytest.mark.parametrize("table, change, message, refused, read", [  # read: the readers that skip that check
+    (CANDIDATES, lambda c: c.assign(label=np.where(np.arange(len(c)) == 0, 2, c.label)), "labels other than 0 and 1",
+     ("candidates", "unchecked"), ()),
+    (CANDIDATES, lambda c: pd.concat([c, c.iloc[:1]], ignore_index=True), "lists a pair twice",
+     ("candidates", "unchecked"), ()),
+    (CANDIDATES, lambda c: c.assign(label=np.where(c.user_id == c.user_id[0], 0, c.label)), "1 users lack a positive",
+     ("candidates", "unchecked"), ()),
+    (CANDIDATES, lambda c: c.assign(item_id=c.item_id.where(np.arange(len(c)) != 1, None)), "missing values",
+     ("candidates", "unchecked"), ()),
+    (CANDIDATES, lambda c: c[c.user_id != c.user_id[0]], "name different users", ("candidates",), ("unchecked",)),
+    (PROFILES, lambda p: p.assign(user_id=p.user_id[0]), "repeats 1 user_id value: download",
+     ("profiles", "user_order", "sample"), ()),
+    (PROFILES, lambda p: p.assign(user_id=p.user_id.where(p.index != 1)), "misses 1 user_id value: download",
+     ("profiles", "user_order", "sample"), ()),
+    # two missing keys: no value repeats, but no key is usable either
+    (ITEMS, lambda i: i.assign(item_id=i.item_id.where(i.index > 1)), "misses 2 item_id values: download",
+     ("items",), ()),
 ])
-def test_candidates_are_validated(fake_benchmark_copy, change, message):
+def test_tables_are_validated(fake_benchmark_copy, table, change, message, refused, read):
+    """Messages name no value: ids may be source ids."""
+    changed = change(data.Benchmark(fake_benchmark_copy).table(*table))
+    rewrite(fake_benchmark_copy, datasets.table_path(*table), changed)
     bench = data.Benchmark(fake_benchmark_copy)
-    rel = datasets.table_path("goodreads_x", "candidates", "test")
-    rewrite(fake_benchmark_copy, rel, change(bench.candidates("goodreads_x", "test")))
-    with pytest.raises(IntegrityError, match=message):
-        data.Benchmark(fake_benchmark_copy).candidates("goodreads_x", "test")
-    if message == "name different users":  # a reader that never uses the profiles may skip only this check
-        assert len(data.Benchmark(fake_benchmark_copy).candidates("goodreads_x", "test", check_profiles=False))
-    else:
-        with pytest.raises(IntegrityError, match=message):
-            data.Benchmark(fake_benchmark_copy).candidates("goodreads_x", "test", check_profiles=False)
-
-
-def test_unique_keys_are_validated(fake_benchmark_copy):
-    bench = data.Benchmark(fake_benchmark_copy)
-    rel = datasets.table_path("amazon_x", "profiles", "train")
-    profiles = bench.profiles("amazon_x", "train")
-    for user_ids, message in ((profiles.user_id[0], "repeats 1 user_id value"),
-                              (profiles.user_id.where(profiles.index != 1), "misses 1 user_id value")):
-        rewrite(fake_benchmark_copy, rel, profiles.assign(user_id=user_ids))
-        bench = data.Benchmark(fake_benchmark_copy)
-        for read in (lambda: bench.profiles("amazon_x", "train"), lambda: bench.user_order("amazon_x", "train"),
-                     lambda: bench.sample_users("amazon_x", "train", 3)):  # sampling and link outputs use user_order
-            with pytest.raises(IntegrityError, match=f"{message}: download"):
-                read()
-    rel = datasets.table_path("amazon_x", "items", "items")
-    items = bench.items("amazon_x")
-    items.loc[:1, "item_id"] = None  # two missing keys: no value repeats, but no key is usable either
-    rewrite(fake_benchmark_copy, rel, items)
-    with pytest.raises(IntegrityError, match="misses 2 item_id values: download") as error:
-        data.Benchmark(fake_benchmark_copy).items("amazon_x")
-    assert not any(item in str(error.value) for item in items.item_id.dropna())
+    for name in refused:
+        with pytest.raises(IntegrityError, match=message) as raised:
+            READ[name](bench)
+        key = "item_id" if table == ITEMS else "user_id"
+        assert not any(value in str(raised.value) for value in changed[key].dropna())
+    for name in read:
+        assert len(READ[name](bench))
 
 
 # --- sampling and shards --------------------------------------------------------------------------------------
@@ -243,12 +229,6 @@ def test_sampling_matches_the_fake_and_uses_user_order(bench, fake_benchmark):
                 assert list(bench.sample_users(dataset, split, n)) == list(expected)
             assert list(bench.sample_users(dataset, split, 4, seed=7)) == list(
                 np.random.RandomState(7).permutation(users)[:4])
-
-
-def test_sample_is_a_prefix(bench):
-    full = bench.sample_users("goodreads_x", "test", 12)
-    for n in range(1, 12):
-        assert list(bench.sample_users("goodreads_x", "test", n)) == list(full[:n])
 
 
 def test_sampling_arguments(bench, prompt_digests):
@@ -367,20 +347,6 @@ def test_linked_reads(fake_benchmark_copy):
         assert list(bench.pool(dataset).columns) == ["user_id", "item_id", "rating"]
 
 
-def test_linked_reads_by_file_sha256(fake_benchmark_copy):
-    bench = referenced(fake_benchmark_copy, sha256=True)
-    assert len(bench.item_text("goodreads_x")) == len(bench.items("goodreads_x"))
-    rel = datasets.table_path("goodreads_x", "item_text", "items")
-    path = bench.linked / rel
-    table = pq.read_table(path)
-    pq.write_table(table, path, compression="snappy")  # same content, other bytes: only the content check passes
-    with pytest.raises(IntegrityError, match=f"{rel} under .* differs from the reference file SHA-256, .*: upgrade "
-                                             "textprefbench, or, after `pip install -r .*/linking/requirements.txt`, "
-                                             "rebuild it with `textprefbench link items goodreads_x --raw RAW "
-                                             f"--out {re.escape(str(bench.linked))} --strict`$"):
-        bench.item_text("goodreads_x")
-
-
 def test_linked_check_is_memoised(fake_benchmark_copy, monkeypatch, prompt_digests):
     """inputs() checks the link output without reading the table, and a checked file is not hashed again."""
     bench = referenced(fake_benchmark_copy, sha256=True)
@@ -401,36 +367,71 @@ def test_linked_check_is_memoised(fake_benchmark_copy, monkeypatch, prompt_diges
         bench.inputs("goodreads_x", "test", linked_items=True)
 
 
-def test_linked_tables_are_content_checked(fake_benchmark_copy):
-    bench = referenced(fake_benchmark_copy)
-    rel = datasets.table_path("amazon_x", "item_text", "items")
-    path = bench.linked / rel
-    table = pq.read_table(path)
-    pq.write_table(table, path, compression="snappy", row_group_size=7)  # other bytes, same content
-    assert len(bench.item_text("amazon_x")) == table.num_rows
-    pq.write_table(table.slice(1), path)
-    with pytest.raises(IntegrityError, match="differs from the reference: rebuild it with `textprefbench link items "
-                                             f"amazon_x --raw RAW --out {re.escape(str(bench.linked))}`"):
-        bench.item_text("amazon_x")
+def other_bytes(path):  # the same content
+    pq.write_table(pq.read_table(path), path, compression="snappy", row_group_size=7)
 
 
-def test_unreadable_linked_tables_are_integrity_errors(fake_benchmark_copy):
-    """A truncated link output, or one with a column type the content digest does not support, names the rebuild."""
-    bench = referenced(fake_benchmark_copy)
-    rel = datasets.table_path("amazon_x", "item_text", "items")
-    path = bench.linked / rel
-    table = pq.read_table(path)
+def drop_row(path):
+    pq.write_table(pq.read_table(path).slice(1), path)
+
+
+def truncate(path):
     path.write_bytes(path.read_bytes()[: path.stat().st_size // 2])
-    message = (f"{rel} under .* is not a readable table \\(ArrowInvalid: .*\\): rebuild it with `textprefbench link "
-               f"items amazon_x --raw RAW --out {re.escape(str(bench.linked))}`")
-    with pytest.raises(IntegrityError, match=message):
-        bench.item_text("amazon_x")
-    with pytest.raises(IntegrityError, match="is not a readable table"):
-        bench.inputs("amazon_x", "test", linked_items=True)
+
+
+def add_uint64(path):  # a column type the content digest does not support
+    table = pq.read_table(path)
     pq.write_table(table.append_column("count", pa.array(range(table.num_rows), pa.uint64())), path)
-    with pytest.raises(IntegrityError, match="is not a readable table \\(TypeError: .*\\): rebuild it with") as raised:
-        bench.item_text("amazon_x")
-    assert "\n" not in str(raised.value)
+
+
+LINKED = {"item_text": lambda bench: bench.item_text("amazon_x"),
+          "metadata": lambda bench: bench.item_metadata("amazon_x"),
+          "inputs": lambda bench: bench.inputs("amazon_x", "test", linked_items=True),
+          "profiler_inputs": lambda bench: bench.profiler_inputs("amazon_x", "test"),
+          "pool": lambda bench: bench.pool("amazon_x")}
+TEXT, METADATA = ("item_text", "items"), ("item_metadata", "items")
+REBUILD = "rebuild it with `textprefbench link items amazon_x --raw RAW --out {linked}`"
+
+
+@pytest.mark.parametrize("reference, table, change, readers, error, match", [
+    ("digest", TEXT, other_bytes, ("item_text",), None, None),
+    ("sha256", TEXT, None, ("item_text",), None, None),
+    ("sha256", TEXT, other_bytes, ("item_text",), IntegrityError,  # only the content check passes
+     "^{rel} under .* differs from the reference file SHA-256, .*: upgrade textprefbench, or, after `pip install -r "
+     ".*/linking/requirements.txt`, rebuild it with `textprefbench link items amazon_x --raw RAW --out {linked} "
+     "--strict`$"),
+    ("digest", TEXT, drop_row, ("item_text",), IntegrityError, "differs from the reference: " + REBUILD),
+    ("digest", METADATA, drop_row, ("metadata",), IntegrityError, "differs from the reference: " + REBUILD),
+    ("digest", TEXT, truncate, ("item_text", "inputs"), IntegrityError,
+     "{rel} under .* is not a readable table \\(ArrowInvalid: .*\\): " + REBUILD),
+    ("digest", TEXT, add_uint64, ("item_text",), IntegrityError,
+     "is not a readable table \\(TypeError: .*\\): rebuild it with"),
+    ("digest", TEXT, Path.unlink, ("item_text",), InputError, "has no {rel}"),
+    ("none", TEXT, None, ("item_text",), InputError, "no reference for {rel}"),
+    # without --linked, each table names the link task that writes it
+    ("plain", None, None, ("item_text", "metadata"), InputError, "comes from a link output: run `textprefbench link "
+     "items amazon_x --raw RAW --out DIR` and pass --linked DIR"),
+    ("plain", None, None, ("profiler_inputs",), InputError, "link profiler-inputs"),
+    ("plain", None, None, ("pool",), InputError, "link rebuild"),
+])
+def test_link_output_checks(fake_benchmark_copy, prompt_digests, reference, table, change, readers, error, match):
+    """A link output is checked against the reference: by table digest (content), or by file SHA-256 (--strict
+    builds); a table that cannot be read names the rebuild in one line."""
+    root = fake_benchmark_copy
+    linked = {"digest": lambda: fakes.reference_link_output(root),
+              "sha256": lambda: fakes.reference_link_output(root, sha256=True),
+              "none": lambda: fakes.linked_dir(root), "plain": lambda: None}[reference]()
+    bench = data.Benchmark(root, linked=linked)
+    rel = table and datasets.table_path("amazon_x", *table)
+    if change is not None:
+        change(linked / rel)
+    for read in readers:
+        if error is None:
+            assert len(LINKED[read](bench)) == len(bench.items("amazon_x"))
+            continue
+        with pytest.raises(error, match=match.format(rel=rel, linked=re.escape(str(linked)))) as raised:
+            LINKED[read](bench)
+        assert "\n" not in str(raised.value)
 
 
 def test_unknown_column_of_a_linked_table_is_an_input_error(fake_benchmark_copy):
@@ -449,40 +450,11 @@ def test_linked_users_must_match(fake_benchmark_copy):
     table = pq.read_table(bench.linked / rel)
     swapped = table.take([1, 0, *range(2, table.num_rows)])
     pq.write_table(swapped, bench.linked / rel)
-    bench = data.Benchmark(fake_benchmark_copy, linked=fakes.reference_link_output(fake_benchmark_copy))
+    bench = referenced(fake_benchmark_copy)
     match = "profiler_inputs of amazon_x \\(test\\) .* does not match its users"
     with pytest.raises(IntegrityError, match=match) as raised:
         bench.profiler_inputs("amazon_x", "test")
-    assert_link_hint_parses(str(raised.value), "profiler-inputs", bench.linked)
-
-
-def assert_link_hint_parses(message, task, out):
-    """The `textprefbench link` command a message suggests is one the command line accepts."""
-    import shlex
-
-    from textprefbench import cli
-
-    command = re.search(r"`(textprefbench link [^`]*)`", message).group(1).replace("RAW", "/raw")
-    args = cli.build_parser("link").parse_args(shlex.split(command)[1:])
-    assert (args.task, args.dataset, str(args.out)) == (task, "amazon_x", str(out))
-
-
-def test_linked_errors(fake_benchmark_copy, fake_benchmark):
-    plain = data.Benchmark(fake_benchmark)
-    with pytest.raises(InputError, match="comes from a link output: run `textprefbench link items amazon_x --raw "
-                                         "RAW --out DIR` and pass --linked DIR"):
-        plain.item_text("amazon_x")
-    with pytest.raises(InputError, match="link profiler-inputs"):
-        plain.profiler_inputs("amazon_x", "test")
-    with pytest.raises(InputError, match="link rebuild"):
-        plain.pool("amazon_x")
-    unreferenced = data.Benchmark(fake_benchmark, linked=fakes.linked_dir(fake_benchmark))
-    with pytest.raises(InputError, match="no reference for data/review_text/amazon_x/item_text/items.parquet"):
-        unreferenced.item_text("amazon_x")
-    bench = referenced(fake_benchmark_copy)
-    (bench.linked / datasets.table_path("amazon_x", "item_text", "items")).unlink()
-    with pytest.raises(InputError, match="has no data/review_text/amazon_x/item_text/items.parquet"):
-        bench.item_text("amazon_x")
+    assert datasets.link_command("profiler-inputs", "amazon_x", bench.linked) in str(raised.value)
 
 
 def test_package_reference_is_preferred(fake_benchmark_copy, monkeypatch):
@@ -566,15 +538,6 @@ def test_inputs(fake_benchmark_copy, prompt_digests):
         bench.inputs("amazon_x", "test", task="profile", linked_items=True)
 
 
-def test_inputs_check_the_files(fake_benchmark_copy, prompt_digests):
-    rel = datasets.table_path("amazon_x", "candidates", "test")
-    path = fake_benchmark_copy / rel
-    content = path.read_bytes()
-    path.write_bytes(content[:-1] + bytes([content[-1] ^ 1]))
-    with pytest.raises(IntegrityError, match=f"{rel} differs from MANIFEST.json"):
-        data.Benchmark(fake_benchmark_copy).inputs("amazon_x", "test")
-
-
 def test_open_uses_locate(fake_benchmark, monkeypatch):
     monkeypatch.setenv("TEXTPREFBENCH_DATA", str(fake_benchmark))
     bench = data.Benchmark.open(offline=True)
@@ -600,11 +563,6 @@ def test_item_metadata_and_input_digests(fake_benchmark_copy, tmp_path):
         datasets.table_path("amazon_x", "candidates", "test")]["sha256"]
     assert bench.input_digest("amazon_x", "user_order", "train") == "sha256:" + bench.manifest["files"][
         datasets.user_order_path("amazon_x", "train")]["sha256"]
-    with pytest.raises(InputError, match="comes from a link output: run `textprefbench link items amazon_x"):
-        data.Benchmark(fake_benchmark_copy).item_metadata("amazon_x")
-    pq.write_table(pq.read_table(bench.linked / rel).slice(1), bench.linked / rel)
-    with pytest.raises(IntegrityError, match="differs from the reference: rebuild it with `textprefbench link items"):
-        bench.item_metadata("amazon_x")
     # A paper dataset directory holds item_metadata itself.
     root = tmp_path / "dir"
     datasets.write_dataset(root, "amazon_hand", {("item_metadata", "items"): pd.DataFrame(

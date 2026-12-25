@@ -216,6 +216,9 @@ def test_known_manifests_resource():
         assert len(sha256) == 64 and len(entry["files"]) == 6 * 7
         assert entry["revision"] == (entry["revisions"][0] if entry["revisions"] else None)
         assert identity.differing(entry["files"], tested[0]["files"]) == expected_differences.get(sha256, [])
+    # the open-weight runs' copy and the tested revision share all run files: they evaluate on today's download
+    assert runs["files"] == tested[0]["files"]
+    assert all(rel.startswith(("data/core/", "linking/keys/")) for rel in tested[0]["files"])
     assert identity.known_manifest("0" * 64) is None
     identity.known_manifest(OPEN_WEIGHT_MANIFEST)["files"].clear()  # callers get copies
     assert identity.known_manifest(OPEN_WEIGHT_MANIFEST)["files"]
@@ -263,24 +266,32 @@ def test_results_only_commit_keeps_identity(fake_benchmark_copy, prompt_digests)
     assert {split: after.inputs("amazon_x", split, max_users=3) for split in datasets.SPLITS} == inputs
 
 
-@pytest.mark.parametrize("name", ["legacy-run-scoring-2.json", "legacy-run-no-scoring.json"])
-def test_legacy_runjson_fixtures(fake_benchmark, prompt_digests, name):
+@pytest.mark.parametrize("name, sampled, linked, source", [
+    ("legacy-run-scoring-2.json", False, False, "amazon"), ("legacy-run-no-scoring.json", False, False, "amazon"),
+    ("legacy-run-linked.json", True, True, "goodreads"),  # a 10-user sample; no reference digest of its item text
+])
+def test_legacy_runjson_fixtures(fake_benchmark, prompt_digests, name, sampled, linked, source):
     """Open-weight runs of the leaderboard (prefs-bench 0.1 and 0.3; ids and paths replaced) resolve through the known
     manifest of the copy they ran with."""
     run = legacy_run(name)
     assert run["benchmark_manifest_sha256"] == OPEN_WEIGHT_MANIFEST and "inputs" not in run
+    assert (run.get("items") == "linked text and reviews") is linked
     files = identity.known_manifest(OPEN_WEIGHT_MANIFEST)["files"]
     dataset, split = run["dataset"], run["split"]
+    order = "sha256:" + files[datasets.user_order_path(dataset, split)]
     resolved = identity.resolve_inputs(run, data.Benchmark(fake_benchmark))
-    assert resolved == {
+    assert {name: resolved[name] for name in identity.PAIR_INPUTS} == {
         "candidates": "sha256:" + files[datasets.table_path(dataset, "candidates", split)],
-        "user_order": None,  # these runs scored every user
-        "public_users": identity.USERS_UNKNOWN,  # sampled from profile rows and a user_order the fake lacks
-        "profiles": "sha256:" + files[datasets.table_path(dataset, "profiles", split)],
-        "items": "sha256:" + files[datasets.table_path(dataset, "item_descriptions", "items")],
-        "prompt": PROMPT["amazon", "score"]}
-    with_users = identity.resolve_inputs(run | {"max_users": 10}, data.Benchmark(fake_benchmark))
-    assert with_users["user_order"] == "sha256:" + files[datasets.user_order_path(dataset, split)]
+        "user_order": order if sampled else None,  # the scoring runs scored every user
+        "public_users": identity.USERS_UNKNOWN}  # sampled from profile rows and a user_order the fake lacks
+    assert resolved["items"] == (identity.LINKED_UNKNOWN if linked else
+                                 "sha256:" + files[datasets.table_path(dataset, "item_descriptions", "items")])
+    assert resolved["prompt"] == PROMPT[source, "score"]
+    if not linked:
+        assert resolved["profiles"] == "sha256:" + files[datasets.table_path(dataset, "profiles", split)]
+        assert set(resolved) == {*identity.PAIR_INPUTS, "profiles", "items", "prompt"}
+        with_users = identity.resolve_inputs(run | {"max_users": 10}, data.Benchmark(fake_benchmark))
+        assert with_users["user_order"] == order
 
 
 def test_unknown_manifest_message(fake_benchmark, prompt_digests):
@@ -303,62 +314,34 @@ def test_legacy_refusals(fake_benchmark, prompt_digests):
         identity.resolve_inputs(run | {"benchmark_manifest_sha256": OPEN_WEIGHT_MANIFEST}, bench)
 
 
-def test_legacy_linked_items_use_the_reference_digest(fake_benchmark_copy, prompt_digests, monkeypatch):
-    bench = data.Benchmark(fake_benchmark_copy)
-    run = {"dataset": "amazon_x", "split": "test", "items": "linked text and reviews",
-           "benchmark_manifest_sha256": bench.manifest_sha256()}
-    descriptions = identity.resolve_inputs(run | {"items": "public descriptions"}, bench)
-    # no reference (the fake MANIFEST.json.in holds row counts only): the item text is unknown, the rest resolves
-    resolved = identity.resolve_inputs(run, bench)
-    assert resolved == descriptions | {"items": identity.LINKED_UNKNOWN}
-    assert identity.LINKED_UNKNOWN not in bench.inputs("amazon_x", "test").values()
-    digest = "tpb-table-v1:" + "9" * 64
-    monkeypatch.setattr(data.Benchmark, "link_reference", lambda self, *a: {"rows": 1, "digest": digest,
-                                                                            "sha256": None})
-    assert identity.resolve_inputs(run, bench)["items"] == "linked:" + digest
-
-
-def test_legacy_linked_items_by_file_sha256(fake_benchmark_copy, prompt_digests, monkeypatch):
-    """With only the file SHA-256 as reference (the case of every Hub revision so far), the item text is known
-    through a link output that matches it, and unknown otherwise; resolution never fails on it."""
-    linked = fakes.linked_dir(fake_benchmark_copy)
+@pytest.mark.parametrize("reference, linked, expected", [
+    (None, False, "unknown"),  # the fake MANIFEST.json.in holds row counts only
+    ("digest", False, "digest"),
+    # the file SHA-256 only (every Hub revision so far): known through a link output that matches it
+    ("sha256", False, "unknown"), ("sha256", True, "linked"), ("sha256", "differs", "unknown"),
+])
+def test_legacy_linked_items(fake_benchmark_copy, prompt_digests, monkeypatch, reference, linked, expected):
+    """The item text of a legacy linked run is resolved from the reference of its link output, else unknown: the
+    resolution never fails on it."""
+    out = fakes.linked_dir(fake_benchmark_copy)
     rel = datasets.table_path("amazon_x", "item_text", "items")
-    sha256 = fileio.sha256_file(linked / rel)
-    monkeypatch.setattr(data.Benchmark, "link_reference", lambda self, *a: {"rows": 1, "digest": None,
-                                                                            "sha256": sha256})
-    run = legacy_run("legacy-run-linked.json") | {"dataset": "amazon_x", "split": "test"}
-    run["benchmark_manifest_sha256"] = data.Benchmark(fake_benchmark_copy).manifest_sha256()
-    assert identity.resolve_inputs(run, data.Benchmark(fake_benchmark_copy))["items"] == identity.LINKED_UNKNOWN
-    with_link = data.Benchmark(fake_benchmark_copy, linked=linked)
-    resolved = identity.resolve_inputs(run, with_link)
-    assert resolved["items"] == "linked:" + identity.table_digest(linked / rel)
-    assert resolved == with_link.inputs("amazon_x", "test", max_users=run["max_users"], linked_items=True)
-    pq.write_table(pq.read_table(linked / rel).slice(1), linked / rel)  # a link output that differs
-    assert identity.resolve_inputs(run, data.Benchmark(fake_benchmark_copy, linked=linked))["items"] == (
-        identity.LINKED_UNKNOWN)
-
-
-def test_legacy_linked_fixture_resolves_pair_inputs(fake_benchmark, prompt_digests):
-    """A linked open-weight run of the leaderboard (prefs-bench 0.3, a 10-user sample) resolves its pair inputs
-    through the known manifest, though no reference digest of its item text exists."""
-    run = legacy_run("legacy-run-linked.json")
-    assert run["items"] == "linked text and reviews" and run["benchmark_manifest_sha256"] == OPEN_WEIGHT_MANIFEST
-    files = identity.known_manifest(OPEN_WEIGHT_MANIFEST)["files"]
-    dataset, split = run["dataset"], run["split"]
-    resolved = identity.resolve_inputs(run, data.Benchmark(fake_benchmark))
-    assert {name: resolved[name] for name in identity.PAIR_INPUTS} == {
-        "candidates": "sha256:" + files[datasets.table_path(dataset, "candidates", split)],
-        "user_order": "sha256:" + files[datasets.user_order_path(dataset, split)],
-        "public_users": identity.USERS_UNKNOWN}
-    assert resolved["items"] == identity.LINKED_UNKNOWN and resolved["prompt"] == PROMPT["goodreads", "score"]
-
-
-def test_open_weight_files_equal_tested_revision_without_download():
-    """The open-weight runs' copy and the tested revision share all run files, so they evaluate on today's download."""
-    tested = next(entry for entry in identity._resource("known_manifests.json")["manifests"].values()
-                  if hub.TESTED_REVISION in entry["revisions"])
-    assert identity.known_manifest(OPEN_WEIGHT_MANIFEST)["files"] == tested["files"]
-    assert all(rel.startswith(("data/core/", "linking/keys/")) for rel in tested["files"])
+    digest, sha256 = "tpb-table-v1:" + "9" * 64, fileio.sha256_file(out / rel)
+    if reference is not None:
+        monkeypatch.setattr(data.Benchmark, "link_reference", lambda self, *a: {
+            "rows": 1, "digest": digest if reference == "digest" else None,
+            "sha256": sha256 if reference == "sha256" else None})
+    if linked == "differs":
+        pq.write_table(pq.read_table(out / rel).slice(1), out / rel)
+    bench = data.Benchmark(fake_benchmark_copy, linked=out if linked else None)
+    run = legacy_run("legacy-run-linked.json") | {"dataset": "amazon_x", "split": "test",
+                                                  "benchmark_manifest_sha256": bench.manifest_sha256()}
+    items = {"unknown": identity.LINKED_UNKNOWN, "digest": "linked:" + digest,
+             "linked": "linked:" + identity.table_digest(out / rel)}[expected]
+    resolved = identity.resolve_inputs(run, bench)
+    assert resolved == identity.resolve_inputs(run | {"items": "public descriptions"}, bench) | {"items": items}
+    if expected == "linked":
+        assert resolved == bench.inputs("amazon_x", "test", max_users=run["max_users"], linked_items=True)
+    assert identity.LINKED_UNKNOWN not in bench.inputs("amazon_x", "test").values()
 
 
 def test_known_manifests_tool_keeps_every_commit(monkeypatch):
