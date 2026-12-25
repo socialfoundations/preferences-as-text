@@ -540,9 +540,10 @@ def test_inputs(fake_benchmark_copy, prompt_digests):
 
     score = bench.inputs("amazon_x", "test")
     assert score == {"candidates": sha("data/core/amazon_x/candidates/test.parquet"), "user_order": None,
+                     "public_users": identity.ids_digest(bench.user_order("amazon_x", "test")),
                      "profiles": sha("data/core/amazon_x/profiles/test.parquet"),
                      "items": sha("data/core/amazon_x/item_descriptions/items.parquet"), "prompt": "sha256:as"}
-    assert list(score) == ["candidates", "user_order", "profiles", "items", "prompt"]
+    assert list(score) == ["candidates", "user_order", "public_users", "profiles", "items", "prompt"]
     assert bench.inputs("amazon_x", "test", max_users=5)["user_order"] == sha(
         "linking/keys/amazon_x/user_order_test.npy")
     linked = bench.inputs("goodreads_x", "train", linked_items=True, own_profiles=OwnProfiles())

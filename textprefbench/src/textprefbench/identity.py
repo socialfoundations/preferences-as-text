@@ -29,8 +29,9 @@ if TYPE_CHECKING:
 
     from textprefbench.data import Benchmark
 
-PAIR_INPUTS = ("candidates", "user_order")  # what evaluate compares: the inputs that fix pairs and labels
+PAIR_INPUTS = ("candidates", "user_order", "public_users")  # what evaluate compares: they fix pairs and labels
 LINKED_UNKNOWN = "linked:unknown"  # items of a legacy linked run whose item text digest this package cannot know
+USERS_UNKNOWN = "ids:unknown"  # public_users of a legacy run on other profiles or another user_order
 TABLE_FORMAT = "tpb-table-v1"
 BLOCK_ROWS = 1 << 20  # rows per block of the table digest: a constant of the format
 CANONICAL_NAN = 0x7FF8000000000000  # the bits every NaN is hashed as
@@ -248,16 +249,27 @@ def resolve_inputs(run: dict, bench: Benchmark) -> dict:
                              "it was run with")
         return "sha256:" + files[rel]
 
+    order, profiles = datasets.user_order_path(dataset, split), datasets.table_path(dataset, "profiles", split)
     inputs = {"candidates": digest(datasets.table_path(dataset, "candidates", split)),
-              "user_order": (digest(datasets.user_order_path(dataset, split)) if run.get("max_users") is not None
-                             else None),
-              "profiles": digest(datasets.table_path(dataset, "profiles", split))}
+              "user_order": digest(order) if run.get("max_users") is not None else None,
+              "public_users": _legacy_public_users(bench, dataset, split, files, [order, profiles]),
+              "profiles": digest(profiles)}
     if items == "descriptions":
         inputs["items"] = digest(datasets.table_path(dataset, "item_descriptions", "items"))
     else:
         inputs["items"] = _legacy_linked_items(bench, dataset)
     inputs["prompt"] = prompts.PROMPTS_V1[(datasets.source_of(dataset), "score")]
     return inputs
+
+
+def _legacy_public_users(bench: Benchmark, dataset: str, split: str, files: Mapping[str, str],
+                         rels: list[str]) -> str:
+    """The `public_users` of a prefs-bench run, which sampled its users from the published profiles (rows under
+    user_order, the files `rels`): the download's if both files are the download's, else USERS_UNKNOWN, which equals
+    no current input."""
+    if all(files.get(rel) == bench.manifest["files"].get(rel, {}).get("sha256") for rel in rels):
+        return bench.input_digest(dataset, "public_users", split)
+    return USERS_UNKNOWN
 
 
 def _legacy_linked_items(bench: Benchmark, dataset: str) -> str:

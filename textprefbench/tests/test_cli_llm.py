@@ -429,6 +429,42 @@ def test_profile_export_and_run_with_own_profiles(root, tmp_path, capsys, monkey
     assert code == 0 and exported.profile_text.iloc[0] in text
 
 
+def test_the_order_of_the_published_profile_rows_binds_every_sample_of_a_score_run(tmp_path, capsys):
+    """The published profile rows under user_order decide the sample, also with own profiles: rows of the first two
+    sampled users swapped keep the sample's users but not their order, so a sampled run neither resumes nor
+    evaluates on fewer users, nor does a full run on fewer users; a full run is still evaluated in full."""
+    import pyarrow.parquet as pq
+
+    from textprefbench import datasets
+
+    root = fakes.make_dataset_dir(tmp_path / "bench", datasets=["amazon_x"], baselines=False)
+    bench = Benchmark(root)
+    own = fakes.write_own_profiles(bench, tmp_path / "own")
+    runs = {"own": ["--max-users", 5, "--profiles", own], "published": ["--max-users", 5], "full": ["--profiles", own]}
+    for name, extra in runs.items():
+        code, _, err = textprefbench(capsys, "run", "--data", root, "--backend", "stub", "--out", tmp_path / name,
+                                     *extra)
+        assert code == 0, err
+    sample = bench.sample_users("amazon_x", "test", 5).tolist()
+    rel = table_path("amazon_x", "profiles", "test")
+    table = pq.read_table(root / rel)
+    rows = table.column("user_id").to_pylist()
+    order = list(range(len(rows)))
+    first, second = rows.index(sample[0]), rows.index(sample[1])
+    order[first], order[second] = second, first
+    pq.write_table(table.take(order), root / rel)
+    datasets.register_files(root, [rel])
+    reordered = Benchmark(root).sample_users("amazon_x", "test", 5).tolist()
+    assert sorted(reordered) == sorted(sample) and reordered != sample
+    code, _, err = textprefbench(capsys, "run", "--data", root, "--backend", "stub", "--out", tmp_path / "own",
+                                 *runs["own"])
+    assert code == 2 and "other public_users for amazon_x (test)" in err, err
+    for name in runs:
+        code, _, err = textprefbench(capsys, "evaluate", tmp_path / name, "--data", root, "--max-users", 1)
+        assert code == 2 and "public_users of amazon_x differ" in err, (name, err)
+    assert textprefbench(capsys, "evaluate", tmp_path / "full", "--data", root)[0] == 0
+
+
 def test_the_leaderboard_names_the_writer_of_each_dataset(root, tmp_path, capsys):
     bench = Benchmark(root)
     for dataset in bench.datasets:

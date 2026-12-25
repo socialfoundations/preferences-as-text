@@ -120,14 +120,16 @@ def _dataset(bench: Benchmark, out: Path, split: str, dataset: str, run: dict, m
     if run.get("task", "score") != "score":
         raise InputError(f"{folder} holds a {run['task']} run: evaluate takes score runs")
     answers, attempts = load_answers(folder, bench=bench)
-    checked_inputs(bench, out, dataset, split, run, identity.PAIR_INPUTS)
-    check_pairs(bench, folder, answers, run)
     run_users = run.get("max_users")
     if max_users is None:
         max_users = run_users
     elif run_users is not None and max_users > run_users:
         raise InputError(f"{out} scored {counted(run_users, 'user')} of {dataset}: use --max-users {run_users} or "
                          "fewer")
+    # the order of the users decides a sample only: that of the run, or of fewer users of a full run
+    checked_inputs(bench, out, dataset, split, run,
+                   [name for name in identity.PAIR_INPUTS if max_users is not None or name != "public_users"])
+    check_pairs(bench, folder, answers, run)
     candidates = bench.candidates(dataset, split, max_users=max_users)
     scores = final_scores(candidates, answers, attempts)
     used = answers.merge(candidates[PAIR], on=PAIR)
@@ -145,10 +147,11 @@ def evaluate(bench: Benchmark, out: Path, split: str, datasets: Sequence[str], *
     """{dataset: metrics and counts} of the complete datasets under `out`, in the order of `datasets`.
 
     `max_users` defaults to the run's; a smaller number evaluates the first users of the run's sample. The run's
-    candidates and sampling order must equal the download's (`identity.PAIR_INPUTS`). Prints why a dataset is left
-    out; raises InputError for answers that one run cannot have written. `export`: also writes the scores used,
-    `<export>/<dataset>.parquet` (user_id, item_id, score; candidate order); they name users, so `export` is checked
-    before anything is read (`link.tables.check_locations`), as each file is (`fileio.check_private`).
+    candidates and sampling order (`identity.PAIR_INPUTS`; for a sample, also the users in that order) must equal
+    the download's. Prints why a dataset is left out; raises InputError for answers that one run cannot have
+    written. `export`: also writes the scores used, `<export>/<dataset>.parquet` (user_id, item_id, score; candidate
+    order); they name users, so `export` is checked before anything is read (`link.tables.check_locations`), as each
+    file is (`fileio.check_private`).
     """
     out = Path(out)
     if export is not None:

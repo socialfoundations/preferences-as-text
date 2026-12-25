@@ -309,12 +309,14 @@ class Benchmark:
                linked_items: bool = False, own_profiles: ProfileSet | None = None, users: str = "sample") -> dict:
         """The digests that define a run's inputs for one dataset and split; the files are checked.
 
-        score: candidates, user_order (None without max_users), profiles (published, or "own:" + digest with
-        profiles_writer), items (descriptions, or "linked:" + item text digest), prompt. profile: user_order,
-        profiles (they decide the users), profiler_inputs, prompt; with `users` "profiler_inputs" (the users of the
-        profiler inputs in file order, as `llm.profiles.profile_task` takes them) profiles is None, and user_order
-        too unless the profiler inputs come from a link output (`identity.uses_user_order`). The rows of a link
-        output are the users profiles.user_id[user_order]: without profiles, public_users records those ids.
+        score: candidates, user_order (None without max_users), public_users (the users in sampling order, which
+        decide every sample of the run: the published profile rows under user_order, also with own profiles),
+        profiles (published, or "own:" + digest with profiles_writer), items (descriptions, or "linked:" + item
+        text digest), prompt. profile: user_order, profiles (they decide the users), profiler_inputs, prompt; with
+        `users` "profiler_inputs" (the users of the profiler inputs in file order, as `llm.profiles.profile_task`
+        takes them) profiles is None, and user_order too unless the profiler inputs come from a link output
+        (`identity.uses_user_order`). The rows of a link output are the users profiles.user_id[user_order]: without
+        profiles, public_users records those ids.
         """
         from textprefbench.text import prompts
 
@@ -335,12 +337,12 @@ class Benchmark:
                      "profiler_inputs": self._linked_input(dataset, "profiler_inputs", split)[1],
                      "prompt": prompts.prompts_sha256(source, "profile")}
             if by_file and self.linked is not None:
-                found["public_users"] = identity.ids_digest(self.user_order(dataset, split))
+                found["public_users"] = self.input_digest(dataset, "public_users", split)
             return found
         if task != "score":
             raise InputError(f"unknown task {task!r}: use score or profile")
         inputs = {"candidates": self._sha256(datasets.table_path(dataset, "candidates", split)),
-                  "user_order": user_order}
+                  "user_order": user_order, "public_users": self.input_digest(dataset, "public_users", split)}
         if own_profiles is None:
             inputs["profiles"] = profiles
         else:
@@ -354,10 +356,12 @@ class Benchmark:
     def input_digest(self, dataset: str, table: str, split: str) -> str:
         """The digest that names one input table in a result: "linked:<table digest>" for a table of the link
         output (content-checked), else "sha256:<MANIFEST digest>" (file checked). `table` "user_order" names
-        `linking/keys/<ds>/user_order_<split>.npy`."""
+        `linking/keys/<ds>/user_order_<split>.npy`, "public_users" the ids of `user_order` (`identity.ids_digest`)."""
         self._dataset(dataset)
         if table == "user_order":
             return self._sha256(datasets.user_order_path(dataset, split))
+        if table == "public_users":
+            return identity.ids_digest(self.user_order(dataset, split))
         if table in _LINK_COMMAND:
             return self._linked_input(dataset, table, split)[1]
         return self._sha256(datasets.table_path(dataset, table, split))

@@ -78,8 +78,11 @@ users in the order of `linking/keys/<dataset>/user_order_<split>.npy`, then
 
 A run records, per dataset and split, the digests of what it read: candidates, sampling order (with `--max-users`,
 and always in profile runs, whose users and profiler inputs it orders), profiles, item texts and prompts (`inputs` in
-`run.json`). A new revision that only adds results or prediction files leaves these unchanged, so the run can resume
-and evaluate on it. `evaluate` compares only the candidates and the sampling order with the download. Runs of
+`run.json`). A score run also records the ids of the users in sampling order (`public_users`): they decide every
+sample, also with own profiles, since the order is that of the published profile rows. A new revision that only adds
+results or prediction files leaves these unchanged, so the run can resume and evaluate on it. `evaluate` compares
+only the candidates and the sampling order with the download, and for a sample (`--max-users`, the run's or fewer
+users of a full run) the users in that order. Runs of
 `prefs-bench` 0.1 to 0.3, which recorded the SHA-256 of `MANIFEST.json` only, are resolved through the list of
 published manifests that ships with the package. See [runs](runs.md).
 

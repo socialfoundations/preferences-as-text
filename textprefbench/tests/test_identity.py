@@ -273,6 +273,7 @@ def test_legacy_runjson_fixtures(fake_benchmark, prompt_digests, name):
     assert resolved == {
         "candidates": "sha256:" + files[datasets.table_path(dataset, "candidates", split)],
         "user_order": None,  # these runs scored every user
+        "public_users": identity.USERS_UNKNOWN,  # sampled from profile rows and a user_order the fake lacks
         "profiles": "sha256:" + files[datasets.table_path(dataset, "profiles", split)],
         "items": "sha256:" + files[datasets.table_path(dataset, "item_descriptions", "items")],
         "prompt": PROMPT["amazon", "score"]}
@@ -345,7 +346,8 @@ def test_legacy_linked_fixture_resolves_pair_inputs(fake_benchmark, prompt_diges
     resolved = identity.resolve_inputs(run, data.Benchmark(fake_benchmark))
     assert {name: resolved[name] for name in identity.PAIR_INPUTS} == {
         "candidates": "sha256:" + files[datasets.table_path(dataset, "candidates", split)],
-        "user_order": "sha256:" + files[datasets.user_order_path(dataset, split)]}
+        "user_order": "sha256:" + files[datasets.user_order_path(dataset, split)],
+        "public_users": identity.USERS_UNKNOWN}
     assert resolved["items"] == identity.LINKED_UNKNOWN and resolved["prompt"] == PROMPT["goodreads", "score"]
 
 
