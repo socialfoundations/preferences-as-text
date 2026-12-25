@@ -198,8 +198,8 @@ def test_a_full_disk_stops_a_run_and_a_rerun_resumes(root, tmp_path, capsys, mon
 
     monkeypatch.setattr(store.RunFolder, "_count", count)
     code, _, err = textprefbench(capsys, *args)
-    assert code == 3 and err.startswith("textprefbench: stopped: cannot write (Disk quota exceeded): free space or "
-                                        "raise the quota, then rerun the command to resume"), err
+    assert code == 3 and err.startswith("textprefbench: stopped: cannot write (Disk quota exceeded): free some space, "
+                                        "then rerun the command to resume"), err
     monkeypatch.setattr(store.RunFolder, "_count", real)
     code, _, err = textprefbench(capsys, *args)
     assert code == 0 and len(written) == 1, err
@@ -772,7 +772,7 @@ def test_evaluate_outputs_follow_the_exit_contract(predictions, root, tmp_path, 
     assert code == 0 and (tmp_path / "new" / "users.csv").is_file() and (tmp_path / "new2" / "m.json").is_file(), err
     (tmp_path / "file").write_text("x")
     code, _, err = textprefbench(capsys, *argv, "--save", tmp_path / "file" / "m.json")
-    assert code == 2 and f"cannot write {tmp_path / 'file'} (" in err and "choose a destination you can write" in err
+    assert code == 2 and f"cannot write {tmp_path / 'file'} (File exists): choose a --save you can write" in err
     folder = tmp_path / "ro"
     folder.mkdir()
     folder.chmod(0o555)

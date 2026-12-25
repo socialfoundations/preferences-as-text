@@ -9,13 +9,14 @@ input or the data (one line `textprefbench: error: <message>`); 3 stopped (a fai
 full disk or quota, Ctrl-C or SIGTERM; saved work is kept and a rerun resumes); 70 an unexpected exception
 (traceback: a bug); 74 an operating-system error, such as an I/O error of the file system (one line `textprefbench:
 system error: <message>`), except that a full disk or quota is 3 and a destination (`--out`, `--save`, ...) that
-cannot be written or is not a valid path is 2 (`errors.unwritable`); 141 the reader of the output went away
-(`textprefbench preview | head`), as for programs a shell sees ended by SIGPIPE.
+cannot be written, is not a valid path or has no hard links is 2 (`map_os_error`); 141 the reader of the output went
+away (`textprefbench preview | head`), as for programs a shell sees ended by SIGPIPE.
 """
 from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import importlib
 import os
 import signal
@@ -26,7 +27,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from textprefbench._version import __version__
-from textprefbench.errors import RunStopped, TextPrefBenchError, unwritable
+from textprefbench.errors import INVALID_PATH, NO_SPACE, NOT_WRITABLE, InputError, RunStopped, TextPrefBenchError
 
 # command: (module under textprefbench.cli, one-line help)
 COMMANDS: dict[str, tuple[str, str]] = {
@@ -117,35 +118,52 @@ def _handle(args: argparse.Namespace) -> int:
 
 DESTINATIONS = ("out", "save", "per_user", "export", "local_dir")  # the options that name what a command writes
 # A parser that sets the default `read_only` (e.g. ("out",)) only reads those options: they are not destinations.
+# errno of os.link when no hard link can be made (no support, another device, too many links)
+NO_HARD_LINKS = frozenset({errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EMLINK})
 
 
 def _system_error(args: argparse.Namespace, error: OSError) -> int:
-    """Print a failed system call and return its exit code: `errors.unwritable` for a full disk or quota (3), and for
-    a file of a destination (DESTINATIONS) or of its parents (2 if it cannot be written or is not a valid path);
-    otherwise 74."""
+    """Print a failed system call and return its exit code: 3 or 2 as `map_os_error` says, otherwise 74."""
+    if (found := map_os_error(args, error)) is None:
+        print(f"textprefbench: system error: {error}; fix its cause and rerun the command", file=sys.stderr)
+        return EXIT_SYSTEM
+    stopped = isinstance(found, RunStopped)
+    print(f"textprefbench: {'stopped' if stopped else 'error'}: {found}", file=sys.stderr)
+    return EXIT_STOPPED if stopped else EXIT_INPUT
+
+
+def map_os_error(args: argparse.Namespace, error: OSError) -> RunStopped | InputError | None:
+    """The error to report for a failed system call: RunStopped for a full disk or quota anywhere (a rerun resumes);
+    for a file of a destination (DESTINATIONS) or of its parents, an InputError if no hard link can be made there,
+    or if it cannot be written or is not a valid path; else None (a system error)."""
     name = next((os.fsdecode(name) for name in (error.filename, error.filename2)
                  if isinstance(name, (str, bytes, os.PathLike))), None)
-    found = unwritable(OSError(error.errno, error.strerror or str(error)), f"cannot write {name}" if name else
-                       "cannot write", "choose a destination you can write")
-    stopped = isinstance(found, RunStopped)
-    if stopped or (isinstance(found, TextPrefBenchError) and name is not None and _destination(args, Path(name))):
-        print(f"textprefbench: {'stopped' if stopped else 'error'}: {found}", file=sys.stderr)
-        return EXIT_STOPPED if stopped else EXIT_INPUT
-    print(f"textprefbench: system error: {error}; fix its cause and rerun the command", file=sys.stderr)
-    return EXIT_SYSTEM
+    where, reason = f" {name}" if name else "", error.strerror or str(error)
+    if error.errno in NO_SPACE:
+        return RunStopped(f"cannot write{where} ({reason}): free some space, then rerun the command to resume")
+    if name is None or (flag := _destination(args, Path(name))) is None:
+        return None
+    if error.filename2 is not None and error.errno in NO_HARD_LINKS:
+        return InputError(f"cannot make a hard link in {Path(name).parent} ({reason}): runs need a file system with "
+                          f"hard links; choose another {flag}")
+    if error.errno in NOT_WRITABLE | INVALID_PATH:
+        return InputError(f"cannot write{where} ({reason}): choose {'an' if flag[2] in 'aeiou' else 'a'} {flag} you "
+                          "can write")
+    return None
 
 
-def _destination(args: argparse.Namespace, path: Path) -> bool:
-    """Whether `path` is in a destination of the command, one of its parents, or a temporary file next to it."""
+def _destination(args: argparse.Namespace, path: Path) -> str | None:
+    """The option (--out, ...) of the destination of the command that `path` is in, is a parent of, or is a
+    temporary file next to; None if there is none."""
     path = Path(os.path.abspath(path))
     read_only = getattr(args, "read_only", ())
-    for value in (getattr(args, name, None) for name in DESTINATIONS if name not in read_only):
-        if isinstance(value, (str, os.PathLike)):
+    for name in DESTINATIONS:
+        if isinstance(value := getattr(args, name, None), (str, os.PathLike)) and name not in read_only:
             value = Path(os.path.abspath(value))
             if (path == value or value in path.parents or path in value.parents
                     or (path.parent == value.parent and path.name.startswith(f".{value.name}."))):
-                return True
-    return False
+                return "--" + name.replace("_", "-")
+    return None
 
 
 def end_if_calls_out(code: int) -> None:

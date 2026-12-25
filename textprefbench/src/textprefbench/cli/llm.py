@@ -2,21 +2,19 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
-import errno
 import functools
 import importlib.util
 import json
 import os
 import sys
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from textprefbench import fileio
-from textprefbench.cli import _common, data
-from textprefbench.errors import NO_SPACE, NOT_WRITABLE, Incomplete, InputError, RunStopped, counted, missing_extra
+from textprefbench.cli import _common, data, map_os_error
+from textprefbench.errors import Incomplete, InputError, counted, missing_extra
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -73,8 +71,7 @@ def run(args: argparse.Namespace) -> int | None:
                                 linked=linked, own_profiles=own)
 
     sent = "the items' original text and community reviews (--linked)" if linked else None
-    with out_errors(args.out):
-        names = _execute(args, bench, settings, task, linked=linked, own_profiles=own, sent=sent)
+    names = _execute(args, bench, settings, task, linked=linked, own_profiles=own, sent=sent)
     return 1 if names is None else None
 
 
@@ -89,69 +86,41 @@ def profile(args: argparse.Namespace) -> int | None:
         return profiles.profile_task(bench, dataset, args.split, max_users=args.max_users, shard=args.shard,
                                      max_prompt_tokens=settings.max_prompt_tokens, count=backend.prompt_tokens)
 
-    with out_errors(args.out):
-        names = _execute(args, bench, settings, task, sent="the users' own reviews (their profiler inputs)")
+    names = _execute(args, bench, settings, task, sent="the users' own reviews (their profiler inputs)")
     if names is None:
         return 1
-    exported, failed = [], False
-    for dataset in names:  # a dataset that cannot be exported does not keep the others from it
-        try:
-            with out_errors(args.out):
-                path = profiles.export(args.out, dataset, args.split, bench=bench)
-        except Incomplete as reason:
-            print(f"{dataset}: {reason}")
-            continue
-        except InputError as error:
-            print(f"textprefbench: error: {error}", file=sys.stderr)
-            failed = True
-            continue
-        exported.append(dataset)
-        summary = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
-        shortened = (f" ({summary['n_fitted']} of {counted(summary['n_users'], 'user')} from shortened profiler "
-                     "inputs)" if summary["n_fitted"] else "")
-        print(f"{dataset}: profiles in {path}{shortened}")
-    if exported:
+    found = {dataset: _export(args, bench, dataset) for dataset in names}  # one that fails keeps no other from it
+    if exported := [dataset for dataset, done in found.items() if done]:
         options = [f"--profiles {args.out}", f"--split {args.split}"]
         if exported != list(bench.datasets):  # name the datasets that have profiles
             options += [f"--dataset {dataset}" for dataset in exported]
         if args.max_users is not None:
             options.append(f"--max-users {args.max_users}")
         print(f"Score with them: textprefbench run {' '.join(options)} ...")
-    return 2 if failed else None  # the exit code of an InputError
+    return 2 if False in found.values() else None  # the exit code of an InputError
 
 
-# errno of os.link when no hard link can be made here (no support, another device, too many links)
-_NO_HARD_LINKS = {errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EMLINK}
+def _export(args: argparse.Namespace, bench: Benchmark, dataset: str) -> bool | None:
+    """Export the profiles of one dataset and say where: True; None if its run is incomplete; False after printing
+    an input error (also an --out that cannot be written, `map_os_error`)."""
+    from textprefbench.llm import profiles
 
-
-@contextlib.contextmanager
-def out_errors(out: Path) -> Iterator[None]:
-    """A full disk or quota anywhere as RunStopped (the saved work is kept and a rerun resumes), and an OSError of a
-    file under `out` that means an --out that cannot be used (no permission, read only, no hard links) as InputError.
-    Other OSErrors pass unchanged (exit 74)."""
     try:
-        yield
-    except BrokenPipeError:
-        raise
-    except OSError as error:
-        name = os.fsdecode(error.filename) if isinstance(error.filename, (str, bytes, os.PathLike)) else None
-        where, reason = f" {name}" if name else "", error.strerror or str(error)
-        if error.errno in NO_SPACE:
-            raise RunStopped(f"cannot write{where} ({reason}): free space or raise the quota, then rerun the command "
-                             "to resume") from error
-        if name is None or not _inside(Path(name), Path(out)):
-            raise
-        if error.filename2 is not None and error.errno in _NO_HARD_LINKS:
-            raise InputError(f"cannot make a hard link in {Path(name).parent} ({reason}): runs need a file system "
-                             "with hard links; choose another --out") from error
-        if error.errno in NOT_WRITABLE:
-            raise InputError(f"cannot write{where} ({reason}): choose an --out you can write") from error
-        raise
-
-
-def _inside(path: Path, folder: Path) -> bool:
-    path, folder = Path(os.path.abspath(path)), Path(os.path.abspath(folder))
-    return path == folder or folder in path.parents
+        try:
+            path = profiles.export(args.out, dataset, args.split, bench=bench)
+        except OSError as error:
+            raise map_os_error(args, error) or error
+    except Incomplete as reason:
+        print(f"{dataset}: {reason}")
+        return None
+    except InputError as error:
+        print(f"textprefbench: error: {error}", file=sys.stderr)
+        return False
+    summary = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+    shortened = (f" ({summary['n_fitted']} of {counted(summary['n_users'], 'user')} from shortened profiler "
+                 "inputs)" if summary["n_fitted"] else "")
+    print(f"{dataset}: profiles in {path}{shortened}")
+    return True
 
 
 def _start(args: argparse.Namespace, task: str) -> tuple[Benchmark, Settings]:
