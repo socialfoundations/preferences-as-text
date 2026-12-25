@@ -383,25 +383,29 @@ def test_build_dataset(four_users, tmp_path, monkeypatch):
     assert not (tmp_path / "other").exists()
 
 
+def read_table(out, layer: str, table: str, split: str) -> pd.DataFrame:
+    """A table of goodreads_test in the dataset directory `out` (layer core or review_text)."""
+    return pq.read_table(out / f"data/{layer}/goodreads_test/{table}/{split}.parquet").to_pandas()
+
+
 def test_build_dataset_users_with_candidates(four_users, tmp_path):
     """With fewer users drawn than the split holds, the candidate, history and profile tables cover the drawn users
     only; the profiler inputs cover the users the paper profiled."""
     split, _ = split_and_state(four_users)
     out = protocol.build_dataset(four_users, "goodreads_test", tmp_path / "data", split_config=CONFIG,
                                  candidate_config=protocol.CandidateConfig(n_users=1))
-    root = out / "data/core/goodreads_test"
     used = set()
     for which in ("train", "test"):
-        drawn = pq.read_table(root / f"candidates/{which}.parquet").to_pandas()
+        drawn = read_table(out, "core", "candidates", which)
         users = drawn["user_id"].unique().tolist()
         assert len(users) == 1
-        history = pq.read_table(root / f"history/{which}.parquet").to_pandas()
+        history = read_table(out, "core", "history", which)
         assert set(history["user_id"]) == set(users)
-        assert set(pq.read_table(root / f"profile_interactions/{which}.parquet").to_pandas()["user_id"]) == set(users)
-        inputs = pq.read_table(out / f"data/review_text/goodreads_test/profiler_inputs/{which}.parquet").to_pandas()
+        assert set(read_table(out, "core", "profile_interactions", which)["user_id"]) == set(users)
+        inputs = read_table(out, "review_text", "profiler_inputs", which)
         assert inputs["user_id"].tolist() == split.users(which).tolist()  # the profiled users: all of the split
         used |= set(drawn["item_id"]) | set(history["item_id"])
-    assert set(pq.read_table(root / "items/items.parquet").to_pandas()["item_id"]) == used
+    assert set(read_table(out, "core", "items", "items")["item_id"]) == used
 
 
 @pytest.fixture
@@ -443,12 +447,11 @@ def test_build_dataset_profiler_inputs_of_the_profiled_users(sixteen, tmp_path):
                                    candidate_config=candidates, n_profile_users=3, with_profiles=profiled)
     for which in ("train", "test"):
         assert len(split.users(which)) > 3
-        inputs = [pq.read_table(out / f"data/review_text/goodreads_test/profiler_inputs/{which}.parquet").to_pandas()
-                  for out in (first, again)]
+        inputs = [read_table(out, "review_text", "profiler_inputs", which) for out in (first, again)]
         users = split.users(which)
         assert inputs[0]["user_id"].tolist() == users[users.isin(profiled[which])].tolist()
         assert inputs[0].equals(inputs[1])
-        drawn = pq.read_table(again / f"data/core/goodreads_test/candidates/{which}.parquet").to_pandas()
+        drawn = read_table(again, "core", "candidates", which)
         assert drawn.to_dict("list") == draw(sixteen, split, state, which, with_profiles=profiled[which],
                                              config={"n_positives": None, "n_users": 2}).to_dict("list")
         assert set(drawn["user_id"]) <= set(profiled[which])
@@ -473,13 +476,11 @@ def test_build_dataset_drawn_after_cap(pooled, tmp_path):
     after_split = rng.get_state()
     protocol.train_cap(pooled, split, config, **cap, rng=rng)
     expected = protocol.draw_candidates(pooled, split, "train", protocol.CandidateConfig(), rng)
-    written = pq.read_table(out / "data/core/goodreads_test/candidates/train.parquet").to_pandas()
-    assert written.to_dict("list") == expected.to_dict("list")
+    assert read_table(out, "core", "candidates", "train").to_dict("list") == expected.to_dict("list")
     assert not expected.equals(protocol.draw_candidates(pooled, split, "train", protocol.CandidateConfig(),
                                                         restored(after_split)))
     test = protocol.draw_candidates(pooled, split, "test", protocol.CandidateConfig(), restored(after_split))
-    written = pq.read_table(out / "data/core/goodreads_test/candidates/test.parquet").to_pandas()
-    assert written.to_dict("list") == test.to_dict("list")
+    assert read_table(out, "core", "candidates", "test").to_dict("list") == test.to_dict("list")
 
 
 # --- statistics -------------------------------------------------------------------------------------------------------
