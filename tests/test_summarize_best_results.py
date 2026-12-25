@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from llms_for_md.utils.user_wise_metrics import selected_models_dirname
 from summarize_best_results import (
     _annotate_results,
     _apply_config_filters,
@@ -35,6 +36,7 @@ from summarize_best_results import (
     collect_metrics,
     compute_stratified_auc,
     detect_eval_split,
+    drop_other_candidate_sets,
     find_best_results,
     format_csv,
     format_markdown,
@@ -44,6 +46,9 @@ from summarize_best_results import (
     get_model_type_key,
     parse_config_filters,
 )
+
+CF, SUPTAB = "CollaborativeFilteringClassifier", "SupervisedTabularClassifier"
+SUPTAB_KEY = "Supervised Tabular (diagonal)"
 
 
 def _make_eval_stats(class_name, split, auc, extra_cd=None, prefix="2026-01-01", *, db_hash="abc123",
@@ -61,20 +66,18 @@ def _make_eval_stats(class_name, split, auc, extra_cd=None, prefix="2026-01-01",
     }
 
 
-def _make_suptab_eval_stats(split, auc, scoring="diagonal", vocab=100, C=0.1, hidden=None, train_path="train_5x.pkl",
-                            prefix="2026-01-01"):
-    """A SupervisedTabularClassifier eval_stats dict."""
-    return _make_eval_stats("SupervisedTabularClassifier", split, auc, {
-        "scoring_function": scoring, "vocabulary_size": vocab, "regularization_C": C,
-        "hidden_layer_sizes": [64] if hidden is None else hidden, "train_pairs": f"/fake/{train_path}",
-        "learning_rate_init": 0.001, "alpha": 0.0001, "max_iter": None, "bilinear_rank": None,
-        "feature_encoding": "binary", "use_idf_weighting": False, "normalize_features": False,
+def suptab(split, auc, train, vocab=100, prefix="2026-01-01"):
+    """A SupervisedTabularClassifier (diagonal) eval_stats dict trained on the pairs file `train`."""
+    return _make_eval_stats(SUPTAB, split, auc, {
+        "scoring_function": "diagonal", "vocabulary_size": vocab, "regularization_C": 0.1, "hidden_layer_sizes": [64],
+        "train_pairs": f"/fake/{train}", "learning_rate_init": 0.001, "alpha": 0.0001, "max_iter": None,
+        "bilinear_rank": None, "feature_encoding": "binary", "use_idf_weighting": False, "normalize_features": False,
         "standardize_features": False}, prefix)
 
 
-def _make_result_with_db(split, db_hash, auc=0.70, class_name="RandomClassifier", prefix="2026-03-01", n_samples=100):
-    return _make_eval_stats(class_name, split, auc, prefix=prefix, db_hash=db_hash, users="users123",
-                            n_samples=n_samples)
+def best_row(results):
+    """The diagonal Supervised Tabular row of `find_best_results`."""
+    return [r for r in find_best_results(results, metric="user_wise_auc") if r["model_type_key"] == SUPTAB_KEY][0]
 
 
 def _make_annotated_entry(class_name, extra_cd=None, split="validation", metric_value=0.8):
@@ -309,1233 +312,490 @@ def test_user_auc(labels, scores, expected):
 
 
 def test_results_of_other_candidate_sets_are_left_out(capsys):
-    from summarize_best_results import drop_other_candidate_sets
-
     paper, other = _make_eval_stats("RandomClassifier", "test", 0.5), _make_eval_stats("RandomClassifier", "test", 0.6)
     other["data_details"]["candidate_set"] = "Q"
     assert drop_other_candidate_sets([paper, other]) == [paper]
     assert "skipping 1 results of other candidate sets" in capsys.readouterr().err
 
 
-class TestParseConfigFilters:
-    def test_cli_positive(self):
-        result = parse_config_filters(
-            cli_filters=["CollaborativeFilteringClassifier:model_kwargs.alpha=1.0"],
-        )
-        assert result == {
-            "CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("=", 1.0)},
-        }
-
-    def test_cli_negative(self):
-        result = parse_config_filters(
-            cli_filters=["CollaborativeFilteringClassifier:model_kwargs.alpha!=1.0"],
-        )
-        assert result == {
-            "CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("!=", 1.0)},
-        }
-
-    def test_cli_multiple_same_class(self):
-        result = parse_config_filters(cli_filters=[
-            "SupervisedTabularClassifier:scoring_function=bilinear",
-            "SupervisedTabularClassifier:bilinear_rank=64",
-        ])
-        assert result == {
-            "SupervisedTabularClassifier": {
-                "scoring_function": ("=", "bilinear"),
-                "bilinear_rank": ("=", 64),
-            },
-        }
-
-    def test_cli_mixed_positive_negative(self):
-        result = parse_config_filters(cli_filters=[
-            "CollaborativeFilteringClassifier:model_kwargs.alpha=1.0",
-            "CollaborativeFilteringClassifier:model_kwargs.factors!=32",
-        ])
-        cf = result["CollaborativeFilteringClassifier"]
-        assert cf["model_kwargs.alpha"] == ("=", 1.0)
-        assert cf["model_kwargs.factors"] == ("!=", 32)
-
-    def test_cli_multiple_classes(self):
-        result = parse_config_filters(cli_filters=[
-            "CollaborativeFilteringClassifier:model_kwargs.alpha=1.0",
-            "SupervisedTabularClassifier:scoring_function!=diagonal",
-        ])
-        assert "CollaborativeFilteringClassifier" in result
-        assert "SupervisedTabularClassifier" in result
-        assert result["SupervisedTabularClassifier"]["scoring_function"] == ("!=", "diagonal")
-
-    def test_file_positive(self, tmp_path):
-        filter_file = tmp_path / "filters.json"
-        filter_file.write_text(json.dumps({
-            "CollaborativeFilteringClassifier": {"model_kwargs.alpha": 1.0},
-        }))
-        result = parse_config_filters(filter_file=str(filter_file))
-        assert result == {
-            "CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("=", 1.0)},
-        }
-
-    def test_file_negative(self, tmp_path):
-        filter_file = tmp_path / "filters.json"
-        filter_file.write_text(json.dumps({
-            "CollaborativeFilteringClassifier": {"model_kwargs.alpha": {"!=": 1.0}},
-        }))
-        result = parse_config_filters(filter_file=str(filter_file))
-        assert result == {
-            "CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("!=", 1.0)},
-        }
-
-    def test_cli_overrides_file(self, tmp_path):
-        filter_file = tmp_path / "filters.json"
-        filter_file.write_text(json.dumps({
-            "CollaborativeFilteringClassifier": {"model_kwargs.alpha": 1.0},
-        }))
-        result = parse_config_filters(
-            cli_filters=["CollaborativeFilteringClassifier:model_kwargs.alpha=2.0"],
-            filter_file=str(filter_file),
-        )
-        assert result["CollaborativeFilteringClassifier"]["model_kwargs.alpha"] == ("=", 2.0)
-
-    def test_cli_and_file_merge(self, tmp_path):
-        filter_file = tmp_path / "filters.json"
-        filter_file.write_text(json.dumps({
-            "CollaborativeFilteringClassifier": {"model_kwargs.alpha": 1.0},
-        }))
-        result = parse_config_filters(
-            cli_filters=["SupervisedTabularClassifier:scoring_function=bilinear"],
-            filter_file=str(filter_file),
-        )
-        assert "CollaborativeFilteringClassifier" in result
-        assert "SupervisedTabularClassifier" in result
-
-    def test_empty_inputs(self):
-        assert parse_config_filters() == {}
-        assert parse_config_filters(cli_filters=[], filter_file=None) == {}
-
-    def test_error_missing_colon(self):
-        with pytest.raises(ValueError, match="expected CLASS_NAME"):
-            parse_config_filters(cli_filters=["bad_format"])
-
-    def test_error_missing_equals(self):
-        with pytest.raises(ValueError, match="expected field=value"):
-            parse_config_filters(cli_filters=["Cls:no_equals"])
-
-    def test_error_file_not_object(self, tmp_path):
-        filter_file = tmp_path / "bad.json"
-        filter_file.write_text(json.dumps([1, 2, 3]))
-        with pytest.raises(ValueError, match="must be a JSON object"):
-            parse_config_filters(filter_file=str(filter_file))
-
-    def test_error_file_value_not_object(self, tmp_path):
-        filter_file = tmp_path / "bad.json"
-        filter_file.write_text(json.dumps({"Cls": "not_a_dict"}))
-        with pytest.raises(ValueError, match="must be an object"):
-            parse_config_filters(filter_file=str(filter_file))
+ALPHA_1 = ("model_kwargs.alpha", ("=", 1.0))
 
 
-class TestApplyConfigFilters:
-    def test_unmentioned_classes_pass_through(self):
-        entries = [
-            _make_annotated_entry("RandomClassifier"),
-            _make_annotated_entry("CollaborativeFilteringClassifier",
-                                  {"model_kwargs": {"alpha": 1.0}}),
-        ]
-        filters = {"SupervisedTabularClassifier": {"scoring_function": ("=", "bilinear")}}
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 2
-
-    def test_positive_matching_kept(self):
-        entries = [
-            _make_annotated_entry("CollaborativeFilteringClassifier",
-                                  {"model_kwargs": {"alpha": 1.0}}),
-        ]
-        filters = {"CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("=", 1.0)}}
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 1
-
-    def test_positive_non_matching_dropped(self):
-        entries = [
-            _make_annotated_entry("CollaborativeFilteringClassifier",
-                                  {"model_kwargs": {"alpha": 2.0}}),
-        ]
-        filters = {"CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("=", 1.0)}}
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 0
-
-    def test_negative_matching_dropped(self):
-        """!= filter: entries matching the value are excluded."""
-        entries = [
-            _make_annotated_entry("CollaborativeFilteringClassifier",
-                                  {"model_kwargs": {"alpha": 1.0}}),
-            _make_annotated_entry("CollaborativeFilteringClassifier",
-                                  {"model_kwargs": {"alpha": 2.0}}),
-        ]
-        filters = {"CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("!=", 1.0)}}
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 1
-        cd = result[0]["result"]["classifier_details"]
-        assert cd["model_kwargs"]["alpha"] == 2.0
-
-    def test_negative_non_matching_kept(self):
-        """!= filter: entries NOT matching the value are kept."""
-        entries = [
-            _make_annotated_entry("SupervisedTabularClassifier",
-                                  {"scoring_function": "bilinear"}),
-        ]
-        filters = {"SupervisedTabularClassifier": {"scoring_function": ("!=", "diagonal")}}
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 1
-
-    def test_negative_missing_field_kept(self):
-        """!= filter: entries where the field is missing are kept (can't match)."""
-        entries = [
-            _make_annotated_entry("CollaborativeFilteringClassifier",
-                                  {"model_kwargs": {}}),
-        ]
-        filters = {"CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("!=", 1.0)}}
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 1
-
-    def test_absent_sentinel_keeps_only_field_absent(self):
-        """field=__absent__ keeps full-train CF runs (no n_train_interactions)."""
-        entries = [
-            _make_annotated_entry("CollaborativeFilteringClassifier",
-                                  {"n_train_interactions": 1000000}),
-            _make_annotated_entry("CollaborativeFilteringClassifier", {}),  # full-train
-        ]
-        filters = {
-            "CollaborativeFilteringClassifier": {
-                "n_train_interactions": ("=", "__absent__"),
-            },
-        }
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 1
-        assert "n_train_interactions" not in result[0]["result"]["classifier_details"]
-
-    def test_absent_sentinel_negated_keeps_only_field_present(self):
-        """field!=__absent__ keeps only entries that have the field."""
-        entries = [
-            _make_annotated_entry("CollaborativeFilteringClassifier",
-                                  {"n_train_interactions": 1000000}),
-            _make_annotated_entry("CollaborativeFilteringClassifier", {}),  # full-train
-        ]
-        filters = {
-            "CollaborativeFilteringClassifier": {
-                "n_train_interactions": ("!=", "__absent__"),
-            },
-        }
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 1
-        assert result[0]["result"]["classifier_details"]["n_train_interactions"] == 1000000
-
-    def test_absent_sentinel_end_to_end_from_cli(self):
-        """parse_config_filters preserves __absent__ for the absence check."""
-        filters = parse_config_filters(cli_filters=[
-            "CollaborativeFilteringClassifier:n_train_interactions=__absent__",
-        ])
-        entries = [
-            _make_annotated_entry("CollaborativeFilteringClassifier",
-                                  {"n_train_interactions": 3000000}),
-            _make_annotated_entry("CollaborativeFilteringClassifier", {}),  # full-train
-        ]
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 1
-        assert "n_train_interactions" not in result[0]["result"]["classifier_details"]
-
-    def test_and_semantics_positive(self):
-        entries = [
-            _make_annotated_entry("SupervisedTabularClassifier", {
-                "scoring_function": "bilinear",
-                "bilinear_rank": 32,
-            }),
-            _make_annotated_entry("SupervisedTabularClassifier", {
-                "scoring_function": "bilinear",
-                "bilinear_rank": 64,
-            }),
-        ]
-        filters = {
-            "SupervisedTabularClassifier": {
-                "scoring_function": ("=", "bilinear"),
-                "bilinear_rank": ("=", 64),
-            },
-        }
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 1
-        assert result[0]["result"]["classifier_details"]["bilinear_rank"] == 64
-
-    def test_and_semantics_mixed(self):
-        """Positive + negative constraints AND'd together."""
-        entries = [
-            _make_annotated_entry("SupervisedTabularClassifier", {
-                "scoring_function": "bilinear",
-                "bilinear_rank": 32,
-            }),
-            _make_annotated_entry("SupervisedTabularClassifier", {
-                "scoring_function": "bilinear",
-                "bilinear_rank": 64,
-            }),
-            _make_annotated_entry("SupervisedTabularClassifier", {
-                "scoring_function": "diagonal",
-                "bilinear_rank": None,
-            }),
-        ]
-        filters = {
-            "SupervisedTabularClassifier": {
-                "scoring_function": ("=", "bilinear"),   # keep bilinear
-                "bilinear_rank": ("!=", 32),              # exclude rank=32
-            },
-        }
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 1
-        cd = result[0]["result"]["classifier_details"]
-        assert cd["scoring_function"] == "bilinear"
-        assert cd["bilinear_rank"] == 64
-
-    def test_nested_dot_fields(self):
-        entries = [
-            _make_annotated_entry("CollaborativeFilteringClassifier",
-                                  {"model_kwargs": {"alpha": 1.0, "factors": 64}}),
-            _make_annotated_entry("CollaborativeFilteringClassifier",
-                                  {"model_kwargs": {"alpha": 2.0, "factors": 64}}),
-        ]
-        filters = {"CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("=", 1.0)}}
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 1
-
-    def test_empty_filters_noop(self):
-        entries = [
-            _make_annotated_entry("RandomClassifier"),
-            _make_annotated_entry("CollaborativeFilteringClassifier"),
-        ]
-        result = _apply_config_filters(entries, {})
-        assert len(result) == 2
-
-    def test_all_filtered_warning(self, capsys):
-        entries = [
-            _make_annotated_entry("CollaborativeFilteringClassifier",
-                                  {"model_kwargs": {"alpha": 2.0}}),
-        ]
-        filters = {"CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("=", 999.0)}}
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 0
-        captured = capsys.readouterr()
-        assert "removed ALL results" in captured.err
-
-    def test_int_float_tolerance(self):
-        entries = [
-            _make_annotated_entry("CollaborativeFilteringClassifier",
-                                  {"model_kwargs": {"alpha": 1}}),
-        ]
-        filters = {"CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("=", 1.0)}}
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 1
-
-    def test_positive_missing_field_does_not_match(self):
-        entries = [
-            _make_annotated_entry("CollaborativeFilteringClassifier",
-                                  {"model_kwargs": {}}),
-        ]
-        filters = {"CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("=", 1.0)}}
-        result = _apply_config_filters(entries, filters)
-        assert len(result) == 0
+@pytest.mark.parametrize("cli, expected", [
+    pytest.param([f"{CF}:model_kwargs.alpha=1.0"], {CF: dict([ALPHA_1])}, id="cli_positive"),
+    pytest.param([f"{CF}:model_kwargs.alpha!=1.0"], {CF: {"model_kwargs.alpha": ("!=", 1.0)}}, id="cli_negative"),
+    pytest.param([f"{SUPTAB}:scoring_function=bilinear", f"{SUPTAB}:bilinear_rank=64"],
+                 {SUPTAB: {"scoring_function": ("=", "bilinear"), "bilinear_rank": ("=", 64)}},
+                 id="cli_multiple_same_class"),
+    pytest.param([f"{CF}:model_kwargs.alpha=1.0", f"{CF}:model_kwargs.factors!=32"],
+                 {CF: {"model_kwargs.alpha": ("=", 1.0), "model_kwargs.factors": ("!=", 32)}},
+                 id="cli_mixed_positive_negative"),
+    pytest.param([f"{CF}:model_kwargs.alpha=1.0", f"{SUPTAB}:scoring_function!=diagonal"],
+                 {CF: dict([ALPHA_1]), SUPTAB: {"scoring_function": ("!=", "diagonal")}}, id="cli_multiple_classes"),
+])
+def test_parse_config_filters_cli(cli, expected):
+    assert parse_config_filters(cli_filters=cli) == expected
 
 
-class TestFindBestResultsWithFilters:
-    def test_positive_filter_narrows_cf_configs(self):
-        results = [
-            _make_eval_stats(
-                "CollaborativeFilteringClassifier", "validation", 0.70,
-                extra_cd={"model_kwargs": {"alpha": 1.0, "factors": 32}},
-            ),
-            _make_eval_stats(
-                "CollaborativeFilteringClassifier", "validation", 0.80,
-                extra_cd={"model_kwargs": {"alpha": 2.0, "factors": 32}},
-            ),
-            _make_eval_stats(
-                "CollaborativeFilteringClassifier", "validation", 0.60,
-                extra_cd={"model_kwargs": {"alpha": 1.0, "factors": 64}},
-            ),
-        ]
-        # Without filter: best is alpha=2.0 (AUC 0.80)
-        rows_unfiltered = find_best_results(results, metric="user_wise_auc")
-        assert len(rows_unfiltered) == 1
-        assert rows_unfiltered[0]["val_metrics"]["user_wise_auc"] == 0.80
-
-        # With positive filter: only alpha=1.0 kept, best is AUC 0.70
-        filters = {"CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("=", 1.0)}}
-        rows_filtered = find_best_results(
-            results, metric="user_wise_auc", config_filters=filters,
-        )
-        assert len(rows_filtered) == 1
-        assert rows_filtered[0]["val_metrics"]["user_wise_auc"] == 0.70
-
-    def test_negative_filter_excludes_cf_configs(self):
-        results = [
-            _make_eval_stats(
-                "CollaborativeFilteringClassifier", "validation", 0.70,
-                extra_cd={"model_kwargs": {"alpha": 1.0, "factors": 32}},
-            ),
-            _make_eval_stats(
-                "CollaborativeFilteringClassifier", "validation", 0.80,
-                extra_cd={"model_kwargs": {"alpha": 2.0, "factors": 32}},
-            ),
-            _make_eval_stats(
-                "CollaborativeFilteringClassifier", "validation", 0.60,
-                extra_cd={"model_kwargs": {"alpha": 1.0, "factors": 64}},
-            ),
-        ]
-        # Exclude alpha=2.0: only alpha=1.0 configs remain, best is AUC 0.70
-        filters = {"CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("!=", 2.0)}}
-        rows = find_best_results(
-            results, metric="user_wise_auc", config_filters=filters,
-        )
-        assert len(rows) == 1
-        assert rows[0]["val_metrics"]["user_wise_auc"] == 0.70
-
-    def test_filter_does_not_affect_other_classes(self):
-        results = [
-            _make_eval_stats("RandomClassifier", "validation", 0.50),
-            _make_eval_stats(
-                "CollaborativeFilteringClassifier", "validation", 0.80,
-                extra_cd={"model_kwargs": {"alpha": 2.0, "factors": 32}},
-            ),
-        ]
-        filters = {"CollaborativeFilteringClassifier": {"model_kwargs.alpha": ("=", 999.0)}}
-        rows = find_best_results(
-            results, metric="user_wise_auc", config_filters=filters,
-        )
-        assert len(rows) == 1
-        assert rows[0]["model_type_key"] == "Random"
-
-    def test_no_filters_is_noop(self):
-        results = [
-            _make_eval_stats("RandomClassifier", "validation", 0.50),
-        ]
-        rows_none = find_best_results(results, metric="user_wise_auc", config_filters=None)
-        rows_empty = find_best_results(results, metric="user_wise_auc", config_filters={})
-        assert len(rows_none) == len(rows_empty) == 1
+@pytest.mark.parametrize("content, cli, expected", [
+    pytest.param({CF: {"model_kwargs.alpha": 1.0}}, None, {CF: dict([ALPHA_1])}, id="file_positive"),
+    pytest.param({CF: {"model_kwargs.alpha": {"!=": 1.0}}}, None, {CF: {"model_kwargs.alpha": ("!=", 1.0)}},
+                 id="file_negative"),
+    pytest.param({CF: {"model_kwargs.alpha": 1.0}}, [f"{CF}:model_kwargs.alpha=2.0"],
+                 {CF: {"model_kwargs.alpha": ("=", 2.0)}}, id="cli_overrides_file"),
+    pytest.param({CF: {"model_kwargs.alpha": 1.0}}, [f"{SUPTAB}:scoring_function=bilinear"],
+                 {CF: dict([ALPHA_1]), SUPTAB: {"scoring_function": ("=", "bilinear")}}, id="cli_and_file_merge"),
+])
+def test_parse_config_filters_file(tmp_path, content, cli, expected):
+    (tmp_path / "filters.json").write_text(json.dumps(content))
+    assert parse_config_filters(cli_filters=cli, filter_file=str(tmp_path / "filters.json")) == expected
 
 
-class TestCfAblationNTrainUsers:
-    """CF runs with different data_details.n_train_users are treated as
-    distinct configs (same model_type_key, different fingerprints).
-    Runs without n_train_users keep the plain description and coexist."""
+@pytest.mark.parametrize("cli, content, match", [
+    pytest.param(["bad_format"], None, "expected CLASS_NAME", id="error_missing_colon"),
+    pytest.param(["Cls:no_equals"], None, "expected field=value", id="error_missing_equals"),
+    pytest.param(None, [1, 2, 3], "must be a JSON object", id="error_file_not_object"),
+    pytest.param(None, {"Cls": "not_a_dict"}, "must be an object", id="error_file_value_not_object"),
+])
+def test_parse_config_filters_errors(tmp_path, cli, content, match):
+    (tmp_path / "bad.json").write_text(json.dumps(content))
+    with pytest.raises(ValueError, match=match):
+        parse_config_filters(cli_filters=cli, filter_file=None if content is None else str(tmp_path / "bad.json"))
 
-    @staticmethod
-    def _cf_stats(auc, alpha, factors, n_train_users=None, prefix="2026-01-01"):
-        stats = _make_eval_stats(
-            "CollaborativeFilteringClassifier", "validation", auc,
-            extra_cd={"model_kwargs": {"alpha": alpha, "factors": factors}},
-            prefix=prefix,
-        )
+
+def test_parse_config_filters_empty_inputs():
+    assert parse_config_filters() == {}
+    assert parse_config_filters(cli_filters=[], filter_file=None) == {}
+
+
+def _rank(rank, scoring="bilinear"):
+    return (SUPTAB, {"scoring_function": scoring, "bilinear_rank": rank})
+
+
+def _alpha(alpha, **kwargs):
+    return (CF, {"model_kwargs": {"alpha": alpha, **kwargs}})
+
+
+@pytest.mark.parametrize("entries, filters, kept", [
+    pytest.param([("RandomClassifier", None), _alpha(1.0)], {SUPTAB: {"scoring_function": ("=", "bilinear")}}, [0, 1],
+                 id="unmentioned_classes_pass_through"),
+    pytest.param([_alpha(1.0)], {CF: dict([ALPHA_1])}, [0], id="positive_matching_kept"),
+    pytest.param([_alpha(2.0)], {CF: dict([ALPHA_1])}, [], id="positive_non_matching_dropped"),
+    pytest.param([_alpha(1.0), _alpha(2.0)], {CF: {"model_kwargs.alpha": ("!=", 1.0)}}, [1],
+                 id="negative_matching_dropped"),
+    pytest.param([(SUPTAB, {"scoring_function": "bilinear"})], {SUPTAB: {"scoring_function": ("!=", "diagonal")}}, [0],
+                 id="negative_non_matching_kept"),
+    # a missing field cannot match, so != keeps it and = drops it
+    pytest.param([(CF, {"model_kwargs": {}})], {CF: {"model_kwargs.alpha": ("!=", 1.0)}}, [0],
+                 id="negative_missing_field_kept"),
+    pytest.param([(CF, {"model_kwargs": {}})], {CF: dict([ALPHA_1])}, [], id="positive_missing_field_does_not_match"),
+    # field=__absent__ keeps the full-train CF runs (no n_train_interactions); != keeps only those with the field
+    pytest.param([(CF, {"n_train_interactions": 1000000}), (CF, {})],
+                 {CF: {"n_train_interactions": ("=", "__absent__")}}, [1],
+                 id="absent_sentinel_keeps_only_field_absent"),
+    pytest.param([(CF, {"n_train_interactions": 1000000}), (CF, {})],
+                 {CF: {"n_train_interactions": ("!=", "__absent__")}}, [0],
+                 id="absent_sentinel_negated_keeps_only_field_present"),
+    pytest.param([_rank(32), _rank(64)], {SUPTAB: {"scoring_function": ("=", "bilinear"), "bilinear_rank": ("=", 64)}},
+                 [1], id="and_semantics_positive"),
+    pytest.param([_rank(32), _rank(64), _rank(None, "diagonal")],
+                 {SUPTAB: {"scoring_function": ("=", "bilinear"), "bilinear_rank": ("!=", 32)}}, [1],
+                 id="and_semantics_mixed"),
+    pytest.param([_alpha(1.0, factors=64), _alpha(2.0, factors=64)], {CF: dict([ALPHA_1])}, [0],
+                 id="nested_dot_fields"),
+    pytest.param([("RandomClassifier", None), (CF, None)], {}, [0, 1], id="empty_filters_noop"),
+    pytest.param([_alpha(1)], {CF: dict([ALPHA_1])}, [0], id="int_float_tolerance"),
+])
+def test_apply_config_filters(entries, filters, kept):
+    entries = [_make_annotated_entry(class_name, cd) for class_name, cd in entries]
+    result = _apply_config_filters(entries, filters)
+    assert [next(i for i, entry in enumerate(entries) if entry is r) for r in result] == kept
+
+
+def test_absent_sentinel_end_to_end_from_cli():
+    """parse_config_filters keeps __absent__ for the absence check."""
+    filters = parse_config_filters(cli_filters=[f"{CF}:n_train_interactions=__absent__"])
+    entries = [_make_annotated_entry(CF, {"n_train_interactions": 3000000}), _make_annotated_entry(CF, {})]
+    assert _apply_config_filters(entries, filters) == [entries[1]]
+
+
+def test_all_filtered_warning(capsys):
+    entries = [_make_annotated_entry(*_alpha(2.0))]
+    assert _apply_config_filters(entries, {CF: {"model_kwargs.alpha": ("=", 999.0)}}) == []
+    assert "removed ALL results" in capsys.readouterr().err
+
+
+def _cf_results():
+    return [_make_eval_stats(CF, "validation", auc, {"model_kwargs": {"alpha": alpha, "factors": factors}})
+            for auc, alpha, factors in ((0.70, 1.0, 32), (0.80, 2.0, 32), (0.60, 1.0, 64))]
+
+
+@pytest.mark.parametrize("filters, auc, n_configs, description", [
+    pytest.param({CF: dict([ALPHA_1])}, 0.70, 2, "alpha=1.0", id="positive_filter_narrows_cf_configs"),
+    pytest.param({CF: {"model_kwargs.alpha": ("!=", 2.0)}}, 0.70, 2, "alpha=1.0",
+                 id="negative_filter_excludes_cf_configs"),
+    pytest.param(None, 0.80, 3, "alpha=2.0", id="no_filters_is_noop-none"),
+    pytest.param({}, 0.80, 3, "alpha=2.0", id="no_filters_is_noop-empty"),
+])
+def test_find_best_results_with_filters(filters, auc, n_configs, description):
+    rows = find_best_results(_cf_results(), metric="user_wise_auc", config_filters=filters)
+    assert [(r["val_metrics"]["user_wise_auc"], r["n_configs"]) for r in rows] == [(auc, n_configs)]
+    assert description in rows[0]["config_description"]
+
+
+def test_filter_does_not_affect_other_classes():
+    results = [_make_eval_stats("RandomClassifier", "validation", 0.50), _cf_results()[1]]
+    rows = find_best_results(results, metric="user_wise_auc", config_filters={CF: {"model_kwargs.alpha": ("=", 999.0)}})
+    assert [r["model_type_key"] for r in rows] == ["Random"]
+
+
+def _cf_ablation(*runs):
+    """CF runs of (AUC, data_details.n_train_users or None) with the same hyperparameters."""
+    results = []
+    for auc, n_train_users in runs:
+        results.append(_make_eval_stats(CF, "validation", auc, {"model_kwargs": {"alpha": 1.0, "factors": 32}}))
         if n_train_users is not None:
-            stats["data_details"]["n_train_users"] = n_train_users
-        return stats
-
-    def test_different_n_train_users_are_not_deduped(self):
-        # Same CF hyperparameters, different n_train_users -> distinct configs.
-        results = [
-            self._cf_stats(0.65, alpha=1.0, factors=32, n_train_users=3000),
-            self._cf_stats(0.75, alpha=1.0, factors=32, n_train_users=30000),
-            self._cf_stats(0.85, alpha=1.0, factors=32, n_train_users=300000),
-        ]
-        rows = find_best_results(results, metric="user_wise_auc")
-        assert len(rows) == 1
-        # All 3 ablation variants counted separately (not collapsed by dedup).
-        assert rows[0]["n_configs"] == 3
-        # Winner across variants is the largest train set.
-        assert rows[0]["val_metrics"]["user_wise_auc"] == 0.85
-        assert "train=300000" in rows[0]["config_description"]
-
-    def test_config_filter_selects_specific_n(self):
-        results = [
-            self._cf_stats(0.65, alpha=1.0, factors=32, n_train_users=3000),
-            self._cf_stats(0.75, alpha=1.0, factors=32, n_train_users=30000),
-            self._cf_stats(0.85, alpha=1.0, factors=32, n_train_users=300000),
-        ]
-        filters = {
-            "CollaborativeFilteringClassifier": {"n_train_users": ("=", 3000)},
-        }
-        rows = find_best_results(
-            results, metric="user_wise_auc", config_filters=filters,
-        )
-        assert len(rows) == 1
-        assert rows[0]["val_metrics"]["user_wise_auc"] == 0.65
-        assert rows[0]["n_configs"] == 1
-        assert "train=3000" in rows[0]["config_description"]
-
-    def test_cf_run_without_n_train_users_coexists(self):
-        # A full-train CF run (pre-ablation) alongside an ablation run at 3k.
-        # The run without n_train_users must keep its plain description and fingerprint.
-        results = [
-            self._cf_stats(0.85, alpha=1.0, factors=32, n_train_users=None),
-            self._cf_stats(0.65, alpha=1.0, factors=32, n_train_users=3000),
-        ]
-        rows = find_best_results(results, metric="user_wise_auc")
-        assert len(rows) == 1
-        assert rows[0]["n_configs"] == 2
-        # The run without n_train_users wins (higher AUC) -> description has no train= segment.
-        assert rows[0]["val_metrics"]["user_wise_auc"] == 0.85
-        assert "train=" not in rows[0]["config_description"]
+            results[-1]["data_details"]["n_train_users"] = n_train_users
+    return results
 
 
-class TestValTestMatching:
-    """Test val→test config matching via find_best_results."""
+ABLATION = ((0.65, 3000), (0.75, 30000), (0.85, 300000))
 
-    def test_exact_match(self):
-        """Val and test with identical config fingerprint match directly."""
-        results = [
-            _make_suptab_eval_stats("validation", 0.70, vocab=100, train_path="train_5x.pkl"),
-            _make_suptab_eval_stats("test", 0.65, vocab=100, train_path="train_5x.pkl"),
-        ]
-        rows = find_best_results(results, metric="user_wise_auc")
-        row = [r for r in rows if "diagonal" in r["model_type_key"]][0]
-        assert row["val_metrics"]["user_wise_auc"] == 0.70
-        assert row["test_metrics"]["user_wise_auc"] == 0.65
-        assert row["selected_on"] == "validation"
 
-    def test_cross_split_vocab_normalization(self):
-        """Different vocab sizes (unclustered) still match via cross-split FP."""
-        results = [
-            _make_suptab_eval_stats("validation", 0.70, vocab=9393, train_path="train_5x_profile-only.pkl"),
-            _make_suptab_eval_stats("test", 0.65, vocab=7159, train_path="train_5x.pkl"),
-        ]
-        rows = find_best_results(results, metric="user_wise_auc")
-        row = [r for r in rows if "diagonal" in r["model_type_key"]][0]
-        assert row["val_metrics"]["user_wise_auc"] == 0.70
-        assert row["test_metrics"]["user_wise_auc"] == 0.65
+@pytest.mark.parametrize("filters, auc, n_configs, description", [
+    # different n_train_users are distinct configs, not collapsed by the dedup; the largest train set wins
+    pytest.param(None, 0.85, 3, "train=300000", id="different_n_train_users_are_not_deduped"),
+    pytest.param({CF: {"n_train_users": ("=", 3000)}}, 0.65, 1, "train=3000", id="config_filter_selects_specific_n"),
+])
+def test_cf_ablation_n_train_users(filters, auc, n_configs, description):
+    rows = find_best_results(_cf_ablation(*ABLATION), metric="user_wise_auc", config_filters=filters)
+    assert [(r["val_metrics"]["user_wise_auc"], r["n_configs"]) for r in rows] == [(auc, n_configs)]
+    assert description in rows[0]["config_description"]
 
-    def test_profile_only_suffix_stripped(self):
-        """_profile-only suffix in val training path doesn't prevent matching."""
-        results = [
-            _make_suptab_eval_stats("validation", 0.70, vocab=100,
-                                    train_path="train_5x_profile-only.pkl"),
-            _make_suptab_eval_stats("test", 0.65, vocab=100,
-                                    train_path="train_5x.pkl"),
-        ]
-        rows = find_best_results(results, metric="user_wise_auc")
-        row = [r for r in rows if "diagonal" in r["model_type_key"]][0]
-        # Exact match fails (different train paths), but cross-split should match
-        assert row["test_metrics"]["user_wise_auc"] == 0.65
 
-    def test_no_test_configs(self):
-        """Val-only results: test_metrics should be empty."""
-        results = [
-            _make_suptab_eval_stats("validation", 0.70),
-        ]
-        rows = find_best_results(results, metric="user_wise_auc")
-        row = [r for r in rows if "diagonal" in r["model_type_key"]][0]
-        assert row["val_metrics"]["user_wise_auc"] == 0.70
+def test_cf_run_without_n_train_users_coexists():
+    """A full-train CF run (no n_train_users) next to an ablation run keeps its plain description."""
+    rows = find_best_results(_cf_ablation((0.85, None), (0.65, 3000)), metric="user_wise_auc")
+    assert [(r["val_metrics"]["user_wise_auc"], r["n_configs"]) for r in rows] == [(0.85, 2)]
+    assert "train=" not in rows[0]["config_description"]
+
+
+V, T = "validation", "test"
+FALLBACK = ((V, 0.75, "train_50x_profile-only.pkl"), (V, 0.74, "train_5x_profile-only.pkl", 100, "2026-01-02"),
+            (T, 0.65, "train_5x.pkl"))
+
+
+@pytest.mark.parametrize("results, val_auc, test_auc, present, absent", [
+    pytest.param(((V, 0.70, "train_5x.pkl"), (T, 0.65, "train_5x.pkl")), 0.70, 0.65, (), (), id="exact_match"),
+    # different (unclustered) vocabularies and the _profile-only suffix still match across splits
+    pytest.param(((V, 0.70, "train_5x_profile-only.pkl", 9393), (T, 0.65, "train_5x.pkl", 7159)), 0.70, 0.65, (), (),
+                 id="cross_split_vocab_normalization"),
+    pytest.param(((V, 0.70, "train_5x_profile-only.pkl"), (T, 0.65, "train_5x.pkl")), 0.70, 0.65, (), (),
+                 id="profile_only_suffix_stripped"),
+    pytest.param(((V, 0.70, "train_5x.pkl"),), 0.70, None, (), (), id="no_test_configs"),
+    # the best validation config (50x) has no test match: the next best (5x) is used
+    pytest.param(FALLBACK, 0.74, 0.65, (), (), id="fallback_to_next_best"),
+    pytest.param(FALLBACK, 0.74, 0.65, ("no matching test config", "falling back to next-best"), (),
+                 id="fallback_warning_printed"),
+    pytest.param(((V, 0.75, "train_50x_profile-only.pkl"), (T, 0.65, "train_99x.pkl")), 0.75, None,
+                 ("no fallback found",), (), id="no_fallback_available"),
+    pytest.param(((V, 0.75, "train_5x_profile-only.pkl"), (T, 0.65, "train_5x.pkl")), 0.75, 0.65, (),
+                 ("falling back", "no fallback"), id="no_fallback_when_best_matches"),
+    pytest.param(((V, 0.80, "train_50x_profile-only.pkl"), (V, 0.79, "train_40x_profile-only.pkl", 100, "2026-01-02"),
+                  (V, 0.70, "train_5x_profile-only.pkl", 100, "2026-01-03"), (T, 0.65, "train_5x.pkl")), 0.70, 0.65,
+                 (), (), id="fallback_skips_multiple_unmatched"),
+    pytest.param(((V, 0.80, "train_50x_profile-only.pkl", 9393), (V, 0.78, "train_5x_profile-only.pkl", 9393,
+                  "2026-01-02"), (T, 0.65, "train_5x.pkl", 7159)), 0.78, 0.65, (), (),
+                 id="fallback_with_different_vocabs"),
+])
+def test_val_to_test_matching(capsys, results, val_auc, test_auc, present, absent):
+    row = best_row([suptab(*result) for result in results])
+    assert (row["val_metrics"]["user_wise_auc"], row["selected_on"]) == (val_auc, "validation")
+    if test_auc is None:
         assert row["test_metrics"] == {}
+    else:
+        assert row["test_metrics"]["user_wise_auc"] == test_auc
+    err = capsys.readouterr().err
+    assert [s for s in present if s not in err] == [] and [s for s in absent if s in err] == []
 
 
-class TestFallbackNextBest:
-    """Test the fallback logic when best val config has no test match."""
-
-    def test_fallback_to_next_best(self):
-        """Best val uses 50x (no test match); second-best uses 5x (matches)."""
-        results = [
-            # Best val: 50x training, no test counterpart
-            _make_suptab_eval_stats("validation", 0.75, vocab=100,
-                                    train_path="train_50x_profile-only.pkl"),
-            # Second-best val: 5x training
-            _make_suptab_eval_stats("validation", 0.74, vocab=100,
-                                    train_path="train_5x_profile-only.pkl",
-                                    prefix="2026-01-02"),
-            # Test: only 5x available
-            _make_suptab_eval_stats("test", 0.65, vocab=100,
-                                    train_path="train_5x.pkl"),
-        ]
-        rows = find_best_results(results, metric="user_wise_auc")
-        row = [r for r in rows if "diagonal" in r["model_type_key"]][0]
-        # Should fall back to 5x config (val=0.74) which matches test
-        assert row["val_metrics"]["user_wise_auc"] == 0.74
-        assert row["test_metrics"]["user_wise_auc"] == 0.65
-
-    def test_fallback_warning_printed(self, capsys):
-        """Falling back to next-best config prints a warning to stderr."""
-        results = [
-            _make_suptab_eval_stats("validation", 0.75, vocab=100,
-                                    train_path="train_50x_profile-only.pkl"),
-            _make_suptab_eval_stats("validation", 0.74, vocab=100,
-                                    train_path="train_5x_profile-only.pkl",
-                                    prefix="2026-01-02"),
-            _make_suptab_eval_stats("test", 0.65, vocab=100,
-                                    train_path="train_5x.pkl"),
-        ]
-        find_best_results(results, metric="user_wise_auc")
-        captured = capsys.readouterr()
-        assert "no matching test config" in captured.err
-        assert "falling back to next-best" in captured.err
-
-    def test_no_fallback_available(self, capsys):
-        """No val config can be matched to test — warning says no fallback found."""
-        results = [
-            _make_suptab_eval_stats("validation", 0.75, vocab=100,
-                                    train_path="train_50x_profile-only.pkl"),
-            # Test uses completely different scoring, so no match possible
-            _make_suptab_eval_stats("test", 0.65, vocab=100,
-                                    train_path="train_99x.pkl"),
-        ]
-        rows = find_best_results(results, metric="user_wise_auc")
-        row = [r for r in rows if "diagonal" in r["model_type_key"]][0]
-        # Best val config kept (no fallback), test empty
-        assert row["val_metrics"]["user_wise_auc"] == 0.75
-        assert row["test_metrics"] == {}
-        captured = capsys.readouterr()
-        assert "no fallback found" in captured.err
-
-    def test_no_fallback_when_best_matches(self, capsys):
-        """No warning when the best val config matches test directly."""
-        results = [
-            _make_suptab_eval_stats("validation", 0.75, vocab=100,
-                                    train_path="train_5x_profile-only.pkl"),
-            _make_suptab_eval_stats("test", 0.65, vocab=100,
-                                    train_path="train_5x.pkl"),
-        ]
-        find_best_results(results, metric="user_wise_auc")
-        captured = capsys.readouterr()
-        assert "falling back" not in captured.err
-        assert "no fallback" not in captured.err
-
-    def test_fallback_skips_multiple_unmatched(self):
-        """Falls through several unmatched configs to find the first match."""
-        results = [
-            _make_suptab_eval_stats("validation", 0.80, vocab=100,
-                                    train_path="train_50x_profile-only.pkl"),
-            _make_suptab_eval_stats("validation", 0.79, vocab=100,
-                                    train_path="train_40x_profile-only.pkl",
-                                    prefix="2026-01-02"),
-            _make_suptab_eval_stats("validation", 0.70, vocab=100,
-                                    train_path="train_5x_profile-only.pkl",
-                                    prefix="2026-01-03"),
-            # Only 5x in test
-            _make_suptab_eval_stats("test", 0.65, vocab=100,
-                                    train_path="train_5x.pkl"),
-        ]
-        rows = find_best_results(results, metric="user_wise_auc")
-        row = [r for r in rows if "diagonal" in r["model_type_key"]][0]
-        # Should skip 50x (0.80) and 40x (0.79), land on 5x (0.70)
-        assert row["val_metrics"]["user_wise_auc"] == 0.70
-        assert row["test_metrics"]["user_wise_auc"] == 0.65
-
-    def test_fallback_with_different_vocabs(self):
-        """Fallback works when val and test have different vocab sizes."""
-        results = [
-            # Best val: vocab=9393 (unclustered), 50x training — no test match
-            _make_suptab_eval_stats("validation", 0.80, vocab=9393,
-                                    train_path="train_50x_profile-only.pkl"),
-            # Second-best val: vocab=9393 (unclustered), 5x — should match
-            _make_suptab_eval_stats("validation", 0.78, vocab=9393,
-                                    train_path="train_5x_profile-only.pkl",
-                                    prefix="2026-01-02"),
-            # Test: vocab=7159 (different unclustered), 5x
-            _make_suptab_eval_stats("test", 0.65, vocab=7159,
-                                    train_path="train_5x.pkl"),
-        ]
-        rows = find_best_results(results, metric="user_wise_auc")
-        row = [r for r in rows if "diagonal" in r["model_type_key"]][0]
-        assert row["val_metrics"]["user_wise_auc"] == 0.78
-        assert row["test_metrics"]["user_wise_auc"] == 0.65
-
-    def test_non_suptab_models_unaffected(self):
-        """Fallback only applies when test configs exist. CF with no test is unchanged."""
-        results = [
-            _make_eval_stats(
-                "CollaborativeFilteringClassifier", "validation", 0.85,
-                extra_cd={"model_kwargs": {"alpha": 1.0, "factors": 50}},
-            ),
-        ]
-        rows = find_best_results(results, metric="user_wise_auc")
-        assert len(rows) == 1
-        assert rows[0]["val_metrics"]["user_wise_auc"] == 0.85
-        assert rows[0]["test_metrics"] == {}
-
-    def test_fallback_preserves_test_only_models(self):
-        """Models with only test results are still reported (test-only selection)."""
-        results = [
-            # SupTab val+test with fallback
-            _make_suptab_eval_stats("validation", 0.75, vocab=100,
-                                    train_path="train_50x_profile-only.pkl"),
-            _make_suptab_eval_stats("validation", 0.74, vocab=100,
-                                    train_path="train_5x_profile-only.pkl",
-                                    prefix="2026-01-02"),
-            _make_suptab_eval_stats("test", 0.65, vocab=100,
-                                    train_path="train_5x.pkl"),
-            # Random baseline: test only
-            _make_eval_stats("RandomClassifier", "test", 0.50),
-        ]
-        rows = find_best_results(results, metric="user_wise_auc")
-        model_keys = {r["model_type_key"] for r in rows}
-        assert "Random" in model_keys
-        random_row = [r for r in rows if r["model_type_key"] == "Random"][0]
-        assert random_row["selected_on"] == "test"
+def test_non_suptab_models_unaffected():
+    """The fallback applies only when test configs exist."""
+    rows = find_best_results([_make_eval_stats(CF, V, 0.85, {"model_kwargs": {"alpha": 1.0, "factors": 50}})],
+                             metric="user_wise_auc")
+    assert [(r["val_metrics"]["user_wise_auc"], r["test_metrics"]) for r in rows] == [(0.85, {})]
 
 
-class TestIsDeprecatedSuptabV1:
-    def test_v1_is_deprecated(self):
-        cd = {"class_name": "SupervisedTabularClassifier",
-              "model_type": "logistic_regression"}
-        assert _is_deprecated_suptab_v1(cd) is True
+def test_fallback_preserves_test_only_models():
+    """Models with only test results are still reported (selected on test)."""
+    rows = find_best_results([suptab(*result) for result in FALLBACK] + [_make_eval_stats("RandomClassifier", T, 0.50)],
+                             metric="user_wise_auc")
+    assert [r["selected_on"] for r in rows if r["model_type_key"] == "Random"] == ["test"]
 
-    def test_v2_not_deprecated(self):
-        cd = {"class_name": "SupervisedTabularClassifier",
-              "scoring_function": "diagonal"}
-        assert _is_deprecated_suptab_v1(cd) is False
 
-    def test_other_class_not_deprecated(self):
-        cd = {"class_name": "CollaborativeFilteringClassifier"}
-        assert _is_deprecated_suptab_v1(cd) is False
+@pytest.mark.parametrize("cd, deprecated", [
+    pytest.param({"class_name": SUPTAB, "model_type": "logistic_regression"}, True, id="v1_is_deprecated"),
+    pytest.param({"class_name": SUPTAB, "scoring_function": "diagonal"}, False, id="v2_not_deprecated"),
+    pytest.param({"class_name": CF}, False, id="other_class_not_deprecated"),
+])
+def test_is_deprecated_suptab_v1(cd, deprecated):
+    assert _is_deprecated_suptab_v1(cd) is deprecated
 
-    def test_v1_skipped_in_find_best(self):
-        results = [
-            _make_eval_stats("RandomClassifier", "validation", 0.50),
-            _make_eval_stats("SupervisedTabularClassifier", "test", 0.62,
-                             extra_cd={"model_type": "logistic_regression"}),
-        ]
-        rows = find_best_results(results, metric="user_wise_auc")
-        model_keys = {r["model_type_key"] for r in rows}
-        assert "Random" in model_keys
-        assert "Supervised Tabular (logistic_regression)" not in model_keys
+
+def test_v1_skipped_in_find_best():
+    results = [_make_eval_stats("RandomClassifier", V, 0.50),
+               _make_eval_stats(SUPTAB, T, 0.62, extra_cd={"model_type": "logistic_regression"})]
+    model_keys = {r["model_type_key"] for r in find_best_results(results, metric="user_wise_auc")}
+    assert "Random" in model_keys and "Supervised Tabular (logistic_regression)" not in model_keys
 
 
 class TestCheckDataConsistency:
     def test_single_group_passes_through(self):
-        results = [
-            _make_result_with_db("validation", "abc123"),
-            _make_result_with_db("test", "abc123"),
-        ]
+        results = [_make_eval_stats("RandomClassifier", split, 0.70, db_hash="abc123") for split in (V, T)]
         kept, _ = check_data_consistency(results)
         assert len(kept) == 2
 
     def test_keeps_most_recent_group(self):
-        results = [
-            # Old group
-            _make_result_with_db("validation", "old_hash", prefix="2025-01-01"),
-            _make_result_with_db("validation", "old_hash", prefix="2025-01-02"),
-            # New group (more recent oldest timestamp)
-            _make_result_with_db("validation", "new_hash", prefix="2026-03-01"),
-        ]
+        # the new group has the more recent oldest timestamp
+        results = [_make_eval_stats("RandomClassifier", V, 0.70, prefix=prefix, db_hash=db_hash)
+                   for prefix, db_hash in (("2025-01-01", "old_hash"), ("2025-01-02", "old_hash"),
+                                           ("2026-03-01", "new_hash"))]
         kept, _ = check_data_consistency(results)
-        assert len(kept) == 1
-        assert kept[0]["data_details"]["db_hash"] == "new_hash"
+        assert [r["data_details"]["db_hash"] for r in kept] == ["new_hash"]
 
     def test_include_stale_keeps_all(self):
-        results = [
-            _make_result_with_db("validation", "old_hash", prefix="2025-01-01"),
-            _make_result_with_db("validation", "new_hash", prefix="2026-03-01"),
-        ]
+        results = [_make_eval_stats("RandomClassifier", V, 0.70, prefix="2025-01-01", db_hash="old_hash"),
+                   _make_eval_stats("RandomClassifier", V, 0.70, prefix="2026-03-01", db_hash="new_hash")]
         kept, _ = check_data_consistency(results, include_stale=True)
         assert len(kept) == 2
 
     def test_stale_warning_shows_model_types(self, capsys):
-        results = [
-            _make_result_with_db("test", "old_hash",
-                                 class_name="UserItemInteractionLLMClassifier",
-                                 prefix="2025-01-01"),
-            _make_result_with_db("test", "new_hash", prefix="2026-03-01"),
-        ]
-        check_data_consistency(results)
-        captured = capsys.readouterr()
-        assert "model types" in captured.err.lower() or "LLM" in captured.err
+        check_data_consistency([
+            _make_eval_stats("UserItemInteractionLLMClassifier", T, 0.70, prefix="2025-01-01", db_hash="old_hash"),
+            _make_eval_stats("RandomClassifier", T, 0.70, prefix="2026-03-01", db_hash="new_hash")])
+        err = capsys.readouterr().err
+        assert "model types" in err.lower() or "LLM" in err
 
     def test_no_hash_results_always_kept(self):
-        results = [
-            _make_result_with_db("validation", "abc123"),
-            {
-                "classifier_details": {"class_name": "RandomClassifier"},
-                "eval_metrics": {"user_wise_auc": 0.50},
-                "eval_split": "validation",
-                "results_file_prefix": "2026-01-01",
-                "_file_path": "/fake/eval_stats.json",
-                "_file_mtime": 0,
-                "_predictions_path": None,
-                "data_details": {},  # no hashes
-            },
-        ]
-        kept, _ = check_data_consistency(results)
+        no_hash = _make_eval_stats("RandomClassifier", V, 0.50)
+        no_hash["data_details"] = {}
+        kept, _ = check_data_consistency([_make_eval_stats("RandomClassifier", V, 0.70, db_hash="abc123"), no_hash])
         assert len(kept) == 2
 
 
-class TestGetDataFingerprint:
-    def test_full_data(self):
-        r = {"data_details": {"db_hash": "abc", "user_ids_hash": "def", "n_eval_samples": 100}}
-        assert get_data_fingerprint(r) == ("abc", "def", 100)
-
-    def test_missing_data_details(self):
-        assert get_data_fingerprint({}) == ("unknown", "unknown", "unknown")
-
-    def test_partial_data(self):
-        r = {"data_details": {"db_hash": "abc"}}
-        assert get_data_fingerprint(r) == ("abc", "unknown", "unknown")
+@pytest.mark.parametrize("result, expected", [
+    pytest.param({"data_details": {"db_hash": "abc", "user_ids_hash": "def", "n_eval_samples": 100}},
+                 ("abc", "def", 100), id="full_data"),
+    pytest.param({}, ("unknown", "unknown", "unknown"), id="missing_data_details"),
+    pytest.param({"data_details": {"db_hash": "abc"}}, ("abc", "unknown", "unknown"), id="partial_data"),
+])
+def test_get_data_fingerprint(result, expected):
+    assert get_data_fingerprint(result) == expected
 
 
-class TestGetConfigFingerprint:
-    def test_random_classifier(self):
-        cd = {"class_name": "RandomClassifier"}
-        assert get_config_fingerprint(cd) == ()
-
-    def test_llm_classifier(self):
-        cd = {"class_name": "UserItemInteractionLLMClassifier",
-              "model_name": "azure/gpt-5"}
-        assert get_config_fingerprint(cd) == ()
-
-    def test_cf_classifier(self):
-        cd = {"class_name": "CollaborativeFilteringClassifier",
-              "model_kwargs": {"alpha": 1.0, "factors": 50, "regularization": 0.1,
-                               "iterations": 15}}
-        fp = get_config_fingerprint(cd)
-        assert isinstance(fp, tuple)
-        assert ("alpha", 1.0) in fp
-        assert ("factors", 50) in fp
-
-    def test_tabular_classifier(self):
-        cd = {"class_name": "TabularClassifier",
-              "vocabulary_size": 100, "top_k": 5, "distance_metric": "cosine"}
-        fp = get_config_fingerprint(cd)
-        assert ("vocabulary_size", 100) in fp
-        assert ("distance_metric", "cosine") in fp
-
-    def test_supervised_tabular_uses_basename(self):
-        cd = {"class_name": "SupervisedTabularClassifier",
-              "scoring_function": "diagonal",
-              "vocabulary_size": 100,
-              "train_pairs": "/long/path/to/train_5x.pkl",
-              "hidden_layer_sizes": [64]}
-        fp = get_config_fingerprint(cd)
-        # Should use basename, not full path
-        train_field = [v for k, v in fp if k == "train_pairs"][0]
-        assert train_field == "train_5x.pkl"
-
-    def test_different_paths_same_basename_same_fp(self):
-        cd1 = {"class_name": "SupervisedTabularClassifier",
-               "scoring_function": "diagonal",
-               "train_pairs": "/path/a/train.pkl"}
-        cd2 = {"class_name": "SupervisedTabularClassifier",
-               "scoring_function": "diagonal",
-               "train_pairs": "/path/b/train.pkl"}
-        assert get_config_fingerprint(cd1) == get_config_fingerprint(cd2)
+@pytest.mark.parametrize("cd", [
+    pytest.param({"class_name": "RandomClassifier"}, id="random_classifier"),
+    pytest.param({"class_name": "UserItemInteractionLLMClassifier", "model_name": "azure/gpt-5"}, id="llm_classifier"),
+])
+def test_get_config_fingerprint_is_empty(cd):
+    assert get_config_fingerprint(cd) == ()
 
 
-class TestSupervisedTabularCrossSplitFp:
-    def test_profile_only_stripped(self):
-        cd = {"scoring_function": "diagonal", "vocabulary_size": 100,
-              "train_pairs": "/fake/train_5x_profile-only.pkl"}
-        fp = _supervised_tabular_cross_split_fp(cd, set())
-        train_field = [v for k, v in fp if k == "train_pairs"][0]
-        assert "_profile-only" not in train_field
-        assert train_field == "train_5x.pkl"
-
-    def test_val_test_pairs_normalized(self):
-        """val_test_pairs_ prefix is normalized to val_pairs_ for matching."""
-        cd_val = {"scoring_function": "diagonal", "vocabulary_size": 100,
-                  "train_pairs": "/fake/val_pairs_5x.pkl"}
-        cd_test = {"scoring_function": "diagonal", "vocabulary_size": 100,
-                   "train_pairs": "/fake/val_test_pairs_5x.pkl"}
-        fp_val = _supervised_tabular_cross_split_fp(cd_val, set())
-        fp_test = _supervised_tabular_cross_split_fp(cd_test, set())
-        assert fp_val == fp_test
-
-    def test_profile_only_and_val_test_pairs_both_normalized(self):
-        """Val config with _profile-only matches val_test_pairs test config."""
-        cd_val = {"scoring_function": "diagonal", "vocabulary_size": 100,
-                  "train_pairs": "/fake/val_pairs_5x_profile-only.pkl"}
-        cd_test = {"scoring_function": "diagonal", "vocabulary_size": 100,
-                   "train_pairs": "/fake/val_test_pairs_5x.pkl"}
-        fp_val = _supervised_tabular_cross_split_fp(cd_val, set())
-        fp_test = _supervised_tabular_cross_split_fp(cd_test, set())
-        assert fp_val == fp_test
-
-    def test_unclustered_vocab_normalized(self):
-        cd1 = {"scoring_function": "diagonal", "vocabulary_size": 9393,
-               "train_pairs": "/fake/train.pkl"}
-        cd2 = {"scoring_function": "diagonal", "vocabulary_size": 7159,
-               "train_pairs": "/fake/train.pkl"}
-        unclustered = {9393, 7159}
-        fp1 = _supervised_tabular_cross_split_fp(cd1, unclustered)
-        fp2 = _supervised_tabular_cross_split_fp(cd2, unclustered)
-        assert fp1 == fp2
-
-    def test_clustered_vocab_not_normalized(self):
-        cd1 = {"scoring_function": "diagonal", "vocabulary_size": 100,
-               "train_pairs": "/fake/train.pkl"}
-        cd2 = {"scoring_function": "diagonal", "vocabulary_size": 200,
-               "train_pairs": "/fake/train.pkl"}
-        # Neither 100 nor 200 in unclustered set
-        fp1 = _supervised_tabular_cross_split_fp(cd1, set())
-        fp2 = _supervised_tabular_cross_split_fp(cd2, set())
-        assert fp1 != fp2
-
-    def test_different_scoring_not_matched(self):
-        cd1 = {"scoring_function": "diagonal", "vocabulary_size": 100,
-               "train_pairs": "/fake/train.pkl"}
-        cd2 = {"scoring_function": "bilinear", "vocabulary_size": 100,
-               "train_pairs": "/fake/train.pkl"}
-        fp1 = _supervised_tabular_cross_split_fp(cd1, set())
-        fp2 = _supervised_tabular_cross_split_fp(cd2, set())
-        assert fp1 != fp2
+@pytest.mark.parametrize("cd, parts", [
+    pytest.param({"class_name": CF, "model_kwargs": {"alpha": 1.0, "factors": 50, "regularization": 0.1,
+                                                     "iterations": 15}}, [("alpha", 1.0), ("factors", 50)],
+                 id="cf_classifier"),
+    pytest.param({"class_name": "TabularClassifier", "vocabulary_size": 100, "top_k": 5, "distance_metric": "cosine"},
+                 [("vocabulary_size", 100), ("distance_metric", "cosine")], id="tabular_classifier"),
+    # the basename of the training pairs, not the full path
+    pytest.param({"class_name": SUPTAB, "scoring_function": "diagonal", "vocabulary_size": 100,
+                  "train_pairs": "/long/path/to/train_5x.pkl", "hidden_layer_sizes": [64]},
+                 [("train_pairs", "train_5x.pkl")], id="supervised_tabular_uses_basename"),
+])
+def test_get_config_fingerprint(cd, parts):
+    fp = get_config_fingerprint(cd)
+    assert isinstance(fp, tuple) and [part for part in parts if part not in fp] == []
 
 
-class TestValTestPairsPreference:
-    """Test that val_test_pairs test configs are preferred over val_pairs."""
+def test_different_paths_same_basename_same_fp():
+    cd = {"class_name": SUPTAB, "scoring_function": "diagonal"}
+    assert (get_config_fingerprint({**cd, "train_pairs": "/path/a/train.pkl"})
+            == get_config_fingerprint({**cd, "train_pairs": "/path/b/train.pkl"}))
 
-    def _build_index_from_results(self, results):
-        """Annotate, dedup, and build cross-split index."""
-        annotated = _annotate_results(results, "user_wise_auc")
-        model_groups = _dedup_and_group(annotated)
-        return model_groups, _build_cross_split_test_index(model_groups)
 
-    def test_prefers_val_test_pairs(self):
-        """When both variants exist, val_test_pairs is selected."""
-        results = [
-            _make_suptab_eval_stats("validation", 0.70, vocab=100,
-                                    train_path="val_pairs_5x_profile-only.pkl"),
-            _make_suptab_eval_stats("test", 0.60, vocab=100,
-                                    train_path="val_pairs_5x.pkl",
-                                    prefix="2026-01-02"),
-            _make_suptab_eval_stats("test", 0.65, vocab=100,
-                                    train_path="val_test_pairs_5x.pkl",
-                                    prefix="2026-01-03"),
-        ]
-        model_groups, index = self._build_index_from_results(results)
-        mtk = "Supervised Tabular (diagonal)"
-        val_configs = model_groups[mtk]["validation"]
-        test_configs = model_groups[mtk]["test"]
-        val_fp = next(iter(val_configs))
-        val_entry = val_configs[val_fp]
+def _st(train="train.pkl", vocab=100, scoring="diagonal"):
+    return {"scoring_function": scoring, "vocabulary_size": vocab, "train_pairs": f"/fake/{train}"}
 
-        match, had_variant = _find_test_match(
-            val_fp, val_entry, test_configs, index, mtk)
-        assert match is not None
-        assert had_variant is True
-        assert match["result"]["eval_metrics"]["user_wise_auc"] == 0.65
 
-    def test_falls_back_to_val_pairs_when_no_val_test(self):
-        """When only val_pairs exists, it is used without variant flag."""
-        results = [
-            _make_suptab_eval_stats("validation", 0.70, vocab=100,
-                                    train_path="val_pairs_5x_profile-only.pkl"),
-            _make_suptab_eval_stats("test", 0.60, vocab=100,
-                                    train_path="val_pairs_5x.pkl",
-                                    prefix="2026-01-02"),
-        ]
-        model_groups, index = self._build_index_from_results(results)
-        mtk = "Supervised Tabular (diagonal)"
-        val_configs = model_groups[mtk]["validation"]
-        test_configs = model_groups[mtk]["test"]
-        val_fp = next(iter(val_configs))
-        val_entry = val_configs[val_fp]
+@pytest.mark.parametrize("cd1, cd2, unclustered, same", [
+    pytest.param(_st("train_5x_profile-only.pkl"), _st("train_5x.pkl"), set(), True, id="profile_only_stripped"),
+    # val_test_pairs_ is read as val_pairs_ for matching, also with the _profile-only suffix
+    pytest.param(_st("val_pairs_5x.pkl"), _st("val_test_pairs_5x.pkl"), set(), True, id="val_test_pairs_normalized"),
+    pytest.param(_st("val_pairs_5x_profile-only.pkl"), _st("val_test_pairs_5x.pkl"), set(), True,
+                 id="profile_only_and_val_test_pairs_both_normalized"),
+    pytest.param(_st(vocab=9393), _st(vocab=7159), {9393, 7159}, True, id="unclustered_vocab_normalized"),
+    pytest.param(_st(vocab=100), _st(vocab=200), set(), False, id="clustered_vocab_not_normalized"),
+    pytest.param(_st(), _st(scoring="bilinear"), set(), False, id="different_scoring_not_matched"),
+])
+def test_supervised_tabular_cross_split_fp(cd1, cd2, unclustered, same):
+    fp1, fp2 = (_supervised_tabular_cross_split_fp(cd, unclustered) for cd in (cd1, cd2))
+    assert (fp1 == fp2) is same
 
-        match, had_variant = _find_test_match(
-            val_fp, val_entry, test_configs, index, mtk)
-        assert match is not None
-        assert had_variant is False
-        assert match["result"]["eval_metrics"]["user_wise_auc"] == 0.60
 
-    def test_variant_note_in_find_best_results(self, capsys):
-        """find_best_results prints NOTE when val_test_pairs is preferred."""
-        results = [
-            _make_suptab_eval_stats("validation", 0.70, vocab=100,
-                                    train_path="val_pairs_5x_profile-only.pkl"),
-            _make_suptab_eval_stats("test", 0.60, vocab=100,
-                                    train_path="val_pairs_5x.pkl",
-                                    prefix="2026-01-02"),
-            _make_suptab_eval_stats("test", 0.65, vocab=100,
-                                    train_path="val_test_pairs_5x.pkl",
-                                    prefix="2026-01-03"),
-        ]
-        rows = find_best_results(results, metric="user_wise_auc")
-        row = [r for r in rows if "diagonal" in r["model_type_key"]][0]
-        assert row["test_metrics"]["user_wise_auc"] == 0.65
-        captured = capsys.readouterr()
-        assert "val+test profiles" in captured.err
+def _pairs(n=3):
+    """A validation config and its test configs on val_pairs and on val_test_pairs."""
+    return [suptab(V, 0.70, "val_pairs_5x_profile-only.pkl"), suptab(T, 0.60, "val_pairs_5x.pkl", prefix="2026-01-02"),
+            suptab(T, 0.65, "val_test_pairs_5x.pkl", prefix="2026-01-03")][:n]
 
-    def test_no_variant_note_when_single_variant(self, capsys):
-        """No NOTE when only one test variant exists."""
-        results = [
-            _make_suptab_eval_stats("validation", 0.70, vocab=100,
-                                    train_path="val_pairs_5x_profile-only.pkl"),
-            _make_suptab_eval_stats("test", 0.60, vocab=100,
-                                    train_path="val_pairs_5x.pkl",
-                                    prefix="2026-01-02"),
-        ]
-        find_best_results(results, metric="user_wise_auc")
-        captured = capsys.readouterr()
-        assert "val+test profiles" not in captured.err
 
-    def test_multi_variant_fps_tracked(self):
-        """multi_variant_fps correctly records fingerprints with both variants."""
-        results = [
-            _make_suptab_eval_stats("validation", 0.70, vocab=100,
-                                    train_path="val_pairs_5x_profile-only.pkl"),
-            _make_suptab_eval_stats("test", 0.60, vocab=100,
-                                    train_path="val_pairs_5x.pkl",
-                                    prefix="2026-01-02"),
-            _make_suptab_eval_stats("test", 0.65, vocab=100,
-                                    train_path="val_test_pairs_5x.pkl",
-                                    prefix="2026-01-03"),
-        ]
-        _, index = self._build_index_from_results(results)
-        mtk = "Supervised Tabular (diagonal)"
-        _, _, multi_variant_fps = index[mtk]
-        assert len(multi_variant_fps) > 0
+def _pairs_index(n=3):
+    model_groups = _dedup_and_group(_annotate_results(_pairs(n), "user_wise_auc"))
+    return model_groups, _build_cross_split_test_index(model_groups)
+
+
+@pytest.mark.parametrize("n, auc, variant", [
+    pytest.param(3, 0.65, True, id="prefers_val_test_pairs"),
+    pytest.param(2, 0.60, False, id="falls_back_to_val_pairs_when_no_val_test"),
+])
+def test_find_test_match_prefers_val_test_pairs(n, auc, variant):
+    model_groups, index = _pairs_index(n)
+    configs = model_groups[SUPTAB_KEY]
+    (val_fp, val_entry), = configs["validation"].items()
+    match, had_variant = _find_test_match(val_fp, val_entry, configs["test"], index, SUPTAB_KEY)
+    assert (match["result"]["eval_metrics"]["user_wise_auc"], had_variant) == (auc, variant)
+
+
+@pytest.mark.parametrize("n, auc, noted", [
+    pytest.param(3, 0.65, True, id="variant_note_in_find_best_results"),
+    pytest.param(2, 0.60, False, id="no_variant_note_when_single_variant"),
+])
+def test_val_test_pairs_note(capsys, n, auc, noted):
+    assert best_row(_pairs(n))["test_metrics"]["user_wise_auc"] == auc
+    assert ("val+test profiles" in capsys.readouterr().err) is noted
+
+
+def test_multi_variant_fps_tracked():
+    _, _, multi_variant_fps = _pairs_index()[1][SUPTAB_KEY]
+    assert len(multi_variant_fps) > 0
 
 
 class TestBinnedMean:
     def test_single_bin(self):
         """With 1 bin requested, result equals the simple mean."""
         values = np.array([0.8, 0.6, 0.7, 0.5])
-        strata = np.array([1, 2, 3, 4])
-        result = _binned_mean(values, strata, n_bins=1)
-        assert result == pytest.approx(np.mean(values))
+        assert _binned_mean(values, np.array([1, 2, 3, 4]), n_bins=1) == pytest.approx(np.mean(values))
 
     def test_two_bins(self):
-        values = np.array([0.9, 0.8, 0.3, 0.2])
-        strata = np.array([1, 2, 10, 20])  # two groups: low (1,2) and high (10,20)
-        result = _binned_mean(values, strata, n_bins=2)
-        # bin1 mean = (0.9 + 0.8) / 2 = 0.85
-        # bin2 mean = (0.3 + 0.2) / 2 = 0.25
-        # overall = (0.85 + 0.25) / 2 = 0.55
+        # bins (1, 2) and (10, 20): (0.85 + 0.25) / 2
+        result = _binned_mean(np.array([0.9, 0.8, 0.3, 0.2]), np.array([1, 2, 10, 20]), n_bins=2)
         assert result == pytest.approx(0.55)
 
     def test_uniform_strata_single_bin(self):
-        """When all strata are identical, pd.qcut drops to 0 bins; fallback returns mean."""
-        values = np.array([0.8, 0.6, 0.7, 0.5])
-        strata = np.array([10, 10, 10, 10])
-        # This hits the edge case where pd.qcut(duplicates='drop') produces
-        # 0 categories. The function currently returns NaN for this case;
-        # test documents the behavior (strata are always diverse in practice).
-        result = _binned_mean(values, strata, n_bins=2)
-        assert np.isnan(result)
+        """Identical strata leave pd.qcut(duplicates='drop') no bins, so the result is NaN (strata are always
+        diverse in practice)."""
+        assert np.isnan(_binned_mean(np.array([0.8, 0.6, 0.7, 0.5]), np.array([10, 10, 10, 10]), n_bins=2))
 
 
-class TestComputeStratifiedAuc:
-    def _write_predictions(self, tmp_path, rows):
-        """Write a predictions CSV from a list of (user_id, label, score, k) tuples."""
-        csv = tmp_path / "predictions.csv"
-        lines = ["user_id,label,score,num_profile_interactions"]
-        for uid, label, score, k in rows:
-            lines.append(f"{uid},{label},{score},{k}")
-        csv.write_text("\n".join(lines))
-        return str(csv)
-
-    def test_excludes_users_above_threshold(self, tmp_path):
-        """Users with k >= MAX_PROFILE_INTERACTIONS are excluded."""
-        # User A: k=10 (below threshold), perfect AUC = 1.0
-        # User B: k=200 (above threshold), inverse AUC = 0.0
-        rows = [
-            ("A", 1, 0.9, 10),
-            ("A", 0, 0.1, 10),
-            ("B", 1, 0.1, 200),
-            ("B", 0, 0.9, 200),
-        ]
-        path = self._write_predictions(tmp_path, rows)
-        result = compute_stratified_auc(path, n_bins=1)
-        # Only user A (AUC=1.0) should be included
-        assert result == pytest.approx(1.0)
-
-    def test_all_users_below_threshold(self, tmp_path):
-        """When all users are below threshold, all are included."""
-        rows = [
-            ("A", 1, 0.9, 10),
-            ("A", 0, 0.1, 10),
-            ("B", 1, 0.9, 50),
-            ("B", 0, 0.1, 50),
-        ]
-        path = self._write_predictions(tmp_path, rows)
-        result = compute_stratified_auc(path, n_bins=1)
-        # Both users have AUC=1.0
-        assert result == pytest.approx(1.0)
+@pytest.mark.parametrize("rows", [
+    # user B (k=200) is at or above MAX_PROFILE_INTERACTIONS and is left out; its inverse AUC 0.0 would count
+    pytest.param([("A", 1, 0.9, 10), ("A", 0, 0.1, 10), ("B", 1, 0.1, 200), ("B", 0, 0.9, 200)],
+                 id="excludes_users_above_threshold"),
+    pytest.param([("A", 1, 0.9, 10), ("A", 0, 0.1, 10), ("B", 1, 0.9, 50), ("B", 0, 0.1, 50)],
+                 id="all_users_below_threshold"),
+])
+def test_compute_stratified_auc(tmp_path, rows):
+    csv = tmp_path / "predictions.csv"
+    csv.write_text("\n".join(["user_id,label,score,num_profile_interactions", *(",".join(map(str, r)) for r in rows)]))
+    assert compute_stratified_auc(str(csv), n_bins=1) == pytest.approx(1.0)
 
 
-class TestDedupAndGroup:
-    def test_groups_by_model_type(self):
-        annotated = _annotate_results([
-            _make_eval_stats("RandomClassifier", "validation", 0.50),
-            _make_eval_stats("CollaborativeFilteringClassifier", "validation", 0.70,
-                             extra_cd={"model_kwargs": {"alpha": 1.0, "factors": 50}}),
-        ], "user_wise_auc")
-        groups = _dedup_and_group(annotated)
-        assert "Random" in groups
-        assert "Collaborative Filtering" in groups
-
-    def test_dedup_keeps_latest(self):
-        annotated = _annotate_results([
-            _make_eval_stats("RandomClassifier", "validation", 0.50,
-                             prefix="2026-01-01"),
-            _make_eval_stats("RandomClassifier", "validation", 0.55,
-                             prefix="2026-02-01"),
-        ], "user_wise_auc")
-        groups = _dedup_and_group(annotated)
-        val_configs = groups["Random"]["validation"]
-        assert len(val_configs) == 1
-        entry = next(iter(val_configs.values()))
-        # Should keep the latest (prefix 2026-02-01)
-        assert entry["metric_value"] == 0.55
-
-    def test_separate_splits(self):
-        annotated = _annotate_results([
-            _make_eval_stats("RandomClassifier", "validation", 0.50),
-            _make_eval_stats("RandomClassifier", "test", 0.48),
-        ], "user_wise_auc")
-        groups = _dedup_and_group(annotated)
-        assert len(groups["Random"]["validation"]) == 1
-        assert len(groups["Random"]["test"]) == 1
+@pytest.mark.parametrize("results, expected", [
+    pytest.param([("RandomClassifier", V, 0.50), (CF, V, 0.70, {"model_kwargs": {"alpha": 1.0, "factors": 50}})],
+                 {"Random": {V: [0.50]}, "Collaborative Filtering": {V: [0.70]}}, id="groups_by_model_type"),
+    # the latest run (prefix 2026-02-01) of a config is kept
+    pytest.param([("RandomClassifier", V, 0.50, None, "2026-01-01"), ("RandomClassifier", V, 0.55, None, "2026-02-01")],
+                 {"Random": {V: [0.55]}}, id="dedup_keeps_latest"),
+    pytest.param([("RandomClassifier", V, 0.50), ("RandomClassifier", T, 0.48)], {"Random": {V: [0.50], T: [0.48]}},
+                 id="separate_splits"),
+])
+def test_dedup_and_group(results, expected):
+    groups = _dedup_and_group(_annotate_results([_make_eval_stats(*r) for r in results], "user_wise_auc"))
+    assert {mtk: {split: [e["metric_value"] for e in configs.values()] for split, configs in splits.items() if configs}
+            for mtk, splits in groups.items()} == expected
 
 
-class TestBestFromSplit:
-    def test_picks_highest(self):
-        configs = {
-            ("fp1",): {"metric_value": 0.70, "config_description": "a",
-                       "result": {}},
-            ("fp2",): {"metric_value": 0.80, "config_description": "b",
-                       "result": {}},
-        }
-        fp, entry = _best_from_split(configs, "user_wise_auc", "Test", "val", False)
-        assert entry["metric_value"] == 0.80
-
-    def test_skips_none_metric(self):
-        configs = {
-            ("fp1",): {"metric_value": None, "config_description": "a",
-                       "result": {}},
-            ("fp2",): {"metric_value": 0.60, "config_description": "b",
-                       "result": {}},
-        }
-        fp, entry = _best_from_split(configs, "user_wise_auc", "Test", "val", False)
-        assert entry["metric_value"] == 0.60
-
-    def test_all_none_returns_none(self):
-        configs = {
-            ("fp1",): {"metric_value": None, "config_description": "a",
-                       "result": {}},
-        }
-        fp, entry = _best_from_split(configs, "user_wise_auc", "Test", "val", False)
-        assert entry is None
+@pytest.mark.parametrize("values, best", [
+    pytest.param([0.70, 0.80], 0.80, id="picks_highest"),
+    pytest.param([None, 0.60], 0.60, id="skips_none_metric"),
+    pytest.param([None], None, id="all_none_returns_none"),
+])
+def test_best_from_split(values, best):
+    configs = {(f"fp{i}",): {"metric_value": v, "config_description": "-", "result": {}} for i, v in enumerate(values)}
+    _, entry = _best_from_split(configs, "user_wise_auc", "Test", "val", False)
+    assert (None if entry is None else entry["metric_value"]) == best
 
 
 class TestCollectMetrics:
     def test_extracts_from_eval_metrics(self):
-        result = {
-            "eval_metrics": {
-                "user_wise_auc": 0.75,
-                "user_wise_precision_at_10": 0.45,
-            },
-            "_predictions_path": None,
-        }
-        m = collect_metrics(result)
-        assert m["user_wise_auc"] == 0.75
-        assert m["user_wise_precision_at_10"] == 0.45
-        # CSV-derived display metric should be None without predictions
-        assert m["stratified_auc"] is None
-        # Sidecar metrics also fall back to None when no eval-stats path
-        assert m["user_wise_mrr"] is None
-        assert m["user_wise_ndcg_at_10"] is None
+        m = collect_metrics({"eval_metrics": {"user_wise_auc": 0.75, "user_wise_precision_at_10": 0.45},
+                             "_predictions_path": None})
+        assert (m["user_wise_auc"], m["user_wise_precision_at_10"]) == (0.75, 0.45)
+        # without predictions or an eval-stats path, the CSV-derived and sidecar metrics are None
+        assert m["stratified_auc"] is None and m["user_wise_mrr"] is None and m["user_wise_ndcg_at_10"] is None
 
     def test_missing_metrics(self):
-        result = {"eval_metrics": {}, "_predictions_path": None}
-        m = collect_metrics(result)
-        assert m["user_wise_auc"] is None
+        assert collect_metrics({"eval_metrics": {}, "_predictions_path": None})["user_wise_auc"] is None
 
 
-class TestFormatMarkdown:
-    def test_basic_table(self):
-        rows = [_make_output_row("Random", val_auc=0.50, n_configs=1)]
-        md = format_markdown(rows, "user_wise_auc", show_config=False, sort_by="val")
-        assert "Random" in md
-        assert "0.5000" in md
-        assert "|" in md
-
-    def test_sort_by_val(self):
-        rows = [
-            _make_output_row("Model A", val_auc=0.60),
-            _make_output_row("Model B", val_auc=0.80),
-        ]
-        md = format_markdown(rows, "user_wise_auc", show_config=False, sort_by="val")
-        # Model B (0.80) should appear before Model A (0.60)
-        pos_b = md.index("Model B")
-        pos_a = md.index("Model A")
-        assert pos_b < pos_a
-
-    def test_show_config_column(self):
-        rows = [_make_output_row("Random", config_desc="my_config")]
-        md = format_markdown(rows, "user_wise_auc", show_config=True, sort_by="val")
-        assert "Config" in md
-        assert "my_config" in md
-
-    def test_test_selected_footnote(self):
-        rows = [_make_output_row("LLM (gpt-5)", val_auc=None, test_auc=0.72,
-                                 selected_on="test")]
-        md = format_markdown(rows, "user_wise_auc", show_config=False, sort_by="val")
-        assert "LLM (gpt-5) *" in md
-        assert "selected on test" in md
-
-    def test_no_footnote_when_all_val_selected(self):
-        rows = [_make_output_row("Random", val_auc=0.50)]
-        md = format_markdown(rows, "user_wise_auc", show_config=False, sort_by="val")
-        assert "selected on test" not in md
-
-    def test_separator_row(self):
-        rows = [_make_output_row("Random", val_auc=0.50)]
-        md = format_markdown(rows, "user_wise_auc", show_config=False, sort_by="val")
-        lines = md.split("\n")
-        assert any("---" in line for line in lines)
+@pytest.mark.parametrize("fmt, rows, kwargs, present, absent, before", [
+    pytest.param(format_markdown, [_make_output_row("Random", val_auc=0.50)], {}, ["Random", "0.5000", "|"], [], None,
+                 id="basic_table"),
+    pytest.param(format_markdown, [_make_output_row("Model A", val_auc=0.60), _make_output_row("Model B", val_auc=0.8)],
+                 {}, [], [], ("Model B", "Model A"), id="sort_by_val"),
+    pytest.param(format_markdown, [_make_output_row("Random", config_desc="my_config")], {"show_config": True},
+                 ["Config", "my_config"], [], None, id="show_config_column"),
+    pytest.param(format_markdown, [_make_output_row("LLM (gpt-5)", val_auc=None, test_auc=0.72, selected_on="test")],
+                 {}, ["LLM (gpt-5) *", "selected on test"], [], None, id="test_selected_footnote"),
+    pytest.param(format_markdown, [_make_output_row("Random", val_auc=0.50)], {}, [], ["selected on test"], None,
+                 id="no_footnote_when_all_val_selected"),
+    pytest.param(format_markdown, [_make_output_row("Random", val_auc=0.50)], {}, ["---"], [], None,
+                 id="separator_row"),
+    pytest.param(format_csv, [_make_output_row("Random", val_auc=0.50)], {}, ["Random", "0.5"], [], None,
+                 id="basic_csv"),
+    pytest.param(format_csv, [_make_output_row("Random", val_auc=0.50)], {}, [], [], ("Model,", "\nRandom,"),
+                 id="csv_has_header"),
+    pytest.param(format_csv, [_make_output_row("Model A", val_auc=0.80, test_auc=0.60),
+                              _make_output_row("Model B", val_auc=0.60, test_auc=0.80)], {"sort_by": "test"},
+                 [], [], ("Model B", "Model A"), id="sort_by_test"),
+])
+def test_format_table(fmt, rows, kwargs, present, absent, before):
+    out = fmt(rows, "user_wise_auc", **{"show_config": False, "sort_by": "val", **kwargs})
+    assert [s for s in present if s not in out] == [] and [s for s in absent if s in out] == []
+    if before:
+        assert -1 < out.find(before[0]) < out.find(before[1])
 
 
-class TestFormatCsv:
-    def test_basic_csv(self):
-        rows = [_make_output_row("Random", val_auc=0.50, n_configs=1)]
-        csv_out = format_csv(rows, "user_wise_auc", show_config=False, sort_by="val")
-        assert "Random" in csv_out
-        assert "0.5" in csv_out
-
-    def test_csv_has_header(self):
-        rows = [_make_output_row("Random", val_auc=0.50)]
-        csv_out = format_csv(rows, "user_wise_auc", show_config=False, sort_by="val")
-        lines = csv_out.strip().split("\n")
-        assert len(lines) >= 2  # header + data
-        assert "Model" in lines[0]
-
-    def test_sort_by_test(self):
-        rows = [
-            _make_output_row("Model A", val_auc=0.80, test_auc=0.60),
-            _make_output_row("Model B", val_auc=0.60, test_auc=0.80),
-        ]
-        csv_out = format_csv(rows, "user_wise_auc", show_config=False, sort_by="test")
-        pos_b = csv_out.index("Model B")
-        pos_a = csv_out.index("Model A")
-        assert pos_b < pos_a
+@pytest.mark.parametrize("base, metric, expected", [
+    pytest.param("all-selected-models", "user_wise_auc", "all-selected-models_sel-auc", id="appends_when_no_suffix"),
+    pytest.param("all-selected-models-cf-alpha1", "user_wise_mrr", "all-selected-models-cf-alpha1_sel-mrr",
+                 id="appends_when_no_suffix-variant"),
+    pytest.param("all-selected-models_sel-mrr", "user_wise_mrr", "all-selected-models_sel-mrr",
+                 id="idempotent_for_matching_slug"),
+    pytest.param("", "user_wise_auc", "all-selected-models_sel-auc", id="empty_base_uses_default"),
+])
+def test_selected_models_dirname(base, metric, expected):
+    assert selected_models_dirname(base, metric) == expected
 
 
-class TestSelectedModelsDirname:
-    def test_appends_when_no_suffix(self):
-        from llms_for_md.utils.user_wise_metrics import selected_models_dirname
-        assert (selected_models_dirname("all-selected-models", "user_wise_auc")
-                == "all-selected-models_sel-auc")
-        assert (selected_models_dirname(
-                    "all-selected-models-cf-alpha1", "user_wise_mrr")
-                == "all-selected-models-cf-alpha1_sel-mrr")
-
-    def test_idempotent_for_matching_slug(self):
-        from llms_for_md.utils.user_wise_metrics import selected_models_dirname
-        assert (selected_models_dirname(
-                    "all-selected-models_sel-mrr", "user_wise_mrr")
-                == "all-selected-models_sel-mrr")
-
-    def test_raises_on_slug_mismatch_with_known_metric(self):
-        from llms_for_md.utils.user_wise_metrics import selected_models_dirname
-        with pytest.raises(ValueError, match=r"_sel-mrr.*user_wise_auc"):
-            selected_models_dirname(
-                "all-selected-models_sel-mrr", "user_wise_auc")
-
-    def test_raises_on_slug_mismatch_with_unknown_existing(self):
-        from llms_for_md.utils.user_wise_metrics import selected_models_dirname
-        with pytest.raises(ValueError, match=r"_sel-foo-bar"):
-            selected_models_dirname(
-                "all-selected-models_sel-foo-bar", "user_wise_auc")
-
-    def test_empty_base_uses_default(self):
-        from llms_for_md.utils.user_wise_metrics import selected_models_dirname
-        assert (selected_models_dirname("", "user_wise_auc")
-                == "all-selected-models_sel-auc")
+@pytest.mark.parametrize("base, match", [
+    pytest.param("all-selected-models_sel-mrr", r"_sel-mrr.*user_wise_auc",
+                 id="raises_on_slug_mismatch_with_known_metric"),
+    pytest.param("all-selected-models_sel-foo-bar", r"_sel-foo-bar",
+                 id="raises_on_slug_mismatch_with_unknown_existing"),
+])
+def test_selected_models_dirname_refuses_another_metric(base, match):
+    with pytest.raises(ValueError, match=match):
+        selected_models_dirname(base, "user_wise_auc")
 
 
 def test_results_of_the_tag_read_their_training_pairs_key():
