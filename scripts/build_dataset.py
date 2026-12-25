@@ -42,7 +42,7 @@ from textprefbench import datasets
 from textprefbench.errors import InputError, TextPrefBenchError, counted
 
 from llms_for_md import protocol
-from llms_for_md.pipeline.commons import failed
+from llms_for_md.pipeline.commons import LOG_LEVELS, add_job_options, basic_logging, failed, script_parser
 
 
 def _optional_int(text: str) -> int | None:
@@ -81,17 +81,15 @@ def add_source_arguments(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--min-profile-review-len", type=int, default=split.min_profile_review_len)
     group.add_argument("--min-eval-nonreview-ratings", type=int, default=split.min_eval_nonreview_ratings)
     group.add_argument("--seed", type=int, default=split.seed)
-    parser.add_argument("--log-level", default="INFO", choices=("DEBUG", "INFO", "WARNING", "ERROR"))
+    parser.add_argument("--log-level", default="INFO", choices=LOG_LEVELS)
 
 
 def build_parser() -> argparse.ArgumentParser:
     candidates = protocol.CandidateConfig()
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = script_parser(__doc__, None)
     add_source_arguments(parser)
     parser.add_argument("--out", type=Path, required=True, help="dataset directory to write")
-    parser.add_argument("--results-dir", type=Path, default=None,
-                        help="job folder of scripts/submit_htcondor_jobs.py (its scheduler logs hold the output)")
+    add_job_options(parser, log_level=None)
     group = parser.add_argument_group("candidates")
     group.add_argument("--n-users", type=_optional_int, default=None,
                        help="users with candidates per split (default None: all, as the paper)")
@@ -210,7 +208,7 @@ def planned_keys(args: argparse.Namespace, profiles: Mapping[str, pd.DataFrame])
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    logging.basicConfig(level=getattr(logging, args.log_level), format="%(asctime)s %(levelname)s %(message)s")
+    basic_logging(args)
     try:
         datasets.source_of(args.dataset)
         config = split_config(args)

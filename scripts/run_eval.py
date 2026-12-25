@@ -29,7 +29,7 @@ from textprefbench import fileio
 from textprefbench.errors import InputError, TextPrefBenchError, unwritable
 
 from llms_for_md import experiments, protocol
-from llms_for_md.pipeline.commons import KeyValueAction, failed, load_dotenv
+from llms_for_md.pipeline.commons import KeyValueAction, failed, load_dotenv, script_parser
 from llms_for_md.utils import setup_log_file
 
 SEEDED = ("random_baseline", "collaborative_filtering_baseline", "supervised_tabular_baseline")  # models with a seed
@@ -37,12 +37,7 @@ CAPPED = ("review_count_baseline", "collaborative_filtering_baseline")  # models
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dataset-dir", type=Path, required=True, help="dataset directory of build_dataset.py")
-    parser.add_argument("--dataset", required=True, help="dataset name, e.g. goodreads_fantasy_paranormal")
-    parser.add_argument("--split", required=True, choices=("train", "test"),
-                        help="train: the paper's validation users; test: its test users")
+    parser = script_parser(__doc__, split=True)
     parser.add_argument("--model", required=True, help=f"one of {', '.join(experiments.MODELS)}, or an API model: "
                         "openai/<model>, azure/<deployment> or bifrost/<model>")
     parser.add_argument("--param", action=KeyValueAction, default=None, metavar="KEY=VALUE",

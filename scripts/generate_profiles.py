@@ -27,7 +27,6 @@ This sends one request per user and attempt to a paid endpoint: --max-requests c
 from __future__ import annotations
 
 import argparse
-import logging
 import sys
 from pathlib import Path
 
@@ -36,7 +35,7 @@ from textprefbench import datasets, fileio
 from textprefbench.errors import InputError, TextPrefBenchError, check_int, counted
 
 from llms_for_md import experiments
-from llms_for_md.pipeline.commons import failed, load_dotenv
+from llms_for_md.pipeline.commons import add_job_options, basic_logging, failed, load_dotenv, script_parser
 
 # Requests per user: the paper's profile step asked again after a reply without a tag line up to three times
 # (`complete_prompt_responses(..., max_retries_invalid_answers=3)` at the tag), 4 requests in all. Scoring runs
@@ -48,12 +47,7 @@ FLAGS = {"max_rpm": "--max-api-rpm", "max_tpm": "--max-api-tpm", "workers": "--w
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dataset-dir", type=Path, required=True, help="dataset directory of build_dataset.py")
-    parser.add_argument("--dataset", required=True, help="dataset name, e.g. goodreads_fantasy_paranormal")
-    parser.add_argument("--split", required=True, choices=("train", "test"),
-                        help="train: the paper's validation users; test: its test users")
+    parser = script_parser(__doc__, split=True)
     parser.add_argument("--model", required=True, help="openai/<model>, azure/<deployment> or bifrost/<model>")
     parser.add_argument("--run-dir", type=Path, required=True, help="folder of the replies; reuse it to resume")
     parser.add_argument("--max-users", type=int, default=None,
@@ -74,9 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--steal-lock", action="store_true",
                         help="take over the --run-dir lock of a job that is gone (killed, or restarted on another "
                              "node)")
-    parser.add_argument("--log-level", default="INFO", choices=("DEBUG", "INFO", "WARNING", "ERROR"))
-    parser.add_argument("--results-dir", type=Path, default=None,
-                        help="job folder of scripts/submit_htcondor_jobs.py (its scheduler logs hold the output)")
+    add_job_options(parser)
     return parser
 
 
@@ -130,7 +122,7 @@ def run_profiles(bench, args: argparse.Namespace) -> tuple[pd.DataFrame, int]:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    logging.basicConfig(level=getattr(logging, args.log_level), format="%(asctime)s %(levelname)s %(message)s")
+    basic_logging(args)
     from textprefbench.cli import sigterm_exits
     from textprefbench.data import Benchmark
 

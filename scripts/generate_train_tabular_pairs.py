@@ -49,7 +49,7 @@ from textprefbench.errors import InputError, TextPrefBenchError, unwritable
 from textprefbench.models import sampling
 
 from llms_for_md import experiments
-from llms_for_md.pipeline.commons import failed
+from llms_for_md.pipeline.commons import add_job_options, failed, script_parser
 
 SOURCES = {"validation": "val", "validation_test": "val_test"}  # user source -> file-name prefix
 
@@ -61,10 +61,7 @@ def evaluated_split(args: argparse.Namespace) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dataset-dir", type=Path, required=True, help="dataset directory with profiles and tags")
-    parser.add_argument("--dataset", required=True, help="dataset name, e.g. goodreads_fantasy_paranormal")
+    parser = script_parser(__doc__, "dataset directory with profiles and tags")
     parser.add_argument("--user-source", required=True, choices=tuple(SOURCES), help="see above")
     parser.add_argument("--no-eval-interactions", action="store_true",
                         help="validation: profile items only as positives (pairs for evaluating the train split)")
@@ -76,8 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=experiments.PAPER_SEED)
     parser.add_argument("--output-path", type=Path, required=True, help="a .parquet file, or a folder")
     parser.add_argument("--overwrite", action="store_true", help="replace an existing pairs file")
-    parser.add_argument("--results-dir", type=Path, default=None,
-                        help="job folder of scripts/submit_htcondor_jobs.py (its scheduler logs hold the output)")
+    add_job_options(parser, log_level=None)
     return parser
 
 

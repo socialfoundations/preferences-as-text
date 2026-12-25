@@ -30,7 +30,7 @@ import pandas as pd
 from textprefbench import datasets
 from textprefbench.errors import InputError, TextPrefBenchError, counted
 
-from llms_for_md.pipeline.commons import failed
+from llms_for_md.pipeline.commons import add_job_options, failed, script_parser
 
 ALIASES = "the files of paper-inputs.tar.gz use aliases and cannot be imported"
 
@@ -43,16 +43,12 @@ def _split_path(text: str) -> tuple[str, Path]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dataset-dir", type=Path, required=True, help="dataset directory of build_dataset.py")
-    parser.add_argument("--dataset", required=True, help="dataset name, e.g. goodreads_history_biography")
+    parser = script_parser(__doc__, dataset="goodreads_history_biography")
     parser.add_argument("--profiles", type=_split_path, action="append", default=[], metavar="SPLIT=PATH",
                         help="the paper's profiles file of a split (repeatable)")
     parser.add_argument("--item-tags", type=_split_path, action="append", default=[], metavar="SPLIT=PATH",
                         help="the paper's item-tag file of a split's vocabulary (both splits, or none)")
-    parser.add_argument("--results-dir", type=Path, default=None,
-                        help="job folder of scripts/submit_htcondor_jobs.py (its scheduler logs hold the output)")
+    add_job_options(parser, log_level=None)
     return parser
 
 

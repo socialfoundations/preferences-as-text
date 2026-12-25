@@ -14,7 +14,6 @@ reported categorical models use the tags themselves, not the clusters.
 from __future__ import annotations
 
 import argparse
-import logging
 import sys
 from pathlib import Path
 
@@ -23,7 +22,7 @@ from textprefbench import datasets, fileio, tags
 from textprefbench.errors import TextPrefBenchError, require
 from textprefbench.text import prompts
 
-from llms_for_md.pipeline.commons import failed, sanitize_name
+from llms_for_md.pipeline.commons import add_job_options, basic_logging, failed, sanitize_name, script_parser
 
 # The paper's queries for the tag embeddings of the clustering (Goodreads: a reading-preference instruction).
 CLUSTER_PROMPT = {
@@ -35,10 +34,7 @@ FIT_SEED = 42
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dataset-dir", type=Path, required=True, help="dataset directory with both profiles tables")
-    parser.add_argument("--dataset", required=True, help="dataset name, e.g. goodreads_fantasy_paranormal")
+    parser = script_parser(__doc__, "dataset directory with both profiles tables")
     parser.add_argument("--n-clusters", type=int, required=True, help="clusters of the train tags")
     parser.add_argument("--out-dir", type=Path, required=True, help="folder of the cluster files")
     parser.add_argument("--model", default=tags.EMBEDDER, help=f"sentence-transformers model (default {tags.EMBEDDER})")
@@ -47,9 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
                              "else the latest)")
     parser.add_argument("--batch-size", type=int, default=100, help="tags per embedding batch (default 100)")
     parser.add_argument("--device", default=None, help="torch device (default: a GPU when there is one)")
-    parser.add_argument("--log-level", default="INFO", choices=("DEBUG", "INFO", "WARNING", "ERROR"))
-    parser.add_argument("--results-dir", type=Path, default=None,
-                        help="job folder of scripts/submit_htcondor_jobs.py (its scheduler logs hold the output)")
+    add_job_options(parser)
     return parser
 
 
@@ -75,7 +69,7 @@ def cluster(train: np.ndarray, test: np.ndarray, n_clusters: int) -> tuple[np.nd
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    logging.basicConfig(level=getattr(logging, args.log_level), format="%(asctime)s %(levelname)s %(message)s")
+    basic_logging(args)
     from textprefbench.data import Benchmark
 
     try:

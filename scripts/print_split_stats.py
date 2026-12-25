@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import logging
 import sys
 from pathlib import Path
 
@@ -24,12 +23,12 @@ from build_dataset import add_source_arguments, load_source, split_config
 from textprefbench.errors import InputError, TextPrefBenchError
 
 from llms_for_md import protocol, stats
-from llms_for_md.pipeline.commons import failed, make_results_dir, write_appendix_statistics
+from llms_for_md.pipeline.commons import (
+    basic_logging, failed, make_results_dir, script_parser, write_appendix_statistics)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = script_parser(__doc__, None)
     add_source_arguments(parser)
     parser.add_argument("--appendix-stats", action="store_true", help="write <results-dir>/appendix_stats.json")
     parser.add_argument("--appendix-include-dataset", action="store_true",
@@ -40,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    logging.basicConfig(level=getattr(logging, args.log_level), format="%(asctime)s %(levelname)s %(message)s")
+    basic_logging(args)
     try:
         if args.appendix_stats and args.results_dir is None:
             raise InputError("--appendix-stats needs --results-dir, the folder of appendix_stats.json")

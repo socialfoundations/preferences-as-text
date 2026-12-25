@@ -11,7 +11,7 @@ import logging
 import os
 import re
 import sys
-from argparse import Action
+from argparse import Action, ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -24,6 +24,36 @@ if TYPE_CHECKING:
     from llms_for_md.sources import SourceTables
 
 logger = logging.getLogger(__name__)
+
+
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+
+
+def script_parser(doc: str, dataset_dir: str | None = "dataset directory of build_dataset.py", *,
+                  dataset: str = "goodreads_fantasy_paranormal", split: bool = False) -> ArgumentParser:
+    """A script's parser: the first paragraph of `doc` as description and, unless `dataset_dir` (its help) is None,
+    --dataset-dir and --dataset (help example `dataset`); `split` adds --split."""
+    parser = ArgumentParser(description=doc.split("\n\n")[0], formatter_class=RawDescriptionHelpFormatter)
+    if dataset_dir is not None:
+        parser.add_argument("--dataset-dir", type=Path, required=True, help=dataset_dir)
+        parser.add_argument("--dataset", required=True, help=f"dataset name, e.g. {dataset}")
+    if split:
+        parser.add_argument("--split", required=True, choices=("train", "test"),
+                            help="train: the paper's validation users; test: its test users")
+    return parser
+
+
+def add_job_options(parser: ArgumentParser, *, log_level: str | None = "INFO") -> None:
+    """--log-level (default `log_level`; None: none) and the scheduler's --results-dir (which the submitter always
+    passes)."""
+    if log_level is not None:
+        parser.add_argument("--log-level", default=log_level, choices=LOG_LEVELS)
+    parser.add_argument("--results-dir", type=Path, default=None,
+                        help="job folder of scripts/submit_htcondor_jobs.py (its scheduler logs hold the output)")
+
+
+def basic_logging(args: Namespace) -> None:
+    logging.basicConfig(level=getattr(logging, args.log_level), format="%(asctime)s %(levelname)s %(message)s")
 
 
 class KeyValueAction(Action):
