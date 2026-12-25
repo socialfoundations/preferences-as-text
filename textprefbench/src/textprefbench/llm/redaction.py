@@ -30,7 +30,7 @@ class _Redact:
     def __init__(self) -> None:
         self.secrets: tuple[str, ...] = ()  # longest first: a secret inside another must not leave its rest
         self._factory: Callable[..., logging.LogRecord] | None = None  # the factory this one wraps, once installed
-        self.private: Callable[[int], bool] | None = None  # whether a thread is making a call (`withhold`)
+        self.private: Callable[[threading.Thread], bool] | None = None  # whether a thread is making a call (`withhold`)
 
     def install(self) -> None:
         if self._factory is None:
@@ -44,7 +44,7 @@ class _Redact:
         if not any(name == logger or name.startswith(logger + ".") for logger in REDACTED_LOGGERS):
             return record
         # The factory runs on the thread that logs (record.thread is None when logging.logThreads is off).
-        if self.private is not None and self.private(threading.get_ident()):
+        if self.private is not None and self.private(threading.current_thread()):
             record.msg, record.args, record.exc_info, record.exc_text = WITHHELD, None, None, None
             record.stack_info = None
         elif self.secrets:
@@ -83,9 +83,9 @@ def redact(*secrets: str) -> None:
         _REDACT.install()
 
 
-def withhold(private: Callable[[int], bool]) -> None:
+def withhold(private: Callable[[threading.Thread], bool]) -> None:
     """From now on, replace the message, traceback and stack of each record of REDACTED_LOGGERS and their children
-    that a thread for which `private(thread ident)` holds logs by WITHHELD."""
+    that a thread for which `private(thread)` holds logs by WITHHELD."""
     with _REDACT_LOCK:
         _REDACT.private = private
         _REDACT.install()

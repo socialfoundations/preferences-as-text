@@ -314,12 +314,13 @@ def _silenced(record: logging.LogRecord) -> bool:
     client's threads running its calls) log while some of its calls are still out. Once a run stops (a signal, an
     error), their replies are dropped, and LiteLLM would log each failure of those calls. Records of other threads,
     such as those of another backend or of LiteLLM's own background threads, are kept. A filter of a logger runs on
-    the thread that logs, which is the one checked (`record.thread` is None when `logging.logThreads` is off)."""
-    thread = threading.get_ident()
+    the thread that logs, which is the one checked (`record.thread` is None when `logging.logThreads` is off).
+    Threads are compared as objects: a new thread may reuse the id of a call thread that never came back."""
+    thread = threading.current_thread()
     return not any(backend._closed and backend._in_flight and thread in backend._threads for backend in list(_LIVE))
 
 
-def _private(thread: int) -> bool:
+def _private(thread: threading.Thread) -> bool:
     """Whether the records of `thread` may quote a prompt or a reply (`redaction.withhold`): it is a worker of a
     started backend or runs one of its calls."""
     return any(thread in backend._threads for backend in list(_LIVE))
@@ -359,13 +360,13 @@ class _Outcome(NamedTuple):
     failure: _Failure | None
     finish: object
     sent: bool
-    thread: int
+    thread: threading.Thread | None
 
     def __repr__(self) -> str:  # also str() and f-strings: tuple has no __str__ of its own
         return "<call outcome>"
 
 
-_NOT_MADE = _Outcome(None, None, _UNREAD, False, 0)  # the client did not make the call
+_NOT_MADE = _Outcome(None, None, _UNREAD, False, None)  # the client did not make the call
 
 
 def _error(error: BaseException) -> _Failure:
@@ -447,7 +448,7 @@ class ChatAPIBackend:
         # request kind (False: first attempts, True: retry_request) -> keys refused since the last reply of that kind
         self._refused: dict[bool, set[tuple[str, ...]]] = {}
         # Threads that may log about this backend's calls: {thread ident: number of calls or workers it runs}
-        self._threads: collections.Counter[int] = collections.Counter()
+        self._threads: collections.Counter[threading.Thread] = collections.Counter()
         self._threads_lock = threading.Lock()
         self._stopped: str | None = None  # why no further request is sent
         self._closed = False
@@ -599,12 +600,12 @@ class ChatAPIBackend:
         if self._http is not None:
             self._http.close()
 
-    def _thread(self, ident: int, change: int) -> None:
-        """Count a call or worker that `ident` starts (1) or ends (-1)."""
+    def _thread(self, thread: threading.Thread, change: int) -> None:
+        """Count a call or worker that `thread` starts (1) or ends (-1)."""
         with self._threads_lock:
-            self._threads[ident] += change
-            if self._threads[ident] <= 0:
-                del self._threads[ident]
+            self._threads[thread] += change
+            if self._threads[thread] <= 0:
+                del self._threads[thread]
 
     # --- workers ---------------------------------------------------------------------------------------------
 
@@ -676,7 +677,7 @@ class ChatAPIBackend:
         client refused a request of (`_CALL.refused`), whatever LiteLLM made of it, or that sent no request through
         that client (LiteLLM may have sent it some other way), fails with a stop."""
         def recorded(**kwargs) -> _Outcome:
-            thread = threading.get_ident()
+            thread = threading.current_thread()
             self._thread(thread, 1)  # counted until `_send` is back: the client logs after the call
             vars(_CALL).update(backend=self, sent=False, status=None, refused=None, finish=_UNREAD)
             response = failure = None
@@ -713,13 +714,13 @@ class ChatAPIBackend:
         return f"{'' if self.base_url is None else self.flags['base_url'] + ', '}--model and ${self.key_env}"
 
     def _work(self) -> None:
-        self._thread(threading.get_ident(), 1)
+        self._thread(threading.current_thread(), 1)
         try:
             while (request := self._next()) is not None:
                 try:
                     outcome = self._send(request)
                 except Exception as raised:  # never lose a request: a failure of this call, which may have sent it
-                    outcome = _Outcome(None, _Failure(type(raised).__name__, None, "failed"), _UNREAD, True, 0)
+                    outcome = _Outcome(None, _Failure(type(raised).__name__, None, "failed"), _UNREAD, True, None)
                 with self._lock:
                     self._in_flight -= 1
                     self._sent += outcome.sent
@@ -733,7 +734,7 @@ class ChatAPIBackend:
                 if last:
                     self._close_http()
         finally:
-            self._thread(threading.get_ident(), -1)
+            self._thread(threading.current_thread(), -1)
 
     def _next(self) -> Request | None:
         """The next request to send, counted in flight; waits while there is none. None once closed. --max-requests

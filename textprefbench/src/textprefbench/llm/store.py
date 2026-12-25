@@ -280,9 +280,9 @@ class ShardLock:
             return self._enter()
 
     def _enter(self) -> ShardLock:
-        thread = threading.get_ident()
+        thread = threading.current_thread()  # an object: a new thread may reuse the id of one that died holding it
         if entry := _held.get(self._key):
-            if entry[2] != thread:
+            if entry[2] is not thread:
                 raise InputError(f"{self._shard()} is written by another thread of this process")
             entry[1] += 1
             return self

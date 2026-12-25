@@ -1,4 +1,5 @@
 """The Chat Completions backend around a stand-in client: payloads, replies, transport failures, stops, the key."""
+import collections
 import contextlib
 import json
 import logging
@@ -888,6 +889,33 @@ def test_close_during_a_slow_failing_call_keeps_the_key_out_of_logs(monkeypatch,
     logging.getLogger("LiteLLM").error("main: Bearer %s", KEY)
     assert "refused: Authorization" not in caplog.text and "main: Bearer ***" in caplog.text
     assert KEY not in caplog.text
+
+
+def test_a_new_thread_is_not_taken_for_a_call_thread_that_never_came_back():
+    """A call thread that never comes back stays counted; a new thread, which may get its id, logs as usual."""
+    class Stuck:
+        _closed, _in_flight, _threads = True, 1, collections.Counter()
+
+    gone = threading.Thread(target=lambda: None)
+    gone.start()
+    gone.join()
+    stuck = Stuck()
+    stuck._threads[gone] += 1
+    api._LIVE.add(stuck)
+    try:
+        seen = []
+
+        def check():
+            record = logging.LogRecord("llm_api_client.api_client", logging.ERROR, __file__, 1, "x", None, None)
+            seen.append((api._private(threading.current_thread()), api._silenced(record)))
+
+        for _ in range(5):
+            thread = threading.Thread(target=check)
+            thread.start()
+            thread.join()
+        assert seen == [(False, True)] * 5 and api._private(gone)
+    finally:
+        api._LIVE.discard(stuck)
 
 
 def test_calls_failing_after_close_log_nothing(monkeypatch, caplog, capsys):

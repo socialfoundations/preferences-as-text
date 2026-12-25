@@ -518,6 +518,29 @@ def test_lock_refuses_another_thread(tmp_path):
         pass
 
 
+def test_a_lock_left_by_a_thread_that_died_refuses_new_threads(tmp_path):
+    """The holder is the thread itself, not its id: a new thread may get the id of the one that died holding it."""
+    lock = store.ShardLock(tmp_path)
+    first = threading.Thread(target=lock.__enter__)
+    first.start()
+    first.join()
+    outcomes = []
+
+    def enter():
+        try:
+            store.ShardLock(tmp_path).__enter__()
+            outcomes.append("entered")
+        except InputError:
+            outcomes.append("refused")
+
+    for _ in range(5):
+        thread = threading.Thread(target=enter)
+        thread.start()
+        thread.join()
+    lock.__exit__(None, None, None)
+    assert outcomes == ["refused"] * 5 and not (tmp_path / store.LOCK).exists()
+
+
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
 @pytest.mark.filterwarnings("ignore:This process .* is multi-threaded")
 def test_a_forked_child_gets_a_free_registry_and_none_of_the_parents_locks(tmp_path, monkeypatch):
