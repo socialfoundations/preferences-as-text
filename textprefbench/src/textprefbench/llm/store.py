@@ -76,12 +76,12 @@ def part_name(shard: str) -> str:
 
 
 def _read_run(file: Path) -> dict:
-    try:
-        with fileio.open_file(file) as opened:
+    with fileio.open_file(file) as opened:
+        try:
             run = json.loads(opened.read().decode("utf-8"))
-    except ValueError as error:
-        raise InputError(f"{file} is not valid JSON ({error}): restore it, or start again in another run folder"
-                         ) from None
+        except ValueError as error:
+            raise InputError(f"{file} is not valid JSON ({error}): restore it, or start again in another run folder"
+                             ) from None
     if not isinstance(run, dict):
         raise InputError(f"{file} is not a run description: restore it, or start again in another run folder")
     return run
@@ -312,11 +312,7 @@ class ShardLock:
                 self.path.unlink(missing_ok=True)
 
     def _read(self) -> dict:
-        try:
-            held = json.loads(self.path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
-            return {}
-        return held if isinstance(held, dict) else {}
+        return fileio.read_holder(self.path) or {}
 
     @staticmethod
     def _gone(held: dict) -> bool:

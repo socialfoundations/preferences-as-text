@@ -637,8 +637,4 @@ def _new_lock(lock: Path, owner: dict) -> bool:
 
 
 def _lock_holder(lock: Path) -> dict | None:
-    try:
-        holder = json.loads(lock.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return holder if isinstance(holder, dict) else None
+    return fileio.read_holder(lock, "choose another --raw")

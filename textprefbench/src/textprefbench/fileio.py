@@ -175,7 +175,7 @@ def check_private(path: Path, flag: str = "--out", fix: str = "choose a folder o
     places = destinations(path, flag) if file else [resolved(path, flag)]
     if within is not None and not all(place.is_relative_to(resolved(within)) for place in places):
         raise InputError(f"{_label(flag, path)} leads out of {within} through a symbolic link: remove the link")
-    check_writable(path, flag, fix, file=file)
+    _check_places(_label(flag, path), places, fix, file)
     for place in places:
         if (tree := source_clone(place)) is not None and (why := not_ignored(tree, place, folder=not file)):
             raise InputError(f"{_label(flag, path)} is inside a clone of the textprefbench repository ({tree}) and "
@@ -188,18 +188,22 @@ def check_writable(path: Path, flag: str = "", fix: str = "write it elsewhere", 
     False) is a file, or if a file is a folder or, where it does not exist yet, the nearest existing folder above it
     is not one this user can write (both where a write lands, `destinations`)."""
     path = Path(path)
-    label = _label(flag, path)
-    real = resolved(path, flag)
-    if not file and real.exists() and not real.is_dir():
+    places = destinations(path, flag) if file else [resolved(path, flag)]
+    _check_places(_label(flag, path), places, fix, file)
+    return places[0]
+
+
+def _check_places(label: str, places: list[Path], fix: str, file: bool) -> None:
+    """The checks of `check_writable` of the resolved `places` of a folder or a file named `label`."""
+    if not file and places[0].exists() and not places[0].is_dir():
         raise InputError(f"{label} is a file: choose a folder")
-    for place in destinations(path, flag) if file else ():
+    for place in places if file else ():
         if place.is_dir():
             raise InputError(f"{label} is a folder: {fix}")
         if not place.exists():
             folder = next(folder for folder in place.parents if folder.exists())
             if not folder.is_dir() or not os.access(folder, os.W_OK | os.X_OK):
                 raise InputError(f"cannot write {label}: {folder} is not a folder this user can write: {fix}")
-    return real
 
 
 def make_private_dirs(path: Path) -> None:
@@ -512,11 +516,7 @@ def take_over(path: Path, held: dict, mine: dict) -> bool:
             file.write(str(os.getpid()))
         break
     try:
-        try:
-            current = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return False
-        if current != held:
+        if read_holder(path) != held:
             return False
         write_json_atomic(path, mine)
         for left in passed:  # the lock is replaced: nobody takes over `held` any more
@@ -526,6 +526,23 @@ def take_over(path: Path, held: dict, mine: dict) -> bool:
         marker.unlink(missing_ok=True)
 
 
+def read_holder(path: Path, fix: str = "start again in another run folder") -> dict | None:
+    """The holder of the JSON lock file `path`: None if there is none; {} (a live holder of no host) if it cannot be
+    read or holds no JSON object. InputError, saying `fix`, if it is no file (`open_file`: a pipe would block)."""
+    try:
+        file = open_file(path, fix)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return {}
+    with file:
+        try:
+            holder = json.loads(file.read().decode("utf-8"))
+        except (OSError, ValueError):
+            return {}
+    return holder if isinstance(holder, dict) else {}
+
+
 def _stale_marker(marker: Path) -> bool:
     """Whether a takeover marker was left by a process that is gone (it is older than MARKER_STALE_S and its
     process id, if written, no longer runs: lock takeovers happen on the lock holder's host and in its PID namespace
@@ -533,8 +550,9 @@ def _stale_marker(marker: Path) -> bool:
     try:
         if time.time() - marker.stat().st_mtime < MARKER_STALE_S:
             return False
-        text = marker.read_text(encoding="utf-8").strip()
-    except (OSError, ValueError):  # also removed meanwhile: by a winner, after it replaced the lock
+        with open_file(marker) as file:
+            text = file.read().decode("utf-8").strip()
+    except (OSError, ValueError):  # also no file, or removed meanwhile: by a winner, after it replaced the lock
         return False
     # without a process id: killed before writing it
     return not text.isdigit() or process_gone(int(text))

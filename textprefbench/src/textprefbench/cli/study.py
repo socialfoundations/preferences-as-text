@@ -84,14 +84,9 @@ def tags_command(args: argparse.Namespace) -> None:
     from textprefbench import tags
     from textprefbench.llm.profiles import ProfileSet
 
-    from textprefbench.link.tables import check_locations
-
     bench = data.open_benchmark(args, linked=args.linked)
-    check_locations(bench, args.out)  # before the embedder loads: tags of own profiles may quote private text
     profiles = ProfileSet(args.profiles) if args.profiles is not None else None
     names = data.datasets(bench, args.dataset)
-    for dataset in names:
-        fileio.check_private(args.out / dataset, "--out", within=args.out)
     splits = list(dict.fromkeys(args.split or SPLITS))
     if args.embedder_revision is None:
         revision = tags.DEFAULT

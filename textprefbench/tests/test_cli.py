@@ -56,7 +56,7 @@ def test_stub_run_and_evaluate_in_a_subprocess(tmp_path):
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
-@pytest.mark.parametrize("name", ["run.json", "answers.jsonl", "reasoning.jsonl"])
+@pytest.mark.parametrize("name", ["run.json", "answers.jsonl", "reasoning.jsonl", ".lock"])
 def test_a_named_pipe_in_a_run_folder_is_refused_without_blocking(tmp_path, capsys, name):
     """Resuming or evaluating a run refuses a pipe in place of one of its files with exit 2 before opening it, which
     would wait for a writer forever (bounded by the timeout)."""
@@ -68,11 +68,12 @@ def test_a_named_pipe_in_a_run_folder_is_refused_without_blocking(tmp_path, caps
     answers = (shard / "answers.jsonl").read_text().splitlines(keepends=True)
     (shard / "answers.jsonl").write_text(answers[0])  # left to resume
     pipe = shard / name
-    pipe.unlink()
+    pipe.unlink(missing_ok=True)
     os.mkfifo(pipe)
-    for argv in [run] + ([("evaluate", out, "--data", root)] if name != "reasoning.jsonl" else []):
+    for argv in [run] + ([("evaluate", out, "--data", root)] if name in ("run.json", "answers.jsonl") else []):
         done = program(*argv, timeout=60)
         assert done.returncode == 2 and f"{pipe} is not a file" in done.stderr, done.stderr
+        assert "not valid JSON" not in done.stderr, done.stderr
 
 
 def test_a_stopped_backend_exits_3(tmp_path, capsys, monkeypatch):

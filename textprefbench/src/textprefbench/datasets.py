@@ -335,14 +335,7 @@ def manifest_lock(root: Path, timeout: float | None = None, *, waiting: str | No
 
 
 def _read_lock(path: Path) -> dict | None:
-    """The holder of a lock file; None if there is none. An unreadable file counts as a live holder of no host."""
-    try:
-        holder = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
-        return {}
-    return holder if isinstance(holder, dict) else {}
+    return fileio.read_holder(path, "write to another folder")
 
 
 def _update_manifest(path: Path, manifest: dict, entries: Mapping[str, dict]) -> None:

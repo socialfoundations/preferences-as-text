@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import socket
 import stat
 import threading
@@ -204,6 +205,31 @@ def test_manifest_lock_of_a_killed_takeover_is_taken_over(tmp_path):
     with datasets.manifest_lock(tmp_path, timeout=5):
         assert json.loads((tmp_path / datasets.LOCK).read_text())["pid"] == os.getpid()
     assert time.monotonic() - start < 2 and sorted(p.name for p in tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+@pytest.mark.parametrize("kind", ["shard", "download", "manifest"])
+def test_a_named_pipe_in_place_of_a_lock_is_refused_without_blocking(tmp_path, kind):
+    """Reading a pipe would wait for a writer forever (bounded here by an alarm): each lock refuses it at once."""
+    from textprefbench import datasets, sources
+    from textprefbench.llm import store
+
+    name, lock = {"shard": (store.LOCK, lambda: store.ShardLock(tmp_path)),
+                  "download": ("x.gz.part.lock", lambda: sources._claim(tmp_path / "x.gz.part")),
+                  "manifest": (datasets.LOCK, lambda: datasets.manifest_lock(tmp_path, timeout=5))}[kind]
+    os.mkfifo(tmp_path / name)
+
+    def expired(*_):
+        raise TimeoutError(f"blocked on {name}")
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(10)
+    try:
+        with pytest.raises(InputError, match=f"{name} is not a file"), lock():
+            pass
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def test_holder_gone_only_in_this_host_and_pid_namespace():
