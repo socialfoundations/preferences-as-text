@@ -77,9 +77,9 @@ textprefbench evaluate runs/my-model --save metrics.json --export scores/ --per-
 
 `evaluate` prints NDCG@10, AUC, MRR, the unscored pairs and the mean output tokens per dataset, then their mean. It
 names and leaves out datasets with pairs still to ask or shards not started, and labels the mean as partial. It stops
-at files one run cannot have written (repeated attempts, scores outside 0 to 1, pairs outside the shard) and at a run
-made with other candidates or another sampling order than `--data` (for a sample, also other users in that order). It
-reads stored scores only and never parses a reply again.
+at files one run cannot have written (repeated attempts, scores outside 0 to 1, pairs outside the shard), at a folder
+of the run it cannot read (exit 74) and at a run made with other candidates or another sampling order than `--data`
+(for a sample, also other users in that order). It reads stored scores only and never parses a reply again.
 
 `--save` writes the metrics with 95% intervals and the counts, `--export DIR` writes `<dataset>.parquet` with the
 scores used (unscored pairs as 0.5), and `--per-user` writes one CSV row per dataset and user. `--ties`, `--metrics`:

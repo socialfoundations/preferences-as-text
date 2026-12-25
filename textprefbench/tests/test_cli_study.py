@@ -333,11 +333,13 @@ def test_tune_refusals(root, tmp_path, capsys, small_grids):
 
 @pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
                     reason="needs POSIX permissions that apply to this user")
-@pytest.mark.parametrize("mode", [0, 0o444])  # 0o444 lists but cannot be searched: Path.is_dir is False on 3.14
-@pytest.mark.parametrize("hide", ["study/popularity", "run/amazon_x"])
+# 0o444 lists but cannot be searched (Path.is_dir is False on 3.14), 0o111 is searched but not listed (Path.glob skips)
+@pytest.mark.parametrize("hide, mode", [
+    ("study/popularity", 0), ("study/popularity", 0o444), ("study/popularity", 0o111), ("run", 0o111),
+    ("run/amazon_x", 0), ("run/amazon_x", 0o444), ("run/amazon_x/test", 0), ("run/amazon_x/test", 0o111)])
 def test_collect_stops_on_a_folder_it_cannot_read(root, tmp_path, capsys, mode, hide):
     """A selection or a --runs folder that cannot be read stops the collection (exit 74) before --save is
-    written: a study without its rows would look complete."""
+    written: a study without its rows would look complete, and a run not started. So does `evaluate` of the run."""
     from textprefbench import cli
 
     study, run, path = tmp_path / "study", tmp_path / "run", tmp_path / "study.json"
@@ -351,9 +353,12 @@ def test_collect_stops_on_a_folder_it_cannot_read(root, tmp_path, capsys, mode, 
     try:
         code, _, err = textprefbench(capsys, "tune", "collect", "--data", root, "--out", study, "--runs",
                                      f"text_stub={run}", "--save", path)
+        evaluated = textprefbench(capsys, "evaluate", run, "--data", root)
     finally:
         hidden.chmod(0o700)
     assert code == 74 and f"Permission denied: '{hidden}" in err and not path.exists()
+    if hide.startswith("run"):
+        assert evaluated[0] == 74 and f"Permission denied: '{hidden}" in evaluated[2]
 
 
 def test_collect_says_when_only_the_runs_were_found(root, tmp_path, capsys):

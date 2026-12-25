@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from textprefbench import fileio
 from textprefbench import identity as inputs_identity
 from textprefbench.errors import InputError, counted
 from textprefbench.fileio import (
@@ -87,11 +88,13 @@ def load_runs(out: Path, split: str, *, bench: Benchmark | None = None) -> dict[
     (`check_one_run`: with `bench`, prefs-bench runs are compared by their inputs, without it by their manifest)."""
     out = Path(out)
     runs = {}
-    for folder in sorted(out.glob(f"*/{split}/part-*-of-*")):
+    # Not Path.glob or Path.exists: they skip a folder that cannot be read, and a run would look not started.
+    for folder in [part for dataset in fileio.entries(out)
+                   for part in fileio.entries(dataset / split, "part-*-of-*")]:
         file, answers = folder / "run.json", folder / ANSWERS
         # In this order, because another job may be starting: it saves run.json before its first answer.
-        answered = answers.exists() and answers.stat().st_size > 0
-        if not file.exists():
+        answered = fileio.exists(answers) and answers.stat().st_size > 0
+        if not fileio.exists(file):
             if answered:
                 raise InputError(f"{folder} holds answers but no run.json")
             continue  # its job has not loaded the model yet

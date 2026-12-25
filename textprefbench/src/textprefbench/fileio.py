@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import fnmatch
 import hashlib
 import json
 import os
@@ -51,6 +52,25 @@ def is_dir(path: Path) -> bool:
         return S_ISDIR(os.stat(path).st_mode)
     except (FileNotFoundError, NotADirectoryError):
         return False
+
+
+def exists(path: Path) -> bool:
+    """Whether `path` exists (symbolic links followed), False only for a path that does not exist (as `is_dir`)."""
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def entries(folder: Path, pattern: str = "*") -> list[Path]:
+    """The paths in `folder` whose names match `pattern` (fnmatch, case-sensitive), sorted; none if `folder` does not
+    exist or is not a folder. A folder that cannot be listed is an OSError, where Path.glob skips it."""
+    try:
+        names = os.listdir(folder)
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    return sorted(Path(folder) / name for name in names if fnmatch.fnmatchcase(name, pattern))
 
 
 def sha256_file(path: Path) -> str:

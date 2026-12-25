@@ -337,7 +337,10 @@ def evaluate(args: argparse.Namespace) -> int | None:
     path = args.path
     if not path.exists():
         raise InputError(f"{path}: no such run folder or predictions file")
-    run = path.is_dir() and (any(path.glob("run-*.json")) or any(path.glob("*/*/part-*-of-*")))
+    # A run folder holds run-<split>.json or <dataset>/<split>/part-i-of-n; a folder that cannot be read stops it.
+    run = fileio.is_dir(path) and bool(fileio.entries(path, "run-*.json") or [
+        part for dataset in fileio.entries(path) for split in fileio.entries(dataset)
+        for part in fileio.entries(split, "part-*-of-*")])
     _check_outputs(args, run)
     for flag, value, file in (("--per-user", args.per_user, True), ("--export", args.export, False)):
         if value is not None:  # they name users, which in a dataset directory are source ids
