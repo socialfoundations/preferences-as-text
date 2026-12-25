@@ -158,21 +158,26 @@ def test_check_destination_refuses_a_file_it_cannot_write(tmp_path):
 def test_check_destination_refuses_an_existing_file_of_another_kind(tmp_path):
     """A file already where the write goes is compared with the data only at the write (a rerun may find its own
     file there), but one that cannot hold the data is refused before the work: not Parquet, a table without the
-    table's columns, a user_order that is not a 1-D array of the type a write saves, or no regular file (a pipe,
-    which reading would wait on for ever)."""
+    table's columns, a user_order that is no permutation of its row numbers of the type a write saves for its
+    length (a truncated archive too), or no regular file (a pipe, which reading would wait on for ever), also at
+    the lock."""
     root = tmp_path / "out"
     datasets.write_dataset(root, "amazon_x", {("profiles", "test"): profiles(), ("candidates", "test"): candidates()})
     datasets.check_destination(root, "amazon_x", [("profiles", "test")])
     table = root / datasets.table_path("amazon_x", "profiles", "test")
     order = root / datasets.user_order_path("amazon_x", "test")
-    other = tmp_path / "other.npy"
-    np.save(other, np.zeros((3, 2)))
+    arrays = [np.zeros((3, 2)), np.array([0, 1, 1], dtype=np.uint16), np.array([0, 1, 5], dtype=np.uint16),
+              np.arange(3, dtype=np.uint32)]  # not 1-D, a repeated or a missing row, uint32 for 3 rows
+    saved = []
+    for array in arrays:
+        np.save(tmp_path / "other.npy", array)
+        saved.append((tmp_path / "other.npy").read_bytes())
     np.savez(tmp_path / "other.npz", np.arange(3, dtype=np.uint16))
     for path, what in ((table, "a Parquet file"), (order, "a user_order")):
         kept = path.read_bytes()
         junks = [b"old unfinished data", b""]
         if path == order:
-            junks += [other.read_bytes(), (tmp_path / "other.npz").read_bytes()]
+            junks += [*saved, (tmp_path / "other.npz").read_bytes(), b"PK\x03\x04..."]
         for junk in junks:
             path.write_bytes(junk)
             with pytest.raises(InputError, match=f"{path.name} exists and is not {what}"):
@@ -185,6 +190,10 @@ def test_check_destination_refuses_an_existing_file_of_another_kind(tmp_path):
             datasets.check_destination(root, "amazon_x", [("profiles", "test")])
         table.unlink()
         (tmp_path / "kept.parquet").rename(table)
+        os.mkfifo(root / datasets.LOCK)
+        with pytest.raises(InputError, match="MANIFEST.lock exists and is not a regular file"):
+            datasets.check_destination(root, "amazon_x", [("profiles", "test")])
+        (root / datasets.LOCK).unlink()
     datasets.check_destination(root, "amazon_x", [("profiles", "test")])
     shutil.copyfile(root / datasets.table_path("amazon_x", "candidates", "test"), table)
     with pytest.raises(InputError, match="test.parquet exists and is not a profiles table .column profile_text"):

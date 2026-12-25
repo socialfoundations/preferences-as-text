@@ -40,8 +40,8 @@ test users.
 
 The profile and tag steps add their tables (`profiles`, `item_tags`) to the directory. A table that exists is never
 overwritten: to change one, build a new directory. Both steps check this before their first request or model load,
-and refuse a file in the table's place that cannot be such a table; a profile test run (`--max-users`) writes no
-table.
+and refuse a file in the place of the table, its user_order or the directory's lock that cannot be such a file; a
+profile test run (`--max-users`) writes no table.
 
 ## Preview a job
 

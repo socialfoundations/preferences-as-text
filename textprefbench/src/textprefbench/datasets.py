@@ -13,6 +13,7 @@ import re
 import sys
 import time
 import uuid
+import zipfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from stat import S_ISREG
@@ -240,32 +241,30 @@ def check_destination(root: Path, dataset: str, tables: Iterable[tuple[str, str]
     files |= {user_order_path(dataset, split): None for table, split in keys if table == "profiles"}
     for rel in [*files, LOCK]:  # the lock file: `root` itself must be writable, for it and MANIFEST.json
         fileio.check_private(root / rel, "", "write it elsewhere", file=True, within=root)
+    _present(root / LOCK)
     for rel, table in files.items():
         _check_existing(root / rel, table)
 
 
 def _check_existing(path: Path, table: str | None) -> None:
     """InputError if a file at `path` cannot be the `table` (None: a user_order) that a write puts there: not a
-    regular file (a pipe, say, which reading would block on; checked without opening it), a table that is not Parquet
-    or lacks a column of COLUMNS with its type, a user_order that is not a 1-D array of a type `_check_order` gives.
-    Such a file would be refused at the write, after the work; one that can is compared with the data there."""
+    regular file (`_present`), a table that is not Parquet or lacks a column of COLUMNS with its type, a user_order
+    that `_check_order` cannot give. Such a file would be refused at the write, after the work; one that can is
+    compared with the data there."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    try:
-        mode = os.stat(path).st_mode
-    except (FileNotFoundError, NotADirectoryError):
+    if not _present(path):
         return
-    if not S_ISREG(mode):
-        raise InputError(f"{path} exists and is not a regular file: move it away, or write the dataset elsewhere")
-    what = "a user_order (a 1-D uint16 or uint32 NumPy array)" if table is None else "a Parquet file"
+    what = ("a user_order (a permutation of its row numbers, uint16 up to 65,536 rows, else uint32)" if table is None
+            else "a Parquet file")
     try:
         if table is None:
             if not _is_order_file(path):
                 raise ValueError("not a user_order")
             return
         schema = pq.read_schema(path)
-    except (OSError, ValueError, EOFError, pa.ArrowException) as error:
+    except (OSError, ValueError, EOFError, zipfile.BadZipFile, pa.ArrowException) as error:
         if fileio.failed_call(error):  # a failed system call (EACCES, EIO), not bad content
             raise
         raise InputError(f"{path} exists and is not {what}: move it away, or write the dataset elsewhere") from None
@@ -275,15 +274,28 @@ def _check_existing(path: Path, table: str | None) -> None:
                          "dataset elsewhere")
 
 
+def _present(path: Path) -> bool:
+    """Whether a file is at `path`; InputError if it is not a regular file (a pipe, say, which reading would block
+    on; checked without opening it)."""
+    try:
+        mode = os.stat(path).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    if not S_ISREG(mode):
+        raise InputError(f"{path} exists and is not a regular file: move it away, or write the dataset elsewhere")
+    return True
+
+
 def _is_order_file(path: Path) -> bool:
-    """Whether the file at `path` holds an array `_check_order` may give (not an .npz archive, say)."""
+    """Whether the file at `path` holds an array `_check_order` may give: a permutation of its length's row numbers,
+    of the type of that length (not an .npz archive, say)."""
     import numpy as np
 
     order = np.load(path, mmap_mode="r", allow_pickle=False)
     if not isinstance(order, np.ndarray):
         order.close()
         return False
-    return order.ndim == 1 and any(order.dtype == kind for kind in ORDER_TYPES)
+    return order.ndim == 1 and order.dtype == _order_type(len(order)) and is_permutation(order, len(order))
 
 
 def register_files(root: Path, rels: Iterable[str]) -> None:
@@ -519,4 +531,9 @@ def _check_order(order, n_rows: int, dataset: str, split: str):
     order = np.asarray(order)
     if not is_permutation(order, n_rows):
         raise InputError(f"user_order of {dataset} {split} must be a permutation of range({n_rows}), the profile rows")
-    return order.astype(ORDER_TYPES[0] if n_rows <= np.iinfo(ORDER_TYPES[0]).max + 1 else ORDER_TYPES[1])
+    return order.astype(_order_type(n_rows))
+
+
+def _order_type(n_rows: int) -> str:
+    """The type of a saved user_order of `n_rows` rows: the smaller of ORDER_TYPES that holds the row numbers."""
+    return ORDER_TYPES[0] if n_rows <= 1 << 16 else ORDER_TYPES[1]
