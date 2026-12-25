@@ -158,19 +158,34 @@ def test_check_destination_refuses_a_file_it_cannot_write(tmp_path):
 def test_check_destination_refuses_an_existing_file_of_another_kind(tmp_path):
     """A file already where the write goes is compared with the data only at the write (a rerun may find its own
     file there), but one that cannot hold the data is refused before the work: not Parquet, a table without the
-    table's columns, or a user_order that is not a NumPy array."""
+    table's columns, a user_order that is not a 1-D array of the type a write saves, or no regular file (a pipe,
+    which reading would wait on for ever)."""
     root = tmp_path / "out"
     datasets.write_dataset(root, "amazon_x", {("profiles", "test"): profiles(), ("candidates", "test"): candidates()})
     datasets.check_destination(root, "amazon_x", [("profiles", "test")])
     table = root / datasets.table_path("amazon_x", "profiles", "test")
     order = root / datasets.user_order_path("amazon_x", "test")
-    for path, what in ((table, "a Parquet file"), (order, "a NumPy array")):
+    other = tmp_path / "other.npy"
+    np.save(other, np.zeros((3, 2)))
+    np.savez(tmp_path / "other.npz", np.arange(3, dtype=np.uint16))
+    for path, what in ((table, "a Parquet file"), (order, "a user_order")):
         kept = path.read_bytes()
-        for junk in (b"old unfinished data", b""):
+        junks = [b"old unfinished data", b""]
+        if path == order:
+            junks += [other.read_bytes(), (tmp_path / "other.npz").read_bytes()]
+        for junk in junks:
             path.write_bytes(junk)
-            with pytest.raises(InputError, match=f"{path.name} exists and is not {what}: move it away"):
+            with pytest.raises(InputError, match=f"{path.name} exists and is not {what}"):
                 datasets.check_destination(root, "amazon_x", [("profiles", "test")])
         path.write_bytes(kept)
+    if hasattr(os, "mkfifo"):
+        table.rename(tmp_path / "kept.parquet")
+        os.mkfifo(table)
+        with pytest.raises(InputError, match="test.parquet exists and is not a regular file"):
+            datasets.check_destination(root, "amazon_x", [("profiles", "test")])
+        table.unlink()
+        (tmp_path / "kept.parquet").rename(table)
+    datasets.check_destination(root, "amazon_x", [("profiles", "test")])
     shutil.copyfile(root / datasets.table_path("amazon_x", "candidates", "test"), table)
     with pytest.raises(InputError, match="test.parquet exists and is not a profiles table .column profile_text"):
         datasets.check_destination(root, "amazon_x", [("profiles", "test")])
