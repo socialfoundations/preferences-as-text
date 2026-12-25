@@ -160,14 +160,14 @@ def not_ignored(tree: Path, path: Path, *, folder: bool = True) -> str | None:
 
 
 def check_private(path: Path, flag: str = "--out", fix: str = "choose a folder outside it", *, file: bool = False,
-                  within: Path | None = None) -> Path:
+                  within: Path | None = None, replace: bool = False) -> Path:
     """`path` resolved, checked as a place for review text, source user ids, profiles, or a model's replies or tags:
     InputError if it leads out of the folder `within` through a symbolic link, or if it is in a clone of the
     textprefbench repository (`source_clone`) and git does not ignore it, so that a clone of the public repository
     never commits such outputs; outside a clone it passes. A folder (`file` False) must not be a file. A file is
     checked where a write through a final link lands and at the link's own name, which an atomic replace turns into
-    a file. It must not be a folder, and where it does not exist yet, its nearest existing folder must be one this
-    user can write.
+    a file. It must not be a folder, and where it does not exist yet (or always, with `replace`: a write replaces
+    it in its folder), its nearest existing folder must be one this user can write.
 
     Every writer of such outputs checks its folders before a model loads or a request is sent, and each file as it
     writes it (`write_private`, `append_private`)."""
@@ -175,7 +175,7 @@ def check_private(path: Path, flag: str = "--out", fix: str = "choose a folder o
     places = destinations(path, flag) if file else [resolved(path, flag)]
     if within is not None and not all(place.is_relative_to(resolved(within)) for place in places):
         raise InputError(f"{_label(flag, path)} leads out of {within} through a symbolic link: remove the link")
-    _check_places(_label(flag, path), places, fix, file)
+    _check_places(_label(flag, path), places, fix, file, replace)
     for place in places:
         if (tree := source_clone(place)) is not None and (why := not_ignored(tree, place, folder=not file)):
             raise InputError(f"{_label(flag, path)} is inside a clone of the textprefbench repository ({tree}) and "
@@ -183,24 +183,25 @@ def check_private(path: Path, flag: str = "--out", fix: str = "choose a folder o
     return places[0]
 
 
-def check_writable(path: Path, flag: str = "", fix: str = "write it elsewhere", *, file: bool = False) -> Path:
+def check_writable(path: Path, flag: str = "", fix: str = "write it elsewhere", *, file: bool = False,
+                   replace: bool = False) -> Path:
     """`path` resolved, checked as `check_private` checks a place of any output: InputError if a folder (`file`
-    False) is a file, or if a file is a folder or, where it does not exist yet, the nearest existing folder above it
-    is not one this user can write (both where a write lands, `destinations`)."""
+    False) is a file, or if a file is a folder or, where it does not exist yet (always with `replace`), the nearest
+    existing folder above it is not one this user can write (both where a write lands, `destinations`)."""
     path = Path(path)
     places = destinations(path, flag) if file else [resolved(path, flag)]
-    _check_places(_label(flag, path), places, fix, file)
+    _check_places(_label(flag, path), places, fix, file, replace)
     return places[0]
 
 
-def _check_places(label: str, places: list[Path], fix: str, file: bool) -> None:
+def _check_places(label: str, places: list[Path], fix: str, file: bool, replace: bool = False) -> None:
     """The checks of `check_writable` of the resolved `places` of a folder or a file named `label`."""
     if not file and places[0].exists() and not places[0].is_dir():
         raise InputError(f"{label} is a file: choose a folder")
     for place in places if file else ():
         if place.is_dir():
             raise InputError(f"{label} is a folder: {fix}")
-        if not place.exists():
+        if replace or not place.exists():
             folder = next(folder for folder in place.parents if folder.exists())
             if not folder.is_dir() or not os.access(folder, os.W_OK | os.X_OK):
                 raise InputError(f"cannot write {label}: {folder} is not a folder this user can write: {fix}")

@@ -301,6 +301,36 @@ def test_tune_results_that_cannot_be_written_stop_before_scoring(root, tmp_path,
             out.chmod(0o700)
 
 
+@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
+                    reason="needs POSIX permissions that apply to this user")
+@pytest.mark.parametrize("case", ["intact", "damaged", "missing"])
+def test_tune_predictions_to_replace_in_a_read_only_folder_stop_before_scoring(root, tmp_path, capsys, monkeypatch,
+                                                                               case):
+    """With --save-predictions, a result whose predictions file is intact is reused in a folder this user cannot
+    write; one whose predictions are damaged (another digest) or missing would be written again, so `tune grid` and
+    `tune fit` refuse it before a command is printed or a config scored."""
+    out = tmp_path / "study"
+    argv = ["--data", root, "--method", "popularity", "--dataset", "amazon_x", "--out", out, "--save-predictions"]
+    assert textprefbench(capsys, "tune", "fit", "--all", *argv)[0] == 0
+    found = tune.grid("popularity")
+    predictions = tune.result_path(out, found, "amazon_x", "train", found.configs()[0]).with_suffix(".parquet")
+    if case == "damaged":
+        predictions.write_bytes(b"not the recorded file")
+    elif case == "missing":
+        predictions.unlink()
+    monkeypatch.setattr(tune, "score", lambda *args, **kwargs: pytest.fail("scored"))
+    predictions.parent.chmod(0o555)
+    try:
+        for command in (["grid"], ["fit", "--all"]):
+            code, printed, err = textprefbench(capsys, "tune", *command, *argv)
+            if case == "intact":
+                assert code == 0 and "popularity" in printed, err
+            else:
+                assert code == 2 and printed == "" and "is not a folder this user can write" in err, err
+    finally:
+        predictions.parent.chmod(0o700)
+
+
 def test_grid_checks_profiles_and_tags_before_printing(root, tmp_path, capsys, fake_embedder):
     """Tags of other profiles, and own profiles that miss users, are refused by `grid` as `fit` would refuse them."""
     linked, bench = fakes.linked_dir(root), Benchmark(root)

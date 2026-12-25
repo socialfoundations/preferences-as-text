@@ -266,13 +266,14 @@ def result_path(out: Path, grid: Grid, dataset: str, split: str, config: Config)
 
 def check_out(bench: Benchmark, out: Path, results: Iterable[Path] = (), *, save_predictions: bool,
               flag: str = "out") -> None:
-    """InputError unless the result files `results` (`result_path`) and, with `save_predictions`, their predictions
-    may be written under `out` (`link.tables.check_locations`): outside the benchmark and the protected folders, also
-    through links, each a file there or one this user can write, and with `save_predictions` (they name users)
-    outside a clone of the repository or ignored by git, with no link out of `out`. `fit` checks its result before
-    the scores, `tune fit` and `tune grid` all of theirs before anything else."""
+    """InputError unless the result files `results` (`result_path`) that `fit` writes (all but those it keeps,
+    `_kept`) and, with `save_predictions`, their predictions may be written under `out`
+    (`link.tables.check_locations`): outside the benchmark and the protected folders, also through links, each in a
+    folder this user can write, and with `save_predictions` (they name users) outside a clone of the repository or
+    ignored by git, with no link out of `out`. `fit` checks its result before the scores, `tune fit` and `tune grid`
+    all of theirs before anything else."""
     check_locations(bench, out, flag=flag, private=save_predictions,  # predictions name users
-                    files=[file for path in results
+                    files=[file for path in results if not _kept(path, save_predictions)
                            for file in (path, *([path.with_suffix(".parquet")] if save_predictions else []))])
 
 
@@ -462,7 +463,7 @@ def _fit_split(bench: Benchmark, grid: Grid, config: Config, dataset: str, split
             differ = identity.differing({key: saved.get(key) for key in wanted}, wanted)
             raise InputError(f"{path} holds a result of other inputs or settings ({', '.join(differ)} differ): use "
                              "another --out")
-        if not save_predictions or _predictions_kept(path, saved):
+        if _kept(path, save_predictions):
             return path  # a recorded predictions file that is missing or differs is written again with the result
     started = time.monotonic()
     candidates, scores, settings = score(bench, config, dataset, split, profiles=profiles, tags=tags,
@@ -485,6 +486,12 @@ def _fit_split(bench: Benchmark, grid: Grid, config: Config, dataset: str, split
         "summary": summary, "settings": settings, "predictions": predictions, "platform": _platform(),
         "threads": threads, "seconds": round(time.monotonic() - started, 3)})
     return path
+
+
+def _kept(path: Path, save_predictions: bool) -> bool:
+    """Whether `fit` keeps the result file `path` as it is (if its identity is the current one): it exists and, with
+    `save_predictions`, so does the predictions file it records (`_predictions_kept`)."""
+    return path.is_file() and (not save_predictions or _predictions_kept(path, _read_result(path)))
 
 
 def _predictions_kept(path: Path, saved: dict) -> bool:

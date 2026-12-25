@@ -274,11 +274,12 @@ def check_locations(bench: Benchmark, out: Path, raw: Path | None = None, *, fla
                     private: bool = True, files: Iterable[Path] = ()) -> None:
     """InputError if `out` (named `flag` in messages) or `raw` is inside a `protected` folder or, unless git ignores
     it, a clone of the repository (`fileio.check_private`; for `out` only if `private`: it will hold private text or
-    user ids), if `out` holds the download, or if `raw` is `out`; also if a write of one of `files` (under `out`)
-    would land inside a protected folder, which a link or a protected folder inside `out` would allow, or, if
-    `private`, `fileio.check_private` refuses it in `out` (else `fileio.check_writable`: `out` must not be a file,
-    nor a file a folder or in one this user cannot write). The writers that take a benchmark check their folder and
-    files with this before their work."""
+    user ids), if `out` holds the download, or if `raw` is `out`; also if a write of one of `files` (under `out`: the
+    files the caller writes, those it replaces included) would land inside a protected folder, which a link or a
+    protected folder inside `out` would allow, or, if `private`, `fileio.check_private` refuses it in `out` (else
+    `fileio.check_writable`: `out` must not be a file, nor a file a folder or in one this user cannot write, also
+    where it exists). The writers that take a benchmark check their folder and files with this before their
+    work."""
     def check(path: Path, flag: str, fix: str, private: bool = True) -> Path:
         path = check_outside(bench, path, flag, fix)
         return fileio.check_private(path, flag, fix) if private else fileio.check_writable(path, flag, fix)
@@ -293,9 +294,9 @@ def check_locations(bench: Benchmark, out: Path, raw: Path | None = None, *, fla
     for path in files:
         check_outside(bench, path, "", "write it elsewhere")
         if private:
-            fileio.check_private(path, "", "write it elsewhere", file=True, within=out)
+            fileio.check_private(path, "", "write it elsewhere", file=True, within=out, replace=True)
         else:
-            fileio.check_writable(path, file=True)
+            fileio.check_writable(path, file=True, replace=True)
 
 
 def open_out(bench: Benchmark, out: Path, reference: Reference, *, raw: Path | None = None) -> Path:
