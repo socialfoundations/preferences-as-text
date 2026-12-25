@@ -97,7 +97,7 @@ def test_appending_creates_missing_files_only_after_every_check(tmp_path):
     """A refused second file leaves the first, missing one uncreated, and a folder in its place unchanged."""
     first, second = tmp_path / "answers.jsonl", tmp_path / "reasoning.jsonl"
     second.mkdir()
-    with pytest.raises(InputError, match="reasoning.jsonl is not a file"), fileio.append_private([first, second]):
+    with pytest.raises(InputError, match="reasoning.jsonl is a folder"), fileio.append_private([first, second]):
         pass
     assert not first.exists() and second.is_dir()
     second.rmdir()
