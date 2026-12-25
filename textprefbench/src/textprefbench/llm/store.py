@@ -395,7 +395,7 @@ class RunFolder:
                              "is (such as a tuple, nan or an object): make them with runner.description and "
                              "runner.planned_session from settings of llm.settings.load")
         for file in self.claims:
-            claim_json(file, {**self.description, "sessions": [session]})
+            claim_json(file, record)
             saved = self.check(session)
         self._adopt(saved.get(self.folder))  # sessions another job saved since this folder was made are kept
         self.sessions.append(session)
