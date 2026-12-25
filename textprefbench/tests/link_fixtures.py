@@ -15,7 +15,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from textprefbench import data, datasets, fileio, identity
+from textprefbench import data, datasets, fileio, identity, sources
 from textprefbench.link import items, reviews, tables
 from textprefbench.text import render
 
@@ -78,6 +78,17 @@ def expected_tables(bench, linked, fake):
     public_items.insert(1, "rating_mean", public_items.item_id.map(means).astype(float))
     out[rel("items", "items")] = pa.Table.from_pandas(public_items, preserve_index=False)
     return out
+
+
+def remove_item_only_files(bench, raw, dataset):
+    """Delete from `raw` the upstream files that only `link items` reads (not the reviews): the profiler inputs
+    reuse the items, so they must not need them."""
+    listed = sources.Sources(bench)
+    only_items = ({f.name for f in listed.files_for(dataset, "items")}
+                  - {f.name for f in listed.files_for(dataset, "reviews")})
+    assert only_items
+    for name in only_items:
+        (raw / datasets.source_of(dataset) / name).unlink()
 
 
 def write_reference(root, entries):

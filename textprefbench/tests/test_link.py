@@ -17,9 +17,9 @@ import pyarrow.parquet as pq
 import pytest
 from link_fixtures import DATASETS, with_review_reference, write_reference
 
-from textprefbench import data, datasets, fileio, hub, identity, sources
+from textprefbench import data, datasets, fileio, hub, identity
 from textprefbench.cli import data as cli_data
-from textprefbench.errors import Incomplete, InputError, IntegrityError, MissingExtra
+from textprefbench.errors import Incomplete, InputError, IntegrityError
 from textprefbench.identity import table_digest
 from textprefbench.link import items, keys, pools, profiles, rebuild, reviews, tables
 
@@ -147,17 +147,6 @@ def test_rebuild_and_verify(linking, bench, rebuilt):
     assert not list(rebuilt.rglob("*.partial"))
 
 
-def test_rebuild_without_the_extra_does_no_work(linking, bench, tmp_path, monkeypatch, capsys):
-    """Without DuckDB, rebuild stops before it hashes an upstream file or writes a table."""
-    monkeypatch.setitem(sys.modules, "duckdb", None)  # as in a core install
-    monkeypatch.setattr(rebuild, "_said_private", False)
-    for call in (lambda: rebuild.rebuild(bench, "amazon_x", linking.raw, tmp_path / "out"),
-                 lambda: rebuild.rebuild(bench, "unknown", linking.raw, tmp_path / "out")):
-        with pytest.raises(MissingExtra, match=r"duckdb is not installed: pip install '\./textprefbench\[link\]'"):
-            call()
-    assert not (tmp_path / "out").exists() and capsys.readouterr().err == ""
-
-
 def test_rerun_checks_and_keeps_files(linking, bench, rebuilt, tmp_path):
     out = shutil.copytree(rebuilt, tmp_path / "out")
     before = {path: path.stat().st_mtime_ns for path in out.rglob("*.parquet")}
@@ -174,26 +163,6 @@ def test_benchmark_reads_the_rebuilt_output(linking, rebuilt):
             assert list(bench.profiler_inputs(ds, split).index) == list(bench.user_order(ds, split))
             assert set(bench.profile_interactions(ds, split).user_id) == set(bench.user_order(ds, split))
         assert len(bench.pool(ds)) == linking.expected[datasets.table_path(ds, "interactions", "pool")].num_rows
-
-
-def test_items_and_profiler_inputs(linking, bench, tmp_path):
-    out = tmp_path / "out"
-    rebuild.items(bench, "goodreads_x", linking.raw, out)
-    assert rebuild.verify(bench, out, "goodreads_x", partial=True)["tables"] == 2
-    with pytest.raises(Incomplete, match="lacks 14 of the linked tables of goodreads_x"):
-        rebuild.verify(bench, out, "goodreads_x")
-    # The profiler inputs reuse the items: the files only items read may be gone.
-    raw = shutil.copytree(linking.raw, tmp_path / "raw")
-    listed = sources.Sources(bench)
-    only_items = ({f.name for f in listed.files_for("goodreads_x", "items")}
-                  - {f.name for f in listed.files_for("goodreads_x", "reviews")})
-    for name in only_items:
-        (raw / "goodreads" / name).unlink()
-    rebuild.profiler_inputs(bench, "goodreads_x", raw, out, split="train")
-    counts = rebuild.verify(bench, out, "goodreads_x", partial=True)
-    assert counts["tables"] == 5 and len(counts["missing"]) == 11
-    rebuild.profiler_inputs(bench, "amazon_x", linking.raw, tmp_path / "out2")  # items written on the way
-    assert rebuild.verify(bench, tmp_path / "out2", "amazon_x", partial=True)["tables"] == 8
 
 
 def test_verify_refuses_a_missing_table(linking, bench, rebuilt, tmp_path):
@@ -230,11 +199,9 @@ def test_reviews_task(linking, bench, tmp_path, monkeypatch, review_digests):
         rebuild.reviews(bench, "amazon_x", linking.raw, out)
 
 
-def test_reviews_need_a_reference_in_content_mode(linking, bench, tmp_path, monkeypatch):
-    """Without the package reference of this download, `link reviews` runs only with --strict."""
-    with pytest.raises(InputError, match="has no reference for this benchmark revision: upgrade it, or use --strict"):
-        rebuild.reviews(bench, "amazon_x", linking.raw, tmp_path / "out")
-    assert not (tmp_path / "out").exists()
+def test_reviews_without_a_reference_with_strict(linking, bench, tmp_path, monkeypatch):
+    """Without the package reference of this download (refused in content mode: test_cli_link), `link reviews` runs
+    with --strict."""
     monkeypatch.setattr(tables, "check_strict_environment", lambda bench: [])
     path = rebuild.reviews(bench, "amazon_x", linking.raw, tmp_path / "out", split="train", strict=True)
     assert table_digest(path) == table_digest(reviews.profile_reviews(bench, "amazon_x", linking.raw, "train"))
@@ -309,17 +276,6 @@ def test_content_mode_ignores_writer_strict_does_not(linking, rebuilt, tmp_path,
     assert rebuild.verify(bench, out)["tables"] == 32
     with pytest.raises(IntegrityError, match="file SHA-256 .--strict."):
         rebuild.verify(bench, out, strict=True)
-
-
-def test_strict_refused_outside_the_pinned_environment_before_any_work(linking, bench, tmp_path, monkeypatch):
-    monkeypatch.setattr(tables, "check_strict_environment", lambda bench: ["pandas 3.1.2 (needs 2.3.3)"])
-    monkeypatch.setattr(rebuild, "require_extra", lambda: None)  # also in a core install (checked first)
-    for task in (rebuild.items, rebuild.rebuild, rebuild.profiler_inputs, rebuild.reviews):
-        with pytest.raises(InputError, match=r"--strict needs the pinned environment \(pandas 3.1.2 .*pip install -r"):
-            task(bench, "amazon_x", tmp_path / "no-raw", tmp_path / "out", strict=True)
-    with pytest.raises(InputError, match="--strict needs the pinned environment"):
-        rebuild.verify(bench, tmp_path / "out", strict=True)
-    assert not (tmp_path / "out").exists()
 
 
 def test_check_strict_environment(bench, monkeypatch):
@@ -415,7 +371,7 @@ def test_output_folder_refusals(linking, bench, tmp_path, monkeypatch):
     with pytest.raises(InputError, match=r"git cannot check whether it is ignored \(.*\): choose a folder outside "
                                          r"it$"):
         tables.check_locations(bench, clone / "x")
-    assert not (tmp_path / "out").exists()
+    assert not (tmp_path / "out").exists() and not (linking.root / "out").exists()
     (tmp_path / "busy").mkdir()
     (tmp_path / "busy" / "notes.txt").write_text("x")
     with pytest.raises(InputError, match="not empty and holds no LINKED.json"):

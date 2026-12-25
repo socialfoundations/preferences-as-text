@@ -2,18 +2,19 @@
 tables are built independently of link/)."""
 import errno
 import os
-import re
 import shutil
 import sys
 import urllib.error
 
+import fakes
 import pyarrow.parquet as pq
 import pytest
 from cli_fakes import textprefbench
-from link_fixtures import DATASETS, with_review_reference
+from link_fixtures import DATASETS, remove_item_only_files, with_review_reference
 
 from textprefbench import datasets, fileio, identity, sources
 from textprefbench.data import Benchmark
+from textprefbench.errors import Incomplete, MissingExtra
 from textprefbench.link import rebuild, tables
 
 
@@ -57,8 +58,14 @@ def test_rebuild_all_then_verify(linking, tmp_path, capsys, monkeypatch):
 
 
 def test_rebuild_checks_the_extra_before_any_download(linking, tmp_path, capsys, monkeypatch):
-    """Without DuckDB, `link rebuild` stops before it opens the benchmark or touches an upstream file."""
+    """Without DuckDB, `link rebuild` stops before it opens the benchmark or touches an upstream file, and
+    rebuild.rebuild before it hashes an upstream file, writes a table or prints."""
     monkeypatch.setitem(sys.modules, "duckdb", None)  # as in a core install
+    monkeypatch.setattr(rebuild, "_said_private", False)
+    for dataset in ("amazon_x", "unknown"):
+        with pytest.raises(MissingExtra, match=r"duckdb is not installed: pip install '\./textprefbench\[link\]'"):
+            rebuild.rebuild(Benchmark(linking.root), dataset, linking.raw, tmp_path / "out")
+    assert capsys.readouterr().err == ""
     with monkeypatch.context() as patch:
         patch.setattr(sources.Sources, "prepare", lambda *args, **kw: pytest.fail("prepared an upstream file"))
         code, _, err = textprefbench(capsys, "link", "rebuild", "all", "--raw", tmp_path / "raw", "--out",
@@ -70,40 +77,37 @@ def test_rebuild_checks_the_extra_before_any_download(linking, tmp_path, capsys,
     assert code == 0, err  # the other tasks do not need DuckDB
 
 
-def test_items_then_profiler_inputs_skips_the_item_files(linking, tmp_path, capsys, monkeypatch):
+def test_items_then_profiler_inputs_skips_the_item_files(linking, tmp_path, capsys):
+    bench = Benchmark(linking.root)
     out, raw = tmp_path / "out", shutil.copytree(linking.raw, tmp_path / "raw")
     argv = ["--raw", raw, "--out", out, "--data", linking.root]
     code, _, err = textprefbench(capsys, "link", "items", "goodreads_x", *argv)
     assert code == 0 and "Verified the catalogue and community reviews for goodreads_x." in err
     code, text, _ = textprefbench(capsys, "link", "verify", "goodreads_x", "--out", out, "--data", linking.root)
     assert code == 0 and text.startswith("Verified 2 tables") and "14 linked tables are not in" in text
-    listed = sources.Sources(Benchmark(linking.root))
-    only_items = ({f.name for f in listed.files_for("goodreads_x", "items")}
-                  - {f.name for f in listed.files_for("goodreads_x", "reviews")})
-    assert only_items
-    for name in only_items:
-        (raw / "goodreads" / name).unlink()
+    with pytest.raises(Incomplete, match="lacks 14 of the linked tables of goodreads_x"):
+        rebuild.verify(bench, out, "goodreads_x")
+    remove_item_only_files(bench, raw, "goodreads_x")
     code, _, err = textprefbench(capsys, "link", "profiler-inputs", "goodreads_x", "--split", "train", *argv)
     assert code == 0 and "Verified the profiler inputs for goodreads_x (train)." in err
+    counts = rebuild.verify(bench, out, "goodreads_x", partial=True)
+    assert counts["tables"] == 5 and len(counts["missing"]) == 11
     linked = Benchmark(linking.root, linked=out)
     assert list(linked.profiler_inputs("goodreads_x", "train").index) == list(linked.user_order("goodreads_x",
                                                                                                 "train"))
+    code, _, _ = textprefbench(capsys, "link", "profiler-inputs", "amazon_x", "--raw", linking.raw, "--out",
+                               tmp_path / "out2", "--data", linking.root)  # items written on the way
+    assert code == 0 and rebuild.verify(bench, tmp_path / "out2", "amazon_x", partial=True)["tables"] == 8
 
 
 def test_tables_left_by_killed_link_tasks_are_removed_or_named(linking, tmp_path, capsys):
     """The next link command on --out removes the temporary table a killed task of this host left, and names those
     of another host or of an older version (no host and pid in the name)."""
-    import subprocess
-
-    from textprefbench import fileio
-
     out = tmp_path / "out"
     argv = ["goodreads_x", "--raw", linking.raw, "--out", out, "--data", linking.root]
     assert textprefbench(capsys, "link", "items", *argv)[0] == 0
     table = out / datasets.table_path("goodreads_x", "item_text", "items")
-    gone = subprocess.Popen([sys.executable, "-c", ""])
-    gone.wait()
-    dead = table.with_name(f"{table.name}.{fileio.host_tag()}-{gone.pid}-0123abcd{tables.PARTIAL}")
+    dead = table.with_name(f"{table.name}.{fileio.host_tag()}-{fakes.dead_pid()}-0123abcd{tables.PARTIAL}")
     live = fileio.own_temporary(table, tables.PARTIAL)
     others = [table.with_name(f"{table.name}.ffffffff-1-0123abcd.partial"),
               table.with_name(f"{table.name}.ede138cf3df1.partial")]
@@ -169,6 +173,7 @@ def test_strict_is_refused_outside_the_pinned_environment_before_any_work(linkin
         code, _, err = textprefbench(capsys, "link", task, "amazon_x", "--raw", tmp_path / "raw", "--out",
                                      tmp_path / "out", "--strict", "--download", "--data", linking.root)
         assert code == 2 and "--strict needs the pinned environment (pandas 3.1.2 (needs 2.3.3))" in err, task
+        assert "pip install -r" in err, task
     code, _, err = textprefbench(capsys, "link", "verify", "--out", tmp_path / "out", "--strict", "--data",
                                  linking.root)
     assert code == 2 and "--strict needs the pinned environment" in err
@@ -193,16 +198,6 @@ def test_download_is_refused_offline(linking, tmp_path, capsys, monkeypatch):
     code, _, err = textprefbench(capsys, *argv)
     assert code == 2 and "and HF_HUB_OFFLINE is set: unset it for this command" in err
     assert not (tmp_path / "out").exists() and not (tmp_path / "raw").exists()
-
-
-def test_folder_refusals(linking, tmp_path, capsys):
-    for raw, out, message in [(linking.raw, linking.root / "out", "--out .* is inside the benchmark download"),
-                              (linking.root / "raw", tmp_path / "out", "--raw .* is inside the benchmark download"),
-                              (tmp_path / "same", tmp_path / "same", "--raw and --out are the same folder")]:
-        code, _, err = textprefbench(capsys, "link", "items", "amazon_x", "--raw", raw, "--out", out, "--data",
-                                     linking.root)
-        assert code == 2 and re.search(message, err), err
-    assert not (linking.root / "out").exists()
 
 
 @pytest.mark.needs_file_modes
