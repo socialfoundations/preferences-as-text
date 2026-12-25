@@ -299,14 +299,25 @@ def candidate_digests(csv_path: Path) -> pd.Series:
     return rows.agg(lambda g: hashlib.sha256("\n".join(g).encode()).hexdigest())
 
 
-def check_same_candidates(a_csv: Path, b_csv: Path, digests=candidate_digests) -> None:
-    """Raise ValueError when a user of both predictions CSVs has other candidates, or the same in another order, in
-    each: per-user comparisons of the two files would then compare different items (e.g. runs on datasets built from
-    different profile sets) or break ties differently."""
-    a, b = digests(a_csv), digests(b_csv)
-    common = a.index.intersection(b.index)
-    if n_differ := int((a.reindex(common) != b.reindex(common)).sum()):
-        raise ValueError(f"{n_differ} of {len(common)} common users have other candidates (or another row order) "
+def check_same_candidates(*csvs: Path, digests=candidate_digests) -> None:
+    """Raise ValueError when a user of two or more predictions CSVs has other candidates, or the same in another
+    order, in one of them: per-user comparisons of the files would then compare different items (e.g. runs on
+    datasets built from different profile sets) or break ties differently. Users of one file only are fine. Each
+    file is compared, for each of its users, with the first file that has the user, so that the result does not
+    depend on the order of the files."""
+    first: dict[str, tuple[str, Path]] = {}  # user: (digest, the first CSV with the user)
+    common, differ = set(), {}
+    for csv in csvs:
+        for user, digest in digests(csv).items():
+            if user not in first:
+                first[user] = digest, csv
+                continue
+            common.add(user)
+            if digest != first[user][0]:
+                differ.setdefault(user, (first[user][1], csv))
+    if differ:
+        a_csv, b_csv = next(iter(differ.values()))
+        raise ValueError(f"{len(differ)} of {len(common)} common users have other candidates (or another row order) "
                          f"in {a_csv} than in {b_csv}: compare runs on the same dataset (run CF and popularity on "
                          "each dataset)")
 

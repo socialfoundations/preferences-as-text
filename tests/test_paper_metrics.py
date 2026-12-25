@@ -228,8 +228,8 @@ def _selected_tree(root, runs):
 
 @pytest.mark.parametrize("reverse", [False, True])
 def test_multi_llm_metrics_refuse_runs_on_other_candidates(tmp_path, monkeypatch, reverse):
-    """Every component, the model's own and the shared CF and popularity runs, is checked against one reference, in
-    any order of the components."""
+    """Every component, the model's own and the shared CF and popularity runs, is checked against the others, in any
+    order of the components, also on a user the first component does not have."""
     import multi_llm_metrics as metrics
 
     if reverse:
@@ -243,7 +243,9 @@ def test_multi_llm_metrics_refuse_runs_on_other_candidates(tmp_path, monkeypatch
     assert [shared for *_, shared in runs].count(True) == 3
     other_cf = _selected_tree(tmp_path / "other", dict.fromkeys(cf, other))
     other_mlp = _selected_tree(tmp_path / "own-other", {text: rows, mlp: other})
-    for mine, theirs in ((own, other_cf), (other_mlp, same)):
+    text_of_a = _selected_tree(tmp_path / "own-a", {text: rows[:6], mlp: rows})  # the MLP and CF differ on b
+    other_b = _selected_tree(tmp_path / "other-b", dict.fromkeys(cf, rows[:11] + [("b", "i-new", 0)]))
+    for mine, theirs in ((own, other_cf), (other_mlp, same), (text_of_a, other_b)):
         with pytest.raises(ValueError, match="1 of 2 common users have other candidates"):
             metrics.selected_runs("m", mine, theirs, "test", "sel", "sel")
 
