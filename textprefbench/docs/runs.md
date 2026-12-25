@@ -9,21 +9,24 @@ succeeds.
 
 ## One folder per run
 
-`--out` holds one run: the same model, settings and benchmark inputs in all its datasets, shards and sessions. It
+`--out` holds one run: the same model, settings and benchmark inputs in all datasets, shards and sessions of a split. It
 must be outside the download, the link output, the Hugging Face cache and the package, as must each folder the run
 writes in it (a dataset folder of `--out` that is the link output, or a link to it, is refused), and in a clone of the repository
 a folder git ignores (as the README's are), with no link inside it that leads out of it; the Python API checks this
 too. New run folders and their files are readable by you alone: replies may quote what the model read.
 Repeat the command to resume an interrupted run; pairs that have a score or no attempts left are not asked again. A
-command whose model, revision, seed, sampling, template, request fields, API root and version (`--base-url`, or
-`$AZURE_API_BASE` and `$AZURE_API_VERSION`: a model or deployment name means a model at that root only), inputs,
-`--max-users`, `--attempts` or number of shards differ from the saved run is refused, as is an API run whose sessions
-do not record their API root (an earlier version of the package wrote them): start it again in another folder. Only
-the GPUs and the engine options that fit a model to them
-(`max_num_seqs`, `max_num_batched_tokens`, `gpu_memory_utilization`, `kv_cache_memory_bytes`, `cpu_offload_gb`,
-`pipeline_parallel_size`) may change between sessions. For a model given by Hub id, the revision counts by the commit
-it loads: pin it from the first session with `--set engine.revision=<commit>`, or, if the branch moved during a run,
-pin the `model_commit` of its sessions to finish it.
+command whose model, revision, seed, sampling, template, request fields, inputs, `--max-users`, `--attempts` or number
+of shards differ from the saved run of its split is refused. The API root and version (`--base-url`, or
+`$AZURE_API_BASE` and `$AZURE_API_VERSION`: a model or deployment name means a model at that root only; final slashes,
+the default port and the case of the scheme and host do not count) are recorded when the backend starts, so they are
+compared when a command starts a session to ask the pairs left: a command that finds its shards complete says so without
+reaching the endpoint, and the train and test splits of one `--out` may use different roots. An API run whose sessions
+do not record their API root (an earlier version of the package wrote them) is refused: start it again in another
+folder. Only the GPUs and the engine options that fit a model to them (`max_num_seqs`, `max_num_batched_tokens`,
+`gpu_memory_utilization`, `kv_cache_memory_bytes`, `cpu_offload_gb`, `pipeline_parallel_size`) may change between
+sessions. For a model given by Hub id, the revision counts by the commit it loads: pin it from the first session with
+`--set engine.revision=<commit>`, or, if the branch moved during a run, pin the `model_commit` of its sessions to finish
+it.
 
 Run datasets in parallel as separate jobs with `--dataset`, and split one further with `--shard i/n`; give all of them
 the same `--out`. A shard holds whole users: numbered from 0 in the order they first appear in the candidates, user
