@@ -12,9 +12,9 @@ from ingest_amazon_data import _create_tables_if_not_exist, ingest  # noqa: E402
 from textprefbench.errors import InputError, IntegrityError  # noqa: E402
 from textprefbench.text.amazon import AmazonMetadataError  # noqa: E402
 
+from _amazon_fixtures import FIXTURE_DIR  # noqa: E402
 from llms_for_md.sources import amazon, local_copy  # noqa: E402
 
-FIXTURE_DIR = Path(__file__).parent / "data" / "amazon"
 PRODUCT = ("INSERT INTO product (parent_asin, title, main_category, rating_number, features, description, categories, "
            "details) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
 REVIEW = ("INSERT INTO review (user_id, parent_asin, rating, text, title, timestamp, helpful_vote, verified_purchase) "
