@@ -1357,6 +1357,24 @@ def test_every_provider_sends_through_the_backend_client(sends, model):
     assert reply.finish_reason == "stop" and tasks.read_score(reply, backend.settings, backend)[0]["score"] == 0.6
 
 
+@pytest.mark.parametrize("model", ["openai/gpt-4o", "azure/gpt-5"])
+@pytest.mark.parametrize("base_url, root", [
+    ("https://API.example.org:443/v1//", "https://api.example.org/v1"),
+    ("https://api.example.org:0/v1", "https://api.example.org:0/v1")])
+def test_the_recorded_api_root_is_the_one_requests_go_to(sends, model, base_url, root):
+    """The session records the API root the client sends to: spellings of one root that the client would send to
+    different paths (a doubled final /) or ports (port 0) are not recorded as one."""
+    backend = ChatAPIBackend(model, settings.load(model, "api"), base_url=base_url, workers=1, timeout_s=5,
+                             max_requests=1)
+    sends.backend = backend
+    session = backend.start()
+    backend.submit([request("a")])
+    drain(backend)
+    backend.close()
+    assert session["api_base"] == root
+    assert [path.startswith(urlsplit(root).path + "/") and "//" not in path for _, _, path in sends.made] == [True]
+
+
 def test_a_resend_within_a_call_is_not_sent(sends):
     """LiteLLM's OpenAI provider sends a chat again, within one call, after an HTTP 400 that says the roles must
     alternate: the second request is not sent, and the run stops, also without --max-requests, naming the

@@ -121,8 +121,9 @@ def check_base_url(base_url: str, name: str = "--base-url") -> str:
 
 
 def _api_root(base_url: str) -> str:
-    """An API root as a run records it: the same root in any spelling (case of the scheme and host, the default port,
-    a final /) gives the same text."""
+    """An API root as the backend sends to it and a run records it: the same root in any spelling (case of the scheme
+    and host, the default port, final /s) gives the same text, and the client is given this text, so one recorded root
+    means one request path."""
     url = urlsplit(base_url)
     scheme, host, port = _origin(url)
     host = f"[{host}]" if ":" in host else host
@@ -132,7 +133,7 @@ def _api_root(base_url: str) -> str:
 def _origin(url) -> tuple:
     """(scheme, host, port) of a URL: of urllib's split or of httpx's URL."""
     host = url.hostname if hasattr(url, "hostname") else url.host
-    return url.scheme, (host or "").lower(), url.port or _PORTS.get(url.scheme)
+    return url.scheme, (host or "").lower(), _PORTS.get(url.scheme) if url.port is None else url.port
 
 
 class _Refused(Exception):
@@ -452,7 +453,8 @@ class ChatAPIBackend:
             raise InputError(f"--model {model}: set ${AZURE_BASE_ENV} to the endpoint of the Azure resource, or give "
                              "it as --base-url")
         self.endpoint = check_base_url(root, flag["base_url"] if base_url is not None else f"${AZURE_BASE_ENV}")
-        self._root, self._destination = root, _origin(urlsplit(root))  # requests go to it only
+        self._root = _api_root(root)  # the client's root, as run.json records it
+        self._destination = _origin(urlsplit(self._root))  # requests go to it only
         self.key_env = api_key_env if base_url is not None else PROVIDERS[self.provider][1]
         self._settings = checked(settings, "api")  # what is sent: a later change of `settings` changes nothing
         self.model, self.base_url, self.api_key_env = model, base_url, api_key_env
@@ -541,7 +543,7 @@ class ChatAPIBackend:
         for number in range(self.workers):
             threading.Thread(target=self._work, name=f"textprefbench-api-{number}", daemon=True).start()
         version = {"api_version": bound["api_version"]} if "api_version" in bound else {}
-        return {"endpoint": self.endpoint, "api_base": _api_root(self._root), **version,
+        return {"endpoint": self.endpoint, "api_base": self._root, **version,
                 "client": {"max_rpm": self.max_rpm, "max_tpm": self.max_tpm, "workers": self.workers,
                            "timeout_s": self.timeout_s}}
 
