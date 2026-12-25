@@ -48,7 +48,7 @@ import sys
 import threading
 import time
 import weakref
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlsplit
 
@@ -91,6 +91,10 @@ ONCE = {"max_retries": 0, "num_retries": 0}
 # (`_native_finish`). LiteLLM maps some of them to "stop" (which ones depends on its version), but also a missing or
 # null one and others, which give no score here.
 NATURAL_FINISH = ("stop", "end_turn", "stop_sequence", "STOP", "STOP_SEQUENCE", "COMPLETE", "eos", "eos_token")
+# How the backend's messages name its limits: the options of `textprefbench run` and `profile` (a caller with other
+# options gives their names as `flags`).
+FLAGS = {"max_rpm": "--max-rpm", "max_tpm": "--max-tpm", "workers": "--workers", "timeout_s": "--timeout",
+         "max_requests": "--max-requests"}
 _UNREAD = object()  # the finish reason of a response body not read, or without a list of choices
 _BODY = threading.local()  # .finish: the finish reason in the body of the response of this thread's call
 # The call this thread runs (`_recording`): .backend (None: no call), .sent (its request went out), .status (the HTTP
@@ -386,6 +390,7 @@ class ChatAPIBackend:
     sent as configured: no parameter is dropped and no prompt cut. `max_requests` bounds the calls of this backend,
     failed ones included.
 
+    `flags`: how the messages name the limits, {parameter: option} over FLAGS, for a caller with options of its own.
     `queue_limit` leaves room for the refusals held back (fewer than `max_consecutive_failures` of each kind), so
     that they never fill the queue while the runner has requests to send.
     """
@@ -395,7 +400,8 @@ class ChatAPIBackend:
     def __init__(self, model: str, settings: Settings, *, base_url: str | None = None,
                  api_key_env: str = API_KEY_ENV, ca_bundle: str | None = None, max_rpm: int = 500,
                  max_tpm: int = 2_000_000, workers: int = 16, timeout_s: float = 600,
-                 max_requests: int | None = None, max_consecutive_failures: int = 20) -> None:
+                 max_requests: int | None = None, max_consecutive_failures: int = 20,
+                 flags: Mapping[str, str] | None = None) -> None:
         if not isinstance(model, str) or not model.strip():
             raise InputError("the api backend needs --model: openai/<name> (OpenAI, or an OpenAI-compatible server "
                              "with --base-url) or azure/<deployment>")
@@ -406,13 +412,14 @@ class ChatAPIBackend:
         if not isinstance(api_key_env, str) or not _ENV_NAME.fullmatch(api_key_env):
             raise InputError(f"--api-key-env must name an environment variable, not {api_key_env!r}")
         check_api_key_env(base_url, api_key_env)
+        self.flags = flag = {**FLAGS, **(flags or {})}
         # as Python numbers, which the session in run.json records
         max_rpm, max_tpm, workers, max_consecutive_failures = (check_int(value, name, minimum=1) for name, value in (
-            ("--max-rpm", max_rpm), ("--max-tpm", max_tpm), ("--workers", workers),
+            (flag["max_rpm"], max_rpm), (flag["max_tpm"], max_tpm), (flag["workers"], workers),
             ("max_consecutive_failures", max_consecutive_failures)))
-        timeout_s = check_number(timeout_s, "--timeout")
+        timeout_s = check_number(timeout_s, flag["timeout_s"])
         if max_requests is not None:
-            max_requests = check_int(max_requests, "--max-requests", minimum=1)
+            max_requests = check_int(max_requests, flag["max_requests"], minimum=1)
         root = base_url if base_url is not None else PROVIDERS[self.provider][0] or os.environ.get(AZURE_BASE_ENV)
         if root is None:
             raise InputError(f"--model {model}: set ${AZURE_BASE_ENV} to the endpoint of the Azure resource, or give "
@@ -531,9 +538,10 @@ class ChatAPIBackend:
         sends. Nothing else: the endpoint's tokenizer is unknown here, and a prompt it refuses settles as a reply
         without text."""
         if over := [tokens for chat in chats if (tokens := estimate_tokens(chat)) > self.max_tpm]:
-            raise InputError(f"{counted(len(over), 'prompt')} {'exceeds' if len(over) == 1 else 'exceed'} --max-tpm "
+            limit = self.flags["max_tpm"]
+            raise InputError(f"{counted(len(over), 'prompt')} {'exceeds' if len(over) == 1 else 'exceed'} {limit} "
                              f"({self.max_tpm} tokens; longest prompt about {max(over)}), which the client never "
-                             "sends: raise --max-tpm")
+                             f"sends: raise {limit}")
 
     def submit(self, requests: Sequence[Request]) -> None:
         """Queue requests for the workers (after a stop they stay queued, and `poll` reports the stop)."""
@@ -724,10 +732,12 @@ class ChatAPIBackend:
 
     def _advice(self, error: _Failure) -> str:
         """What to do when requests keep failing with `error`."""
+        flag = self.flags
         if error.name.startswith("not sent"):  # the client did not make the call
-            return "raise --max-tpm above the prompt's tokens, or --timeout"
+            return f"raise {flag['max_tpm']} above the prompt's tokens, or {flag['timeout_s']}"
         if error.status == 429 or "RateLimit" in error.name:
-            return f"lower --max-rpm, --max-tpm or --workers to the endpoint's rate limit, or check {self._hint()}"
+            return (f"lower {flag['max_rpm']}, {flag['max_tpm']} or {flag['workers']} to the endpoint's rate limit, "
+                    f"or check {self._hint()}")
         return f"check {self._hint()}"
 
     def _hint(self) -> str:
@@ -773,8 +783,8 @@ class ChatAPIBackend:
                         self._in_flight += 1
                         return self._ready.popleft()
                     if not self._in_flight:
-                        self._stop(f"--max-requests reached ({counted(self._sent, 'request')} sent); rerun to "
-                                   "resume")
+                        self._stop(f"{self.flags['max_requests']} reached ({counted(self._sent, 'request')} sent); "
+                                   "rerun to resume")
                 wait = self._delayed[0][0] - now if self._delayed and self._stopped is None else None
                 self._lock.wait(wait)
         return None
@@ -825,8 +835,8 @@ class ChatAPIBackend:
         if response is not None:
             error = _Failure("a response without a choice", None, "failed")
         elif error is None:  # the client did not make the call
-            error = _Failure("not sent: a request above --max-tpm, or a rate-limit wait above --timeout", None,
-                             "failed")
+            error = _Failure(f"not sent: a request above {self.flags['max_tpm']}, or a rate-limit wait above "
+                             f"{self.flags['timeout_s']}", None, "failed")
         if error.outcome == "stop":
             self._stop(error.name)
             return

@@ -555,6 +555,18 @@ def _fake_gateway(monkeypatch, reply, *, options: dict | None = None, asked: lis
     return clients
 
 
+def test_run_llm_names_its_params_in_the_messages_of_the_backend(fixture_bench, tmp_path, monkeypatch):
+    """A prompt above max_api_tpm is refused before a request, naming the --param of scripts/run_eval.py."""
+    from textprefbench import testing
+
+    bench, _ = fixture_bench
+    clients = _fake_gateway(monkeypatch, lambda kwargs: testing.fake_completion("[[7]]"))
+    monkeypatch.setenv("BIFROST_KEY", "secret-key-value")
+    with pytest.raises(InputError, match=r"exceed --param max_api_tpm .*: raise --param max_api_tpm$"):
+        experiments.run_llm("bifrost/fake-model", bench, FIXTURE, "test", tmp_path, {"max_api_tpm": 2})
+    assert all(client.requests == [] for client in clients)
+
+
 def test_run_llm_default_backend_wires_the_gateway(fixture_bench, tmp_path, monkeypatch):
     """Without backend_factory: the litellm model name of llm_providers, its backend options (the gateway and its key
     variable), the client options from params; no key in the requests or the details; api_stats from the stored

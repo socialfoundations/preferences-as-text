@@ -246,6 +246,14 @@ def test_profiles_table_written_once_refused_before_requests(built, monkeypatch,
     assert "already holds the profiles" in err and "nothing was sent" in err and "build_dataset.py" in err
 
 
+def test_profiles_over_the_token_limit_name_the_option_of_the_script(built, monkeypatch, tmp_path, capsys):
+    """A prompt above the client's token limit is refused before a request, naming this script's option."""
+    requests = fake_api(monkeypatch, profile_replies())
+    assert profile(built["out"], tmp_path / "run", "--max-users", "1", "--max-api-tpm", "2") == 2
+    err = capsys.readouterr().err
+    assert requests == [] and "raise --max-api-tpm" in err and "--max-tpm" not in err, err
+
+
 def test_profiles_refusals_name_a_new_run_folder(built, monkeypatch, tmp_path, capsys):
     """The advice names a run folder, not the package's --out: for no profile at all (with a larger --attempts,
     which is part of a run's identity), and for a resume with another prompt limit."""
@@ -486,7 +494,7 @@ def test_a_stopped_llm_eval_exits_with_3(profiled, tmp_path, monkeypatch, capsys
     """--param max_requests stops the run: a resumable stop (3), not an input error (2)."""
     fake_api(monkeypatch, lambda messages: "[[7]]")
     assert run_eval.main(llm_argv(profiled, tmp_path / "r", tmp_path / "run", "--param", "max_requests=1")) == 3
-    assert "--max-requests reached" in capsys.readouterr().err
+    assert "--param max_requests reached" in capsys.readouterr().err  # the option of run_eval.py
 
 
 def make_clone(root: Path) -> Path:

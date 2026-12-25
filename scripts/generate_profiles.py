@@ -42,6 +42,9 @@ from llms_for_md.pipeline.commons import failed, load_dotenv
 # (`complete_prompt_responses(..., max_retries_invalid_answers=3)` at the tag), 4 requests in all. Scoring runs
 # use experiments.DEFAULT_ATTEMPTS (2: the paper's default of one retry).
 PROFILE_ATTEMPTS = 4
+# The options of the client limits, as the backend's messages name them.
+FLAGS = {"max_rpm": "--max-api-rpm", "max_tpm": "--max-api-tpm", "workers": "--workers", "timeout_s": "--timeout-s",
+         "max_requests": "--max-requests"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -117,7 +120,8 @@ def run_profiles(bench, args: argparse.Namespace) -> tuple[pd.DataFrame, int]:
                              "a table is written once, so nothing was sent: build a new directory with "
                              "scripts/build_dataset.py to profile again")
         return experiments.api_backend(args.model, settings, max_rpm=args.max_api_rpm, max_tpm=args.max_api_tpm,
-                                       workers=args.workers, timeout_s=args.timeout_s, max_requests=args.max_requests)
+                                       workers=args.workers, timeout_s=args.timeout_s, max_requests=args.max_requests,
+                                       flags=FLAGS)
 
     runner.run([(task, folder)], backend_factory, settings, steal_lock=args.steal_lock)
     runs = results.load_parts(folder.folder.parent, bench=bench)

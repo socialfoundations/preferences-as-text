@@ -1417,6 +1417,9 @@ def test_a_request_the_client_does_not_send_is_not_counted(sends):
         drain(backend)
     backend.close()
     assert sends.made == [] and backend._sent == 0
+    named = ChatAPIBackend(MODEL, options(), base_url=URL, max_tpm=10, flags={"max_tpm": "--param max_api_tpm"})
+    with pytest.raises(InputError, match=r"exceeds --param max_api_tpm .*: raise --param max_api_tpm$"):
+        named.preflight([chat])  # the option of the calling command (flags)
 
 
 def test_close_closes_the_http_client_once_no_call_is_out(sends):

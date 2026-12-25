@@ -454,16 +454,23 @@ def request_overrides(extra: Sequence[str], *, seed: int | None, temperature: fl
     return overrides
 
 
+# How run_llm's messages name the client limits: the --param keys of scripts/run_eval.py (LLM_DEFAULTS).
+LLM_FLAGS = MappingProxyType({"max_rpm": "--param max_api_rpm", "max_tpm": "--param max_api_tpm",
+                              "workers": "--param workers", "timeout_s": "--param timeout_s",
+                              "max_requests": "--param max_requests"})
+
+
 def api_backend(model_name: str, settings, *, max_rpm: int, max_tpm: int, workers: int, timeout_s: float,
-                max_requests: int | None) -> Backend:
-    """The package's ChatAPIBackend for `model_name` with the gateway routing of `llms_for_md.llm_providers`."""
+                max_requests: int | None, flags: Mapping[str, str] | None = None) -> Backend:
+    """The package's ChatAPIBackend for `model_name` with the gateway routing of `llms_for_md.llm_providers`;
+    `flags`: how its messages name the limits, the options of the calling command (ChatAPIBackend)."""
     from textprefbench.llm.api import ChatAPIBackend
 
     from llms_for_md import llm_providers
 
     return ChatAPIBackend(llm_providers.to_litellm_model_name(model_name), settings,
                           **llm_providers.get_backend_options(model_name), max_rpm=max_rpm, max_tpm=max_tpm,
-                          workers=workers, timeout_s=timeout_s, max_requests=max_requests)
+                          workers=workers, timeout_s=timeout_s, max_requests=max_requests, flags=flags)
 
 
 def api_plan(model_name: str, settings) -> dict:
@@ -528,7 +535,7 @@ def run_llm(model_name: str, bench: Benchmark, dataset: str, split: str, out: Pa
                              else check_int(values["max_requests"], "max_requests", minimum=1))}
 
         def backend_factory() -> Backend:   # the gateway client is made only when some pair is still open
-            return api_backend(model_name, settings, **client)
+            return api_backend(model_name, settings, **client, flags=LLM_FLAGS)
     runner.run([(task, folder)], backend_factory, settings, steal_lock=steal_lock)
     answers, allowed = results.load_answers(Path(out) / dataset / split, bench=bench)
     scores = results.final_scores(candidates, answers, allowed)
