@@ -9,10 +9,9 @@
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from textprefbench import datasets
+from textprefbench import datasets, sources
 from textprefbench.errors import IntegrityError
 
 if TYPE_CHECKING:
@@ -82,5 +81,5 @@ def profile_rows(bench: Benchmark, dataset: str, split: str | None = None) -> pa
 
 
 def _check_name(name: object, rel: str) -> None:
-    if not isinstance(name, str) or Path(name).name != name or not name.endswith(".jsonl"):
+    if not sources.is_source_name(name):
         raise IntegrityError(f"{rel} names an invalid upstream file: download the linking part again")

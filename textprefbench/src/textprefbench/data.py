@@ -66,7 +66,7 @@ class Benchmark:
         except FileNotFoundError:
             raise InputError(f"{self.root} holds no MANIFEST.json: pass a benchmark download (`textprefbench "
                              "download --local-dir DIR`) or a dataset directory") from None
-        self.manifest = manifest = hub.parse_manifest(self._manifest_bytes, path)
+        self.manifest = manifest = datasets.parse_manifest(self._manifest_bytes, path)
         if linked is not None and not Path(linked).is_dir():
             raise InputError(f"--linked {linked} is not a folder: pass the --out folder of `textprefbench link`")
         self.linked = Path(linked).resolve() if linked is not None else None
@@ -94,14 +94,14 @@ class Benchmark:
         return hashlib.sha256(self._manifest_bytes).hexdigest()
 
     def key(self) -> tuple[str, str, str | None]:
-        """(root, manifest_sha256, link output or None): what a fit memoised in the process depends on."""
+        """(root, manifest_sha256, link output): what a fit memoised in the process depends on."""
         return str(self.root), self.manifest_sha256(), None if self.linked is None else str(self.linked)
 
     # --- files and tables ------------------------------------------------------------------------------------
 
     def file(self, rel: str) -> Path:
-        """A file of the download, checked against MANIFEST.json; a file of a part not on disk is fetched first
-        (downloads made by `textprefbench download` only, unless offline)."""
+        """A file of the download, checked against MANIFEST.json; one not on disk is fetched first (into a `download`
+        only, unless offline)."""
         entry = self._entry(rel)
         if not (self.root / rel).is_file() and not self.offline and self.revision is not None:
             hub.fetch(self.root, rel, self.revision)
@@ -239,8 +239,8 @@ class Benchmark:
         return self._linked(dataset, "interactions", "pool")[0]
 
     def link_reference(self, dataset: str, table: str, split: str) -> dict:
-        """{"rows", "digest", "sha256"} of a table a link output rebuilds, for this download: the package's
-        reference digest, else the digest or file SHA-256 in the download's linking/local/MANIFEST.json.in."""
+        """{"rows", "digest", "sha256"} of a table a link output rebuilds: the package's reference, else the digest
+        or SHA-256 in the download's MANIFEST.json.in."""
         rel = datasets.table_path(dataset, table, split)
         entry = self.manifest["files"].get(MANIFEST_IN)
         if entry is None:
@@ -356,8 +356,8 @@ class Benchmark:
 
     def input_digest(self, dataset: str, table: str, split: str) -> str:
         """The digest that names one input table in a result: "linked:<table digest>" for a table of the link
-        output (content-checked), else "sha256:<MANIFEST digest>" (file checked). `table` "user_order" names
-        `linking/keys/<ds>/user_order_<split>.npy`, "public_users" the ids of `user_order` (`identity.ids_digest`)."""
+        output, else "sha256:<MANIFEST digest>", both checked. `table` may also be "user_order" or "public_users"
+        (`identity.ids_digest` of `user_order`)."""
         self._dataset(dataset)
         if table == "user_order":
             return self._sha256(datasets.user_order_path(dataset, split))
@@ -379,12 +379,12 @@ class Benchmark:
         return entry
 
     def _sha256(self, rel: str) -> str:
-        """"sha256:" + the MANIFEST digest of `rel`, after checking the file."""
+        """"sha256:" + the MANIFEST digest of `rel`, after `file`."""
         self.file(rel)
         return "sha256:" + self.manifest["files"][rel]["sha256"]
 
     def _arrow(self, rel: str, table: str | None) -> pa.Table:
-        """The checked Arrow table at `rel` (LRU of CACHED_TABLES); columns checked against MANIFEST.json."""
+        """The checked Arrow table at `rel`, its columns checked against MANIFEST.json (LRU of CACHED_TABLES)."""
         if rel in self._tables:
             self._tables.move_to_end(rel)
             return self._tables[rel]
@@ -434,8 +434,7 @@ class Benchmark:
                               f"{datasets.link_command(_LINK_COMMAND[table], dataset, self.linked)}")
 
     def missing_linked(self, dataset: str, table: str, split: str) -> str | None:
-        """Why the table a link output rebuilds is not there to read (neither in a dataset directory nor in
-        `linked`), or None; reads nothing."""
+        """Why a table of a link output is neither in a dataset directory nor in `linked`, or None; reads nothing."""
         self._dataset(dataset)
         rel = datasets.table_path(dataset, table, split)
         command = datasets.link_command(_LINK_COMMAND[table], dataset, self.linked)
@@ -449,8 +448,8 @@ class Benchmark:
         return None
 
     def _linked_input(self, dataset: str, table: str, split: str) -> tuple[Path | None, str]:
-        """(the link-output file, or None in a dataset directory; the input digest), after the check, without
-        reading the table. A link-output file is checked once per process while it stays the same file."""
+        """(the link-output file, None in a dataset directory; the input digest), checked (once while the file stays
+        the same), without reading the table."""
         if (missing := self.missing_linked(dataset, table, split)) is not None:
             raise InputError(missing)
         rel = datasets.table_path(dataset, table, split)
@@ -468,7 +467,7 @@ class Benchmark:
         return path, "linked:" + digest
 
     def _linked_digest(self, path: Path, dataset: str, table: str, split: str, reference: dict) -> str:
-        """The content digest of the link-output file `path`, after checking it against `reference`."""
+        """The content digest of the link-output file `path`, checked against `reference`."""
         rel = datasets.table_path(dataset, table, split)
         command = datasets.link_command(_LINK_COMMAND[table], dataset, self.linked)
         if reference["digest"] is None and fileio.sha256_file(path) != reference["sha256"]:
@@ -487,8 +486,8 @@ class Benchmark:
         return digest
 
     def _public_users(self, dataset: str, split: str, source_ids: np.ndarray, table: str) -> np.ndarray:
-        """The public ids of the rows of a link-output table: row k is user_order[k]. Its rows must be the users
-        table's, in order (source ids are compared here and never returned)."""
+        """The public ids of the rows of a link-output table (row k is user_order[k]), which must be the users
+        table's in order; source ids are compared here, never returned."""
         public = self.user_order(dataset, split)
         users = (source_ids if table == "users"
                  else self._linked(dataset, "users", split, columns=["user_id"])[0].user_id.to_numpy(dtype=object))
@@ -511,7 +510,7 @@ def load(data: Path | str | None = None, **kw) -> Benchmark:
 
 
 def _check_max_users(max_users: int | None) -> int | None:
-    """`max_users` if it is None or a positive integer, else InputError."""
+    """`max_users`: None or a positive integer, else InputError."""
     if max_users is not None:
         check_int(max_users, "max_users", minimum=1)
     return max_users
@@ -533,8 +532,7 @@ def _to_pandas(arrow: pa.Table, columns: Sequence[str] | None, rel: str) -> pd.D
 
 
 def _unique(values: pd.Series, rel: str) -> None:
-    """IntegrityError if `values` misses or repeats one; the message counts them and names none (user ids may be
-    source ids)."""
+    """IntegrityError if `values` misses or repeats one, counted, never named (user ids may be source ids)."""
     if missing := int(values.isna().sum()):
         raise IntegrityError(f"{rel} misses {counted(missing, f'{values.name} value')}: download it again")
     if repeated := values[values.duplicated()].nunique():

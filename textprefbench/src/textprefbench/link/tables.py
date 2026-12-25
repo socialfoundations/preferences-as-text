@@ -1,15 +1,14 @@
 """Writing and checking linked tables: content digests by default, file SHA-256 too with --strict.
 
-A link output is checked against the reference of the download it is built from (`reference`): the package's
-`resources/link_reference.json` when it was built for the download's `linking/local/MANIFEST.json.in` (row counts and
-`identity.table_digest` of the full benchmark's 96 tables), else the digests MANIFEST.json.in itself may carry.
-Content checks hold under any pandas, pyarrow or zstd version. `--strict` also compares the size and SHA-256 that
-MANIFEST.json.in records, which hold only for files written in the pinned environment of `linking/requirements.txt`.
+| check | against | holds under |
+|---|---|---|
+| rows, digest | `resources/link_reference.json` (else digests of MANIFEST.json.in) | any pandas, pyarrow, zstd |
+| `--strict`: also size, SHA-256 | `linking/local/MANIFEST.json.in` | the pinned `linking/requirements.txt` |
 
-Files are written with fixed settings, through a private temporary file that is checked first and then hard-linked
-into place: an existing file is checked, never overwritten. Link outputs hold private text: folders are created
-0700 (an empty --out is made 0700) and files 0600 from the start, and `LINKED.json` marks the folder as a link output
-of one benchmark revision.
+Each table is written with fixed settings to a private temporary (`<file>.<host>-<pid>-<token>.partial`), checked,
+then hard-linked into place; an existing file is checked, never overwritten. Link outputs hold private text: folders
+are 0700 (an empty --out is made 0700), files 0600 from the start, and LINKED.json marks the folder as the output of
+one benchmark revision.
 """
 from __future__ import annotations
 
@@ -23,7 +22,7 @@ from typing import TYPE_CHECKING
 
 from textprefbench import datasets, fileio, identity
 from textprefbench._version import __version__
-from textprefbench.errors import InputError, IntegrityError, RunStopped, unwritable
+from textprefbench.errors import InputError, IntegrityError, writing
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -35,8 +34,8 @@ REQUIREMENTS = "linking/requirements.txt"
 LINKED = "LINKED.json"
 PARTIAL = ".partial"  # suffix of the temporary file of a table being written
 STRICT_PYTHON = (3, 11)
-ROW_GROUP_SIZE = 65_536
-COMPRESSION_LEVEL = {"profiles": 1, "profiler_inputs": 1}  # zstd; 9 for every other table
+# zstd levels of the release, else datasets.COMPRESSION_LEVEL: --strict SHA-256 needs the release's writer settings
+COMPRESSION_LEVEL = {"profiles": 1, "profiler_inputs": 1}
 REVIEWS = "{dataset}-{part}-reviews.parquet"  # `link reviews` output, part = split or "both"
 NO_REFERENCE = (f"textprefbench {__version__} has no reference for this benchmark revision: upgrade it, or use "
                 "--strict in the pinned environment")
@@ -44,8 +43,8 @@ NO_REFERENCE = (f"textprefbench {__version__} has no reference for this benchmar
 
 @dataclass(frozen=True)
 class Reference:
-    """What a link output is checked against, for one download. `tables`: table path -> {"rows", "digest", "bytes",
-    "sha256"} (None where unknown); `derived`: "<dataset>/reviews/<split|both>" -> {"rows", "digest"}."""
+    """What the link outputs of one download are checked against. `tables`: table path -> {"rows", "digest",
+    "bytes", "sha256"} (None where unknown); `derived`: "<dataset>/reviews/<split|both>" -> {"rows", "digest"}."""
     manifest_in_sha256: str
     revision: str | None
     tables: Mapping[str, Mapping]
@@ -81,7 +80,7 @@ class Reference:
 
 
 def reference(bench: Benchmark) -> Reference:
-    """The reference of the download's link outputs (see the module docstring)."""
+    """The reference of the download's link outputs (the module docstring's table)."""
     entry = bench.manifest["files"].get(MANIFEST_IN)
     if not isinstance(entry, dict) or not entry.get("sha256"):
         raise InputError(f"{bench.root} has no {MANIFEST_IN}: download the linking part (`textprefbench download "
@@ -103,8 +102,7 @@ def reference(bench: Benchmark) -> Reference:
 
 
 def _revision(bench: Benchmark) -> str | None:
-    """The commit of the download: its Hugging Face snapshot or source.json, else, for a plain copy, the first commit
-    that served its MANIFEST.json (resources/known_manifests.json); None if unknown."""
+    """The commit of the download, else the first that served its MANIFEST.json (a plain copy); None if unknown."""
     if bench.revision is not None:
         return bench.revision
     known = identity.known_manifest(bench.manifest_sha256())
@@ -156,8 +154,8 @@ def check(path: Path, rel: str, *, strict: bool, reference: Reference) -> None:
 
 
 def save(out: Path, rel: str, table: pa.Table, *, strict: bool, reference: Reference) -> Path:
-    """Write `table` as `out/rel` with the fixed writer settings, checked against the reference before it takes its
-    place; an existing file is checked instead, never overwritten. Returns the path."""
+    """Write `table` as `out/rel` (`write_new`), checked against the reference; an existing file is checked
+    instead. Returns the path."""
     import pyarrow as pa
 
     entry = reference.entry(rel, strict=strict)
@@ -179,45 +177,36 @@ def save(out: Path, rel: str, table: pa.Table, *, strict: bool, reference: Refer
         if problem := _difference(partial, entry, strict):
             raise IntegrityError(f"the rebuilt {rel} {problem}: check the upstream files with --recheck")
 
-    if not write_new(path, table, compression_level=COMPRESSION_LEVEL.get(name, 9), verify=checked, within=out):
+    level = COMPRESSION_LEVEL.get(name, datasets.COMPRESSION_LEVEL)
+    if not write_new(path, table, compression_level=level, verify=checked, within=out):
         check(path, rel, strict=strict, reference=reference)  # written meanwhile by another process
     return path
 
 
 def write_new(path: Path, table: pa.Table, *, compression_level: int | None,
-              row_group_size: int | None = ROW_GROUP_SIZE, verify: Callable[[Path], None] | None = None,
+              row_group_size: int | None = datasets.ROW_GROUP_SIZE, verify: Callable[[Path], None] | None = None,
               within: Path | None = None) -> bool:
-    """Write `table` (zstd; None: pyarrow's default level or row groups) to `path` unless it exists: to a private
-    temporary file (created 0600, so no other user can read it at any time), checked by `verify`, then hard-linked
-    into place (moved, on a file system without hard links). False if `path` existed (nothing written). A file system
-    error is `errors.unwritable`; `path` is checked first as `fileio.check_private` checks a file (in `within`)."""
+    """Write `table` (zstd; None: pyarrow's default level or row groups) to `path` unless it exists (False), after
+    `fileio.check_private` (in `within`): to a private temporary, checked by `verify`, then hard-linked into place
+    (moved, without hard links)."""
     import pyarrow.parquet as pq
 
     path = Path(path)
     fileio.check_private(path, "", "choose another --out", file=True, within=within)
-    make_private_dirs(path.parent)
+    failed, advice = f"cannot write {path}", "choose an --out you can write"
+    with writing(failed, advice):
+        fileio.make_private_dirs(path.parent)
     partial = fileio.own_temporary(path, PARTIAL)
     try:
-        try:
-            descriptor = os.open(partial, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            with os.fdopen(descriptor, "wb") as file:
-                pq.write_table(table, file, compression="zstd", compression_level=compression_level,
-                               row_group_size=row_group_size)
-            os.chmod(partial, 0o600)  # the umask may have removed the owner's bits
-        except OSError as error:
-            raise _unwritable(path, error) from None
+        with writing(failed, advice), open(fileio.create_private(partial), "wb") as file:
+            pq.write_table(table, file, compression="zstd", compression_level=compression_level,
+                           row_group_size=row_group_size)
         if verify is not None:
             verify(partial)
-        try:
+        with writing(failed, advice):
             return fileio.link_new(partial, path)
-        except OSError as error:
-            raise _unwritable(path, error) from None
     finally:
         partial.unlink(missing_ok=True)
-
-
-def _unwritable(path: Path, error: OSError) -> InputError | RunStopped | OSError:
-    return unwritable(error, f"cannot write {path}", "choose an --out you can write")
 
 
 def _difference(path: Path, entry: Mapping, strict: bool) -> str | None:
@@ -243,9 +232,8 @@ def _difference(path: Path, entry: Mapping, strict: bool) -> str | None:
 
 
 def protected(bench: Benchmark, linked: Path | None = None) -> list[tuple[Path, str]]:
-    """The folders no output may be inside, each with what it is: the download, the link output (`linked`, default
-    `bench.linked`), the download's folder in a Hugging Face cache, the Hugging Face cache and the installed
-    package."""
+    """(folder, what it is) of the folders no output may be inside: the download, the link output (`linked`, default
+    `bench.linked`), the download's folder in a Hugging Face cache, that cache and the installed package."""
     from huggingface_hub import constants
 
     root = bench.root.resolve()
@@ -259,50 +247,40 @@ def protected(bench: Benchmark, linked: Path | None = None) -> list[tuple[Path, 
 
 
 def check_outside(bench: Benchmark, path: Path, flag: str, fix: str, *, linked: Path | None = None) -> Path:
-    """`path` resolved; InputError if a write of it would land inside a `protected` folder (`linked`: the link
-    output, default `bench.linked`), also through a final symbolic link or at the link's own name
-    (`fileio.destinations`)."""
+    """`path` resolved; InputError if it holds the download, or if a write of it would land inside a `protected`
+    folder (at any of `fileio.destinations`)."""
+    label = f"{flag} {path}" if flag else str(path)
     places = protected(bench, linked)
     for found in fileio.destinations(path, flag):
         for place, what in places:
             if found.is_relative_to(place):
-                raise InputError(f"{f'{flag} ' if flag else ''}{path} is inside {what}: {fix}")
-    return fileio.resolved(path, flag)
+                raise InputError(f"{label} is inside {what}: {fix}")
+    if bench.root.resolve().is_relative_to(resolved := fileio.resolved(path, flag)):
+        raise InputError(f"{label} holds the benchmark download {bench.root}: {fix}")
+    return resolved
 
 
 def check_locations(bench: Benchmark, out: Path, raw: Path | None = None, *, flag: str = "--out",
                     private: bool = True, files: Iterable[Path] = ()) -> None:
-    """InputError if `out` (named `flag` in messages) or `raw` is inside a `protected` folder or, unless git ignores
-    it, a clone of the repository (`fileio.check_private`; for `out` only if `private`: it will hold private text or
-    user ids), if `out` holds the download, or if `raw` is `out`; also if a write of one of `files` (under `out`: the
-    files the caller writes, those it replaces included) would land inside a protected folder, which a link or a
-    protected folder inside `out` would allow, or, if `private`, `fileio.check_private` refuses it in `out` (else
-    `fileio.check_writable`: `out` must not be a file, nor a file a folder or in one this user cannot write, also
-    where it exists). The writers that take a benchmark check their folder and files with this before their
-    work."""
+    """The checks of the writers that take a benchmark, before their work: InputError if `out` (`flag` in messages)
+    or `raw` fails `check_outside` or `fileio.check_private` (for `out`, git is asked only if `private`: it will hold
+    private text or user ids), if `raw` is `out`, or if one of `files` (under `out`, replaced ones included) fails
+    them too, which a link or a protected folder inside `out` would allow."""
     def check(path: Path, flag: str, fix: str, private: bool = True) -> Path:
-        path = check_outside(bench, path, flag, fix)
-        return fileio.check_private(path, flag, fix) if private else fileio.check_writable(path, flag, fix)
+        return fileio.check_private(check_outside(bench, path, flag, fix), flag, fix, git_ignored=private)
 
     resolved = check(out, flag, "choose a folder outside it", private)
-    if bench.root.is_relative_to(resolved):
-        raise InputError(f"{flag} {resolved} holds the benchmark download: choose a folder outside it")
-    if raw is not None:
-        raw = check(raw, "--raw", "keep the upstream files outside it")
-        if raw == resolved:
-            raise InputError("--raw and --out are the same folder: choose separate folders")
+    if raw is not None and check(raw, "--raw", "keep the upstream files outside it") == resolved:
+        raise InputError("--raw and --out are the same folder: choose separate folders")
     for path in files:
         check_outside(bench, path, "", "write it elsewhere")
-        if private:
-            fileio.check_private(path, "", "write it elsewhere", file=True, within=out, replace=True)
-        else:
-            fileio.check_writable(path, file=True, replace=True)
+        fileio.check_private(path, "", "write it elsewhere", file=True, within=out if private else None, replace=True,
+                             git_ignored=private)
 
 
 def open_out(bench: Benchmark, out: Path, reference: Reference, *, raw: Path | None = None) -> Path:
-    """Prepare `out` for link outputs: an empty or new folder (created 0700), or an earlier link output of the same
-    benchmark revision (its LINKED.json), where the temporary tables that killed link tasks left are removed or
-    named (`fileio.remove_orphans`). Returns `out`."""
+    """`out` ready for link outputs: an empty or new folder (made 0700), or an earlier link output of the same
+    benchmark revision, where the temporaries of killed link tasks are removed (`fileio.remove_orphans`)."""
     check_locations(bench, out, raw)
     out = Path(out)
     marker = out / LINKED
@@ -325,7 +303,8 @@ def open_out(bench: Benchmark, out: Path, reference: Reference, *, raw: Path | N
             os.chmod(out, 0o700)
         except OSError as error:
             raise InputError(f"cannot make --out {out} private ({error}): choose a folder of your own") from None
-    make_private_dirs(out)
+    with writing(f"cannot write {out}", "choose an --out you can write"):
+        fileio.make_private_dirs(out)
     record(out, reference)
     return out
 
@@ -335,20 +314,10 @@ def record(out: Path, reference: Reference) -> None:
     out = Path(out)
     tables = [rel for rel in reference.tables if (out / rel).is_file()]
     tables += sorted(path.name for path in out.glob(REVIEWS.format(dataset="*", part="*")))
-    try:
+    with writing(f"cannot write {out / LINKED}", "choose an --out you can write"):
         fileio.write_json_atomic(out / LINKED, {"version": __version__, "benchmark_revision": reference.revision,
                                                 "manifest_in_sha256": reference.manifest_in_sha256, "tables": tables})
         os.chmod(out / LINKED, 0o600)
-    except OSError as error:
-        raise _unwritable(out / LINKED, error) from None
-
-
-def make_private_dirs(path: Path) -> None:
-    """`fileio.make_private_dirs`; a folder that cannot be made is `_unwritable`."""
-    try:
-        fileio.make_private_dirs(path)
-    except OSError as error:
-        raise _unwritable(Path(error.filename or path), error) from None
 
 
 def rels(dataset: str, names: Iterable[tuple[str, str]]) -> list[str]:

@@ -1,5 +1,5 @@
-"""File helpers shared by the run store, the data layer, linking and the paper layer: the folders outputs with
-private text may go to, atomic writes, claims, locks and JSON Lines.
+"""File helpers of the whole package: where outputs with private text may go, atomic writes, claims, locks and
+JSON Lines.
 
 JSON Lines files are append-only: a killed writer may leave a partial last line, which readers ignore and only the
 file's single writer cuts. JSON claims are created once by hard link, so of several processes exactly one wins and no
@@ -11,6 +11,7 @@ import contextlib
 import errno
 import fnmatch
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -37,17 +38,16 @@ _named: set[Path] = set()  # temporaries of other hosts already named in a warni
 
 
 def content_key(path: Path, stat: os.stat_result) -> tuple | None:
-    """A key for caching what a file holds while it stays the same file: (path, size, mtime, inode, ctime). None
-    while the file was modified less than SETTLED_S ago: file systems with coarse timestamps (1 s on Lustre, 2 s
-    on FAT) give a file rewritten within that time the same mtime, so it must be read again."""
+    """A cache key of what a file holds: (path, size, mtime, inode, ctime). None while the file was modified less
+    than SETTLED_S ago: coarse timestamps (1 s on Lustre, 2 s on FAT) give a file rewritten meanwhile the same mtime."""
     if time.time() - stat.st_mtime < SETTLED_S:
         return None
     return str(path), stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns
 
 
 def is_dir(path: Path) -> bool:
-    """Whether `path` is a folder (symbolic links followed), False only for a path that does not exist: any other
-    OSError (a parent that cannot be searched, say) is raised, where Path.is_dir returns False from Python 3.14."""
+    """Whether `path` is a folder (links followed). An OSError other than a missing path is raised, where
+    Path.is_dir returns False from Python 3.14."""
     try:
         return S_ISDIR(os.stat(path).st_mode)
     except (FileNotFoundError, NotADirectoryError):
@@ -55,7 +55,7 @@ def is_dir(path: Path) -> bool:
 
 
 def exists(path: Path) -> bool:
-    """Whether `path` exists (symbolic links followed), False only for a path that does not exist (as `is_dir`)."""
+    """Whether `path` exists (links followed); other OSErrors are raised, as by `is_dir`."""
     try:
         os.stat(path)
     except (FileNotFoundError, NotADirectoryError):
@@ -64,8 +64,8 @@ def exists(path: Path) -> bool:
 
 
 def entries(folder: Path, pattern: str = "*") -> list[Path]:
-    """The paths in `folder` whose names match `pattern` (fnmatch, case-sensitive), sorted; none if `folder` does not
-    exist or is not a folder. A folder that cannot be listed is an OSError, where Path.glob skips it."""
+    """The sorted paths in `folder` whose names match `pattern` (case-sensitive); none if there is no such folder.
+    A folder that cannot be listed is an OSError, where Path.glob skips it."""
     try:
         names = os.listdir(folder)
     except (FileNotFoundError, NotADirectoryError):
@@ -74,9 +74,8 @@ def entries(folder: Path, pattern: str = "*") -> list[Path]:
 
 
 def failed_call(error: BaseException) -> bool:
-    """Whether `error` is the OSError of a failed system call (it has an errno: EACCES, EIO, ...): the file could
-    not be read now, which says nothing of its content. pyarrow and numpy raise bad content as other errors or as an
-    OSError without errno, so a reader that derives a bad file again passes such an error on instead."""
+    """Whether `error` is an OSError with an errno (EACCES, EIO): a failed read, which says nothing of the content.
+    pyarrow and numpy raise bad content as other errors or as an OSError without errno."""
     return isinstance(error, OSError) and error.errno is not None
 
 
@@ -90,8 +89,7 @@ def sha256_file(path: Path) -> str:
 
 
 def outside_paths(files) -> list[str]:
-    """The names among `files` (MANIFEST.json keys, "/"-separated) that leave the folder: empty, absolute, with a
-    `..` part or a backslash."""
+    """The MANIFEST.json keys among `files` that leave the folder: empty, absolute, with `..` or a backslash."""
     return [rel for rel in files if not rel or rel.startswith("/") or "\\" in rel or ".." in rel.split("/")
             or Path(rel).is_absolute()]
 
@@ -101,7 +99,7 @@ def _dumps(obj) -> str:
 
 
 def _temporary(path: Path) -> Path:
-    """A unique name next to `path`, so that concurrent writers never share one."""
+    """A unique name next to `path`: concurrent writers never share one."""
     return path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
 
 
@@ -109,8 +107,8 @@ def _temporary(path: Path) -> Path:
 
 
 def resolved(path: Path, flag: str = "") -> Path:
-    """`path` resolved; InputError if it is not a valid path (a loop of symbolic links: `stat` of the resolved path
-    fails with ELOOP, since `resolve` raises RuntimeError for a loop only before Python 3.13)."""
+    """`path` resolved; InputError for a loop of symbolic links (`resolve` raises RuntimeError for one only before
+    Python 3.13, so `stat` of the result is checked for ELOOP)."""
     try:
         real = Path(path).resolve()
         try:
@@ -120,23 +118,19 @@ def resolved(path: Path, flag: str = "") -> Path:
                 raise
         return real
     except (RuntimeError, OSError) as error:
-        raise InputError(f"{_label(flag, path)} is not a valid path ({error}): write it elsewhere") from None
-
-
-def _label(flag: str, path: Path) -> str:
-    return f"{flag} {path}" if flag else str(path)
+        label = f"{flag} {path}" if flag else str(path)
+        raise InputError(f"{label} is not a valid path ({error}): write it elsewhere") from None
 
 
 def destinations(path: Path, flag: str = "") -> list[Path]:
-    """Where a write of the file `path` may land, resolved (`resolved`): where a write through a final symbolic link
-    lands, and the link's own name, which an atomic replace turns into a file (one place without such a link)."""
+    """Where a write of the file `path` may land: through a final symbolic link, and at the link's own name, which an
+    atomic replace turns into a file."""
     path = Path(path)
     return list(dict.fromkeys([resolved(path, flag), resolved(path.parent, flag) / path.name]))
 
 
 def source_clone(path: Path) -> Path | None:
-    """The git work tree that `path` lies in if it is a clone of the textprefbench repository (it holds
-    `textprefbench/pyproject.toml`), else None."""
+    """The git work tree of `path` if it is a clone of the textprefbench repository, else None."""
     tree = next((folder for folder in (path, *path.parents) if (folder / ".git").exists()), None)
     return tree if tree is not None and (tree / "textprefbench" / "pyproject.toml").is_file() else None
 
@@ -145,9 +139,8 @@ NOT_IGNORED = "not ignored by git"
 
 
 def not_ignored(tree: Path, path: Path, *, folder: bool = True) -> str | None:
-    """None if the git work tree `tree` ignores `path`, else why not: NOT_IGNORED, or why git cannot tell. `folder`:
-    `path` is (or will be) a folder; else it is checked as the file of that name, which a folder pattern such as
-    `/scores/` does not match. A tracked file is never ignored."""
+    """None if the git work tree `tree` ignores `path`, else why not: NOT_IGNORED, or why git cannot tell. `folder`
+    matters: a folder pattern such as `/scores/` does not match a file of that name."""
     try:
         found = subprocess.run(["git", "-C", str(tree), "check-ignore", "-q", f"{path}{os.sep if folder else ''}"],
                                capture_output=True, text=True, errors="replace")
@@ -160,42 +153,20 @@ def not_ignored(tree: Path, path: Path, *, folder: bool = True) -> str | None:
 
 
 def check_private(path: Path, flag: str = "--out", fix: str = "choose a folder outside it", *, file: bool = False,
-                  within: Path | None = None, replace: bool = False) -> Path:
-    """`path` resolved, checked as a place for review text, source user ids, profiles, or a model's replies or tags:
-    InputError if it leads out of the folder `within` through a symbolic link, or if it is in a clone of the
-    textprefbench repository (`source_clone`) and git does not ignore it, so that a clone of the public repository
-    never commits such outputs; outside a clone it passes. A folder (`file` False) must not be a file. A file is
-    checked where a write through a final link lands and at the link's own name, which an atomic replace turns into
-    a file. It must not be a folder, and where it does not exist yet (or always, with `replace`: a write replaces
-    it in its folder), its nearest existing folder must be one this user can write.
+                  within: Path | None = None, replace: bool = False, git_ignored: bool = True) -> Path:
+    """`path` resolved, checked as a place to write, InputError if it leads out of `within` through a symbolic link,
+    if a folder (`file` False) is a file, if a file is a folder or, where it does not exist yet (always with
+    `replace`), its nearest existing folder is not one this user can write, or, with `git_ignored` (outputs with
+    private text), if it is in a clone of the textprefbench repository that does not ignore it: a clone of the
+    public repository must never commit such outputs. A file is checked at every place of `destinations`.
 
-    Every writer of such outputs checks its folders before a model loads or a request is sent, and each file as it
-    writes it (`write_private`, `append_private`)."""
+    Writers of private text check their folders before a model loads or a request is sent, and each file as they
+    write it."""
     path = Path(path)
+    label = f"{flag} {path}" if flag else str(path)
     places = destinations(path, flag) if file else [resolved(path, flag)]
     if within is not None and not all(place.is_relative_to(resolved(within)) for place in places):
-        raise InputError(f"{_label(flag, path)} leads out of {within} through a symbolic link: remove the link")
-    _check_places(_label(flag, path), places, fix, file, replace)
-    for place in places:
-        if (tree := source_clone(place)) is not None and (why := not_ignored(tree, place, folder=not file)):
-            raise InputError(f"{_label(flag, path)} is inside a clone of the textprefbench repository ({tree}) and "
-                             f"{why}: {fix}{' or list it in .gitignore' if why == NOT_IGNORED else ''}")
-    return places[0]
-
-
-def check_writable(path: Path, flag: str = "", fix: str = "write it elsewhere", *, file: bool = False,
-                   replace: bool = False) -> Path:
-    """`path` resolved, checked as `check_private` checks a place of any output: InputError if a folder (`file`
-    False) is a file, or if a file is a folder or, where it does not exist yet (always with `replace`), the nearest
-    existing folder above it is not one this user can write (both where a write lands, `destinations`)."""
-    path = Path(path)
-    places = destinations(path, flag) if file else [resolved(path, flag)]
-    _check_places(_label(flag, path), places, fix, file, replace)
-    return places[0]
-
-
-def _check_places(label: str, places: list[Path], fix: str, file: bool, replace: bool = False) -> None:
-    """The checks of `check_writable` of the resolved `places` of a folder or a file named `label`."""
+        raise InputError(f"{label} leads out of {within} through a symbolic link: remove the link")
     if not file and places[0].exists() and not places[0].is_dir():
         raise InputError(f"{label} is a file: choose a folder")
     for place in places if file else ():
@@ -205,11 +176,15 @@ def _check_places(label: str, places: list[Path], fix: str, file: bool, replace:
             folder = next(folder for folder in place.parents if folder.exists())
             if not folder.is_dir() or not os.access(folder, os.W_OK | os.X_OK):
                 raise InputError(f"cannot write {label}: {folder} is not a folder this user can write: {fix}")
+    for place in places if git_ignored else ():
+        if (tree := source_clone(place)) is not None and (why := not_ignored(tree, place, folder=not file)):
+            raise InputError(f"{label} is inside a clone of the textprefbench repository ({tree}) and "
+                             f"{why}: {fix}{' or list it in .gitignore' if why == NOT_IGNORED else ''}")
+    return places[0]
 
 
 def make_private_dirs(path: Path) -> None:
-    """Create `path` and its missing parents with mode 0700 (existing folders keep theirs), for outputs with private
-    text."""
+    """Create `path` and its missing parents with mode 0700 (existing folders keep theirs)."""
     path = Path(path)
     missing: list[Path] = []
     while not path.exists():
@@ -220,29 +195,27 @@ def make_private_dirs(path: Path) -> None:
         os.chmod(folder, 0o700)  # the umask may have removed the owner's bits
 
 
-def create_private(path: Path) -> None:
-    """Create the empty file `path` with mode 0600; writers that open it again keep that mode. A failure after the
-    file was created removes it."""
-    descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+def create_private(path: Path) -> int:
+    """A descriptor for writing of the new file `path`, mode 0600, never through a symbolic link. A failure after
+    the file was created removes it; one that exists is left alone."""
+    descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
         os.fchmod(descriptor, 0o600)  # the umask may have removed the owner's bits
     except BaseException:
+        os.close(descriptor)
         Path(path).unlink(missing_ok=True)
         raise
-    finally:
-        os.close(descriptor)
+    return descriptor
 
 
 def write_private(path: Path, write: Callable[[Path], object], *, within: Path | None = None) -> None:
-    """`write_atomic` of a file with private text: `check_private` of the file (in `within`, if given), missing
-    folders created 0700 and the file 0600, also in a folder that existed. An OSError, also of a library that names
-    no file, is `errors.unwritable` for `path`: InputError for a destination that cannot be written, RunStopped for
-    a full disk or quota."""
+    """`write_atomic` of a file with private text, after `check_private` (in `within`): new folders 0700, the file
+    0600. An OSError, also of a library that names no file, is `errors.unwritable` for `path`."""
     path = Path(path)
     check_private(path, "", "write it elsewhere", file=True, within=within)
     try:
         make_private_dirs(path.parent)
-        write_atomic(path, lambda temporary: (create_private(temporary), write(temporary)))
+        write_atomic(path, lambda temporary: (os.close(create_private(temporary)), write(temporary)))
     except OSError as error:
         if error.filename == str(path):  # as `write_atomic` names it: said once
             error = OSError(error.errno, error.strerror)
@@ -251,12 +224,10 @@ def write_private(path: Path, write: Callable[[Path], object], *, within: Path |
 
 @contextlib.contextmanager
 def append_private(paths: Sequence[Path], *, within: Path | None = None) -> Iterator[list[TextIO]]:
-    """The JSON Lines files `paths` with private text opened to append lines (line-buffered UTF-8), for their single
-    writer (under its lock). Every file is checked before any is changed: `check_private` (in `within`), then opened
-    without following a final symbolic link, and refused unless it is a regular file of this user with no other name
-    (a hard link elsewhere, perhaps where git does not ignore it, would show every line). Only then are the missing ones
-    created, each made 0600 and cut after its last complete line (a killed writer leaves a partial one), through the
-    descriptors checked. A refused file keeps its content and mode."""
+    """The JSON Lines files `paths` with private text, open to append lines (line-buffered UTF-8) for their single
+    writer. Every file is checked before any is changed (`check_private`, then `open_private`: a hard link elsewhere
+    would show every line); only then are missing ones created, and each is made 0600 and cut after its last complete
+    line. A refused file keeps its content and mode."""
     paths = [Path(path) for path in paths]
     for path in paths:
         check_private(path, "", "write it elsewhere", file=True, within=within)
@@ -275,12 +246,10 @@ def append_private(paths: Sequence[Path], *, within: Path | None = None) -> Iter
 
 
 def open_private(path: Path, *, create: bool, fix: str = "write the run to another folder") -> int | None:
-    """A descriptor of `path` for reading and appending (its mode unchanged), None if it does not exist and not
-    `create`. InputError, saying `fix`, for a symbolic link, a folder or another special file (refused before it is
-    opened, which may act on a device or block on a named pipe), a file with another name (a hard link elsewhere,
-    perhaps where git does not ignore it, would show what is written) or of another user (whose mode this process
-    cannot set), or one that is no longer the file at the place `check_private` checked. The writers of private text
-    open existing files only through this."""
+    """A descriptor of `path` for reading and appending (mode unchanged), None if it does not exist and not `create`.
+    InputError, saying `fix`, for a symbolic link or a special file (refused before an open, which may act on a
+    device or block on a named pipe), a file with another name (a hard link elsewhere, perhaps where git does not
+    ignore it, would show what is written), of another user (whose mode cannot be set), or no longer at its place."""
     if not _present(path, fix) and not create:
         return None
     flags = os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_CREAT if create else 0)
@@ -299,7 +268,7 @@ def open_private(path: Path, *, create: bool, fix: str = "write the run to anoth
 
 
 def _present(path: Path, fix: str) -> bool:
-    """Whether `path` exists; InputError if it is no regular file, before it is opened."""
+    """Whether `path` exists; InputError, without opening it, if it is no regular file."""
     try:
         mode = os.lstat(path).st_mode
     except FileNotFoundError:
@@ -314,8 +283,7 @@ def _not_appendable(path: Path, link: bool, fix: str) -> InputError:
 
 
 def _check_appendable(path: Path, descriptor: int, fix: str) -> None:
-    """InputError unless the file open as `descriptor` is a regular file of this user (or of any, for root), with no
-    other name, and still the one named `path`."""
+    """InputError unless `descriptor` is a regular file of this user (any, for root), with one name, still `path`."""
     found, named = os.fstat(descriptor), os.lstat(resolved(path.parent) / path.name)
     if not S_ISREG(found.st_mode) or (found.st_dev, found.st_ino) != (named.st_dev, named.st_ino):
         raise _not_appendable(path, False, fix)
@@ -330,10 +298,8 @@ def _check_appendable(path: Path, descriptor: int, fix: str) -> None:
 
 
 def write_atomic(path: Path, write: Callable[[Path], object]) -> None:
-    """`write(temporary path)` in the same folder, then os.replace to `path`: readers see the old or the new file,
-    never a part, and a writer killed meanwhile leaves no file at `path`. A failed system call on the temporary file
-    (or on a name that starts with it) or on `path` is an OSError of the same errno that names `path`, the file the
-    caller asked for."""
+    """`write(temporary path)` in the same folder, then os.replace to `path`: readers never see a part. An OSError
+    on the temporary file (or a name that starts with it) is raised naming `path`, the file the caller asked for."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = _temporary(path)
@@ -350,7 +316,7 @@ def write_atomic(path: Path, write: Callable[[Path], object]) -> None:
 
 
 def write_json_private(path: Path, obj, *, within: Path | None = None) -> None:
-    """Write `obj` as `write_json_atomic` does, with `write_private`."""
+    """`write_json_atomic` with `write_private`."""
     write_private(path, lambda temporary: temporary.write_text(_dumps(obj), encoding="utf-8"), within=within)
 
 
@@ -360,18 +326,14 @@ def write_json_atomic(path: Path, obj) -> None:
 
 
 def write_table_private(arrow: pa.Table, path: Path, *, within: Path | None = None) -> None:
-    """Write an Arrow table with private text or user ids as Parquet (`datasets.write_parquet`) with
-    `write_private`."""
+    """`datasets.write_parquet` with `write_private`."""
     from textprefbench import datasets
 
     write_private(path, lambda temporary: datasets.write_parquet(arrow, temporary), within=within)
 
 
 def claim_json(path: Path, obj) -> bool:
-    """Create the JSON file `path` unless it exists; True if this call created it.
-
-    The content is written to a temporary file first and hard-linked into place in one step.
-    """
+    """Create the JSON file `path` unless it exists, by hard link of a complete temporary; True if this call did."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = _temporary(path)
@@ -386,8 +348,8 @@ def claim_json(path: Path, obj) -> bool:
 
 
 def link_new(temporary: Path, path: Path) -> bool:
-    """Give `temporary` the name `path` unless `path` exists (False): by hard link, else, on a file system without
-    hard links, by a move. Other OSErrors propagate."""
+    """Give `temporary` the name `path` unless `path` exists (False): by hard link, or by a move where the file
+    system has none."""
     try:
         os.link(temporary, path)
         return True
@@ -402,7 +364,7 @@ def link_new(temporary: Path, path: Path) -> bool:
 
 
 def pid_namespace() -> str | None:
-    """The PID namespace of this process ("pid:[4026531836]"), or None where /proc does not show it."""
+    """The PID namespace of this process ("pid:[4026531836]"), or None without /proc."""
     try:
         return os.readlink("/proc/self/ns/pid")
     except OSError:
@@ -419,7 +381,7 @@ def process_start(pid: int) -> int | None:
 
 
 def lock_owner() -> dict:
-    """What a lock file names of the process that holds it: host, pid, PID namespace, start time and a token."""
+    """What a lock file names of its holder: host, pid, PID namespace, start time and a token."""
     return {"host": socket.gethostname(), "pid": os.getpid(), "pid_namespace": pid_namespace(),
             "process_start": process_start(os.getpid()), "token": uuid.uuid4().hex}
 
@@ -436,21 +398,19 @@ def process_gone(pid: int) -> bool:
 
 
 def host_tag() -> str:
-    """A short tag of this host and PID namespace for file names (host names may hold dots): processes of one host
-    name in other namespaces (containers, batch jobs) have pids that mean nothing here (`holder_gone`)."""
+    """A short tag of this host and PID namespace for file names (host names may hold dots)."""
     return hashlib.sha256(f"{socket.gethostname()} {pid_namespace()}".encode()).hexdigest()[:8]
 
 
 def own_temporary(path: Path, suffix: str) -> Path:
-    """A temporary file name of this process next to `path`: `<name>.<host tag>-<pid>-<token><suffix>`, which
-    `remove_orphans` removes once the process is gone."""
+    """`<path>.<host tag>-<pid>-<token><suffix>`: a temporary that `remove_orphans` removes once its process is
+    gone."""
     return path.with_name(f"{path.name}.{host_tag()}-{os.getpid()}-{uuid.uuid4().hex[:8]}{suffix}")
 
 
 def remove_orphans(paths: Iterable[Path], suffix: str, what: str) -> None:
-    """Of the temporaries `paths` (`own_temporary` names ending in `suffix`): remove those that a killed process of
-    this host and PID namespace left; name, once, those that no process of this host and namespace owns (another
-    host or container, or a name without host and pid). `what` names the writer in messages, e.g. "an extraction"."""
+    """Remove the temporaries `paths` (`own_temporary`, ending in `suffix`) of dead processes of this host and PID
+    namespace; name the others of no process here once (another host or container). `what`: "an extraction"."""
     for path in sorted(paths):
         tag = path.name[:-len(suffix)].rpartition(".")[2] if path.name.endswith(suffix) else ""
         if not (found := _TEMPORARY_TAG.fullmatch(tag)):
@@ -469,13 +429,9 @@ def remove_orphans(paths: Iterable[Path], suffix: str, what: str) -> None:
 
 
 def holder_gone(holder: dict) -> bool:
-    """Whether the `lock_owner` of a lock file is a process of this host and PID namespace that no longer runs: its
-    pid is unused, or used by a process that started at another time.
-
-    Containers and batch jobs (HTCondor with PID namespaces) on one host may share its name but have their own PID
-    namespace, where another one's pid means nothing: a holder of another namespace, or one that does not name its
-    namespace where this process's is known, is never gone, nor is a holder without a valid pid.
-    """
+    """Whether the `lock_owner` of a lock file no longer runs: a process of this host and PID namespace whose pid is
+    unused or now another process's. Containers and batch jobs on one host share its name but not its PID namespace:
+    a holder of another namespace (or of none, where this one's is known) or without a valid pid is never gone."""
     pid = holder.get("pid")
     if (holder.get("host") != socket.gethostname() or isinstance(pid, bool) or not isinstance(pid, int)
             or pid <= 0 or holder.get("pid_namespace") != pid_namespace()):  # both None without /proc
@@ -487,18 +443,68 @@ def holder_gone(holder: dict) -> bool:
     return isinstance(started, int) and found is not None and found != started
 
 
+@contextlib.contextmanager
+def lock(path: Path, *, timeout: float, fix: str, busy: Callable[[dict | None], str],
+         waiting: str | None = None) -> Iterator[None]:
+    """Hold the JSON lock file `path`. While another process holds it, try again (twice at least) for `timeout`
+    seconds, then InputError(busy(holder)), holder None if it was released each time; a gone holder's lock is taken
+    over. `waiting`: the start of a line printed once while another process holds it; `fix`: for `read_holder`."""
+    path = Path(path)
+    me, holder = lock_owner(), None
+    deadline, delay = time.monotonic() + timeout, 0.01
+    for attempt in itertools.count():
+        if _claim_lock(path, me):
+            break
+        if (found := read_holder(path, fix)) is not None:  # else released meanwhile: try again
+            holder = found
+            if holder_gone(holder) and take_over(path, holder, me):
+                break
+            if waiting is not None:
+                print(f"{waiting}: {busy(holder)}", file=sys.stderr, flush=True)
+                waiting = None
+        if attempt and time.monotonic() > deadline:
+            raise InputError(busy(holder))
+        time.sleep(delay)
+        delay = min(2 * delay, 0.5)
+    try:
+        yield
+    finally:
+        if read_holder(path, fix) == me:  # not taken over meanwhile
+            path.unlink(missing_ok=True)
+
+
+def _claim_lock(path: Path, owner: dict) -> bool:
+    """`claim_json`, or where the file system has no hard links an exclusive create, removed if its write fails (a
+    lock read while written names no holder, {}, which is refused and never taken over)."""
+    try:
+        return claim_json(path, owner)
+    except OSError as error:
+        if error.filename2 is None:  # the temporary failed (a full disk), not the link
+            raise
+    try:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_CLOEXEC, 0o644)
+    except FileExistsError:
+        return False
+    try:
+        with open(descriptor, "w", encoding="utf-8") as file:
+            file.write(_dumps(owner))
+            file.flush()
+            os.fsync(file.fileno())
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return True
+
+
 def take_over(path: Path, held: dict, mine: dict) -> bool:
-    """Replace the JSON lock file `path`, read as `held` (a holder that is gone), by `mine`; True if this call did.
+    """Replace the JSON lock file `path`, read as `held` (a gone holder), by `mine`; True if this call did.
 
-    Processes that find the same stale lock at once must not each remove it, or one would remove the lock another
-    has just written. So each first creates a marker named after the stale content, which only one can do; the
-    winner checks that the lock still holds `held` and replaces it in one step. Only a marker holder replaces a lock,
-    so it cannot change in between. The marker is removed afterwards: a process that tries later sees another
-    content and leaves the lock alone. Hard links are not needed.
-
-    A marker holds its creator's process id. One left by a process killed during its takeover (older than
-    MARKER_STALE_S, its process gone) is passed over: the next marker, `<marker>.1` and so on, takes its place, so
-    again only one process can win, and no marker is ever removed while another process may hold it.
+    Processes that find the same stale lock must not each remove it, or one would remove the lock another has just
+    written. So each first creates a marker named after the stale content, which only one can do; the winner checks
+    that the lock still holds `held` and replaces it in one step, then removes the marker: a later process sees
+    another content and leaves the lock alone. A marker holds its creator's pid; one left by a killed takeover (older
+    than MARKER_STALE_S, its process gone) is passed over for the next, `<marker>.1` and so on, so again only one
+    process wins and no marker is removed while another process may hold it. Hard links are not needed.
     """
     path = Path(path)
     digest = hashlib.sha256(json.dumps(held, sort_keys=True).encode()).hexdigest()[:16]
@@ -507,7 +513,7 @@ def take_over(path: Path, held: dict, mine: dict) -> bool:
     while True:
         marker = first.with_name(f"{first.name}.{len(passed)}") if passed else first
         try:
-            descriptor = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            descriptor = create_private(marker)
         except FileExistsError:
             if not _stale_marker(marker):
                 return False
@@ -528,9 +534,9 @@ def take_over(path: Path, held: dict, mine: dict) -> bool:
 
 
 def read_holder(path: Path, fix: str = "start again in another run folder") -> dict | None:
-    """The holder of the JSON lock file `path`: None if there is none; {} (a live holder of no host) if it holds no
-    JSON object. InputError, saying `fix`, if it is no file (`open_file`: a pipe would block) or a symbolic link to
-    none, which no writer could claim or remove. A failed read (EACCES, EIO) is its OSError: it names no holder."""
+    """The holder of the JSON lock file `path`: None if there is none, {} (a live holder of no host) if it holds no
+    JSON object. InputError, saying `fix`, if it is no file (a pipe would block) or a link to none, which no writer
+    could claim or remove. A failed read (EACCES, EIO) is its OSError: it names no holder."""
     try:
         file = open_file(path, fix)
     except FileNotFoundError:
@@ -547,9 +553,8 @@ def read_holder(path: Path, fix: str = "start again in another run folder") -> d
 
 
 def _stale_marker(marker: Path) -> bool:
-    """Whether a takeover marker was left by a process that is gone (it is older than MARKER_STALE_S and its
-    process id, if written, no longer runs: lock takeovers happen on the lock holder's host and in its PID namespace
-    only, `holder_gone`, and the marker's name holds the lock's content)."""
+    """Whether a takeover marker is older than MARKER_STALE_S and its pid, if written, no longer runs (takeovers
+    happen only in the holder's host and PID namespace)."""
     try:
         if time.time() - marker.stat().st_mtime < MARKER_STALE_S:
             return False
@@ -562,8 +567,7 @@ def _stale_marker(marker: Path) -> bool:
 
 
 def read_json(path: Path, fix: str = "write to another folder") -> object | None:
-    """The JSON value of `path`; None if the file is missing or not JSON (`open_file`: InputError, saying `fix`, if
-    it is no file)."""
+    """The JSON value of `path`; None if it is missing or not JSON (InputError, saying `fix`, if it is no file)."""
     try:
         file = open_file(path, fix)
     except FileNotFoundError:
@@ -576,7 +580,7 @@ def read_json(path: Path, fix: str = "write to another folder") -> object | None
 
 
 def package_versions(names) -> dict[str, str | None]:
-    """name -> the installed version of each distribution in `names` (None when it is not installed)."""
+    """name -> the installed version of each distribution in `names`, or None."""
     from importlib import metadata
 
     found: dict[str, str | None] = {}
@@ -589,9 +593,8 @@ def package_versions(names) -> dict[str, str | None]:
 
 
 def open_file(path: Path, fix: str = "start again in another run folder") -> BinaryIO:
-    """`path` opened to read bytes, symbolic links followed; FileNotFoundError if it does not exist. InputError,
-    saying `fix`, for a folder, a named pipe, a device or a socket, refused before it is opened: an open may block
-    on a pipe or act on a device."""
+    """`path` open to read bytes (links followed). InputError, saying `fix`, for anything but a regular file,
+    refused before it is opened: an open may block on a pipe or act on a device."""
     if not S_ISREG(os.stat(path).st_mode):
         raise InputError(f"{path} is not a file: remove it, or {fix}")
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)  # never blocks if replaced by a pipe
@@ -603,8 +606,7 @@ def open_file(path: Path, fix: str = "start again in another run folder") -> Bin
 
 
 def iter_jsonl(path: Path) -> Iterator[dict]:
-    """Rows of a JSON Lines file one at a time, in constant memory, without an incomplete last line; none if the file
-    does not exist (`open_file`: InputError if it is no file)."""
+    """The rows of a JSON Lines file, in constant memory, without an incomplete last line; none if it is missing."""
     try:
         file = open_file(path)
     except FileNotFoundError:
@@ -628,8 +630,7 @@ def read_jsonl(path: Path) -> list[dict]:
 
 
 def _cut_incomplete_line(descriptor: int) -> None:
-    """Remove the partial last line a killed writer left in the file open as `descriptor`. Only for the file's
-    single writer."""
+    """Cut the partial last line a killed writer left; for the file's single writer only."""
     end = position = os.fstat(descriptor).st_size
     while position > 0:  # search backwards, one block at a time: answer files can be large
         start = max(0, position - BLOCK)

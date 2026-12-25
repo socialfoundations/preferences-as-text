@@ -4,10 +4,11 @@ Messages may contain public benchmark ids (`u` + 24 hex, item ids), never source
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import importlib
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from types import ModuleType
 
 
@@ -46,6 +47,15 @@ def unwritable(error: OSError, failed: str, advice: str) -> InputError | RunStop
     if error.errno is None or error.errno in NOT_WRITABLE | INVALID_PATH:
         return InputError(f"{failed} ({error}): {advice}")
     return OSError(error.errno, f"{failed} ({error.strerror or error})")
+
+
+@contextlib.contextmanager
+def writing(failed: str, advice: str) -> Iterator[None]:
+    """An OSError of the block raised as `unwritable(error, failed, advice)`."""
+    try:
+        yield
+    except OSError as error:
+        raise unwritable(error, failed, advice) from None
 
 
 class MissingExtra(TextPrefBenchError, ImportError):

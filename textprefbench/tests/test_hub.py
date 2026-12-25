@@ -126,7 +126,7 @@ def fake_hub(fake_benchmark, tmp_path, monkeypatch):
     for name in ("hf_hub_download", "snapshot_download", "try_to_load_from_cache"):
         monkeypatch.setattr(huggingface_hub, name, getattr(fake, name))
     monkeypatch.setattr(huggingface_hub, "HfApi", lambda: SimpleNamespace(dataset_info=fake.dataset_info))
-    monkeypatch.setattr(hub, "_cache_dir", lambda: fake.cache)
+    monkeypatch.setattr("huggingface_hub.constants.HF_HUB_CACHE", str(fake.cache))
     monkeypatch.delenv("TEXTPREFBENCH_DATA", raising=False)
     monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
     return fake
@@ -666,7 +666,7 @@ def test_network_failure_with_the_real_huggingface_hub(tmp_path, loopback_only):
 def test_parts():
     with pytest.raises(InputError, match="unknown part weights: use core, baselines, linking or all"):
         hub.download(include=["weights"])
-    assert hub._parts(["linking", "core"]) == ["core", "linking"] and hub._parts("all") == list(hub.PARTS)
+    assert hub._parts(["linking", "core"])[0] == ["core", "linking"] and hub._parts("all")[0] == list(hub.PARTS)
     assert hub.part_of("data/core/x/candidates/test.parquet") == "core"
     assert hub.part_of("linking/keys/x/user_order_test.npy") == "core"
     assert hub.part_of("linking/keys/x/item_keys.bin") == "linking"

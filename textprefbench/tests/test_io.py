@@ -277,7 +277,7 @@ def test_the_manifest_lock_times_out_while_its_holder_keeps_vanishing(tmp_path, 
     from textprefbench import datasets
 
     monkeypatch.setattr(fileio, "claim_json", lambda *args: False)
-    monkeypatch.setattr(datasets, "_read_lock", lambda path: None)
+    monkeypatch.setattr(fileio, "read_holder", lambda *args: None)
     with _bounded(), pytest.raises(InputError, match="was taken by other writers each time"):
         with datasets.manifest_lock(tmp_path, timeout=0.05):
             pass

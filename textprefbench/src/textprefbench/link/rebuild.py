@@ -43,10 +43,9 @@ def items(bench: Benchmark, dataset: str, raw: Path, out: Path, *, strict: bool 
 
 def reviews(bench: Benchmark, dataset: str, raw: Path, out: Path, *, split: str | None = None,
             strict: bool = False) -> Path:
-    """`<out>/<dataset>-<split|both>-reviews.parquet`: the original profile reviews with their public ids
-    (`link.reviews.profile_reviews`), checked against the profile histories and the package reference's digest.
-    Without such a reference (another benchmark revision) only `strict` runs, on the membership check in the pinned
-    environment. Returns the path."""
+    """Write `<out>/<dataset>-<split|both>-reviews.parquet`, the original profile reviews with their public ids,
+    checked against the profile histories and the reference digest; without one (another benchmark revision) only
+    `strict` runs, in the pinned environment. Returns the path."""
     if split is not None:
         datasets.check_split(split)
     part = split or "both"
@@ -135,12 +134,9 @@ def require_extra() -> None:
 
 def verify(bench: Benchmark, out: Path, dataset: str = "all", *, strict: bool = False, partial: bool = False
            ) -> dict:
-    """Check the linked tables of `dataset` (all datasets if "all") under `out` against the reference: rows and
-    content digest, with `strict` also size and SHA-256. IntegrityError on the first difference; Incomplete if a
-    table is missing, unless `partial` (outputs of `items` or `profiler_inputs`: only the present tables are checked).
-    The outputs of `link reviews` present are checked too, by rows and content digest (the reference records no
-    SHA-256 for them). Returns {"tables", "rows", "missing"} (missing: the table paths not under `out`, empty unless
-    `partial`)."""
+    """Check the linked tables of `dataset` (or "all") under `out`, and the `link reviews` outputs there, against the
+    reference (`tables.check`). IntegrityError on the first difference; Incomplete if a table is missing, unless
+    `partial`. Returns {"tables", "rows", "missing"} (the table paths not under `out`)."""
     import pyarrow.parquet as pq
 
     if strict:
@@ -173,8 +169,8 @@ def verify(bench: Benchmark, out: Path, dataset: str = "all", *, strict: bool = 
 
 
 def _verify_reviews(out: Path, dataset: str, reference: tables.Reference, strict: bool) -> list[int]:
-    """The rows of each `link reviews` output of `dataset` under `out`, each checked against its reference (under
-    --strict a file without a reference is left out: there is nothing to compare it with)."""
+    """The rows of each `link reviews` output of `dataset` under `out`, checked against its reference (under
+    --strict, one without a reference is left out)."""
     found = []
     for part in (*datasets.SPLITS, "both"):
         path = Path(out) / tables.REVIEWS.format(dataset=dataset, part=part)
@@ -206,8 +202,7 @@ def _reviews_digest(path: Path) -> tuple[int, str]:
 
 def _start(bench: Benchmark, dataset: str, raw: Path, out: Path, task: str, split: str | None, *,
            strict: bool) -> tables.Reference:
-    """Checks before any work: the pinned environment (strict), a reference for every output of `task`
-    (`check_references`), the folders."""
+    """The checks before any work: the pinned environment, a reference for every output, the folders."""
     datasets.source_of(dataset)
     if dataset not in bench.datasets:
         raise InputError(f"{bench.root} has no dataset {dataset!r}: use one of {', '.join(bench.datasets)}")
@@ -235,8 +230,7 @@ def _items(bench: Benchmark, dataset: str, raw: Path, out: Path, reference: tabl
 
 def _profiles(bench: Benchmark, dataset: str, raw: Path, out: Path, reference: tables.Reference, strict: bool,
               metadata: pa.Table, split: str | None) -> dict[str, pa.ChunkedArray]:
-    """Writes users, profile_interactions and profiler_inputs; returns split -> the users' source ids (in the full
-    benchmark's order)."""
+    """Writes users, profile_interactions and profiler_inputs; returns split -> the users' source ids."""
     restored = profiles.restore(bench, dataset, raw, metadata, split)
     for split_name in [split] if split else datasets.SPLITS:
         if ("users", split_name) not in restored:

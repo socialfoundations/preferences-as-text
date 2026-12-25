@@ -10,17 +10,15 @@ import difflib
 import json
 import os
 import re
-import sys
-import time
 import uuid
 import zipfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from stat import S_ISREG
 from typing import TYPE_CHECKING
 
 from textprefbench import fileio
-from textprefbench.errors import InputError, unwritable
+from textprefbench.errors import InputError, IntegrityError, writing
 
 if TYPE_CHECKING:
     import numpy as np
@@ -51,6 +49,7 @@ LOCK = ".MANIFEST.lock"  # held by the writer of root/MANIFEST.json: a dataset w
 LOCK_TIMEOUT = 300.0  # seconds to wait for another writer of the same root
 ORDER_TYPES = ("uint16", "uint32")  # of a saved user_order: the smaller one that holds the row numbers
 _NAME = re.compile(r"[a-z0-9][a-z0-9_.-]*")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def source_of(dataset: str) -> str:
@@ -95,16 +94,15 @@ def user_order_path(dataset: str, split: str) -> str:
 
 
 def write_parquet(arrow: pa.Table, where) -> None:
-    """Write `arrow` as Parquet with the benchmark's writer settings (zstd level COMPRESSION_LEVEL, row groups of
-    ROW_GROUP_SIZE)."""
+    """Write `arrow` as Parquet with the benchmark's writer settings."""
     import pyarrow.parquet as pq
 
     pq.write_table(arrow, where, compression="zstd", compression_level=COMPRESSION_LEVEL, row_group_size=ROW_GROUP_SIZE)
 
 
 def read_parquet(path, columns: Sequence[str] | None = None) -> pa.Table:
-    """The Parquet file `path` (its `columns`, all if None) as written: without the columns that pyarrow before 27
-    infers from `key=value` folder names in the path (Hive partitions), such as `k=5/`."""
+    """The Parquet file `path` (its `columns`, all if None) as written: pyarrow before 27 adds columns it infers from
+    `key=value` folder names in the path (Hive partitions), such as `k=5/`."""
     import pyarrow.parquet as pq
 
     return pq.read_table(path, columns=None if columns is None else list(columns), partitioning=None)
@@ -148,28 +146,17 @@ def is_permutation(order: np.ndarray, n: int) -> bool:
     return order.ndim == 1 and np.issubdtype(order.dtype, np.integer) and np.array_equal(np.sort(order), np.arange(n))
 
 
-def type_name(arrow_type: pa.DataType) -> str:
-    """The MANIFEST.json name of an Arrow type, e.g. "string" or "list<element: string>"."""
-    return str(arrow_type)
-
-
 def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.DataFrame], *,
                   user_order: Mapping[str, np.ndarray] | None = None) -> Path:
-    """Write tables in the benchmark's layout and add them to `root/MANIFEST.json`; returns `root`.
+    """Write the DataFrames `tables` ((table, split) -> frame) in the benchmark's layout and add them to
+    `root/MANIFEST.json`; returns `root`.
 
-    `tables` maps (table, split) to a DataFrame, e.g. ("candidates", "test"). Columns are stored with canonical Arrow
-    types (strings as `string`, lists as `list<element: …>`, no pandas metadata), so the content does not depend on
-    the pandas version. Integer columns of the core tables are cast to their declared type (`COLUMNS`). Each split's
-    `user_order` (default `arange`: rows already in sampling order) is written for every profiles table given.
-
-    A file that exists with the same content (same Arrow schema and values, whatever library wrote it) is kept with
-    its MANIFEST entry, so file digests do not change; one with other content is refused, never overwritten.
-    Several processes may write to one `root` at a time: the MANIFEST update is done under the lock file `LOCK`.
-
-    Dataset directories hold source user ids and review text: `root` must be outside a clone of the repository or
-    ignored by git (`fileio.check_private`, also each file, with no link out of `root`); new folders are created
-    0700 and new files 0600. A failed write leaves no temporary file and is
-    `errors.unwritable` (RunStopped for a full disk or quota).
+    Columns get canonical Arrow types (`to_arrow`), so the content does not depend on the pandas version. Each
+    split's `user_order` (default `arange`) is written with its profiles table. A file that exists with the same
+    content is kept with its entry, so digests do not change; one with other content is refused, never overwritten.
+    Concurrent writers of one `root` update MANIFEST.json under LOCK. Dataset directories hold source user ids and
+    review text: everything is checked first (`check_destination`), folders are 0700 and files 0600, and a failed
+    write leaves no temporary file and is `errors.unwritable`.
     """
     import numpy as np
 
@@ -186,37 +173,36 @@ def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.
     written: dict[str, tuple[Path, dict, object]] = {}  # rel: (temporary file, MANIFEST entry, content)
     temporaries: list[Path] = []  # each one before it is written, so that a failed write leaves none
     try:
-        fileio.make_private_dirs(root)
-        for (table, split), arrow in arrows.items():
-            rel = table_path(dataset, table, split)
-            temporaries.append(temporary := _partial(root, rel))
-            write_parquet(arrow, temporary)
-            written[rel] = temporary, {
-                "bytes": temporary.stat().st_size, "sha256": fileio.sha256_file(temporary), "rows": arrow.num_rows,
-                "columns": {field.name: type_name(field.type) for field in arrow.schema},
-                "dataset": dataset, "table": table, "split": split}, arrow
-        for split, order in checked.items():
-            rel = user_order_path(dataset, split)
-            temporaries.append(temporary := _partial(root, rel))
-            with open(temporary, "wb") as file:
-                np.save(file, order, allow_pickle=False)
-            entry = {"bytes": temporary.stat().st_size, "sha256": fileio.sha256_file(temporary)}
-            written[rel] = temporary, entry, order
-        with manifest_lock(root):
-            manifest = _read_manifest(root / "MANIFEST.json")  # again: another writer may have changed it
-            entries, keep = {}, set()
-            for rel, (temporary, entry, content) in written.items():
-                if (root / rel).exists():
-                    entries[rel] = _existing_entry(root / rel, rel, entry, content, manifest["files"].get(rel))
-                    keep.add(rel)
-                else:
-                    entries[rel] = entry
-            for rel, (temporary, _, _) in written.items():
-                if rel not in keep:
-                    temporary.replace(root / rel)
-            _update_manifest(root / "MANIFEST.json", manifest, entries)
-    except OSError as error:
-        raise unwritable(error, f"cannot write the dataset directory {root}", "write it elsewhere") from None
+        with writing(f"cannot write the dataset directory {root}", "write it elsewhere"):
+            fileio.make_private_dirs(root)
+            for (table, split), arrow in arrows.items():
+                rel = table_path(dataset, table, split)
+                temporaries.append(temporary := _partial(root, rel))
+                write_parquet(arrow, temporary)
+                written[rel] = temporary, {
+                    "bytes": temporary.stat().st_size, "sha256": fileio.sha256_file(temporary), "rows": arrow.num_rows,
+                    "columns": {field.name: str(field.type) for field in arrow.schema},
+                    "dataset": dataset, "table": table, "split": split}, arrow
+            for split, order in checked.items():
+                rel = user_order_path(dataset, split)
+                temporaries.append(temporary := _partial(root, rel))
+                with open(temporary, "wb") as file:
+                    np.save(file, order, allow_pickle=False)
+                entry = {"bytes": temporary.stat().st_size, "sha256": fileio.sha256_file(temporary)}
+                written[rel] = temporary, entry, order
+            with manifest_lock(root):
+                manifest = _read_manifest(root / "MANIFEST.json")  # again: another writer may have changed it
+                entries, keep = {}, set()
+                for rel, (temporary, entry, content) in written.items():
+                    if (root / rel).exists():
+                        entries[rel] = _existing_entry(root / rel, rel, entry, content, manifest["files"].get(rel))
+                        keep.add(rel)
+                    else:
+                        entries[rel] = entry
+                for rel, (temporary, _, _) in written.items():
+                    if rel not in keep:
+                        temporary.replace(root / rel)
+                _update_manifest(root / "MANIFEST.json", manifest, entries)
     finally:
         for temporary in temporaries:
             temporary.unlink(missing_ok=True)
@@ -225,13 +211,10 @@ def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.
 
 def check_destination(root: Path, dataset: str, tables: Iterable[tuple[str, str]], *,
                       flag: str = "the dataset directory") -> None:
-    """The checks `write_dataset` makes before it writes the (table, split) keys `tables` into `root` (named `flag`
-    in errors): a known dataset, the directory and each file it would write (also the user_order of a profiles
-    table and the lock file) private and writable (`fileio.check_private`, with no link out of `root`), and no
-    foreign MANIFEST.json.
-    A script that runs paid or long work before its write calls it first, so that a destination it cannot use costs
-    nothing. A file that is already there is compared with the data only at the write (it may be a rerun's own), but
-    one that cannot hold the data is refused here (`_check_existing`)."""
+    """The checks of `write_dataset` for the (table, split) keys `tables` in `root` (`flag` in errors): a known
+    dataset, the folder and each file it would write (user_orders and LOCK too) private and writable, with no link
+    out of `root`, no foreign MANIFEST.json, and no file there that cannot hold its table. A script that runs paid or
+    long work before its write calls it first, so that a destination it cannot use costs nothing."""
     source_of(dataset)
     root = Path(root)
     fileio.check_private(root, flag, "write it elsewhere")
@@ -247,10 +230,9 @@ def check_destination(root: Path, dataset: str, tables: Iterable[tuple[str, str]
 
 
 def _check_existing(path: Path, table: str | None) -> None:
-    """InputError if a file at `path` cannot be the `table` (None: a user_order) that a write puts there: not a
-    regular file (`_present`), a table that is not Parquet or lacks a column of COLUMNS with its type, a user_order
-    that `_check_order` cannot give. Such a file would be refused at the write, after the work; one that can is
-    compared with the data there."""
+    """InputError if a file at `path` cannot be the `table` (None: a user_order) a write puts there, which the write
+    would refuse after the work: no regular file, no Parquet file with the COLUMNS of `table`, no user_order. One that
+    can is compared with the data at the write (it may be a rerun's own)."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -268,15 +250,14 @@ def _check_existing(path: Path, table: str | None) -> None:
         if fileio.failed_call(error):  # a failed system call (EACCES, EIO), not bad content
             raise
         raise InputError(f"{path} exists and is not {what}: move it away, or write the dataset elsewhere") from None
-    columns = {field.name: type_name(field.type) for field in schema}
+    columns = {field.name: str(field.type) for field in schema}
     if wrong := [name for name, kind in COLUMNS.get(table, {}).items() if columns.get(name) != kind]:
         raise InputError(f"{path} exists and is not a {table} table (column {wrong[0]}): move it away, or write the "
                          "dataset elsewhere")
 
 
 def _present(path: Path) -> bool:
-    """Whether a file is at `path`; InputError if it is not a regular file (a pipe, say, which reading would block
-    on; checked without opening it)."""
+    """Whether a file is at `path`; InputError, without opening it, if it is no regular file (a pipe would block)."""
     try:
         mode = os.stat(path).st_mode
     except (FileNotFoundError, NotADirectoryError):
@@ -287,8 +268,7 @@ def _present(path: Path) -> bool:
 
 
 def _is_order_file(path: Path) -> bool:
-    """Whether the file at `path` holds an array `_check_order` may give: a permutation of its length's row numbers,
-    of the type of that length (not an .npz archive, say)."""
+    """Whether the file at `path` holds an array `_check_order` may give (not an .npz archive, say)."""
     import numpy as np
 
     order = np.load(path, mmap_mode="r", allow_pickle=False)
@@ -312,9 +292,9 @@ def register_files(root: Path, rels: Iterable[str]) -> None:
 
 
 def _existing_entry(path: Path, rel: str, entry: dict, content, old: dict | None) -> dict:
-    """The MANIFEST entry of a file that already exists at `rel`: its old entry if the file still matches it, else
-    `entry` with the file's size and SHA-256. InputError if the file's content differs from `content` (an Arrow
-    table or a user_order array): bytes may differ (writer version, zstd build) where content does not."""
+    """The MANIFEST entry of the file at `rel`: its `old` one if the file still matches it, else `entry` with the
+    file's size and SHA-256. InputError if its content differs from `content` (bytes may differ, by writer version or
+    zstd build, where content does not)."""
     sha256 = fileio.sha256_file(path)
     if sha256 != entry["sha256"] and not _same_content(path, content):
         what = (f"the {entry['table']} table ({entry['split']}) of {entry['dataset']}" if "table" in entry
@@ -326,8 +306,8 @@ def _existing_entry(path: Path, rel: str, entry: dict, content, old: dict | None
 
 
 def _same_content(path: Path, content) -> bool:
-    """True if the file at `path` holds `content`: an Arrow table (same schema and values; float values compared by
-    their bits, so that NaN equals NaN) or a numpy array (same dtype and values)."""
+    """Whether the file at `path` holds `content`, an Arrow table (floats compared by their bits: NaN equals NaN) or
+    a numpy array."""
     import numpy as np
     import pyarrow as pa
 
@@ -363,40 +343,17 @@ def _bits(column: pa.ChunkedArray) -> pa.ChunkedArray:
     return pa.chunked_array([chunk.view(target) for chunk in column.chunks], type=target)
 
 
-@contextlib.contextmanager
-def manifest_lock(root: Path, timeout: float | None = None, *, waiting: str | None = None) -> Iterator[None]:
-    """Hold `root/LOCK` (created once by hard link, so it works on file systems without locks). A lock left by a
-    dead process of this host and PID namespace (`fileio.holder_gone`) is taken over, by one writer only
-    (`fileio.take_over`); one held longer than `timeout` (default `LOCK_TIMEOUT`) is InputError. `waiting`: the start
-    of a line printed once if another process holds the lock, which goes on to name the lock and its holder."""
-    path = root / LOCK
-    me = fileio.lock_owner()
-    deadline = time.monotonic() + (LOCK_TIMEOUT if timeout is None else timeout)
-    delay = 0.01
-    held = f"{path} was taken by other writers each time: wait for them to finish"
-    while not fileio.claim_json(path, me):
-        holder = _read_lock(path)
-        if holder is not None:  # else released in the meantime: tried again, within the same timeout
-            if fileio.holder_gone(holder) and fileio.take_over(path, holder, me):
-                break
-            held = (f"{path} is held by process {holder.get('pid')} on {holder.get('host')}: wait for that writer "
-                    "to finish, or delete the file if no writer is running")
-            if waiting is not None:
-                print(f"{waiting}: {held}", file=sys.stderr, flush=True)
-                waiting = None
-        if time.monotonic() > deadline:
-            raise InputError(held)
-        time.sleep(delay)
-        delay = min(2 * delay, 0.5)
-    try:
-        yield
-    finally:
-        if _read_lock(path) == me:
-            path.unlink(missing_ok=True)
+def manifest_lock(root: Path, timeout: float | None = None, *, waiting: str | None = None
+                  ) -> contextlib.AbstractContextManager[None]:
+    """`fileio.lock` of `root/LOCK`, held by the writers of `root/MANIFEST.json` (default timeout LOCK_TIMEOUT)."""
+    def busy(holder: dict | None) -> str:
+        if holder is None:
+            return f"{root / LOCK} was taken by other writers each time: wait for them to finish"
+        return (f"{root / LOCK} is held by process {holder.get('pid')} on {holder.get('host')}: wait for that writer "
+                "to finish, or delete the file if no writer is running")
 
-
-def _read_lock(path: Path) -> dict | None:
-    return fileio.read_holder(path, "write to another folder")
+    return fileio.lock(root / LOCK, timeout=LOCK_TIMEOUT if timeout is None else timeout,
+                       fix="write to another folder", busy=busy, waiting=waiting)
 
 
 def _update_manifest(path: Path, manifest: dict, entries: Mapping[str, dict]) -> None:
@@ -404,7 +361,28 @@ def _update_manifest(path: Path, manifest: dict, entries: Mapping[str, dict]) ->
     fileio.write_json_atomic(path, manifest)
 
 
+def parse_manifest(raw: bytes, path: Path) -> dict:
+    """The MANIFEST.json `path` read as `raw`: IntegrityError unless a "files" mapping of paths inside its folder to
+    entries with a byte count and a SHA-256."""
+    try:
+        manifest = json.loads(raw)
+    except ValueError:
+        manifest = None
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
+        raise IntegrityError(f"{path} is not a benchmark MANIFEST.json: download the benchmark again")
+    if bad := fileio.outside_paths(manifest["files"]):
+        raise IntegrityError(f"{path} lists {bad[0]!r}, a path outside its folder: it is not a benchmark "
+                             "MANIFEST.json")
+    for rel, entry in manifest["files"].items():
+        if not (isinstance(entry, dict) and type(entry.get("bytes")) is int and entry["bytes"] >= 0
+                and isinstance(entry.get("sha256"), str) and _SHA256.fullmatch(entry["sha256"])):
+            raise IntegrityError(f"{path} lists {rel!r} without its size in bytes and SHA-256: it is not a "
+                                 "benchmark MANIFEST.json")
+    return manifest
+
+
 def _read_manifest(path: Path) -> dict:
+    """The MANIFEST.json of a dataset directory to write; empty if there is none."""
     try:
         file = fileio.open_file(path, "write the dataset to another directory")  # a pipe would block
     except (FileNotFoundError, NotADirectoryError):
@@ -412,28 +390,24 @@ def _read_manifest(path: Path) -> dict:
     with file:
         text = file.read()  # a failed read (EIO) is a system error, as a failed open is
     try:
-        manifest = json.loads(text.decode("utf-8"))
-    except ValueError:
-        manifest = None
-    if (not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict)
-            or fileio.outside_paths(manifest["files"])):
-        raise InputError(f"{path} is not a benchmark MANIFEST.json: write the dataset to another directory")
-    return manifest
+        return parse_manifest(text, path)
+    except IntegrityError:
+        raise InputError(f"{path} is not a benchmark MANIFEST.json: write the dataset to another directory") from None
 
 
 def _partial(root: Path, rel: str) -> Path:
-    """A temporary name next to `rel`, unique so that concurrent writers never share one."""
+    """A new private temporary next to `rel`, unique so that concurrent writers never share one."""
     path = root / f"{rel}.{uuid.uuid4().hex[:12]}.partial"
     fileio.make_private_dirs(path.parent)
-    fileio.create_private(path)
+    os.close(fileio.create_private(path))
     return path
 
 
 def to_arrow(frame: pd.DataFrame, table: str | None = None, *, where: str = "table") -> pa.Table:
-    """The DataFrame as an Arrow table with canonical column types and no pandas metadata. For a core `table`, its
-    declared columns (`COLUMNS`) must be present; integer columns, and columns without any value (all missing, or
-    lists that are all empty), are cast to the declared type. Conversion errors are InputError naming `where`, the
-    column and the first row that differs in type, never a value: values may be source ids or private text."""
+    """The DataFrame as an Arrow table with canonical column types (strings as `string`, lists as `list<element: …>`)
+    and no pandas metadata. A core `table` needs its COLUMNS; integer columns and columns without values are cast to
+    the declared type. Errors name `where`, the column and the first row of another type, never a value: values may
+    be source ids or private text."""
     import pyarrow as pa
 
     declared_columns = COLUMNS.get(table, {}) if table else {}
@@ -450,7 +424,7 @@ def to_arrow(frame: pd.DataFrame, table: str | None = None, *, where: str = "tab
                for field, column in zip(arrow.schema, arrow.columns)]
     arrow = pa.table(columns, names=arrow.column_names)
     for name, expected in declared_columns.items():
-        if (have := type_name(arrow.schema.field(name).type)) != expected:
+        if (have := str(arrow.schema.field(name).type)) != expected:
             raise InputError(f"{where}: column {name} must be {expected}, not {have}")
     return arrow.replace_schema_metadata(None)
 
@@ -476,13 +450,12 @@ def _cast_column(column: pa.ChunkedArray, field: pa.Field, declared: pa.DataType
     try:
         return column.cast(target, safe=True)
     except (pa.ArrowInvalid, pa.ArrowNotImplementedError, pa.ArrowTypeError):
-        raise InputError(f"{where}: column {field.name} ({type_name(field.type)}) does not fit "
-                         f"{type_name(target)}") from None
+        raise InputError(f"{where}: column {field.name} ({field.type}) does not fit {target}") from None
 
 
 def _unconvertible(frame: pd.DataFrame) -> str:
-    """Why Arrow cannot store `frame`: the first column it cannot convert, with the Python types of its values and
-    the first row (from 0) whose type differs from the first value's."""
+    """Why Arrow cannot store `frame`: its first such column, the Python types of its values and the first row of
+    another type."""
     import pyarrow as pa
 
     for name in frame.columns:
@@ -501,7 +474,7 @@ def _unconvertible(frame: pd.DataFrame) -> str:
 
 
 def _only_missing(arrow_type: pa.DataType) -> bool:
-    """True for the types inferred from data without any value: null, or lists (at any depth) of null."""
+    """Whether `arrow_type` is inferred from no value: null, or lists of null."""
     import pyarrow as pa
 
     while is_list_type(arrow_type):
@@ -524,7 +497,7 @@ def _canonical_type(arrow_type: pa.DataType, where: str) -> pa.DataType:
 
 
 def _check_order(order, n_rows: int, dataset: str, split: str):
-    """The sampling order as an unsigned integer array; must be a permutation of range(n_rows)."""
+    """The sampling order, a permutation of range(n_rows), as an unsigned integer array."""
     import numpy as np
 
     if order is None:
@@ -536,5 +509,5 @@ def _check_order(order, n_rows: int, dataset: str, split: str):
 
 
 def _order_type(n_rows: int) -> str:
-    """The type of a saved user_order of `n_rows` rows: the smaller of ORDER_TYPES that holds the row numbers."""
+    """The smaller of ORDER_TYPES that holds the row numbers."""
     return ORDER_TYPES[0] if n_rows <= 1 << 16 else ORDER_TYPES[1]

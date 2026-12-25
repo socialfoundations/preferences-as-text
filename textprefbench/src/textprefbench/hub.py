@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from textprefbench import datasets, fileio
-from textprefbench.errors import NO_SPACE, NOT_WRITABLE, InputError, IntegrityError, RunStopped, unwritable
+from textprefbench.errors import NO_SPACE, NOT_WRITABLE, InputError, IntegrityError, RunStopped, unwritable, writing
 
 REPO_ID = "acruz/TextPrefBench"
 TESTED_REVISION = "c7834caeed7829b1aca2813b76ed84260c4294b0"  # bumped per release with known_manifests.json
@@ -45,37 +45,31 @@ _ERROR_TEXT_CHARS = 300  # error text kept in a RunStopped message
 def download(*, revision: str | None = None, local_dir: Path | None = None,
              include: Sequence[str] = ("core",), offline: bool | None = None) -> Path:
     """Fetch the parts `include` ("core", "baselines", "linking" or "all") at `revision` (None: the tested one) into
-    the Hugging Face cache or `local_dir`, check every file of those parts against MANIFEST.json, and return the
-    folder.
+    the Hugging Face cache or `local_dir`, check their files against MANIFEST.json, and return the folder.
 
     A branch or tag is resolved to its commit first, so that all files come from one commit. Online, the
-    MANIFEST.json of a `local_dir` is always fetched from the Hub (the Hub client would return the file on disk when
-    it cannot reach the Hub), so a folder is recorded as a commit only after the Hub served that commit's
-    MANIFEST.json; a cache snapshot is a commit's own folder, used as it is. `local_dir` gets
-    `.textprefbench/source.json`, bound to the MANIFEST.json bytes this call read and checked; a folder that holds
-    another revision is refused. Online, a download into a `local_dir` holds the folder's MANIFEST lock
-    (`datasets.manifest_lock`), so that downloads into one folder run one after the other. `offline`: only files
-    already on disk (None means $HF_HUB_OFFLINE); a `local_dir` then holds the commit `folder_commits` finds (none
-    for a dataset directory, which gets no source.json), and a `revision` given must be that commit.
+    MANIFEST.json of a `local_dir` is always fetched again (the Hub client would return the file on disk when it
+    cannot reach the Hub), so a folder is recorded as a commit (SOURCE, bound to the MANIFEST.json bytes checked)
+    only after the Hub served it; a folder of another revision is refused. Downloads into one `local_dir` take turns
+    under its MANIFEST lock. `offline` (None: $HF_HUB_OFFLINE): only files on disk; a `local_dir` then holds the
+    commit `folder_commits` finds, which a `revision` given must be.
     """
     offline = is_offline(offline)
-    parts = _parts(include)
+    parts, patterns = _parts(include)
     local = Path(local_dir).resolve() if local_dir is not None else None
     with contextlib.ExitStack() as stack:
         if local is not None and not offline:
-            try:
+            with writing(f"cannot write {local}", "download to another --local-dir"):
                 local.mkdir(parents=True, exist_ok=True)
                 stack.enter_context(datasets.manifest_lock(local, LOCK_TIMEOUT,
                                                            waiting=f"Waiting for another download into {local}"))
-            except OSError as error:
-                raise unwritable(error, f"cannot write {local}", "download to another --local-dir") from None
-        return _download(revision, local, parts, offline)
+        return _download(revision, local, parts, patterns, offline)
 
 
-def _download(revision: str | None, local: Path | None, parts: list[str], offline: bool) -> Path:
-    from huggingface_hub import hf_hub_download, snapshot_download
+def _download(revision: str | None, local: Path | None, parts: list[str], patterns: list[str],
+              offline: bool) -> Path:
+    from huggingface_hub import constants, hf_hub_download, snapshot_download
 
-    patterns = _patterns(parts)
     previous = _read_source(local, current=False) if local is not None else None  # a download repairs it
     requested = revision or TESTED_REVISION
     commit = _requested_commit(requested, offline, local, previous)
@@ -92,9 +86,9 @@ def _download(revision: str | None, local: Path | None, parts: list[str], offlin
     missing = [entry["bytes"] for rel, entry in manifest["files"].items()
                if _selected(rel, patterns) and not (manifest_path.parent / rel).is_file()]
     if missing and not offline:
-        where = local if local is not None else _cache_dir()
-        print(f"Downloading TextPrefBench {target[:7]} ({_size(sum(missing))}) to {where}", file=sys.stderr,
-              flush=True)
+        size = f"{sum(missing) / 1e6:.0f} MB" if sum(missing) >= 1e6 else f"{sum(missing) / 1e3:.0f} kB"
+        print(f"Downloading TextPrefBench {target[:7]} ({size}) to {local or constants.HF_HUB_CACHE}",
+              file=sys.stderr, flush=True)
     root = Path(_hub_call(lambda: snapshot_download(REPO_ID, repo_type="dataset", revision=target,
                                                     allow_patterns=patterns, local_dir=local,
                                                     local_files_only=offline), target, offline))
@@ -114,9 +108,8 @@ def _download(revision: str | None, local: Path | None, parts: list[str], offlin
 
 
 def _requested_commit(requested: str, offline: bool, local: Path | None, previous: dict | None) -> str | None:
-    """The commit to download `requested` at (`_commit`); offline into a `local_dir`, None: the folder's, once its
-    MANIFEST.json is read (`_offline_commit`). InputError for a branch or tag offline into a `local_dir`, or a commit
-    other than the one the `local_dir` holds."""
+    """The commit of `requested`; None offline into a `local_dir`, whose MANIFEST.json decides (`_offline_commit`).
+    InputError for a branch or tag offline into a `local_dir`, or a commit other than the one it holds."""
     if offline and local is not None:
         if not _COMMIT.fullmatch(requested):
             raise InputError(f"offline, --revision {requested} cannot be resolved to a commit: pass a commit, or "
@@ -130,24 +123,21 @@ def _requested_commit(requested: str, offline: bool, local: Path | None, previou
 
 
 def _write_source(local: Path, commit: str, parts: list[str], manifest_sha256: str) -> None:
-    """Record `commit` for the MANIFEST.json of SHA-256 `manifest_sha256` (the bytes read and checked); RunStopped if
-    the folder's MANIFEST.json is no longer those bytes (another program wrote it during the download)."""
+    """Record `commit` for the MANIFEST.json bytes read and checked; RunStopped if another program changed them."""
     from textprefbench._version import __version__
 
     if _manifest_sha256(local) != manifest_sha256:
         raise RunStopped(f"{local / 'MANIFEST.json'} changed during the download (another program writes to "
                          f"{local}): download again once it is done")
-    try:
+    with writing(f"cannot write {local / SOURCE}", "download to another --local-dir"):
         fileio.write_json_atomic(local / SOURCE, {"repo": REPO_ID, "revision": commit, "parts": parts,
                                                   "manifest_sha256": manifest_sha256, "version": __version__})
-    except OSError as error:
-        raise unwritable(error, f"cannot write {local / SOURCE}", "download to another --local-dir") from None
 
 
 def _check_or_repair(root: Path, rel: str, entry: Mapping, commit: str | None, local: Path | None,
                      offline: bool) -> None:
-    """check_file; online, a file that differs is fetched once more first: the Hub client keeps a file already on
-    disk without hashing it, so a changed file would otherwise stay."""
+    """`check_file`; online, a file that differs is fetched once more first: the Hub client keeps a file on disk
+    without hashing it."""
     try:
         check_file(root, rel, entry, revision=commit, local_dir=local is not None)
     except IntegrityError:
@@ -161,9 +151,8 @@ def _check_or_repair(root: Path, rel: str, entry: Mapping, commit: str | None, l
 
 
 def _record_ref(snapshot: Path, revision: str, commit: str) -> None:
-    """Record branch or tag `revision` -> `commit` in the cache's refs/ (as the Hub client does when it downloads by
-    branch), so that the branch is found offline after a download by commit. A cache without write access is left
-    as it is."""
+    """Record branch or tag `revision` -> `commit` in the cache's refs/, as the Hub client does for a download by
+    branch, so that the branch is found offline; a read-only cache is left as it is."""
     refs = Path(snapshot).parents[1] / "refs"
     path = refs / revision
     try:
@@ -176,24 +165,25 @@ def _record_ref(snapshot: Path, revision: str, commit: str) -> None:
 def locate(data: Path | str | None = None, *, revision: str | None = None, include: Sequence[str] = ("core",),
            offline: bool | None = None) -> Path:
     """The benchmark folder: `data` (a download or dataset directory) > $TEXTPREFBENCH_DATA > the Hugging Face cache
-    at `revision` (None: the tested one; only a commit, or any revision when offline) > a download (printing one
-    line).
-
-    `offline` None means $HF_HUB_OFFLINE. Offline and not on disk -> InputError. A `revision` given with a folder
-    must be the folder's (InputError otherwise).
+    at `revision` (None: the tested one; a commit, or any revision offline) > a download. A `revision` given with a
+    folder must be the folder's. `offline` None means $HF_HUB_OFFLINE; offline and not on disk is an InputError.
     """
     if data is not None or os.environ.get("TEXTPREFBENCH_DATA"):
         where = "--data" if data is not None else "TEXTPREFBENCH_DATA"
-        root = _benchmark_dir(Path(data if data is not None else os.environ["TEXTPREFBENCH_DATA"]), where)
+        root = Path(data if data is not None else os.environ["TEXTPREFBENCH_DATA"])
+        if not (root / "MANIFEST.json").is_file():
+            raise InputError(f"{where} {root} holds no MANIFEST.json: pass a benchmark download (`textprefbench "
+                             "download --local-dir DIR`) or a dataset directory")
+        root = root.resolve()
         if revision is not None:
             _check_folder_revision(root, revision, where, is_offline(offline))
         return root
     again = "" if revision is None else f" --revision {revision}"
     revision = revision or TESTED_REVISION
     offline = is_offline(offline)
-    parts = _parts(include)
+    parts, patterns = _parts(include)
     if offline or _COMMIT.fullmatch(revision):
-        if (cached := _cached(revision, _patterns(parts))) is not None:
+        if (cached := _cached(revision, patterns)) is not None:
             if (held := resolved_revision(cached)) != TESTED_REVISION:
                 _warn_untested(held or revision)
             return cached
@@ -205,7 +195,7 @@ def locate(data: Path | str | None = None, *, revision: str | None = None, inclu
 
 
 def _check_folder_revision(root: Path, revision: str, where: str, offline: bool) -> None:
-    """InputError unless the folder `root` holds `revision` (`folder_commits`)."""
+    """InputError unless the folder `root` holds `revision`."""
     commits = folder_commits(root)
     if not commits:
         raise InputError(f"--revision {revision} does not apply to {where} {root}, which records no revision: leave "
@@ -220,9 +210,8 @@ def _check_folder_revision(root: Path, revision: str, where: str, offline: bool)
 
 
 def folder_commits(root: Path) -> list[str]:
-    """The commits the folder `root` is known to hold: its snapshot name or source.json, else, for a plain copy, the
-    commits that served its MANIFEST.json (resources/known_manifests.json, oldest first); [] for a dataset
-    directory."""
+    """The commits the folder `root` holds: its snapshot name or SOURCE, else, for a plain copy, those that served its
+    MANIFEST.json (resources/known_manifests.json, oldest first); [] for a dataset directory."""
     from textprefbench import identity
 
     if (held := resolved_revision(root)) is not None:
@@ -232,8 +221,8 @@ def folder_commits(root: Path) -> list[str]:
 
 
 def _offline_commit(local: Path, revision: str | None) -> str | None:
-    """Offline, the commit of the `local_dir` `local` (`folder_commits`: the tested one, else the latest; None for a
-    dataset directory); InputError if `revision` is given and not one of them."""
+    """Offline, the commit of the `local_dir` `local` (the tested one, else the latest; None for a dataset
+    directory); InputError if `revision` is given and not one of them."""
     commits = folder_commits(local)
     if revision is None:
         return TESTED_REVISION if TESTED_REVISION in commits else (commits[-1] if commits else None)
@@ -247,13 +236,18 @@ def _offline_commit(local: Path, revision: str | None) -> str | None:
 
 
 def resolved_revision(root: Path) -> str | None:
-    """Commit of a download: its Hugging Face snapshot folder name or `.textprefbench/source.json`, else None."""
+    """Commit of a download: its Hugging Face snapshot folder name or SOURCE, else None."""
     root = Path(root)
-    if (root.parent.name == "snapshots" and root.parent.parent.name == CACHE_FOLDER
-            and _COMMIT.fullmatch(root.name)):
+    if _snapshot(root):
         return root.name
     source = _read_source(root)
     return source["revision"] if source is not None else None
+
+
+def _snapshot(root: Path) -> bool:
+    """Whether `root` is a snapshot of the benchmark in a Hugging Face cache (a local_dir named so is not)."""
+    return root.parent.name == "snapshots" and root.parent.parent.name == CACHE_FOLDER and bool(
+        _COMMIT.fullmatch(root.name))
 
 
 def is_offline(offline: bool | None = None) -> bool:
@@ -265,10 +259,9 @@ def is_offline(offline: bool | None = None) -> bool:
 
 def check_file(root: Path, rel: str, entry: Mapping, *, revision: str | None = None,
                local_dir: bool | None = None) -> Path:
-    """`root/rel`, after checking its size and SHA-256 against its MANIFEST.json `entry` (once per process, while the
-    file stays the same: `fileio.content_key`). IntegrityError if it differs, InputError if it is missing. `local_dir`:
-    whether `root` is a `download(local_dir=…)` (None: whether it holds `.textprefbench/source.json`), for the
-    advice of the error."""
+    """`root/rel`, its size and SHA-256 checked against its MANIFEST.json `entry` (hashed once while the file stays
+    the same): IntegrityError if it differs, InputError if it is missing. `local_dir`: whether `root` is a
+    `download(local_dir=…)` (None: whether it has SOURCE), for the advice."""
     path = Path(root) / rel
     try:
         stat = path.stat()
@@ -289,11 +282,11 @@ def check_file(root: Path, rel: str, entry: Mapping, *, revision: str | None = N
 
 
 def _repair(root: Path, rel: str, revision: str | None, local: bool | None) -> str:
-    """How to replace a damaged file `rel` of the folder `root`: a download into the cache or into `--local-dir
-    root` fetches a file that differs again (`_check_or_repair`); a plain copy has nothing to fetch it from."""
+    """How to replace a damaged file `rel` of `root`: a download fetches it again (`_check_or_repair`); a plain copy
+    has nothing to fetch it from."""
     part = part_of(rel)
     include = f" --include {part}" if part not in (None, "core") else ""
-    snapshot = root.parent.name == "snapshots"
+    snapshot = _snapshot(root)
     if local is None:
         try:
             local = not snapshot and _read_source(root) is not None
@@ -308,14 +301,14 @@ def _repair(root: Path, rel: str, revision: str | None, local: bool | None) -> s
 
 
 def fetch(root: Path, rel: str, revision: str) -> Path | None:
-    """Fetch one file of a download made by `download` (Hugging Face cache or `local_dir`) at `revision`; None if
-    `root` is no such download (a copy or a dataset directory). Not checked: use `check_file`."""
+    """Fetch one file of a `download` (cache or `local_dir`) at `revision`, unchecked; None for a copy or a dataset
+    directory."""
     from huggingface_hub import hf_hub_download
 
     root = Path(root)
     if resolved_revision(root) is None:
         return None
-    snapshot = root.parent.name == "snapshots"
+    snapshot = _snapshot(root)
     print(f"Downloading {rel} of TextPrefBench {revision[:7]}", file=sys.stderr, flush=True)
     return Path(_hub_call(lambda: hf_hub_download(REPO_ID, rel, repo_type="dataset", revision=revision,
                                                   cache_dir=root.parents[2] if snapshot else None,
@@ -327,16 +320,14 @@ def part_of(rel: str) -> str | None:
     return next((part for part, patterns in PARTS.items() if _selected(rel, patterns)), None)
 
 
-def _parts(include: Sequence[str]) -> list[str]:
+def _parts(include: Sequence[str]) -> tuple[list[str], list[str]]:
+    """(the parts `include` names, their file patterns)."""
     if isinstance(include, str):
         include = [include]
     if unknown := sorted(set(include) - set(PARTS) - {"all"}):
         raise InputError(f"unknown part {', '.join(unknown)}: use {', '.join(PARTS)} or all")
-    return list(PARTS) if "all" in include else [part for part in PARTS if part in include]
-
-
-def _patterns(parts: Sequence[str]) -> list[str]:
-    return [pattern for part in parts for pattern in PARTS[part]]
+    parts = list(PARTS) if "all" in include else [part for part in PARTS if part in include]
+    return parts, [pattern for part in parts for pattern in PARTS[part]]
 
 
 def _selected(rel: str, patterns: Sequence[str]) -> bool:
@@ -370,45 +361,18 @@ def _cached(revision: str, patterns: Sequence[str]) -> Path | None:
     return root if all((root / rel).is_file() for rel in files if _selected(rel, patterns)) else None
 
 
-def _benchmark_dir(path: Path, where: str) -> Path:
-    if not (path / "MANIFEST.json").is_file():
-        raise InputError(f"{where} {path} holds no MANIFEST.json: pass a benchmark download (`textprefbench download "
-                         "--local-dir DIR`) or a dataset directory")
-    return path.resolve()
-
-
-def parse_manifest(raw: bytes, path: Path) -> dict:
-    """The MANIFEST.json `path` read as `raw`, checked: a "files" mapping of paths inside its folder to entries with
-    a byte count and a SHA-256, else IntegrityError."""
-    try:
-        manifest = json.loads(raw)
-    except ValueError:
-        manifest = None
-    if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
-        raise IntegrityError(f"{path} is not a benchmark MANIFEST.json: download the benchmark again")
-    if bad := fileio.outside_paths(manifest["files"]):
-        raise IntegrityError(f"{path} lists {bad[0]!r}, a path outside its folder: it is not a benchmark "
-                             "MANIFEST.json")
-    for rel, entry in manifest["files"].items():
-        if not (isinstance(entry, dict) and type(entry.get("bytes")) is int and entry["bytes"] >= 0
-                and isinstance(entry.get("sha256"), str) and _SHA256.fullmatch(entry["sha256"])):
-            raise IntegrityError(f"{path} lists {rel!r} without its size in bytes and SHA-256: it is not a "
-                                 "benchmark MANIFEST.json")
-    return manifest
-
-
 def _read_manifest(path: Path) -> tuple[dict, str]:
-    """(the MANIFEST.json `path`, checked by `parse_manifest`, the SHA-256 of the bytes read)."""
+    """(the MANIFEST.json `path`, `datasets.parse_manifest`, the SHA-256 of the bytes read)."""
     try:
         raw = path.read_bytes()
     except OSError:
         raw = b""
-    return parse_manifest(raw, path), hashlib.sha256(raw).hexdigest()
+    return datasets.parse_manifest(raw, path), hashlib.sha256(raw).hexdigest()
 
 
 def _read_source(root: Path, *, current: bool = True) -> dict | None:
-    """The download record of `root`, None if it has none; InputError if it is not one, or, if `current`, if the
-    folder's MANIFEST.json is not the one it was written with (the record no longer says what the folder holds)."""
+    """The download record (SOURCE) of `root`, or None; InputError if it is not one or, if `current`, was written for
+    another MANIFEST.json."""
     path = Path(root) / SOURCE
     if not path.is_file():
         return None
@@ -435,16 +399,6 @@ def _manifest_sha256(root: Path) -> str | None:
         return None
 
 
-def _cache_dir() -> Path:
-    from huggingface_hub import constants
-
-    return Path(constants.HF_HUB_CACHE)
-
-
-def _size(n_bytes: int) -> str:
-    return f"{n_bytes / 1e6:.0f} MB" if n_bytes >= 1e6 else f"{n_bytes / 1e3:.0f} kB"
-
-
 def _warn_untested(revision: str) -> None:
     from textprefbench._version import __version__
 
@@ -454,15 +408,13 @@ def _warn_untested(revision: str) -> None:
 
 
 def _hub_call(call: Callable[[], T], revision: str, offline: bool = False) -> T:
-    """`call()`, a call into huggingface_hub at `revision`, with its failures as package errors:
-    - a revision or file the Hub does not have, a repository it does not show (missing, or gated or private for
-      this token: HTTP 401/403), offline and not on disk, a folder without write permission -> InputError;
-    - a full disk or quota -> RunStopped (the files already fetched are kept);
-    - a network or Hub failure (OSError, the transport errors of httpx or httpx2, which are not OSError, other HTTP
-      errors, the RuntimeError of an HTTP client closed after a failure, and that of a failed hf_xet transfer;
-      also when a forced download wraps them in a ValueError) -> RunStopped, with the error's text.
-    Any other OSError with an errno (a local system error, such as disk I/O) propagates, as does anything else (a
-    bug)."""
+    """`call()` into huggingface_hub at `revision`, its failures as package errors:
+    - a revision, file or repository the Hub does not show (HTTP 401/403 too), offline and not on disk, a folder
+      without write permission -> InputError; a full disk or quota -> RunStopped;
+    - a network or Hub failure -> RunStopped: OSError, the transport errors of httpx or httpx2 (not OSErrors), the
+      RuntimeError of an HTTP client closed after a failure or of a failed hf_xet transfer, also wrapped in the
+      ValueError of a forced download.
+    Other local OSErrors (disk I/O) and anything else (a bug) propagate."""
     from huggingface_hub.utils import (
         EntryNotFoundError,
         LocalEntryNotFoundError,
@@ -471,7 +423,7 @@ def _hub_call(call: Callable[[], T], revision: str, offline: bool = False) -> T:
     )
 
     try:
-        with _bars_on_terminals_only(), _hub_offline(offline):
+        with _hub_settings(offline):
             return _unwrapped(call)
     except RevisionNotFoundError:
         raise InputError(f"{REPO_ID} has no revision {revision!r}: use a branch, tag or commit of it") from None
@@ -503,50 +455,33 @@ def _unwrapped(call: Callable[[], T]) -> T:
 
 
 @contextlib.contextmanager
-def _hub_offline(offline: bool) -> Iterator[None]:
-    """With `offline`, huggingface_hub's own offline setting on for the call. `local_files_only` alone does not
-    keep it off the network: huggingface_hub 2.x builds request headers also for files it reads from disk, and
-    fetches a list of agents for them unless `constants.HF_HUB_OFFLINE` is set (read only at import from
-    $HF_HUB_OFFLINE)."""
-    if not offline:
-        yield
-        return
+def _hub_settings(offline: bool) -> Iterator[None]:
+    """For one call: with `offline`, huggingface_hub's own offline flag on (`local_files_only` alone does not keep
+    it off the network: 2.x fetches a list of agents for request headers unless `constants.HF_HUB_OFFLINE`, read
+    from $HF_HUB_OFFLINE only at import, is set); progress bars only on a terminal (in a log each update adds a
+    line), unless HF_HUB_DISABLE_PROGRESS_BARS decides."""
     from huggingface_hub import constants
+    from huggingface_hub.utils import are_progress_bars_disabled, disable_progress_bars, enable_progress_bars
 
     before = constants.HF_HUB_OFFLINE
-    constants.HF_HUB_OFFLINE = True
+    bars = not (getattr(sys.stderr, "isatty", lambda: False)() or "HF_HUB_DISABLE_PROGRESS_BARS" in os.environ
+                or are_progress_bars_disabled())
+    constants.HF_HUB_OFFLINE = before or offline
+    if bars:
+        disable_progress_bars()
     try:
         yield
     finally:
         constants.HF_HUB_OFFLINE = before
-
-
-@contextlib.contextmanager
-def _bars_on_terminals_only() -> Iterator[None]:
-    """huggingface_hub's progress bars only when stderr is a terminal: in a log each update would add a line.
-    HF_HUB_DISABLE_PROGRESS_BARS, when set, decides."""
-    from huggingface_hub.utils import (
-        are_progress_bars_disabled,
-        disable_progress_bars,
-        enable_progress_bars,
-    )
-
-    terminal = getattr(sys.stderr, "isatty", lambda: False)()
-    if terminal or "HF_HUB_DISABLE_PROGRESS_BARS" in os.environ or are_progress_bars_disabled():
-        yield
-        return
-    disable_progress_bars()
-    try:
-        yield
-    finally:
-        enable_progress_bars()
+        if bars:
+            enable_progress_bars()
 
 
 def _failure(error: BaseException, revision: str) -> InputError | RunStopped | OSError | None:
     """The package error for an OSError, RuntimeError or HTTP client error of huggingface_hub; None: it propagates
     (a bug, or a local system error)."""
-    if _status_code(error) in (401, 403):
-        return InputError(f"{REPO_ID} at {revision[:7]} is not accessible{_status(error)}: check HF_TOKEN (unset an "
+    if (status := _status(error)) in (" (HTTP 401)", " (HTTP 403)"):
+        return InputError(f"{REPO_ID} at {revision[:7]} is not accessible{status}: check HF_TOKEN (unset an "
                           "invalid token; the benchmark needs none)")
     if (isinstance(error, OSError) and error.errno is not None and not isinstance(error, _SOCKET_ERRORS)
             and error.errno not in _UNREACHABLE):  # a local system error
@@ -566,24 +501,17 @@ def _from_xet(error: BaseException) -> bool:
 
 
 def _network_errors() -> tuple[type[BaseException], ...]:
-    """OSError, RuntimeError and the HTTPError base of the HTTP clients huggingface_hub may use (only those already
-    imported: the one in use is)."""
+    """OSError, RuntimeError and the HTTPError base of the HTTP clients already imported (the one in use is)."""
     clients = (sys.modules.get(name) for name in ("httpx", "httpx2", "requests"))
     return (OSError, RuntimeError) + tuple(client.HTTPError for client in clients
                                            if client is not None and isinstance(getattr(client, "HTTPError", None),
                                                                                 type))
 
 
-def _status_code(error: BaseException) -> int | None:
-    """The status of an HTTP error that has a response, else None."""
-    status = getattr(getattr(error, "response", None), "status_code", None)
-    return status if isinstance(status, int) else None
-
-
 def _status(error: BaseException) -> str:
     """" (HTTP <status>)" of an HTTP error that has a response, else ""."""
-    status = _status_code(error)
-    return f" (HTTP {status})" if status is not None else ""
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    return f" (HTTP {status})" if isinstance(status, int) else ""
 
 
 def _stopped(error: BaseException) -> RunStopped:

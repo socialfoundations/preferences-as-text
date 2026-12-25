@@ -671,13 +671,16 @@ def test_one_download_takes_over_a_dead_lock(tmp_path):
     assert not lock.exists() and list(tmp_path.iterdir()) == []
 
 
+def full_disk(path, *args, **kwargs):
+    """A write that fails on a full disk once the file was created."""
+    Path(path).touch()
+    raise OSError(errno.ENOSPC, "No space left on device", str(path))
+
+
 def test_lock_on_a_full_disk(monkeypatch, tmp_path):
     """A lock that cannot be written stops the run (a rerun resumes once there is room) and is not left behind,
     where it would refuse every later download."""
-    def full(*args, **kwargs):
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    monkeypatch.setattr(sources.json, "dump", full)
+    monkeypatch.setattr(Path, "write_text", full_disk)
     with pytest.raises(RunStopped, match="cannot write in .*free some space, then rerun"):
         with sources._claim(tmp_path / "test.gz.part"):
             pass
@@ -689,6 +692,38 @@ def test_lock_on_a_full_disk(monkeypatch, tmp_path):
     monkeypatch.undo()
     with sources._claim(tmp_path / "test.gz.part"):
         assert (tmp_path / "test.gz.part.lock").exists()
+
+
+def test_a_download_lock_released_meanwhile_is_claimed(monkeypatch, tmp_path):
+    """A lock released between a failed claim and its read is claimed on a second attempt, not refused."""
+    lock = tmp_path / "test.gz.part.lock"
+    lock.write_text(json.dumps({"host": "elsewhere", "pid": 1}))
+    read = fileio.read_holder
+
+    def released(path, fix):
+        monkeypatch.setattr(fileio, "read_holder", read)
+        path.unlink()
+
+    monkeypatch.setattr(fileio, "read_holder", released)
+    with sources._claim(tmp_path / "test.gz.part"):
+        assert json.loads(lock.read_text())["pid"] == os.getpid()
+
+
+def test_a_lock_without_hard_links(monkeypatch, tmp_path):
+    """Where the file system has no hard links the lock is created in place, and removed again if its write fails
+    on a full disk."""
+    def no_link(source, target):
+        raise OSError(errno.EPERM, "Operation not permitted", str(source), None, str(target))
+
+    monkeypatch.setattr(os, "link", no_link)
+    with sources._claim(tmp_path / "test.gz.part"):
+        assert json.loads((tmp_path / "test.gz.part.lock").read_text())["pid"] == os.getpid()
+    assert list(tmp_path.iterdir()) == []
+    monkeypatch.setattr(os, "fsync", lambda descriptor: full_disk(tmp_path / "test.gz.part.lock"))
+    with pytest.raises(RunStopped, match="cannot write in .*free some space, then rerun"):
+        with sources._claim(tmp_path / "test.gz.part"):
+            pass
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_download_finished_by_another_process(monkeypatch, tmp_path):

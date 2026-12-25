@@ -1,20 +1,19 @@
 """Upstream Goodreads and Amazon files: list, resumable download, SHA-256, line access.
 
-The download's `linking/sources.json` lists every upstream JSON Lines file a link task reads (name, url, size,
-SHA-256, gzip size, and for Amazon the path on the Hugging Face mirror) and, per dataset, the files of a full rebuild
-and of the profile reviews. A raw folder (`--raw`) holds them uncompressed as `<raw>/amazon/<name>` and
-`<raw>/goodreads/<name>`; an archive named as the last part of its url, next to them, is extracted on first use.
+`linking/sources.json` of a download lists each upstream JSON Lines file (url, size, SHA-256, gzip size, Hugging
+Face mirror path) and, per dataset, the files of a rebuild and of the profile reviews. In a raw folder (`--raw`):
 
-Every file is checked by size and SHA-256 before it is read. The results are kept in
-`<raw>/.textprefbench-verified.json`, keyed by name, size and mtime, so the 128.5 GB of JSON Lines are hashed once
-(`recheck` hashes again); a raw folder that cannot be written keeps them for the process only.
+| file | what |
+|---|---|
+| `<raw>/{amazon,goodreads}/<name>` | the uncompressed file; its archive next to it is extracted on first use |
+| `<raw>/.textprefbench-verified.json` | SHA-256 by name, size and mtime: the 128.5 GB are hashed once |
+| `<name>.<host>-<pid>-<token>.extracting` | an extraction of one process, linked into place unless one won first |
+| `<file>.part`, `<file>.part.lock` | a resumable download and the lock its single writer holds |
 
-Several processes may share a raw folder: each extracts to a temporary file of its own and links it into place only
-if no other process did so first, and a download holds `<file>.part.lock` while it writes `<file>.part`.
+Every file is checked by size and SHA-256 before it is read. Files written are 0600, new folders 0700.
 """
 from __future__ import annotations
 
-import errno
 import glob
 import gzip
 import hashlib
@@ -27,14 +26,14 @@ import urllib.error
 import urllib.request
 import zlib
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from itertools import accumulate, islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from textprefbench import datasets, fileio
-from textprefbench.errors import InputError, IntegrityError, RunStopped, unwritable
+from textprefbench.errors import InputError, IntegrityError, RunStopped, writing
 
 if TYPE_CHECKING:
     import numpy as np
@@ -134,27 +133,25 @@ class Sources:
         return self._source[f.name]
 
     def path(self, raw: Path, name: str) -> Path:
-        """`<raw>/<source>/<name>`, checked by size and SHA-256 (extracted from its archive if needed); never
-        downloads. The link tasks read upstream files only through this."""
+        """`prepare` without download: the link tasks read upstream files only through this."""
         if name not in self.files:
             raise IntegrityError(f"{name} is not described by {SOURCES_JSON}: download the linking part again")
         return self.prepare(raw, self.files[name], download=False, mirror="ucsd")
 
     def prepare(self, raw: Path, f: SourceFile, *, download: bool, mirror: str, recheck: bool = False) -> Path:
-        """`<raw>/<source>/<name>`, ready to read: downloaded if missing and `download` (a partial transfer is
-        resumed), extracted from its archive if needed, and checked by size and SHA-256 (results kept in
-        `<raw>/.textprefbench-verified.json`; `recheck` hashes again). Nothing is downloaded while the file or its
-        archive is there. IntegrityError if it differs from sources.json. The files hold reviews and source user
-        ids: before a download or an extraction, its folder and partial files are checked as `fileio.check_private`
-        checks such outputs (in `raw`), a partial file is refused unless a regular file of this user with no other
-        name, and the files written are 0600; files that are there are read wherever they lead."""
+        """`<raw>/<source>/<name>`, ready to read: downloaded if neither it nor its archive is there and `download`
+        (resumed), extracted if needed, and checked by size and SHA-256 (`recheck`: hashed again); IntegrityError if
+        it differs. The files hold reviews and source user ids: the folder and partial files of a download or an
+        extraction are checked first (`fileio.check_private` in `raw`); files already there are read wherever they
+        lead."""
         _check_mirror(mirror)
         raw = Path(raw)
         key, dest, archive = self._paths(raw, f)
         if not dest.exists() and (download or archive.exists()):
             _check_destination(raw, dest, archive)
         if not dest.exists() and not archive.exists() and download:
-            _make_dirs(dest.parent)
+            with writing(f"cannot create {dest.parent}", "choose a --raw folder you can write"):
+                fileio.make_private_dirs(dest.parent)
             if mirror == "hub" and f.hub_path is not None:
                 return _download_from_hub(raw, f, key, dest, archive, recheck)
             mirror_advice = ", or rerun with --mirror hub" if f.hub_path is not None else ""
@@ -171,8 +168,7 @@ class Sources:
         return dest
 
     def missing(self, raw: Path, files: Sequence[SourceFile]) -> list[Path]:
-        """The `<raw>/<source>/<name>` of `files` that `prepare` cannot find without --download: neither the file nor
-        its archive is there. Nothing is read or hashed."""
+        """The `<raw>/<source>/<name>` of `files` with neither the file nor its archive there; reads nothing."""
         found = []
         for f in files:
             _, dest, archive = self._paths(Path(raw), f)
@@ -181,8 +177,8 @@ class Sources:
         return found
 
     def _paths(self, raw: Path, f: SourceFile) -> tuple[str, Path, Path]:
-        """(`<source>/<name>`, the file under `raw`, its archive next to it). InputError if either is a symbolic
-        link to nothing: it would hide the file that is placed or downloaded there."""
+        """(`<source>/<name>`, the file under `raw`, its archive). InputError for a link to nothing at either: it
+        would hide the file placed there."""
         key = f"{self.source_of(f)}/{f.name}"
         dest = raw / key
         archive = dest.with_name(f.url.rsplit("/", 1)[-1])
@@ -193,9 +189,8 @@ class Sources:
 
 
 def read_lines(path: Path, encoded: np.ndarray) -> Iterator[tuple[int, dict]]:
-    """(rank, record) of the lines an item-lines key selects, in file order. Each value holds the gap from the
-    previous selected line (the first from line 0) times 8, plus the rank: 0 for an item's metadata, 1-5 for its
-    community reviews."""
+    """(rank, record) of the lines an item-lines key selects, in file order. Each value is 8 times the gap from the
+    previous selected line (the first from line 0) plus the rank: 0 for an item's metadata, 1-5 for its reviews."""
     path = Path(path)
     pairs = [divmod(int(value), 8) for value in encoded.tolist()]
     if any(gap < 1 for gap, _ in pairs):
@@ -232,8 +227,13 @@ def _record(line: bytes, path: Path, number: int) -> dict:
     return record
 
 
+def is_source_name(name: object) -> bool:
+    """Whether `name` may name an upstream file: a plain `.jsonl` file name."""
+    return isinstance(name, str) and Path(name).name == name and name.endswith(".jsonl")
+
+
 def _source_file(name: str, entry: dict) -> SourceFile:
-    if Path(name).name != name or not name.endswith(".jsonl"):
+    if not is_source_name(name):
         raise ValueError(f"invalid source file name {name!r}")
     f = SourceFile(name=name, url=str(entry["url"]), bytes=int(entry["bytes"]), sha256=str(entry["sha256"]),
                    gzip_bytes=int(entry["gzip_bytes"]), hub_path=entry.get("hub_path"))
@@ -259,9 +259,8 @@ def _check_mirror(mirror: str) -> None:
 
 def _check(raw: Path, f: SourceFile, path: Path, key: str, *, recheck: bool = True, store: bool = True,
            sha256: str | None = None) -> str:
-    """Size and SHA-256 of `path` against `f` (`sha256`: already computed); returns the SHA-256. Unless `recheck`, a
-    result of this process or of `<raw>/.textprefbench-verified.json` for the same size and mtime is reused; `store`
-    keeps the result."""
+    """The SHA-256 of `path` (`sha256`: already computed), checked with its size against `f`. Unless `recheck`, a
+    result of this process or of VERIFIED for the same size and mtime is reused; `store` keeps the result."""
     stat = path.stat()
     if stat.st_size != f.bytes:
         raise IntegrityError(f"{path} has {stat.st_size:,} bytes, sources.json says {f.bytes:,}: replace it (delete "
@@ -306,28 +305,26 @@ def _write_verified(raw: Path, cache: dict) -> None:
 
 
 def _extract(raw: Path, f: SourceFile, archive: Path, dest: Path, key: str) -> None:
-    """Decompress `archive` to `dest` through a temporary file of this process, hashing on the way, and link it into
-    place unless another process did so first; nothing is left on failure. Decompression stops as soon as the
-    output exceeds the size in sources.json, so a wrong archive never fills the disk."""
+    """Decompress `archive` to `dest` through a temporary of this process, hashing on the way, and link it into place
+    unless another process did first; nothing is left on failure. It stops once the output exceeds the size in
+    sources.json: a wrong archive never fills the disk."""
     _remove_orphans(dest)
     print(f"Extracting {archive}", file=sys.stderr, flush=True)
     temporary = fileio.own_temporary(dest, EXTRACTING)
     digest = hashlib.sha256()
     ours = False
     try:
-        try:
-            with gzip.open(archive, "rb") as source, open(_create(temporary), "wb") as target:
-                written = 0
-                while block := _read_archive(source, archive):
-                    written += len(block)
-                    if written > f.bytes:
-                        raise IntegrityError(f"{archive} holds more than the {f.bytes:,} bytes of {f.name} in "
-                                             "sources.json: delete it and rerun with --download")
-                    digest.update(block)
-                    target.write(block)
-        except OSError as error:
-            raise unwritable(error, f"extracting {archive} to {dest.parent} failed",
-                             "fix the folder's permissions, or choose another --raw") from None
+        with writing(f"extracting {archive} to {dest.parent} failed",
+                     "fix the folder's permissions, or choose another --raw"), \
+                gzip.open(archive, "rb") as source, open(fileio.create_private(temporary), "wb") as target:
+            written = 0
+            while block := _read_archive(source, archive):
+                written += len(block)
+                if written > f.bytes:
+                    raise IntegrityError(f"{archive} holds more than the {f.bytes:,} bytes of {f.name} in "
+                                         "sources.json: delete it and rerun with --download")
+                digest.update(block)
+                target.write(block)
         try:
             _check(raw, f, temporary, key, store=False, sha256=digest.hexdigest())
         except IntegrityError:
@@ -336,21 +333,21 @@ def _extract(raw: Path, f: SourceFile, archive: Path, dest: Path, key: str) -> N
         except FileNotFoundError:
             raise InputError(f"{temporary} was removed by another process while {archive} was extracted to it: "
                              "rerun the command") from None
-        ours = _place(temporary, dest)
+        with writing(f"could not move {temporary} to {dest}", "fix the folder's permissions and rerun"):
+            ours = fileio.link_new(temporary, dest)
     finally:
         temporary.unlink(missing_ok=True)
     _check(raw, f, dest, key, recheck=False, sha256=digest.hexdigest() if ours else None)
 
 
 def _remove_orphans(dest: Path) -> None:
-    """Remove the extraction temporaries of `dest` that a killed process of this host and PID namespace left; name the
-    others that no process of this host and namespace owns, once (`fileio.remove_orphans`)."""
+    """`fileio.remove_orphans` of the extraction temporaries of `dest`."""
     fileio.remove_orphans(dest.parent.glob(f"{glob.escape(dest.name)}.*{EXTRACTING}"), EXTRACTING, "an extraction")
 
 
 def _tidy(dest: Path, archive: Path) -> None:
-    """Once `dest` is in place: remove what interrupted transfers and extractions left next to it (the `.part` of
-    either mirror, unless a download still writes it, and dead extraction temporaries)."""
+    """Once `dest` is in place: remove the `.part` of either mirror (unless a download still writes it) and dead
+    extraction temporaries."""
     for part in (dest.with_name(dest.name + ".part"), archive.with_name(archive.name + ".part")):
         if part.exists():
             try:
@@ -371,28 +368,11 @@ def _read_archive(source, archive: Path) -> bytes:
                              "--download") from None
 
 
-def _place(temporary: Path, dest: Path) -> bool:
-    """`fileio.link_new` (True if `dest` is now this process's file); a file system error is `unwritable`."""
-    try:
-        return fileio.link_new(temporary, dest)
-    except OSError as error:
-        raise unwritable(error, f"could not move {temporary} to {dest}", "fix the folder's permissions and rerun"
-                         ) from None
-
-
 def _check_destination(raw: Path, dest: Path, archive: Path) -> None:
-    """`fileio.check_private` (in `raw`) of the folder of `dest` and of the partial files of a download of `dest` or
-    `archive`."""
+    """`fileio.check_private` (in `raw`) of the folder of `dest` and the partial files of `dest` and `archive`."""
     fileio.check_private(dest.parent, "", "choose another --raw", within=raw)
     for path in (dest, archive):
         fileio.check_private(path.with_name(path.name + ".part"), "", "choose another --raw", file=True, within=raw)
-
-
-def _make_dirs(folder: Path) -> None:
-    try:
-        fileio.make_private_dirs(folder)
-    except OSError as error:
-        raise unwritable(error, f"cannot create {folder}", "choose a --raw folder you can write") from None
 
 
 class _HTTPSOnly(urllib.request.HTTPRedirectHandler):
@@ -405,12 +385,11 @@ class _HTTPSOnly(urllib.request.HTTPRedirectHandler):
 
 
 def _open(request: urllib.request.Request):
-    """The response to `request`; redirects to https only."""
     return urllib.request.build_opener(_HTTPSOnly).open(request, timeout=TIMEOUT)
 
 
 def _download_from_hub(raw: Path, f: SourceFile, key: str, dest: Path, archive: Path, recheck: bool) -> Path:
-    """Download the uncompressed `f` from the Hugging Face mirror to `dest`; a complete but wrong file is removed."""
+    """Download the uncompressed `f` from the Hugging Face mirror; a complete but wrong file is removed."""
     publisher = "rerun with --mirror ucsd, which downloads it from the publisher"
     computed: dict[str, str] = {}
 
@@ -429,11 +408,9 @@ def _download_from_hub(raw: Path, f: SourceFile, key: str, dest: Path, archive: 
 
 def _download(url: str, target: Path, length: int, *, verify: Callable[[Path], None] | None = None,
               other_size: str = "retry later", unavailable: str = "check the URL") -> Path:
-    """Download `url` (`length` bytes) to `target` through `<target>.part`, continuing a partial transfer when the
-    server accepts HTTP ranges. `verify` checks the complete part file first; a part it refuses is removed. The
-    process holds `<target>.part.lock` meanwhile, so two processes never write one part file; a target another process
-    completed is returned as it is. `other_size`: what to do when the server's file has another size (the part is
-    removed); `unavailable`: when the server refuses it for good (`_transfer`). Returns `target`."""
+    """Download `url` (`length` bytes) to `target` through `<target>.part`, under `<target>.part.lock`; `verify`
+    checks the complete part (a refused part is removed). A target another process completed is returned as it is.
+    `other_size`, `unavailable`: the advice of `_transfer`."""
     if not url.startswith("https://"):
         raise InputError(f"refused to download {url}: https only")
     target = Path(target)
@@ -448,23 +425,17 @@ def _download(url: str, target: Path, length: int, *, verify: Callable[[Path], N
             except IntegrityError:
                 part.unlink(missing_ok=True)
                 raise
-        try:
+        with writing(f"could not move {part} to {target}", "fix the folder's permissions and rerun"):
             os.replace(part, target)
-        except OSError as error:
-            raise unwritable(error, f"could not move {part} to {target}", "fix the folder's permissions and rerun"
-                             ) from None
     return target
 
 
 def _transfer(url: str, part: Path, length: int, other_size: str = "retry later",
               unavailable: str = "check the URL") -> None:
-    """Fill `part` with the `length` bytes of `url`, from where an earlier transfer stopped if the server accepts
-    HTTP ranges. A server file of another size (announced, or more bytes than `length`) is an IntegrityError that
-    says `other_size`, and the part is removed; so is a part already larger than `length`. An HTTP status that a
-    rerun would get again (4xx but 408 and 429: the file is gone, moved or forbidden) is an InputError that says
-    `unavailable`; network errors, 5xx, 408 and 429 are RunStopped (a rerun resumes), and a part that cannot be
-    written is `unwritable`. A part there is checked as the writers of private text check their files before
-    anything changes it, also a complete one that needs no request (`_open_part`)."""
+    """Fill `part` with the `length` bytes of `url`, resuming where the server accepts HTTP ranges. A file of another
+    size is an IntegrityError saying `other_size` (the part is removed). An HTTP status a rerun would get again (4xx
+    but 408 and 429) is an InputError saying `unavailable`; network errors, 5xx, 408 and 429 are RunStopped (a
+    rerun resumes). A part there is checked (`_open_part`) before anything, also a complete one."""
     start = 0
     if (descriptor := _open_part(part, create=False)) is not None:
         start = os.fstat(descriptor).st_size
@@ -484,9 +455,8 @@ def _transfer(url: str, part: Path, length: int, other_size: str = "retry later"
 
 
 def _fetch(url: str, part: Path, start: int, length: int, other_size: str, unavailable: str) -> int:
-    """One request for the bytes of `url` from byte `start` on, appended to `part`, or written over it when the
-    server sends the whole file. Returns the byte the received data starts at (`start`, or 0 for the whole file).
-    Errors as in `_transfer`."""
+    """One request for the bytes of `url` from `start` on, appended to `part` (or over it, for the whole file);
+    returns the byte the data starts at. Errors as in `_transfer`."""
     headers = {"Range": f"bytes={start}-"} if start else {}
     try:
         with _open(urllib.request.Request(url, headers=headers)) as response:
@@ -505,7 +475,7 @@ def _fetch(url: str, part: Path, start: int, length: int, other_size: str, unava
 
 
 def _receive(response, url: str, part: Path, start: int, length: int, other_size: str) -> int:
-    """Write the body of `response` (to a request from byte `start` on) to `part`; returns the byte it starts at."""
+    """Write the body of `response` to `part`; returns the byte it starts at."""
     status = getattr(response, "status", 200)
     if status == 206 and not response.headers.get("Content-Range", "").startswith(f"bytes {start}-"):
         raise RunStopped(f"{url} sent another range than asked: rerun the command later to resume")
@@ -521,28 +491,9 @@ def _receive(response, url: str, part: Path, start: int, length: int, other_size
     return start
 
 
-def _create(path: Path) -> int:
-    """A descriptor of the new file `path` for writing, of mode 0600. InputError for a symbolic link, never
-    followed."""
-    try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_EXCL, 0o600)
-    except OSError as error:
-        if error.errno == errno.ELOOP:
-            raise InputError(f"{path} is a symbolic link: remove it, or choose another --raw") from None
-        raise
-    try:
-        os.fchmod(descriptor, 0o600)
-    except BaseException:
-        os.close(descriptor)
-        raise
-    return descriptor
-
-
 def _open_part(part: Path, *, create: bool, empty: bool = False) -> int | None:
-    """A descriptor of `part` for appending (`fileio.open_private`: refused unless a regular file of this user with
-    no other name, checked before anything changes it), made 0600 and, if `empty`, emptied; None if `part` does not
-    exist and not `create`. An OSError is `unwritable`."""
-    try:
+    """`fileio.open_private` of `part`, made 0600 and, if `empty`, emptied."""
+    with writing(f"cannot write {part}", "choose a --raw folder you can write"):
         descriptor = fileio.open_private(part, create=create, fix="choose another --raw")
         if descriptor is None:
             return None
@@ -553,30 +504,21 @@ def _open_part(part: Path, *, create: bool, empty: bool = False) -> int | None:
         except BaseException:
             os.close(descriptor)
             raise
-    except OSError as error:
-        raise _cannot_write(part, error) from None
     return descriptor
 
 
 def _copy(response, file, part: Path, left: int) -> bool:
     """Copy at most `left` bytes of the response to `file`, open on `part`; False if the response holds more."""
     while left and (block := response.read(min(_BLOCK, left))):
-        try:
+        with writing(f"cannot write {part}", "choose a --raw folder you can write"):  # not a failed download
             file.write(block)
             file.flush()  # a full disk fails here, not when the file is closed
-        except OSError as error:
-            raise _cannot_write(part, error) from None
         left -= len(block)
     return bool(left) or not response.read(1)
 
 
-def _cannot_write(part: Path, error: OSError) -> InputError | RunStopped | OSError:
-    """A failed write of the local `part`: `unwritable`, not a failed download, which a rerun resumes."""
-    return unwritable(error, f"cannot write {part}", "choose a --raw folder you can write")
-
-
 def _announced_size(response, status: int) -> int | None:
-    """The size of the whole file as the server gives it (Content-Range of a 206, Content-Length of a 200)."""
+    """The size of the whole file (Content-Range of a 206, Content-Length of a 200)."""
     if status == 206:
         found = response.headers.get("Content-Range", "").rpartition("/")[2]
     else:
@@ -593,48 +535,15 @@ def _other_size(url: str, part: Path, size: int | None, length: int, advice: str
 
 @contextmanager
 def _claim(part: Path) -> Iterator[None]:
-    """Hold `<part>.lock` (`fileio.lock_owner`) while downloading to `part`. A lock left by a process of this host
-    and PID namespace that no longer runs (`fileio.holder_gone`) is taken over (by one process only,
-    `fileio.take_over`); any other lock is refused with an InputError naming it."""
+    """Hold `<part>.lock` while downloading to `part`; InputError at once while another download holds it."""
     lock = part.with_name(part.name + ".lock")
-    owner = fileio.lock_owner()
-    for attempt in range(2):
-        try:
-            if _new_lock(lock, owner):
-                break
-            holder = _lock_holder(lock)
-            if attempt == 0 and holder is not None and fileio.holder_gone(holder):
-                if fileio.take_over(lock, holder, owner):  # left by a download of this host that was killed
-                    break
-                continue
-        except OSError as error:
-            raise unwritable(error, f"cannot write in {part.parent}", "choose a --raw folder you can write"
-                             ) from None
+
+    def busy(holder: dict | None) -> str:
         where = f" by process {holder.get('pid')} on {holder.get('host')}" if holder else ""
-        raise InputError(f"{part.name[:-len('.part')]} is being downloaded{where} ({lock}): wait for it to "
-                         f"finish, or delete {lock.name} if that download no longer runs")
-    try:
+        return (f"{part.name[:-len('.part')]} is being downloaded{where} ({lock}): wait for it to finish, or delete "
+                f"{lock.name} if that download no longer runs")
+
+    with ExitStack() as held:
+        with writing(f"cannot write in {part.parent}", "choose a --raw folder you can write"):
+            held.enter_context(fileio.lock(lock, timeout=0, fix="choose another --raw", busy=busy))
         yield
-    finally:
-        if _lock_holder(lock) == owner:  # not taken over meanwhile
-            lock.unlink(missing_ok=True)
-
-
-def _new_lock(lock: Path, owner: dict) -> bool:
-    """Create `lock` holding `owner`; False if it exists. If the write fails (a full disk), the lock is removed
-    again: left empty, it would name no holder, and so refuse every later download."""
-    try:
-        descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-    except FileExistsError:
-        return False
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-            json.dump(owner, file)
-    except BaseException:
-        lock.unlink(missing_ok=True)
-        raise
-    return True
-
-
-def _lock_holder(lock: Path) -> dict | None:
-    return fileio.read_holder(lock, "choose another --raw")
