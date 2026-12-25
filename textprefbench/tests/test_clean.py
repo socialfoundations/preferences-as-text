@@ -39,11 +39,6 @@ def test_clean_string(text, one_line, amazon, expected):
     assert clean.clean_string(text, one_line=one_line, amazon_field=amazon) == expected
 
 
-def test_clean_string_rules_names_the_changes():
-    assert clean.clean_string_rules("<b>x</b> &amp;", one_line=True) == ("x &", ["entities", "markup"])
-    assert clean.clean_string_rules(None, one_line=True) == (None, [])
-
-
 def test_byline_keeps_names_and_drops_placeholders():
     byline = "Jane Doe (Actor), N/A (Director), Bob (Producer) & 0 more Format: DVD"
     assert clean.clean_byline(byline) == "Jane Doe (Actor), Bob (Producer) Format: DVD"
@@ -102,8 +97,8 @@ def test_equal_to_benchmark_clean_py(benchmark_root: Path):
         assert clean.normalise_string(text) == old.normalise_string(text)
         for one_line in (False, True):
             for amazon in (False, True):
-                assert (clean.clean_string_rules(text, one_line=one_line, amazon_field=amazon)
-                        == old.clean_string_rules(text, one_line=one_line, amazon_field=amazon))
+                assert (clean.clean_string(text, one_line=one_line, amazon_field=amazon)
+                        == old.clean_string_rules(text, one_line=one_line, amazon_field=amazon)[0])
         assert clean.clean_byline(text) == old.clean_byline(text)
         assert clean.json_string_list(text) == old.json_string_list(text)
         assert clean.clean_review_fields("amazon", text, text) == old.clean_review_fields("amazon", text, text)

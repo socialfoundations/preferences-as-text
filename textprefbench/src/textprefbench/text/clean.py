@@ -173,39 +173,25 @@ def unescape(text: str, amazon_field: bool) -> str:
     return text
 
 
-def clean_string_rules(text: Any, *, one_line: bool, amazon_field: bool = False) -> tuple[Any, list[str]]:
-    """Return the cleaned string and a list of changes (`markup`, `entities`, `escapes`,
-    `mojibake`, `invisible`, `white_space`). Anything that is not a non-empty string is returned as it is."""
-    if not isinstance(text, str) or not text:
-        return text, []
-    fired = []
-
-    def step(name, new):
-        nonlocal text
-        if new != text:
-            fired.append(name)
-            text = new
-    if "<" in text or "]]>" in text or "addEventListener" in text:
-        step("markup", INLINE_TAG.sub("", BLOCK_TAG.sub(" " if one_line else "\n",
-                                                        CDATA.sub("", SCRIPT.sub("", text)))))
-    if "&" in text:
-        step("entities", decode_entities(text, one_line))
-        if "<" in text:                                   # a tag that was written escaped (`&lt;em&gt;`)
-            step("markup", INLINE_TAG.sub("", BLOCK_TAG.sub(" " if one_line else "\n", text)))
-    if "\\" in text:
-        step("escapes", unescape(text, amazon_field))
-    if not text.isascii():
-        step("mojibake", fix_mojibake(text))
-        new = INVISIBLE.sub("", text)
-        step("invisible", new if RTL.search(new) else BIDI.sub("", new))
-        step("white_space", LINE_SEP.sub(" " if one_line else "\n", text))
-    step("white_space", WS_RUN.sub(" ", text).strip() if one_line else text.strip())
-    return text, sorted(set(fired))
-
-
 def clean_string(text: Any, *, one_line: bool, amazon_field: bool = False) -> Any:
-    """The cleaned string of `clean_string_rules`, without the list of changes."""
-    return clean_string_rules(text, one_line=one_line, amazon_field=amazon_field)[0]
+    """The cleaned string (only this value of the benchmark's `clean_string_rules` is ported, not its list of
+    changes). Anything that is not a non-empty string is returned as it is."""
+    if not isinstance(text, str) or not text:
+        return text
+    if "<" in text or "]]>" in text or "addEventListener" in text:
+        text = INLINE_TAG.sub("", BLOCK_TAG.sub(" " if one_line else "\n", CDATA.sub("", SCRIPT.sub("", text))))
+    if "&" in text:
+        text = decode_entities(text, one_line)
+        if "<" in text:                                   # a tag that was written escaped (`&lt;em&gt;`)
+            text = INLINE_TAG.sub("", BLOCK_TAG.sub(" " if one_line else "\n", text))
+    if "\\" in text:
+        text = unescape(text, amazon_field)
+    if not text.isascii():
+        text = fix_mojibake(text)
+        new = INVISIBLE.sub("", text)
+        text = new if RTL.search(new) else BIDI.sub("", new)
+        text = LINE_SEP.sub(" " if one_line else "\n", text)
+    return WS_RUN.sub(" ", text).strip() if one_line else text.strip()
 
 
 def clean_byline(value: Any) -> Any:
