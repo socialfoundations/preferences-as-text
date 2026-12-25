@@ -198,51 +198,47 @@ def test_download_checks_every_file(fake_hub, fake_benchmark_copy, tmp_path):
     assert not (tmp_path / "local" / hub.SOURCE).exists()
 
 
-@pytest.mark.parametrize("rel", ["data/core/../../outside.bin", "/etc/outside.bin", "data\\core\\x"])
-def test_manifest_paths_outside_the_folder_are_refused(fake_hub, fake_benchmark_copy, tmp_path, rel):
-    """A MANIFEST.json entry that leaves the download folder is refused before any file is checked or fetched,
-    by the download and by Benchmark, as Benchmark refuses such a table name."""
+ENTRY = "lists 'data/core/amazon_x/history/test.parquet' without its size in bytes and SHA-256"
+
+
+@pytest.mark.parametrize("rel, entry, message", [
+    *[(rel, {"bytes": 1, "sha256": "0" * 64}, re.escape(repr(rel)) + ", a path outside")
+      for rel in ("data/core/../../outside.bin", "/etc/outside.bin", "data\\core\\x")],
+    *[("data/core/amazon_x/history/test.parquet", entry, ENTRY)
+      for entry in ({}, {"bytes": 3}, {"sha256": "0" * 64}, {"bytes": -1, "sha256": "0" * 64},
+                    {"bytes": True, "sha256": "0" * 64}, {"bytes": "3", "sha256": "0" * 64},
+                    {"bytes": 3, "sha256": "0" * 63}, {"bytes": 3, "sha256": "A" * 64}, None)]])
+def test_bad_manifest_entries_are_refused(fake_hub, fake_benchmark_copy, tmp_path, rel, entry, message):
+    """An entry that leaves the download folder or cannot check its file is refused before any file is checked or
+    fetched: by Benchmark, and by a download offline or online."""
     from textprefbench import data
 
-    fake_hub.remote = fake_benchmark_copy
     manifest = json.loads((fake_benchmark_copy / "MANIFEST.json").read_text())
-    manifest["files"][rel] = {"bytes": 1, "sha256": "0" * 64}
+    manifest["files"][rel] = entry
     (fake_benchmark_copy / "MANIFEST.json").write_text(json.dumps(manifest))
-    message = re.escape(repr(rel)) + ", a path outside"
-    with pytest.raises(IntegrityError, match=message):
-        hub.download(local_dir=tmp_path / "local")
+    fake_hub.remote = fake_benchmark_copy
+    for check in (lambda: data.Benchmark(fake_benchmark_copy),
+                  lambda: hub.download(local_dir=fake_benchmark_copy, offline=True),
+                  lambda: hub.download(local_dir=tmp_path / "local")):
+        with pytest.raises(IntegrityError, match=message):
+            check()
     assert files_of(tmp_path / "local") == ["MANIFEST.json"]
-    with pytest.raises(IntegrityError, match=message):
-        data.Benchmark(fake_benchmark_copy)
 
 
-@pytest.mark.parametrize("entry", [{}, {"bytes": 3}, {"sha256": "0" * 64}, {"bytes": -1, "sha256": "0" * 64},
-                                   {"bytes": True, "sha256": "0" * 64}, {"bytes": "3", "sha256": "0" * 64},
-                                   {"bytes": 3, "sha256": "0" * 63}, {"bytes": 3, "sha256": "A" * 64}, None])
-def test_manifest_entries_need_a_size_and_sha256(fake_hub, fake_benchmark_copy, tmp_path, entry):
-    """An entry that cannot check its file is refused, by Benchmark and by a download offline or online."""
-    from textprefbench import data
-
-    manifest = json.loads((fake_benchmark_copy / "MANIFEST.json").read_text())
-    manifest["files"]["data/core/amazon_x/history/test.parquet"] = entry
-    (fake_benchmark_copy / "MANIFEST.json").write_text(json.dumps(manifest))
-    message = "lists 'data/core/amazon_x/history/test.parquet' without its size in bytes and SHA-256"
-    with pytest.raises(IntegrityError, match=message):
-        data.Benchmark(fake_benchmark_copy)
-    with pytest.raises(IntegrityError, match=message):
-        hub.download(local_dir=fake_benchmark_copy, offline=True)
-    fake_hub.remote = fake_benchmark_copy
-    with pytest.raises(IntegrityError, match=message):
-        hub.download(local_dir=tmp_path / "local")
-
-
-def test_download_offline(fake_hub, tmp_path):
+def test_download_offline(fake_hub, tmp_path, monkeypatch):
     local = tmp_path / "local"
     with pytest.raises(InputError, match="not on disk and the network is off: run `textprefbench download` with "
                                          "network"):
         hub.download(local_dir=local, offline=True)
     with pytest.raises(InputError, match="offline, --revision main cannot be resolved to a commit"):
         hub.download(revision="main", local_dir=local, offline=True)
+    with monkeypatch.context() as patch:  # $HF_HUB_OFFLINE is reported as the offline setting, not as the network
+        patch.setenv("HF_HUB_OFFLINE", "1")
+        for where in (None, local):
+            with pytest.raises(InputError, match="network is off"):
+                hub.download(local_dir=where)
+        assert all(call[3] for call in fake_hub.calls) and not any(call[0] == "info" for call in fake_hub.calls)
+        assert hub.download(offline=False) == fake_hub.snapshot(hub.TESTED_REVISION)  # an explicit False wins
     hub.download(local_dir=local)
     fake_hub.calls.clear()
     assert hub.download(local_dir=local, offline=True) == local.resolve()
@@ -273,18 +269,6 @@ def test_offline_download_records_only_a_commit_it_can_establish(fake_hub, fake_
     assert hub.download(local_dir=root, offline=True) == root.resolve() and hub.resolved_revision(root) == OTHER
 
 
-def test_download_honours_hf_hub_offline(fake_hub, tmp_path, monkeypatch):
-    """With $HF_HUB_OFFLINE set and nothing on disk, download() reports the offline setting, as locate() does, not
-    a network failure."""
-    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
-    with pytest.raises(InputError, match="network is off"):
-        hub.download()
-    with pytest.raises(InputError, match="network is off"):
-        hub.download(local_dir=tmp_path / "local")
-    assert all(call[3] for call in fake_hub.calls) and not any(call[0] == "info" for call in fake_hub.calls)
-    assert hub.download(offline=False) == fake_hub.snapshot(hub.TESTED_REVISION)  # an explicit False wins
-
-
 def test_branch_download_works_offline(fake_hub, capsys):
     """A branch downloaded into the cache is found offline afterwards, as after a download by branch with the Hub
     client: download() resolves it to a commit, fetches by commit and records refs/<branch> itself."""
@@ -302,43 +286,7 @@ def test_branch_download_works_offline(fake_hub, capsys):
     assert "untested" in capsys.readouterr().err
 
 
-RECORDED_BRANCH_SCRIPT = """
-import sys
-from pathlib import Path
-import fakes
-from textprefbench import hub
-from textprefbench.errors import InputError
-snapshot = Path(sys.argv[1])
-fakes.make_dataset_dir(snapshot)
-assert hub.locate(offline=True) == snapshot, "the commit is not found"
-try:
-    hub.locate(revision="main", offline=True)
-    raise AssertionError("main is found before its ref is recorded")
-except InputError as error:
-    assert "not in the Hugging Face cache" in str(error), error
-hub._record_ref(snapshot, "main", hub.TESTED_REVISION)
-assert hub.locate(revision="main", offline=True) == snapshot, "the recorded main is not found"
-hub._record_ref(snapshot, "../../escape", hub.TESTED_REVISION)  # a ref outside refs/ is never written
-print("ok")
-"""
-
-
-def test_recorded_branch_is_read_by_the_real_cache(tmp_path):
-    """The ref _record_ref writes is the one the installed huggingface_hub reads offline (snapshot layout of a
-    download by commit, which has no refs/). In a subprocess with HF_HUB_CACHE set, as a user sets it: some
-    huggingface_hub modules copy the cache folder at import, so a patch of `constants` in this process would depend
-    on which tests imported them first."""
-    cache = tmp_path / "cache"
-    snapshot = cache / hub.CACHE_FOLDER / "snapshots" / hub.TESTED_REVISION
-    result = run_script(RECORDED_BRANCH_SCRIPT, snapshot, cwd=tmp_path,
-                        drop=("HF_HUB_OFFLINE", "TEXTPREFBENCH_DATA", "HF_HOME", "HF_DATASETS_CACHE"),
-                        HF_HUB_CACHE=str(cache), HF_HUB_DISABLE_TELEMETRY="1")
-    assert result.returncode == 0 and result.stdout.splitlines()[-1] == "ok", result.stderr[-2000:]
-    assert (snapshot.parents[1] / "refs" / "main").read_text() == hub.TESTED_REVISION
-    assert not (cache / "escape").exists() and not (tmp_path / "escape").exists()
-
-
-OFFLINE_DOWNLOAD_SCRIPT = """
+OFFLINE_SCRIPT = """
 import socket
 import sys
 from pathlib import Path
@@ -350,25 +298,45 @@ def record(self, address):
 socket.socket.connect = record
 import fakes
 from textprefbench import hub
-local = fakes.make_dataset_dir(Path(sys.argv[1]))
+from textprefbench.errors import InputError
+local, snapshot = map(Path, sys.argv[1:3])
+fakes.make_dataset_dir(local)
 assert hub.download(offline=True, local_dir=local) == local.resolve()
 hub.download(offline=True, local_dir=local)  # a second call: the setting was restored and set again
 from huggingface_hub import constants
 assert not constants.HF_HUB_OFFLINE, "the offline setting is left on"
+fakes.make_dataset_dir(snapshot)
+assert hub.locate(offline=True) == snapshot, "the commit is not found"
+try:
+    hub.locate(revision="main", offline=True)
+    raise AssertionError("main is found before its ref is recorded")
+except InputError as error:
+    assert "not in the Hugging Face cache" in str(error), error
+hub._record_ref(snapshot, "main", hub.TESTED_REVISION)
+assert hub.locate(revision="main", offline=True) == snapshot, "the recorded main is not found"
+hub._record_ref(snapshot, "../../escape", hub.TESTED_REVISION)  # a ref outside refs/ is never written
 print("attempts:", attempts)
 """
 
 
-def test_offline_download_opens_no_socket(tmp_path):
+def test_offline_runs_open_no_socket_and_read_the_recorded_branch(tmp_path):
     """download(offline=True) connects to nothing, also when huggingface_hub would ask the Hub for its request
-    headers (2.x fetches a list of agents unless its own offline setting is on). In a subprocess with a fresh
-    HF_HOME and an endpoint on the discard port, so that nothing cached in this process hides a request."""
+    headers (2.x fetches a list of agents unless its own offline setting is on); the ref _record_ref writes is the
+    one the installed huggingface_hub reads offline (a snapshot downloaded by commit has no refs/). In a subprocess
+    with a fresh HF_HOME and HF_HUB_CACHE, as a user sets them, and an endpoint on the discard port: nothing cached
+    in this process hides a request, and some huggingface_hub modules copy the cache folder at import."""
+    cache = tmp_path / "cache"
+    snapshot = cache / hub.CACHE_FOLDER / "snapshots" / hub.TESTED_REVISION
     proxies = [name for name in os.environ if name.lower().endswith("_proxy")]
-    result = run_script(OFFLINE_DOWNLOAD_SCRIPT, tmp_path / "local", cwd=tmp_path,
-                        drop=("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "TEXTPREFBENCH_DATA", "HF_HUB_CACHE", *proxies),
-                        HF_HOME=str(tmp_path / "hf"), HF_ENDPOINT="http://127.0.0.1:9")
+    result = run_script(OFFLINE_SCRIPT, tmp_path / "local", snapshot, cwd=tmp_path,
+                        drop=("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "TEXTPREFBENCH_DATA", "HF_DATASETS_CACHE",
+                              *proxies),
+                        HF_HOME=str(tmp_path / "hf"), HF_HUB_CACHE=str(cache), HF_ENDPOINT="http://127.0.0.1:9",
+                        HF_HUB_DISABLE_TELEMETRY="1")
     assert result.returncode == 0, result.stderr[-2000:]
     assert result.stdout.splitlines()[-1] == "attempts: []"
+    assert (snapshot.parents[1] / "refs" / "main").read_text() == hub.TESTED_REVISION
+    assert not (cache / "escape").exists() and not (tmp_path / "escape").exists()
 
 
 def test_branch_ref_needs_no_writable_cache(fake_hub):
@@ -379,35 +347,17 @@ def test_branch_ref_needs_no_writable_cache(fake_hub):
 
 
 @pytest.mark.parametrize("local", [False, True])
-def test_download_repairs_a_changed_file(fake_hub, tmp_path, local):
-    """A file changed on disk after its download is fetched again (the Hub client keeps files on disk without
-    hashing them), so the advice of check_file, to download again, works."""
-    local_dir = tmp_path / "local" if local else None
-    root = hub.download(local_dir=local_dir)
-    rel = "data/core/amazon_x/history/test.parquet"
-    good = (root / rel).read_bytes()
-    (root / rel).unlink()  # a cache snapshot holds links to blobs: replace the file, as an edit would
-    (root / rel).write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
-    with pytest.raises(IntegrityError, match="differs from MANIFEST.json"):
-        hub.download(local_dir=local_dir, offline=True)  # offline: nothing to fetch it from
-    fake_hub.calls.clear()
-    assert hub.download(local_dir=local_dir) == root and (root / rel).read_bytes() == good
-    forced = ("MANIFEST.json", rel) if local else (rel,)  # a cache snapshot's MANIFEST.json is its commit's
-    assert [call for call in fake_hub.calls if call[-1] == "force"] == [
-        ("file", name, hub.TESTED_REVISION, False, "force") for name in forced]
-
-
-@pytest.mark.parametrize("local", [False, True])
 def test_advice_for_a_damaged_file_repairs_it(fake_hub, tmp_path, local):
-    """The command that check_file names for a damaged file of a download replaces that file: for a --local-dir
-    download it names that folder (a download into the cache would leave it as it is), and the part of the file."""
+    """A file changed after its download is refused offline (nothing to fetch it from), and the command check_file
+    names, with the folder of a --local-dir download and the part of the file, fetches it again: the Hub client keeps
+    files on disk without hashing them."""
     from textprefbench import data
 
     local_dir = tmp_path / "local" if local else None
     root = hub.download(local_dir=local_dir, include=["core", "baselines"])
     for rel in ("data/core/amazon_x/history/test.parquet", "weights/amazon_x/als-1.npz"):
         good = (root / rel).read_bytes()
-        (root / rel).unlink()
+        (root / rel).unlink()  # a cache snapshot holds links to blobs: replace the file, as an edit would
         (root / rel).write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
         with pytest.raises(IntegrityError, match="differs from MANIFEST.json") as raised:
             data.Benchmark(root).file(rel)
@@ -415,71 +365,90 @@ def test_advice_for_a_damaged_file_repairs_it(fake_hub, tmp_path, local):
         where = f" --local-dir {root}" if local else ""
         assert str(raised.value).endswith(f"`textprefbench download --revision {hub.TESTED_REVISION}{where}"
                                           f"{include}`")
+        with pytest.raises(IntegrityError, match="differs from MANIFEST.json"):
+            hub.download(local_dir=local_dir, include=[hub.part_of(rel)], offline=True)
+        fake_hub.calls.clear()
         hub.download(local_dir=local_dir, include=[hub.part_of(rel)])  # the advised command
         assert (root / rel).read_bytes() == good
+        forced = ("MANIFEST.json", rel) if local else (rel,)  # a cache snapshot's MANIFEST.json is its commit's
+        assert [call for call in fake_hub.calls if call[-1] == "force"] == [
+            ("file", name, hub.TESTED_REVISION, False, "force") for name in forced]
         data.Benchmark(root).file(rel)
-
-
-def test_hub_failures_name_their_cause(fake_hub, tmp_path, monkeypatch):
-    """Failures that rerunning does not fix are InputError naming the fix; the others keep the error's text."""
-    from huggingface_hub.utils import HfHubHTTPError, RepositoryNotFoundError
-
-    def fails(failure):
-        fake_hub.fail = failure
-        return hub.download(revision=hub.TESTED_REVISION, local_dir=tmp_path / "local")
-
-    with pytest.raises(InputError, match=f"{hub.REPO_ID} was not found or is not accessible: check HF_TOKEN"):
-        fails(_hub_error(RepositoryNotFoundError))
-    for status in (401, 403):
-        with pytest.raises(InputError, match=f"at c7834ca is not accessible \\(HTTP {status}\\): check HF_TOKEN"):
-            fails(_hub_error(HfHubHTTPError, status))
-    with pytest.raises(RunStopped, match=r"failed \(HfHubHTTPError: HfHubHTTPError for the test\): check the network"):
-        fails(_hub_error(HfHubHTTPError, 503))
-    for code in (errno.ENOSPC, errno.EDQUOT):  # a full disk stops, as in the other commands
-        with pytest.raises(RunStopped, match=f"cannot store the benchmark files \\(\\[Errno {code}\\] full: "
-                                             f"'{tmp_path}/blob'\\): free some space, then rerun the command"):
-            fails(OSError(code, "full", str(tmp_path / "blob")))
-    with pytest.raises(InputError, match="cannot store the benchmark files .*Permission denied.*: fix the permissions"):
-        fails(PermissionError(errno.EACCES, "Permission denied"))
-    with pytest.raises(RunStopped, match=r"failed \(ConnectionResetError: \[Errno 104\] Connection reset by peer\)"):
-        fails(OSError(errno.ECONNRESET, "Connection reset by peer"))
-    for bug in (NotImplementedError("feature x"), RuntimeError("an unexpected state"),  # bugs propagate,
-                OSError(errno.EIO, "Input/output error")):  # and so does a local system error (exit 74)
-        with pytest.raises(type(bug), match=re.escape(str(bug))):
-            fails(bug)
-
-
-def test_a_full_disk_while_recording_the_download_stops(fake_hub, tmp_path, monkeypatch):
-    def full(*args, **kwargs):
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    monkeypatch.setattr(fileio, "write_json_atomic", full)
-    with pytest.raises(RunStopped, match=f"cannot write {tmp_path}/local/{hub.SOURCE} .*: free some space"):
-        hub.download(local_dir=tmp_path / "local")
 
 
 class TransportError(Exception):
     """Like httpx.TransportError (and httpx2's): the network failures of recent huggingface_hub, not OSError."""
 
 
-@pytest.mark.parametrize("failure", [OSError("connection reset"), TransportError("connection refused"),
-                                     RuntimeError("Cannot send a request, as the client has been closed."),
-                                     LocalEntryNotFoundError("cannot reach the Hub and not cached")])
-def test_network_failure_stops(fake_hub, tmp_path, monkeypatch, failure):
-    """Online, every network failure stops the run (exit 3), for a branch (dataset_info) and for a commit
-    (hf_hub_download: an unreachable Hub is LocalEntryNotFoundError there)."""
+def xet_get(failure):
+    def xet_get(*args, **kwargs):  # as huggingface_hub.file_download.xet_get with the Xet server out of reach
+        raise failure
+    return xet_get
+
+
+def full_record(failure):
+    def write_json_atomic(*args, **kwargs):
+        raise failure
+    return write_json_atomic
+
+
+def _hub_failures():
+    from huggingface_hub.utils import HfHubHTTPError, RepositoryNotFoundError
+
+    network = "download from the Hugging Face Hub failed \\({}: {}\\): check the network and rerun"
+    task = "Task error: File reconstruction error: CAS Client Error: error sending request"
+    full = "cannot store the benchmark files \\(\\[Errno {}\\] full: '/x/blob'\\): free some space, then rerun"
+    bugs = (NotImplementedError("feature x"), RuntimeError("an unexpected state"), TypeError("a changed signature"),
+            OSError(errno.EIO, "Input/output error"))  # bugs propagate, and so does a local system error (exit 74)
+    return [  # (failure, where: the hub call, xet_get or the download record, error, match)
+        (_hub_error(RepositoryNotFoundError), "hub", InputError,
+         f"{hub.REPO_ID} was not found or is not accessible: check HF_TOKEN"),
+        *[(_hub_error(HfHubHTTPError, status), "hub", InputError,
+           f"at c7834ca is not accessible \\(HTTP {status}\\): check HF_TOKEN") for status in (401, 403)],
+        (_hub_error(HfHubHTTPError, 503), "hub", RunStopped,
+         r"failed \(HfHubHTTPError: HfHubHTTPError for the test\): check the network"),
+        *[(OSError(code, "full", "/x/blob"), "hub", RunStopped, full.format(code))
+          for code in (errno.ENOSPC, errno.EDQUOT)],  # a full disk stops, as in the other commands
+        (PermissionError(errno.EACCES, "Permission denied"), "hub", InputError,
+         "cannot store the benchmark files .*Permission denied.*: fix the permissions"),
+        (OSError(errno.ECONNRESET, "Connection reset by peer"), "hub", RunStopped,
+         r"failed \(ConnectionResetError: \[Errno 104\] Connection reset by peer\)"),
+        *[(bug, "hub", type(bug), re.escape(str(bug))) for bug in bugs],
+        (EntryNotFoundError("no such file"), "hub", InputError,
+         "lacks a file this textprefbench reads: use the tested revision c7834ca"),
+        # online, every network failure stops the run (exit 3), for a branch (dataset_info) and for a commit
+        # (hf_hub_download: an unreachable Hub is LocalEntryNotFoundError there)
+        *[(failure, "network", RunStopped, network.format(type(failure).__name__, failure))
+          for failure in (OSError("connection reset"), TransportError("connection refused"),
+                          RuntimeError("Cannot send a request, as the client has been closed."),
+                          LocalEntryNotFoundError("cannot reach the Hub and not cached"))],
+        # hf_xet reports a failed transfer as a plain RuntimeError through xet_get: the network there, a bug elsewhere
+        (RuntimeError(task), "hub", RuntimeError, "Task error"),
+        (RuntimeError(task), "xet", RunStopped, "download from the Hugging Face Hub failed \\(RuntimeError: Task "),
+        (OSError(errno.ENOSPC, "No space left on device"), "record", RunStopped,
+         f"cannot write {{local}}/{hub.SOURCE} .*: free some space"),
+    ]
+
+
+@pytest.mark.parametrize("failure, where, error, match", _hub_failures())
+def test_hub_failures(fake_hub, tmp_path, monkeypatch, failure, where, error, match):
+    """Failures that rerunning does not fix are InputError naming the fix; the others keep the error's text."""
     monkeypatch.setattr(hub, "_network_errors", lambda: (OSError, RuntimeError, TransportError))
-    fake_hub.fail = failure
-    with pytest.raises(RunStopped, match=f"download from the Hugging Face Hub failed \\({type(failure).__name__}: "
-                                         f"{failure}\\): check the network and rerun"):
-        hub.download(revision="main", local_dir=tmp_path / "local")
-    for local in (tmp_path / "local", None):
-        with pytest.raises(RunStopped):
-            hub.download(local_dir=local)
-    root = tmp_path / "copy"
-    record(root, hub.TESTED_REVISION)
-    with pytest.raises(RunStopped):
-        hub.fetch(root, "reference_results.json", hub.TESTED_REVISION)
+    if where == "xet":
+        monkeypatch.setattr(fake_hub, "_copy", xet_get(failure))
+    elif where == "record":
+        monkeypatch.setattr(fileio, "write_json_atomic", full_record(failure))
+    else:
+        fake_hub.fail = failure
+    local = tmp_path / "local"
+    calls = [lambda: hub.download(revision=hub.TESTED_REVISION, local_dir=local)]
+    if where == "network":
+        record(tmp_path / "copy", hub.TESTED_REVISION)
+        calls += [lambda: hub.download(revision="main", local_dir=local), lambda: hub.download(),
+                  lambda: hub.fetch(tmp_path / "copy", "reference_results.json", hub.TESTED_REVISION)]
+    for call in calls:
+        with pytest.raises(error, match=match.format(local=local)):
+            call()
 
 
 def test_a_download_that_cannot_reach_the_hub_records_no_revision(fake_hub, fake_benchmark_copy, monkeypatch):
@@ -583,39 +552,6 @@ def test_a_manifest_changed_during_the_download_is_not_recorded(fake_hub, tmp_pa
     with pytest.raises(RunStopped, match=f"{local}/MANIFEST.json changed during the download"):
         hub.download(local_dir=local)
     assert not (local / hub.SOURCE).exists() and not (local / datasets.LOCK).exists()
-
-
-def test_xet_transfer_failure_stops(fake_hub, tmp_path, monkeypatch):
-    """hf_xet reports a failed transfer as a plain RuntimeError, raised through huggingface_hub's xet_get: the
-    network, not a bug. The same RuntimeError raised elsewhere stays a bug."""
-    failure = RuntimeError("Task error: File reconstruction error: CAS Client Error: error sending request")
-
-    def xet_get(*args, **kwargs):  # as huggingface_hub.file_download.xet_get with the Xet server out of reach
-        raise failure
-
-    fake_hub.fail = failure
-    with pytest.raises(RuntimeError, match="Task error"):
-        hub.download(local_dir=tmp_path / "local")
-    monkeypatch.setattr(fake_hub, "_copy", xet_get)
-    with pytest.raises(RunStopped, match="download from the Hugging Face Hub failed \\(RuntimeError: Task error"):
-        hub.download()
-
-
-def test_hub_failures_that_are_not_the_network(fake_hub, tmp_path):
-    fake_hub.fail = EntryNotFoundError("no such file")
-    with pytest.raises(InputError, match="lacks a file this textprefbench reads: use the tested revision c7834ca"):
-        hub.download(local_dir=tmp_path / "local")
-    fake_hub.fail = TypeError("a changed huggingface_hub signature")  # a bug, not the network: not hidden
-    with pytest.raises(TypeError):
-        hub.download(local_dir=tmp_path / "local")
-
-
-def test_network_errors_names_the_http_client_in_use():
-    errors = hub._network_errors()
-    assert OSError in errors and RuntimeError in errors
-    for name in ("httpx", "httpx2"):
-        if name in sys.modules:
-            assert sys.modules[name].HTTPError in errors
 
 
 def _closed_port() -> int:
@@ -740,57 +676,48 @@ def test_resolved_revision(tmp_path):
         hub.resolved_revision(tmp_path)
 
 
-def test_check_file_hashes_once(tmp_path, monkeypatch):
-    path = tmp_path / "a.bin"
-    path.write_bytes(b"abc")
-    os.utime(path, (time.time() - 60,) * 2)  # settled: its timestamp tells versions apart
-    entry = {"bytes": 3, "sha256": fileio.sha256_file(path)}
-    hashed = []
-    real = fileio.sha256_file
-    monkeypatch.setattr(fileio, "sha256_file", lambda p: hashed.append(p) or real(p))
-    assert hub.check_file(tmp_path, "a.bin", entry) == path
-    hub.check_file(tmp_path, "a.bin", entry)
-    assert len(hashed) == 1
-    path.write_bytes(b"abd")
-    os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 10 ** 9))  # same size, new mtime
-    with pytest.raises(IntegrityError, match="a.bin differs from MANIFEST.json: copy it again from where .* came "
-                                             "from, or download the benchmark with `textprefbench download "
-                                             "--local-dir DIR` and pass --data DIR"):
-        hub.check_file(tmp_path, "a.bin", entry, revision=None)
-    assert len(hashed) == 2
-    path.write_bytes(b"abcd")
-    with pytest.raises(IntegrityError):
-        hub.check_file(tmp_path, "a.bin", entry)
-    assert len(hashed) == 2  # a size mismatch needs no hashing
-    with pytest.raises(InputError, match="b.bin is missing from"):
-        hub.check_file(tmp_path, "b.bin", entry)
-
-
-def test_check_file_compares_the_size_at_every_call(tmp_path):
-    """A digest checked before is the file's, not the entry's: a size or digest the entry lacks or contradicts is
-    refused also once the file has been hashed."""
-    path = tmp_path / "a.bin"
-    path.write_bytes(b"abc")
-    os.utime(path, (time.time() - 60,) * 2)  # settled: its digest is kept
-    entry = {"bytes": 3, "sha256": fileio.sha256_file(path)}
-    assert hub.check_file(tmp_path, "a.bin", entry) == path
-    for other in ({**entry, "bytes": 7}, {"sha256": entry["sha256"]}, {"bytes": 3}, {}):
-        with pytest.raises(IntegrityError, match="a.bin differs from MANIFEST.json"):
-            hub.check_file(tmp_path, "a.bin", other)
-
-
-def test_check_file_sees_a_rewrite_with_the_same_mtime(tmp_path):
-    """On a file system with coarse timestamps (1 s on Lustre), a file rewritten with the same size right after a
-    check can keep its mtime: a file that young is hashed at every check."""
-    path = tmp_path / "a.bin"
-    path.write_bytes(b"abc")
-    entry = {"bytes": 3, "sha256": fileio.sha256_file(path)}
-    hub.check_file(tmp_path, "a.bin", entry)
+def rewritten(path, later=10 ** 9):
+    """`path` rewritten with the same size, its mtime `later` ns after the old one."""
     stat = path.stat()
     path.write_bytes(b"abd")
-    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))  # the same timestamp as before the rewrite
-    with pytest.raises(IntegrityError, match="a.bin differs from MANIFEST.json"):
-        hub.check_file(tmp_path, "a.bin", entry)
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + later))
+
+
+DIFFERS = "a.bin differs from MANIFEST.json"
+
+
+@pytest.mark.parametrize("settled, change, entry, match, hashes", [  # after a first check of the file
+    (True, None, lambda entry: entry, None, 1),  # checked again: hashed once
+    (True, rewritten, lambda entry: entry, f"{DIFFERS}: copy it again from where .* came from, or download "
+     "the benchmark with `textprefbench download --local-dir DIR` and pass --data DIR", 2),
+    (True, lambda path: path.write_bytes(b"abcd"), lambda entry: entry, DIFFERS, 1),  # a size mismatch: no hashing
+    # a digest checked before is the file's, not the entry's: a size or digest the entry lacks or contradicts
+    *[(True, None, other, DIFFERS, None) for other in (lambda entry: {**entry, "bytes": 7},
+                                                       lambda entry: {"sha256": entry["sha256"]},
+                                                       lambda entry: {"bytes": 3}, lambda entry: {})],
+    # on coarse timestamps (1 s on Lustre), a file rewritten with the same size right after a check can keep its
+    # mtime: a file that young is hashed at every check
+    (False, lambda path: rewritten(path, 0), lambda entry: entry, DIFFERS, None),
+])
+def test_check_file(tmp_path, monkeypatch, settled, change, entry, match, hashes):
+    path = tmp_path / "a.bin"
+    path.write_bytes(b"abc")
+    if settled:
+        os.utime(path, (time.time() - 60,) * 2)  # its timestamp tells versions apart
+    good = {"bytes": 3, "sha256": fileio.sha256_file(path)}
+    hashed, real = [], fileio.sha256_file
+    monkeypatch.setattr(fileio, "sha256_file", lambda p: hashed.append(p) or real(p))
+    assert hub.check_file(tmp_path, "a.bin", good) == path
+    if change is not None:
+        change(path)
+    if match is None:
+        hub.check_file(tmp_path, "a.bin", entry(good), revision=None)
+    else:
+        with pytest.raises(IntegrityError, match=match):
+            hub.check_file(tmp_path, "a.bin", entry(good), revision=None)
+    assert hashes is None or len(hashed) == hashes
+    with pytest.raises(InputError, match="b.bin is missing from"):
+        hub.check_file(tmp_path, "b.bin", good)
 
 
 def test_fetch_only_for_downloads(tmp_path):

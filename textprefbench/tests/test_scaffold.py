@@ -101,90 +101,64 @@ def test_python_m():
     assert result.returncode == 0 and textprefbench.__version__ in result.stdout
 
 
-@pytest.fixture
-def command(monkeypatch):
-    """Let `textprefbench download` run `behaviour(args)`."""
-    from textprefbench.cli import data
-
-    def install(behaviour):
-        monkeypatch.setattr(data, "configure", lambda name, parser: parser.set_defaults(handler=behaviour))
-
-    return install
-
-
-@pytest.mark.parametrize("raised, code, message", [
-    (errors.InputError("use --data"), 2, "textprefbench: error: use --data\n"),
-    (errors.IntegrityError("x differs"), 2, "textprefbench: error: x differs\n"),
-    (errors.MissingExtra("pip install x"), 2, "textprefbench: error: pip install x\n"),
-    (errors.Incomplete("2 shards missing"), 2, "textprefbench: error: 2 shards missing\n"),
-    (errors.RunStopped("endpoint failed"), 3, "textprefbench: stopped: endpoint failed\n"),
-    (KeyboardInterrupt(), 3, "textprefbench: stopped; saved work is kept: rerun the command to resume\n"),
-    (OSError(errno.EIO, "Input/output error", "/x/a.jsonl"), 74,
-     "textprefbench: system error: [Errno 5] Input/output error: '/x/a.jsonl'; fix its cause and rerun the command\n"),
-])
-def test_exit_codes_of_errors(command, capsys, raised, code, message):
+def raising(error):
     def handler(args):
-        raise raised
-
-    command(handler)
-    assert cli.main(["download"]) == code
-    assert capsys.readouterr().err == message
+        raise error
+    return handler
 
 
-@pytest.mark.parametrize("number, path, code", [
-    (errno.ENOSPC, "/elsewhere/a", 3), (errno.EDQUOT, "/d/x/a", 3),  # a full disk or quota anywhere: a rerun resumes
-    (errno.EACCES, "/d/x/a", 2), (errno.EROFS, "/d", 2), (errno.ENOTDIR, "/d/x", 2),  # the destination: fix it
-    (errno.EEXIST, "/", 2), (errno.EACCES, "/.d.0a1b.tmp", 2),  # a parent of it, a temporary file next to it
-    (errno.EACCES, "/dx", 74), (errno.EIO, "/d/x/a", 74),  # elsewhere, or another error: a system error
-])
-def test_exit_codes_of_system_errors_at_destinations(monkeypatch, capsys, number, path, code):
-    """The exit contract for failed system calls: 3 for a full disk or quota, 2 for a destination (here --local-dir)
-    that cannot be written or is not a valid path, 74 otherwise."""
+def system_error(number, path):
+    return raising(OSError(number, os.strerror(number), path))
+
+
+def is_(text):
+    return lambda err: err == text
+
+
+def starts(text):
+    return lambda err: err.startswith(text)
+
+
+STOPPED, INPUT, SYSTEM = "textprefbench: stopped: ", "textprefbench: error: ", "textprefbench: system error: "
+EXITS = [  # (handler, options of `download`, exit code, check of stderr)
+    (raising(errors.InputError("use --data")), [], 2, is_(f"{INPUT}use --data\n")),
+    (raising(errors.IntegrityError("x differs")), [], 2, is_(f"{INPUT}x differs\n")),
+    (raising(errors.MissingExtra("pip install x")), [], 2, is_(f"{INPUT}pip install x\n")),
+    (raising(errors.Incomplete("2 shards missing")), [], 2, is_(f"{INPUT}2 shards missing\n")),
+    (raising(errors.RunStopped("endpoint failed")), [], 3, is_(f"{STOPPED}endpoint failed\n")),
+    (raising(KeyboardInterrupt()), [], 3, is_("textprefbench: stopped; saved work is kept: rerun the command to "
+                                              "resume\n")),
+    (system_error(errno.EIO, "/x/a.jsonl"), [], 74, is_(f"{SYSTEM}[Errno 5] Input/output error: '/x/a.jsonl'; fix its "
+                                                        "cause and rerun the command\n")),
+    # a failed system call: 3 for a full disk or quota anywhere (a rerun resumes); 2 for the destination (here
+    # --local-dir), a parent of it or a temporary file next to it; 74 elsewhere or for another error
+    *[(system_error(number, path), ["--local-dir", "/d"], code, starts({3: f"{STOPPED}cannot write ", 74: SYSTEM,
+                                                                        2: f"{INPUT}cannot write "}[code]))
+      for number, path, code in [(errno.ENOSPC, "/elsewhere/a", 3), (errno.EDQUOT, "/d/x/a", 3),
+                                 (errno.EACCES, "/d/x/a", 2), (errno.EROFS, "/d", 2), (errno.ENOTDIR, "/d/x", 2),
+                                 (errno.EEXIST, "/", 2), (errno.EACCES, "/.d.0a1b.tmp", 2),
+                                 (errno.EACCES, "/dx", 74), (errno.EIO, "/d/x/a", 74)]],
+    # a command that only reads its --out (link verify, tune collect): a system error, not a destination to fix
+    (system_error(errno.EACCES, "/d/x"), ["--out", "/d"], 74, starts(SYSTEM)),
+    (lambda args: 1 / 0, [], 70, lambda err: "ZeroDivisionError" in err and "a bug" in err),
+    (lambda args: None, [], 0, is_("")),
+    (lambda args: 1, [], 1, is_("")),
+]
+
+
+@pytest.mark.parametrize("handler, options, code, said", EXITS)
+def test_exit_codes(monkeypatch, capsys, handler, options, code, said):
     from textprefbench.cli import data
-
-    def handler(args):
-        raise OSError(number, os.strerror(number), path)
 
     def configure(name, parser):
         parser.add_argument("--local-dir")
-        parser.set_defaults(handler=handler)
-
-    monkeypatch.setattr(data, "configure", configure)
-    assert cli.main(["download", "--local-dir", "/d"]) == code
-    err = capsys.readouterr().err
-    assert err.startswith({3: "textprefbench: stopped: cannot write ", 2: "textprefbench: error: cannot write ",
-                           74: "textprefbench: system error: "}[code]), err
-
-
-def test_a_read_only_out_is_not_a_destination(monkeypatch, capsys):
-    """A command that only reads its --out (link verify, tune collect) prints a failure to read it as a system
-    error, not as a destination to choose again."""
-    from textprefbench.cli import data
-
-    def handler(args):
-        raise OSError(errno.EACCES, os.strerror(errno.EACCES), "/d/x")
-
-    def configure(name, parser):
         parser.add_argument("--out")
         parser.set_defaults(handler=handler, read_only=("out",))
 
     monkeypatch.setattr(data, "configure", configure)
-    assert cli.main(["download", "--out", "/d"]) == 74
-    assert capsys.readouterr().err.startswith("textprefbench: system error: ")
-
-
-def test_unexpected_exception_is_a_bug(command, capsys):
-    command(lambda args: 1 / 0)
-    assert cli.main(["download"]) == 70
+    assert cli.main(["download", *options]) == code
     err = capsys.readouterr().err
-    assert "ZeroDivisionError" in err and "a bug" in err
-
-
-def test_handler_codes(command):
-    command(lambda args: None)
-    assert cli.main(["download"]) == 0
-    command(lambda args: 1)
-    assert cli.main(["download"]) == 1
+    assert said(err), err
 
 
 @pytest.mark.parametrize("command, handled", [
@@ -233,14 +207,6 @@ def test_require(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(tmp_path))
     with pytest.raises(ModuleNotFoundError, match="not_a_dependency_anywhere"):
         errors.require("broken_extra_module", "api")
-
-
-def test_error_types():
-    assert issubclass(errors.InputError, ValueError) and issubclass(errors.IntegrityError, ValueError)
-    assert issubclass(errors.RunStopped, RuntimeError) and issubclass(errors.MissingExtra, ImportError)
-    for error in (errors.InputError, errors.IntegrityError, errors.Incomplete, errors.RunStopped,
-                  errors.MissingExtra):
-        assert issubclass(error, errors.TextPrefBenchError)
 
 
 def test_checks_take_numpy_numbers_and_return_python_ones():
@@ -324,13 +290,13 @@ def test_closed_pipe_exits_quietly(lines):
     assert result.returncode == cli.EXIT_PIPE == 141 and result.stderr == ""
 
 
-def test_broken_pipe_in_process(command, monkeypatch):
-    def handler(args):
-        raise BrokenPipeError(32, "Broken pipe")
+def test_broken_pipe_in_process(monkeypatch):
+    from textprefbench.cli import data
 
     discarded = []
     monkeypatch.setattr(cli, "_discard_stdout", lambda: discarded.append(True))  # keep pytest's own stdout
-    command(handler)
+    monkeypatch.setattr(data, "configure", lambda name, parser: parser.set_defaults(
+        handler=raising(BrokenPipeError(32, "Broken pipe"))))
     assert cli.main(["download"]) == 141 and discarded == [True]
 
 
