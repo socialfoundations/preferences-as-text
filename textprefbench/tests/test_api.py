@@ -2,7 +2,6 @@
 import contextlib
 import json
 import logging
-import os
 import re
 import subprocess
 import sys
@@ -15,7 +14,8 @@ from urllib.parse import urlsplit
 import fakes
 import numpy as np
 import pytest
-from api_fakes import CLIENT, KEY, URL, install_api, run_task, user_text
+from api_fakes import CLIENT, KEY, URL, install_api, run_script, run_task, script_env, user_text
+from loopback_server import serve
 
 from textprefbench import fileio, testing
 from textprefbench.data import Benchmark
@@ -974,37 +974,22 @@ def test_real_client_is_quiet_after_close(tmp_path):
     """With the real llm_api_client and LiteLLM: a process that closes the backend while calls are out and exits
     prints the dropped-requests warning, not the failures of those calls at shutdown."""
     pytest.importorskip("llm_api_client")
-    script = tmp_path / "close_and_exit.py"
-    script.write_text(textwrap.dedent('''
-        import json, sys, threading, time
-        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    done = run_script(tmp_path, '''
+        import sys, time
+        from loopback_server import serve
         from textprefbench.llm import settings
         from textprefbench.llm.api import ChatAPIBackend
         from textprefbench.llm.backends import Request
 
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
-
-            def do_POST(self):
-                self.rfile.read(int(self.headers["Content-Length"]))
-                time.sleep(3)
-
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        backend = ChatAPIBackend("openai/m", settings.load("openai/m", "api"), workers=4, timeout_s=30,
-                                 base_url=f"http://127.0.0.1:{server.server_address[1]}/v1")
+        url, _ = serve(lambda body: time.sleep(3))  # answers nothing
+        backend = ChatAPIBackend("openai/m", settings.load("openai/m", "api"), workers=4, timeout_s=30, base_url=url)
         backend.start()
         backend.submit([Request((str(n), "i"), [{"role": "user", "content": str(n)}], 1) for n in range(8)])
         time.sleep(1)
         backend.close()
         sys.exit(3)
-    '''))
-    proxies = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
-    env = {key: value for key, value in os.environ.items() if key.lower() not in proxies}
-    env.update(LITELLM_LOCAL_MODEL_COST_MAP="True", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost",
-               PYTHONPATH=os.pathsep.join(sys.path))
-    done = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True, timeout=120)
+    ''', drop=("http_proxy", "https_proxy", "all_proxy", "no_proxy"), NO_PROXY="127.0.0.1,localhost",
+                      no_proxy="127.0.0.1,localhost")
     assert done.returncode == 3, done.stderr
     assert "4 requests in flight or answered were dropped unsaved" in done.stderr
     assert "API Request Failed" not in done.stderr and "generated an exception" not in done.stderr, done.stderr
@@ -1064,35 +1049,19 @@ def test_real_client_prints_no_reply_in_a_warning(tmp_path, real_litellm, loopba
     message, refused = SHAPES[shape]
     marker = "Q7R2 " + "x" * 400
     reply = json.loads(json.dumps(message).replace("MARK", marker))
-    script = tmp_path / "one_reply.py"
-    script.write_text(f"FILTERS, MESSAGE = {filters!r}, {reply!r}\n" + textwrap.dedent('''
-        import contextlib, json, sys, threading, warnings
-        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    done = run_script(tmp_path, f"FILTERS, MESSAGE = {filters!r}, {reply!r}\n" + textwrap.dedent('''
+        import contextlib, sys, threading, warnings
+        from loopback_server import serve
         from textprefbench.errors import RunStopped
         from textprefbench.llm import api, settings
         from textprefbench.llm.api import ChatAPIBackend
         from textprefbench.llm.backends import Request
 
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
-
-            def do_POST(self):
-                self.rfile.read(int(self.headers["Content-Length"]))
-                data = json.dumps({"id": "x", "object": "chat.completion", "created": 1, "model": "m", "choices": [
-                    {"index": 0, "message": {"role": "assistant", **MESSAGE}, "finish_reason": "stop"}],
-                    "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}}).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url, _ = serve(lambda body: (200, {"id": "x", "object": "chat.completion", "created": 1, "model": "m",
+            "choices": [{"index": 0, "message": {"role": "assistant", **MESSAGE}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}}))
         api.RETRY_DELAY_S = 0.0
-        backend = ChatAPIBackend("openai/m", settings.load("openai/m", "api"), workers=1, timeout_s=30,
-                                 base_url=f"http://127.0.0.1:{server.server_address[1]}/v1")
+        backend = ChatAPIBackend("openai/m", settings.load("openai/m", "api"), workers=1, timeout_s=30, base_url=url)
         gate = threading.Event()
         with warnings.catch_warnings() if FILTERS == "restored" else contextlib.nullcontext():
             backend.start()
@@ -1110,10 +1079,7 @@ def test_real_client_prints_no_reply_in_a_warning(tmp_path, real_litellm, loopba
             warnings.resetwarnings()
         gate.set()
         executor.shutdown(wait=True)  # LiteLLM's logging of the call is done
-    '''))
-    env = {key: value for key, value in os.environ.items() if key != "PYTHONWARNINGS"}
-    env.update(LITELLM_LOCAL_MODEL_COST_MAP="True", PYTHONPATH=os.pathsep.join(sys.path))
-    done = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True, timeout=120)
+    '''), drop=("PYTHONWARNINGS",))
     assert done.returncode == 0, done.stderr[-2000:].replace("Q7R2", "<reply>")
     assert done.stdout.startswith("stopped:" if refused else "1 True"), done.stdout.replace("Q7R2", "<reply>")
     assert refused is None or refused in done.stdout
@@ -1124,30 +1090,19 @@ def test_real_client_prints_no_reply_in_a_warning(tmp_path, real_litellm, loopba
 def test_run_stopped_with_calls_out_exits_at_once(tmp_path, real_litellm, loopback_only):
     """With the real llm_api_client and LiteLLM: `textprefbench run` stopped by SIGTERM while calls are out exits
     with 3 right away, not after those calls return, and leaves no shard lock."""
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
     received, release = threading.Semaphore(0), threading.Event()
 
-    class Slow(BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
+    def slow(body):  # answers nothing
+        received.release()
+        release.wait(120)
 
-        def do_POST(self):
-            self.rfile.read(int(self.headers["Content-Length"]))
-            received.release()
-            release.wait(120)
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Slow)
-    server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url, server = serve(slow, daemon_threads=True)
     root = fakes.make_dataset_dir(tmp_path / "bench", baselines=False, linking=False)
     command = [sys.executable, "-m", "textprefbench", "run", "--data", str(root), "--backend", "api", "--model",
-               "openai/test", "--base-url", f"http://127.0.0.1:{server.server_address[1]}/v1", "--out",
-               str(tmp_path / "out"), "--dataset", DS, "--max-users", "2", "--workers", "2", "--timeout", "120",
-               "--yes"]
-    env = {key: value for key, value in os.environ.items() if key != "HF_HUB_OFFLINE"}  # api runs refuse offline
-    env.update(LITELLM_LOCAL_MODEL_COST_MAP="True", PYTHONPATH=os.pathsep.join(sys.path))
-    process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+               "openai/test", "--base-url", url, "--out", str(tmp_path / "out"), "--dataset", DS, "--max-users",
+               "2", "--workers", "2", "--timeout", "120", "--yes"]
+    process = subprocess.Popen(command, env=script_env(drop=("HF_HUB_OFFLINE",)),  # api runs refuse offline
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         assert received.acquire(timeout=60) and received.acquire(timeout=10), "the calls never reached the server"
         stopped = time.monotonic()
@@ -1225,31 +1180,17 @@ def test_keys_are_redacted_on_the_provider_path(monkeypatch, caplog):
 def chat_server(respond):
     """A local Chat Completions server: `respond(user message)` gives (HTTP status, JSON body, seconds to wait
     first). Yields (its API root, the user message of each POST it received)."""
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
     posts = []
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
+    def answer(body):
+        posts.append(text := json.loads(body)["messages"][-1]["content"])
+        code, reply, wait = respond(text)
+        time.sleep(wait)
+        return code, reply
 
-        def do_POST(self):
-            text = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][-1]["content"]
-            posts.append(text)
-            code, body, wait = respond(text)
-            time.sleep(wait)
-            data = json.dumps(body).encode()
-            with contextlib.suppress(OSError):  # the client gave up (its timeout)
-                self.send_response(code)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url, server = serve(answer)
     try:
-        yield f"http://127.0.0.1:{server.server_address[1]}/v1", posts
+        yield url, posts
     finally:
         server.shutdown()
         server.server_close()

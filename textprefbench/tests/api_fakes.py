@@ -2,7 +2,10 @@
 `testing.FakeAPIClient`, and runs of one task through the runner."""
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
+import textwrap
 from types import ModuleType, SimpleNamespace
 
 from llm_fakes import shard_folder
@@ -51,3 +54,19 @@ def run_task(bench, out, dataset, split, task, factory, *, backend, model, optio
                           max_users=max_users, shard=shard, attempts=attempts, own_profiles=own_profiles)
     runner.run([(task, folder)], factory, options)
     return folder
+
+
+def script_env(drop=(), **values) -> dict:
+    """The environment of a subprocess of a test: this one without the variables `drop` names (in any case), with
+    LiteLLM's local cost map, this process's sys.path (the package and the test modules) and `values`."""
+    dropped = {name.lower() for name in drop}
+    env = {key: value for key, value in os.environ.items() if key.lower() not in dropped}
+    return {**env, "LITELLM_LOCAL_MODEL_COST_MAP": "True", "PYTHONPATH": os.pathsep.join(sys.path), **values}
+
+
+def run_script(tmp_path, code: str, drop=(), **values) -> subprocess.CompletedProcess:
+    """Run `code` (dedented) as a script in the environment `script_env(drop, **values)`; its output as text."""
+    script = tmp_path / "script.py"
+    script.write_text(textwrap.dedent(code))
+    return subprocess.run([sys.executable, str(script)], env=script_env(drop, **values), capture_output=True,
+                          text=True, timeout=120)
