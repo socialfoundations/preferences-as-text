@@ -23,7 +23,7 @@ pairs, test for `validation_test`; refused for the full `validation` pairs, whic
 split). One RandomState(seed) for all users; each user's pairs are shuffled with it, as the paper's. The pairs
 (user_id, item_id, label) go to a Parquet file named as the paper's (e.g.
 val_pairs_popularity_weighted_10x_profile-only_no-eval-candidates.parquet) when --output-path is a folder; a JSON
-file next to it records how they were made.
+file next to it records how they were made (written last: a rerun that finds the same pairs without it adds it).
 
 Popularity-weighted pairs without --exclude-eval-candidates are the paper's row for row. Uniform draws and excluded
 candidates (never drawn here; the paper replaced them by a second draw) give the paper's counts but other draws
@@ -43,7 +43,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from textprefbench import datasets, fileio
-from textprefbench.errors import InputError, TextPrefBenchError
+from textprefbench.errors import InputError, TextPrefBenchError, unwritable
 from textprefbench.models import sampling
 
 from llms_for_md import experiments
@@ -154,12 +154,38 @@ def make_pairs(bench, args: argparse.Namespace) -> pd.DataFrame:
     return pairs
 
 
+def same_pairs(path: Path, pairs: pd.DataFrame) -> bool:
+    """Whether the Parquet file `path` holds `pairs`, row for row (False for a file that is not Parquet)."""
+    try:
+        written = pd.read_parquet(path)
+    except (ValueError, OSError) as error:  # pyarrow's errors of bad content; a failed system call goes on
+        if fileio.failed_call(error):
+            raise
+        return False
+    return list(written.columns) == list(pairs.columns) and len(written) == len(pairs) and all(
+        np.array_equal(written[column].to_numpy(dtype=object), pairs[column].to_numpy(dtype=object))
+        for column in pairs.columns)
+
+
 def write(pairs: pd.DataFrame, path: Path, record: dict, *, overwrite: bool) -> None:
-    """The pairs as Parquet and `record` as JSON next to it, each through a temporary file."""
+    """The pairs as Parquet, then `record` as JSON next to it, each with `fileio.write_private` (a failed write is
+    `errors.unwritable`). A run stopped between the two leaves the pairs without their record: a rerun that draws the
+    same pairs writes the record only. With `overwrite` the old record goes first, so that none describes other pairs.
+    """
+    record_path = path.with_suffix(".json")
     if path.exists() and not overwrite:
-        raise InputError(f"{path} exists: pass --overwrite to replace it")
-    fileio.write_private(path, lambda temporary: pairs.to_parquet(temporary, index=False))  # the pairs name users
-    fileio.write_json_atomic(path.with_suffix(".json"), record)
+        if record_path.exists():
+            raise InputError(f"{path} exists: pass --overwrite to replace it")
+        if not same_pairs(path, pairs):
+            raise InputError(f"{path} exists without its record {record_path.name} and holds other pairs: pass "
+                             "--overwrite to replace it")
+    else:
+        try:
+            record_path.unlink(missing_ok=True)
+        except OSError as error:
+            raise unwritable(error, f"cannot remove {record_path}", "write the pairs elsewhere") from None
+        fileio.write_private(path, lambda temporary: pairs.to_parquet(temporary, index=False))  # the pairs name users
+    fileio.write_json_private(record_path, record)
 
 
 def main(argv: list[str] | None = None) -> int:

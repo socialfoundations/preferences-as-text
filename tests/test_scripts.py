@@ -875,6 +875,38 @@ def test_training_pairs_leak_is_refused(built, tmp_path, capsys, monkeypatch):
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("code, status", [("ENOSPC", 3), ("EACCES", 2), ("EIO", 74)])
+def test_a_failed_pairs_record_is_written_by_a_rerun(built, tmp_path, monkeypatch, capsys, code, status):
+    """A failed write of the JSON record after the pairs: 3 (full disk), 2 (cannot be written) or 74, in one line. A
+    rerun writes only the record once it finds the same pairs in the Parquet file; other pairs there are refused, and
+    --overwrite removes the old record before it replaces the pairs."""
+    args = ("--user-source", "validation", "--no-eval-interactions")
+    write = generate_train_tabular_pairs.fileio.write_atomic
+
+    def fail_record(*extra: str) -> None:
+        def reject(path, fn):
+            if str(path).endswith(".json"):
+                raise OSError(getattr(errno, code), os.strerror(getattr(errno, code)), str(path))
+            return write(path, fn)
+        with monkeypatch.context() as patch:
+            patch.setattr(generate_train_tabular_pairs.fileio, "write_atomic", reject)
+            assert pairs(built, tmp_path, *args, *extra) == status
+        err = capsys.readouterr().err
+        assert [line[:7] for line in err.splitlines() if "Errno" in line] == ["error: "] and "Traceback" not in err
+
+    fail_record()
+    (path,) = tmp_path.glob("*.parquet")
+    record, written = path.with_suffix(".json"), path.read_bytes()
+    assert not record.exists()
+    assert pairs(built, tmp_path, *args, "--seed", "1") == 2 and "holds other pairs" in capsys.readouterr().err
+    assert pairs(built, tmp_path, *args) == 0 and path.read_bytes() == written
+    assert json.loads(record.read_text())["n_positive"] == int(pd.read_parquet(path).label.sum())
+    assert pairs(built, tmp_path, *args) == 2 and "exists" in capsys.readouterr().err
+    fail_record("--overwrite", "--seed", "1")
+    assert not record.exists() and path.read_bytes() != written
+    assert pairs(built, tmp_path, *args, "--seed", "1") == 0 and json.loads(record.read_text())["seed"] == 1
+
+
 def test_print_split_stats(built, tmp_path, capsys):
     assert print_split_stats.main(["--db-path", str(built["db"]), "--category", fx.GENRE, "--dataset", DATASET,
                                    *SPLIT_ARGS, "--appendix-stats", "--results-dir", str(tmp_path),
