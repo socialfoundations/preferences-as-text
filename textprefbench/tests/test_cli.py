@@ -32,6 +32,18 @@ def test_every_command_has_help(argv, capsys):
     assert code == 0 and f"usage: textprefbench {' '.join(argv)}" in out
 
 
+@pytest.mark.parametrize("command", ["run", "profile"])
+def test_model_help_names_the_supported_api_routes(command, capsys, monkeypatch):
+    """--model names every provider prefix the api backend takes (api.PROVIDERS), and --base-url for other servers."""
+    from textprefbench.llm import api
+
+    monkeypatch.setenv("COLUMNS", "500")  # no line breaks within an option name
+    code, out, _ = textprefbench(capsys, command, "--help")
+    words = " ".join(out.split())
+    assert code == 0 and "openai/<name> (OpenAI, or any OpenAI-compatible server with --base-url)" in words
+    assert all(f"{provider}/<" in words for provider in api.PROVIDERS) and "azure/<deployment>" in words
+
+
 def test_usage_errors_exit_2(capsys):
     for argv in (["run"], ["evaluate"], ["link"], ["link", "items", "all"], ["run", "--out", "o", "--shard", "2/2"],
                  ["evaluate", "x", "--metrics", ","], ["baselines", "--runs", "text_x"]):
