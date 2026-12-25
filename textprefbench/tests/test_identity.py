@@ -248,6 +248,9 @@ def test_current_manifest_shortcut(fake_benchmark, prompt_digests):
         assert resolved == bench.inputs("goodreads_x", "train", max_users=max_users)
         assert resolved["candidates"] == "sha256:" + files["data/core/goodreads_x/candidates/train.parquet"]["sha256"]
         assert resolved["prompt"] == PROMPT["goodreads", "score"]
+        # sampled from the download's profiles and user_order: the download's users, so the run resumes
+        assert resolved["public_users"] == bench.input_digest("goodreads_x", "public_users", "train")
+        assert resolved["public_users"] != identity.USERS_UNKNOWN
 
 
 def test_results_only_commit_keeps_identity(fake_benchmark_copy, prompt_digests):

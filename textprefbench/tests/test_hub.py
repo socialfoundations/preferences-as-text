@@ -536,7 +536,8 @@ def test_a_record_holds_only_for_the_manifest_it_was_written_with(fake_hub, tmp_
 def test_downloads_into_one_folder_run_one_after_the_other(fake_hub, tmp_path, monkeypatch, capsys):
     """A download into a --local-dir holds the folder's MANIFEST lock: another one into the same folder, of a commit
     with another MANIFEST.json, waits for it (giving up after hub.LOCK_TIMEOUT), so it cannot replace MANIFEST.json
-    between the first one's read and its record; once the first is done, the folder holds its commit only."""
+    between the first one's read and its record, and says which lock it waits for and who holds it; once the first is
+    done, the folder holds its commit only."""
     local = tmp_path / "local"
     monkeypatch.setattr(hub, "LOCK_TIMEOUT", 0.2)
     other = json.dumps({**json.loads((fake_hub.remote / "MANIFEST.json").read_text()), "note": "another"}).encode()
@@ -557,7 +558,8 @@ def test_downloads_into_one_folder_run_one_after_the_other(fake_hub, tmp_path, m
     monkeypatch.setattr(huggingface_hub, "hf_hub_download", hf_hub_download)
     monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
     root = hub.download(local_dir=local)
-    assert f"Waiting for another download into {root}" in capsys.readouterr().err
+    assert (f"Waiting for another download into {root}: {root / datasets.LOCK} is held by process {os.getpid()} on "
+            f"{socket.gethostname()}: wait for that writer to finish, or delete the file") in capsys.readouterr().err
     record = json.loads((root / hub.SOURCE).read_text())
     assert (root / "MANIFEST.json").read_bytes() == (fake_hub.remote / "MANIFEST.json").read_bytes()
     assert record["revision"] == hub.TESTED_REVISION

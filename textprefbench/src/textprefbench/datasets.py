@@ -290,8 +290,8 @@ def _bits(column: pa.ChunkedArray) -> pa.ChunkedArray:
 def manifest_lock(root: Path, timeout: float | None = None, *, waiting: str | None = None) -> Iterator[None]:
     """Hold `root/LOCK` (created once by hard link, so it works on file systems without locks). A lock left by a
     dead process of this host and PID namespace (`fileio.holder_gone`) is taken over, by one writer only
-    (`fileio.take_over`); one held longer than `timeout` (default `LOCK_TIMEOUT`) is InputError. `waiting`: a line
-    printed once if another process holds the lock."""
+    (`fileio.take_over`); one held longer than `timeout` (default `LOCK_TIMEOUT`) is InputError. `waiting`: the start
+    of a line printed once if another process holds the lock, which goes on to name the lock and its holder."""
     path = root / LOCK
     me = fileio.lock_owner()
     deadline = time.monotonic() + (LOCK_TIMEOUT if timeout is None else timeout)
@@ -302,12 +302,13 @@ def manifest_lock(root: Path, timeout: float | None = None, *, waiting: str | No
             continue
         if fileio.holder_gone(holder) and fileio.take_over(path, holder, me):
             break
+        held = (f"{path} is held by process {holder.get('pid')} on {holder.get('host')}: wait for that writer to "
+                "finish, or delete the file if no writer is running")
         if waiting is not None:
-            print(waiting, file=sys.stderr, flush=True)
+            print(f"{waiting}: {held}", file=sys.stderr, flush=True)
             waiting = None
         if time.monotonic() > deadline:
-            raise InputError(f"{path} is held by process {holder.get('pid')} on {holder.get('host')}: wait for that "
-                             "writer to finish, or delete the file if no writer is running")
+            raise InputError(held)
         time.sleep(delay)
         delay = min(2 * delay, 0.5)
     try:

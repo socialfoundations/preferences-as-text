@@ -21,9 +21,9 @@ the pinned revision, then a fresh download. With a folder, a `--revision` must b
 so a folder is recorded as a revision only once the Hub has served that revision; without the Hub, the download stops
 rather than take the files already there. Offline, it checks the files already there, and a `--revision` must be the
 commit the folder was downloaded at (for a copy, one that served its `MANIFEST.json`). A folder whose `MANIFEST.json`
-changed after its download is refused until that revision is downloaded into it again. Downloads into one folder run
-one after the other (a second one waits up to an hour), and one stops if another program changes `MANIFEST.json`
-meanwhile, so the record names the revision of the file the download checked. With
+changed after its download is refused until that revision is downloaded into it again. Online downloads into one
+folder run one after the other (a second one waits up to an hour), and one stops if another program changes
+`MANIFEST.json` meanwhile, so the record names the revision of the file the download checked. With
 `--offline` or `HF_HUB_OFFLINE=1` no command uses the network; a missing file is then an error that names the command to run, and the commands that need the network
 (`link --download`, `run` and `profile` with `--backend api`) refuse to start.
 
