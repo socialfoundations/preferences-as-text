@@ -87,7 +87,8 @@ _PORTS = {"https": 443, "http": 80}
 # request again within the call, past --max-requests.
 ONCE = {"max_retries": 0, "num_retries": 0}
 # Finish reasons of a reply that ended on its own, as OpenAI-compatible servers write them in the response body
-# (`_native_finish`). LiteLLM maps them to "stop", but also a missing or null one and others, which give no score here.
+# (`_native_finish`). LiteLLM maps some of them to "stop" (which ones depends on its version), but also a missing or
+# null one and others, which give no score here.
 NATURAL_FINISH = ("stop", "end_turn", "stop_sequence", "STOP", "STOP_SEQUENCE", "COMPLETE", "eos", "eos_token")
 _UNREAD = object()  # the finish reason of a response body not read, or without a list of choices
 _BODY = threading.local()  # .finish: the finish reason in the body of the response of this thread's call
@@ -169,8 +170,9 @@ def check_api_key_env(base_url: str | None, api_key_env: str) -> None:
 def to_reply(request: Request, response, answer_after: str = "", raw_finish=_UNREAD) -> Reply | None:
     """The Reply of a Chat Completions response (LiteLLM's shape); None if it holds no choice (a failure).
 
-    Its finish_reason is LiteLLM's, unless LiteLLM made "stop" of another reason: then the provider's own, from
-    `raw_finish` (the response body's: None if missing), or None if the body was not read (`_finish`).
+    Its finish_reason is "stop" for every natural end of NATURAL_FINISH, else LiteLLM's, unless LiteLLM made "stop" of
+    another reason: then the provider's own, from `raw_finish` (the response body's: None if missing), or None if the
+    body was not read (`_finish`).
 
     The content and the reasoning the provider returns apart (`reasoning_content`) are kept only as text; token
     counts only as integers. With `answer_after` (a model that writes an end-of-reasoning marker), the reasoning is
@@ -197,10 +199,14 @@ def to_reply(request: Request, response, answer_after: str = "", raw_finish=_UNR
 
 
 def _finish(choice, raw):
-    """The finish reason of a choice: "stop" only if the provider's own reason in the response body is a natural end
-    (NATURAL_FINISH); None for LiteLLM's "stop" of a body that was not read, whose reason is unknown."""
+    """The finish reason of a choice: "stop" if the provider's own reason, in the response body (`raw`) or else as
+    LiteLLM kept it, is a natural end (NATURAL_FINISH: LiteLLM maps some of them to "stop", by version); otherwise
+    LiteLLM's, but for its "stop" of another reason: then the body's, or None if the body was not read."""
     mapped = _text(getattr(choice, "finish_reason", None))
-    if mapped == "stop" and raw not in NATURAL_FINISH:
+    natural = (mapped != "stop" and mapped in NATURAL_FINISH) if raw is _UNREAD else raw in NATURAL_FINISH
+    if natural:
+        return "stop"
+    if mapped == "stop":
         return None if raw is _UNREAD else _text(raw)
     return mapped
 

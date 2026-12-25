@@ -1312,11 +1312,18 @@ def test_finish_reasons_of_response_bodies():
     assert [finish(body) for body in ({"choices": []}, {"choices": [{}]}, {"other": 1}, {"choices": {}}, "text",
                                       None)] == [None] * 6
     assert finish(completion(finish="length"), mapped="length") == "length"
+    # LiteLLM keeps some reasons as the endpoint wrote them (versions differ): a natural end is "stop" all the same
+    assert [finish(completion(finish=reason), mapped=reason) for reason in api.NATURAL_FINISH] == \
+        ["stop"] * len(api.NATURAL_FINISH)
+    assert [finish(None, mapped=reason) for reason in ("eos", "STOP_SEQUENCE", "length", "stop")] == \
+        ["stop", "stop", "length", None]  # the body was not read
+    assert finish(completion(finish="max_tokens"), mapped="length") == "length"
 
 
 @pytest.mark.parametrize("model", ["openai/gpt-4o", "azure/gpt-5"])
-@pytest.mark.parametrize("reason, natural", [("stop", True), (None, False), ("absent", False), ("error", False),
-                                             ("length", False)])
+@pytest.mark.parametrize("reason, natural", [("stop", True), ("eos", True), ("STOP_SEQUENCE", True), (None, False),
+                                             ("absent", False), ("error", False), ("length", False),
+                                             ("max_tokens", False)])
 def test_only_a_natural_end_of_a_reply_is_scored(sends, model, reason, natural):
     """Through LiteLLM's deserializer: a reply gets a score and tags only if the body says it ended on its own."""
     sends.respond = lambda request: _response(request, 200, completion("[[6]]\n[noir, x]", reason))
