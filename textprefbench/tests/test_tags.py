@@ -1,6 +1,6 @@
-"""The embedding tag matcher with a fake embedder: order (most similar first, ties in vocabulary order), prompts;
-the derivation of own item tags (vocabularies, item texts, blocks, checkpoints, files) and TagSet."""
+"""The tag matcher with a fake embedder (order, ties, prompts), own item tags (derive, checkpoints) and TagSet."""
 import errno
+import inspect
 import json
 import os
 import shutil
@@ -34,6 +34,9 @@ def test_match_most_similar_first_and_ties_in_vocabulary_order():
     for row, best in zip(similarity, tags.match_tags(items, vocabulary, tag_vectors, k=4)):
         expected = [vocabulary[k] for k in np.argsort(-row, kind="stable")]
         assert best == expected
+    assert tags.K == 5 and tags.BATCH_SIZE == 50 and tags.ENCODE_BATCH == 32  # the paper's
+    for function in (tags.match_tags, tags.item_tag_table, tags.derive):
+        assert inspect.signature(function).parameters["k"].default == tags.K
 
 
 def test_match_blocks_give_the_same_result(monkeypatch):
@@ -45,20 +48,14 @@ def test_match_blocks_give_the_same_result(monkeypatch):
     assert tags.match_tags(items, vocabulary, tag_vectors, k=5) == whole
 
 
-def test_match_checks_inputs():
-    vectors = np.eye(2)
-    with pytest.raises(InputError, match="sorted"):
-        tags.match_tags(vectors, ["b", "a"], vectors)
-    with pytest.raises(InputError, match="sorted"):
-        tags.match_tags(vectors, ["a", "a"], vectors)
-    with pytest.raises(InputError, match="one row per tag"):
-        tags.match_tags(vectors, ["a", "b", "c"], vectors)
-    with pytest.raises(InputError, match="zero row"):
-        tags.match_tags(np.zeros((1, 2)), ["a", "b"], vectors)
-    with pytest.raises(InputError, match="finite"):
-        tags.match_tags(np.full((1, 2), np.nan), ["a", "b"], vectors)
-    with pytest.raises(InputError, match="k must be"):
-        tags.match_tags(vectors, ["a", "b"], vectors, k=0)
+@pytest.mark.parametrize("items, vocabulary, k, match", [
+    (np.eye(2), ["b", "a"], 5, "sorted"), (np.eye(2), ["a", "a"], 5, "sorted"),
+    (np.eye(2), ["a", "b", "c"], 5, "one row per tag"), (np.zeros((1, 2)), ["a", "b"], 5, "zero row"),
+    (np.full((1, 2), np.nan), ["a", "b"], 5, "finite"), (np.array([["x", "y"]]), ["a", "b"], 5, "finite"),
+    (np.eye(2), ["a", "b"], 0, "k must be")])
+def test_match_refusals(items, vocabulary, k, match):
+    with pytest.raises(InputError, match=match):
+        tags.match_tags(items, vocabulary, np.eye(2), k=k)
 
 
 def test_match_keeps_float32_items_and_matches_float64():
@@ -68,8 +65,6 @@ def test_match_keeps_float32_items_and_matches_float64():
     assert tags._checked_rows(items, "items") is items  # no float64 copy of the whole matrix
     assert tags.match_tags(items, vocabulary, tag_vectors, k=4) == tags.match_tags(
         items.astype(np.float64), vocabulary, tag_vectors, k=4)
-    with pytest.raises(InputError, match="finite"):
-        tags.match_tags(np.array([["x", "y"]]), ["a", "b"], np.eye(2))
 
 
 def test_embed_checks_texts():
@@ -100,14 +95,6 @@ def embedder(**options) -> tags.Embedder:
 def described(commit: str | None = "c" * 40) -> tags.Embedder:
     """The model-less Embedder of `embedder()` (what describe_embedder gives; commit None: not cached yet)."""
     return tags.Embedder(None, "fake/embedder", "r1", commit)
-
-
-def test_defaults_are_the_papers():
-    assert tags.K == 5 and tags.BATCH_SIZE == 50 and tags.ENCODE_BATCH == 32
-    import inspect
-
-    for function in (tags.match_tags, tags.item_tag_table, tags.derive):
-        assert inspect.signature(function).parameters["k"].default == tags.K
 
 
 def test_vocabulary_is_sorted_and_checked():
@@ -199,8 +186,7 @@ def test_k_is_checked_before_embedding(linked_bench, tmp_path):
 
 
 def test_derive_never_writes_into_a_protected_folder_inside_out(linked_bench, tmp_path):
-    """A dataset folder of `out` that is the link output, or a link into the download, is refused before the
-    embedder runs, although `out` itself is outside both."""
+    """A dataset folder of `out` linked into the download or the link output: refused before embedding."""
     out = tmp_path / "out"
     shutil.copytree(linked_bench.linked, out / "goodreads_x")
     (out / "amazon_x").symlink_to(linked_bench.root, target_is_directory=True)
@@ -233,8 +219,7 @@ def test_derive_resumes_from_its_chunks(linked_bench, tmp_path, monkeypatch):
 
 
 def test_derive_removes_only_its_checkpoints(linked_bench, tmp_path, monkeypatch):
-    """Only files named as the chunks of `embed_items` and their temporaries are removed, by the derive that completes
-    both vocabularies; a derive with nothing to do removes nothing, and a link as .work is refused."""
+    """Only its own chunk files are removed, once both vocabularies are done; a .work link is refused."""
     monkeypatch.setattr(tags, "CHUNK", 20)
     out = tmp_path / "tags"
     work = out / "amazon_x" / ".work"
@@ -288,69 +273,74 @@ def test_provenance_is_bound_to_its_table(linked_bench, tmp_path, monkeypatch):
     assert path.is_file() and not path.with_suffix(".json").exists()
 
 
+def _kept(files):
+    return {file: (file.stat().st_ino, file.read_bytes()) for file in files}
+
+
+def _tag_table(bench, out, monkeypatch):
+    """(the files to keep, those whose reads fail, the read to fail, the embedder, the calls that read them)."""
+    tags.derive(bench, "amazon_x", out, embedder(), batch_size=9)
+    path, again = tags.tags_path(out, "amazon_x", "test"), embedder()
+    return [path, path.with_suffix(".json")], [path], (datasets, "read_parquet"), again, [
+        lambda: tags.derive(bench, "amazon_x", out, again, batch_size=9),
+        lambda: tags.pending(bench, "amazon_x", out, described(), batch_size=9),
+        lambda: tags.TagSet(out).item_tags("amazon_x", "test")]
+
+
+def _chunks(bench, out, monkeypatch):
+    monkeypatch.setattr(tags, "CHUNK", 20)
+    with pytest.raises(RuntimeError, match="fail_after"):
+        tags.derive(bench, "amazon_x", out, embedder(fail_after=5), batch_size=10)
+    chunks, again = sorted((out / "amazon_x" / ".work").glob("emb-*-*.npy")), embedder()
+    assert len(chunks) == 2
+    return chunks, chunks, (np, "load"), again, [lambda: tags.derive(bench, "amazon_x", out, again, batch_size=10)]
+
+
 @pytest.mark.parametrize("number", [errno.EIO, errno.EACCES])
-def test_a_tag_table_that_cannot_be_read_is_kept(linked_bench, tmp_path, monkeypatch, number):
-    """A failed read of a tag table is no evidence that it must be derived again: its OSError passes (exit 74, or 2
-    in a destination), with nothing embedded and both files kept."""
-    out = tmp_path / "tags"
-    tags.derive(linked_bench, "amazon_x", out, embedder(), batch_size=9)
-    path = tags.tags_path(out, "amazon_x", "test")
-    kept = {file: (file.stat().st_ino, file.read_bytes()) for file in (path, path.with_suffix(".json"))}
-    read = datasets.read_parquet
+@pytest.mark.parametrize("target", [_tag_table, _chunks], ids=["tag table", "chunk"])
+def test_a_file_that_cannot_be_read_is_kept(linked_bench, tmp_path, monkeypatch, target, number):
+    """A failed read is no evidence a file must be made again: the OSError passes, nothing embedded or replaced."""
+    files, unreadable, (module, name), again, calls = target(linked_bench, tmp_path / "tags", monkeypatch)
+    kept, read = _kept(files), getattr(module, name)
 
-    def failing(target, *args, **kwargs):
-        if Path(target) == path:
-            raise OSError(number, os.strerror(number), str(target))
-        return read(target, *args, **kwargs)
+    def failing(path, *args, **kwargs):
+        if Path(path) in unreadable:
+            raise OSError(number, os.strerror(number), str(path))
+        return read(path, *args, **kwargs)
 
-    monkeypatch.setattr(datasets, "read_parquet", failing)
-    again = embedder()
-    for call in (lambda: tags.derive(linked_bench, "amazon_x", out, again, batch_size=9),
-                 lambda: tags.pending(linked_bench, "amazon_x", out, described(), batch_size=9),
-                 lambda: tags.TagSet(out).item_tags("amazon_x", "test")):
+    monkeypatch.setattr(module, name, failing)
+    for call in calls:
         with pytest.raises(OSError) as raised:
             call()
         assert raised.value.errno == number and not isinstance(raised.value, InputError)
-    assert again.model.calls == []
-    assert {file: (file.stat().st_ino, file.read_bytes()) for file in kept} == kept
+    assert again.model.calls == [] and _kept(files) == kept
 
 
-@pytest.mark.parametrize("number", [errno.EIO, errno.EACCES])
-def test_a_chunk_that_cannot_be_read_is_kept(linked_bench, tmp_path, monkeypatch, number):
-    """A saved chunk of embeddings that cannot be read now passes its OSError: it is not embedded again or replaced."""
-    monkeypatch.setattr(tags, "CHUNK", 20)
-    out = tmp_path / "tags"
-    with pytest.raises(RuntimeError, match="fail_after"):
-        tags.derive(linked_bench, "amazon_x", out, embedder(fail_after=5), batch_size=10)
-    chunks = sorted((out / "amazon_x" / ".work").glob("emb-*-*.npy"))
-    kept = {file: (file.stat().st_ino, file.read_bytes()) for file in chunks}
-    load = np.load
-
-    def failing(target, *args, **kwargs):
-        if Path(target) in kept:
-            raise OSError(number, os.strerror(number), str(target))
-        return load(target, *args, **kwargs)
-
-    monkeypatch.setattr(np, "load", failing)
-    again = embedder()
-    with pytest.raises(OSError) as raised:
-        tags.derive(linked_bench, "amazon_x", out, again, batch_size=10)
-    assert raised.value.errno == number and again.model.calls == [] and len(kept) == 2
-    assert {file: (file.stat().st_ino, file.read_bytes()) for file in kept} == kept
+def _added_column(table, path):
+    pq.write_table(table.append_column("created", pa.array([pd.Timestamp("2026-01-01")] * table.num_rows)), path)
 
 
-@pytest.mark.parametrize("folder", ["k=5", "model=small"])
-def test_tag_set_reads_the_columns_it_wrote(linked_bench, tmp_path, folder):
-    """A folder named key=value adds no column (pyarrow before 27 reads it as a Hive partition), and a column added
-    to the file is left out: the table and its digest are of the item tags columns."""
+def _string_view(table, path):
+    """Text columns as string_view, as pandas 3 or Polars may write them."""
+    try:
+        pq.write_table(table.cast(pa.schema([field.with_type(
+            pa.list_(pa.string_view()) if field.name == "tags" else pa.string_view()
+            if datasets.is_string_type(field.type) else field.type) for field in table.schema])), path)
+    except (AttributeError, pa.ArrowNotImplementedError) as error:
+        pytest.skip(f"pyarrow {pa.__version__} cannot write string_view to Parquet ({error})")
+
+
+@pytest.mark.parametrize("folder, rewrite", [("k=5", _added_column), ("model=small", _added_column),
+                                             ("tags", _string_view)])
+def test_a_rewritten_table_reads_the_same_tags_with_the_same_digest(linked_bench, tmp_path, folder, rewrite):
+    """Hive-like folder names, extra columns or string_view columns change neither the tags nor the digest."""
     out = tmp_path / folder
     tags.derive(linked_bench, "amazon_x", out, embedder(), batch_size=9)
     found = tags.TagSet(out)
     expected, digest = found.item_tags("amazon_x", "test"), found.digest("amazon_x", "test")
     assert list(found.table("amazon_x").columns) == list(tags.COLUMNS)
     path = tags.tags_path(out, "amazon_x", "test")
-    table = pq.read_table(path, partitioning=None)
-    pq.write_table(table.append_column("created", pa.array([pd.Timestamp("2026-01-01")] * table.num_rows)), path)
+    rewrite(pq.read_table(path, partitioning=None), path)
     again = tags.TagSet(out)
     assert again.digest("amazon_x", "test") == digest and again.item_tags("amazon_x", "test").equals(expected)
     assert tags.pending(linked_bench, "amazon_x", out, described(), batch_size=9) == []
@@ -382,8 +372,7 @@ def test_pending_checks_before_the_load_and_redoes_a_stopped_write(linked_bench,
 
 
 def test_both_vocabularies_of_a_folder_share_their_settings(linked_bench, tmp_path):
-    """The other split of a folder, derived earlier, must have the same settings (k, embedder, ...): a model is
-    selected on train and tested on test. A folder whose splits differ anyway is refused where the tags are used."""
+    """A model is selected on train and tested on test: both splits of a folder need one setting."""
     from textprefbench.models.tag_features import check_item_tags
 
     out = tmp_path / "tags"
@@ -455,25 +444,6 @@ def test_tag_set_checks_its_files(linked_bench, tmp_path):
         tags.TagSet(tmp_path / "nowhere")
 
 
-def test_tag_set_reads_string_view_columns(linked_bench, tmp_path):
-    """Item tags written with text columns as string_view (as pandas 3 or Polars may write them) read as the same
-    tags, with the same digest."""
-    tags.derive(linked_bench, "amazon_x", tmp_path / "tags", embedder(), splits=["test"])
-    path = tags.tags_path(tmp_path / "tags", "amazon_x", "test")
-    plain = tags.TagSet(tmp_path / "tags")
-    expected, digest = plain.item_tags("amazon_x", "test"), plain.digest("amazon_x", "test")
-    table = pq.read_table(path)
-    try:
-        view = table.cast(pa.schema([field.with_type(pa.list_(pa.string_view()) if field.name == "tags"
-                                                     else pa.string_view() if datasets.is_string_type(field.type)
-                                                     else field.type) for field in table.schema]))
-        pq.write_table(view, path)
-    except (AttributeError, pa.ArrowNotImplementedError) as error:
-        pytest.skip(f"pyarrow {pa.__version__} cannot write string_view to Parquet ({error})")
-    found = tags.TagSet(tmp_path / "tags")
-    assert found.item_tags("amazon_x", "test").equals(expected) and found.digest("amazon_x", "test") == digest
-
-
 def test_the_default_revision_follows_the_model(tmp_path):
     """Without a revision: EMBEDDER's pinned one, the latest for another model, none for a local folder."""
     assert tags.describe_embedder().revision == tags.EMBEDDER_REVISION
@@ -505,8 +475,7 @@ def test_open_embedder_records_the_snapshot_commit(monkeypatch, tmp_path):
 @pytest.mark.skipif(not os.environ.get("TEXTPREFBENCH_EMBEDDER"),
                     reason="set TEXTPREFBENCH_EMBEDDER to a small sentence-transformers model (downloaded once)")
 def test_the_real_library_loads_embeds_and_tags():
-    """The calls the [tags] extra makes into sentence-transformers (load with revision and device, encode with a
-    prompt), on a small model on the CPU: CI runs this at the extra's lower bound."""
+    """The calls into sentence-transformers, on a small CPU model: CI runs this at the extra's lower bound."""
     pytest.importorskip("sentence_transformers")
     name = os.environ["TEXTPREFBENCH_EMBEDDER"]
     embedder = tags.open_embedder(name, revision="main", device="cpu")  # load_embedder, and the snapshot commit

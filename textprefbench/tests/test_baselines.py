@@ -467,8 +467,7 @@ def test_score_refuses_what_check_skips(request):
 
 @pytest.fixture
 def referenced(root, clicks_settings, tmp_path):
-    """A copy of the download whose reference rows are its own results (perturbed per test) and a run of amazon_x
-    for `text_mine` (written after the reference: a run records the manifest)."""
+    """A copy with its own results as reference rows (perturbed per test) and a run of amazon_x for `text_mine`."""
     pytest.importorskip("implicit")  # the clicks_1m rows are fits
     root = copy_download(root, tmp_path / "bench")
     fake_linked = fakes.linked_dir(root)

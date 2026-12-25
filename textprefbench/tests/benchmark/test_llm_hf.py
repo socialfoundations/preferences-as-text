@@ -1,5 +1,4 @@
-"""The LLM layer on the real download (ported from the vLLM runner prefs-bench): published rows reproduced through a
-run folder, shards, and the prompts of the benchmark's own script."""
+"""The LLM layer on the real download: published rows through a run folder, shards, the published script's prompts."""
 import hashlib
 import json
 from pathlib import Path
@@ -66,8 +65,7 @@ def test_shards_cover_every_pair_once_without_labels(bench):
 
 
 def test_prompts_equal_the_published_script(bench, tmp_path):
-    """baselines/text_llm.py would send exactly the chats of the score task (a repeated prompt once, as its cache
-    does), for the users of the leaderboard's GPT-6 rows of every dataset and split."""
+    """baselines/text_llm.py would send the score task's chats (a repeated prompt once, as its cache does)."""
     cases = [(dataset, split, USERS) for dataset in datasets.DATASETS for split in datasets.SPLITS]
     sent = _hf_baselines.run_text_llm(bench, tmp_path, SENT, cases)
     for dataset, split, n in cases:
@@ -80,8 +78,7 @@ def test_prompts_equal_the_published_script(bench, tmp_path):
 
 
 def test_a_prefs_bench_run_resumes(bench, tmp_path):
-    """A shard saved by prefs-bench 0.3 (a known benchmark manifest, no inputs) resumes with the same settings, and
-    a new shard of the same dataset joins it; other settings are refused."""
+    """A prefs-bench 0.3 shard (no inputs recorded) resumes and a new shard joins it; other settings are refused."""
     legacy = json.loads((Path(__file__).parents[1] / "fixtures/identity/legacy-run-scoring-2.json").read_text())
     dataset, model = legacy["dataset"], legacy["sessions"][0]["model_path"]
     out = tmp_path / "run"

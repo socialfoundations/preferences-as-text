@@ -35,8 +35,8 @@ def record() -> dict:
 
 
 def derived(found: dict) -> dict[str, float]:
-    """The tolerance of each method by the rule of tolerances.json: the initial value until the observations come
-    from two CPUs or more, then 2 x the largest difference rounded up to 0.001, at least the minimum."""
+    """The rule of tolerances.json: the initial value until two CPUs are observed, then 2 x the largest difference
+    rounded up to 0.001, at least the minimum."""
     out = {}
     for method, initial in found["initial"].items():
         entries = found["observed"][method]
@@ -127,8 +127,7 @@ def observe(bench: Benchmark, keys: list[str], datasets: tuple[str, ...], option
 
 
 def test_observe_fits_each_refit_once_and_keeps_differences(fake_benchmark_copy: Path, monkeypatch):
-    """With a stub MLP fit: one fit per split, also when item ALS follows and the matched row is checked too; the
-    difference of a refit from its row is observed, of the full and of the matched users."""
+    """With a stub MLP fit: one fit per split; the differences of the full and matched rows are observed."""
     for module in ("scipy.sparse", "threadpoolctl", "sklearn.neural_network", "implicit.als"):  # checked before a fit
         pytest.importorskip(module)
     from textprefbench.models import mlp
