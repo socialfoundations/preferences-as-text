@@ -196,13 +196,10 @@ def same(settings: Settings, description: dict) -> bool:
 def _refuse_other_backend(settings: Settings, backend: str) -> None:
     """Refuse sections that only the other backend reads (template, sampling, engine: vllm; request, retry_request:
     api and stub)."""
-    for owner, sections in _BACKEND_SECTIONS.items():
-        if (backend == "vllm") == (owner == "vllm"):
-            continue
-        if used := [name for name in sections if getattr(settings, name)]:
-            raise InputError(f"{', '.join(used)} {'applies' if len(used) == 1 else 'apply'} to the {owner} backend "
-                             f"only: remove {'it' if len(used) == 1 else 'them'} from the settings of --backend "
-                             f"{backend}")
+    other = "api" if backend == "vllm" else "vllm"
+    if used := [name for name in _BACKEND_SECTIONS[other] if getattr(settings, name)]:
+        raise InputError(f"{', '.join(used)} {'applies' if len(used) == 1 else 'apply'} to the {other} backend only: "
+                         f"remove {'it' if len(used) == 1 else 'them'} from the settings of --backend {backend}")
 
 
 def _split(values: dict, where: str) -> tuple[dict, dict]:
@@ -263,21 +260,16 @@ def _check_request(section: str, values: dict) -> None:
     """Refuse request fields that replace the model, the prompt or the arguments bound to every call, client options
     that answer a call without sending it, resend a request or route it elsewhere, and endpoints or credentials,
     which run.json and leaderboard rows would keep."""
-    body = values.get("extra_body")
-    for key, source in _PAYLOAD.items():
-        for name, where in ((key, values), (f"extra_body.{key}", body if isinstance(body, dict) else {})):
-            if key in where:
-                raise InputError(f"{section}.{name} is set by {source}: remove it from the settings")
-    for key, source in _BOUND.items():
-        if key in values:
-            raise InputError(f"{section}.{key} is set by {source}: remove it from the settings")
-    if found := [key for key in values if _MOCKS.search(key)]:
-        raise InputError(f"{', '.join(f'{section}.{key}' for key in found)}: LiteLLM would answer the call itself, "
-                         f"without sending the request: remove {'it' if len(found) == 1 else 'them'} from the settings")
-    if found := [key for key in values if _RESENDS.search(key)]:
-        raise InputError(f"{', '.join(f'{section}.{key}' for key in found)}: the backend sends each request once, "
-                         "to --model, and resends a failed one itself within its request limit: remove "
-                         f"{'it' if len(found) == 1 else 'them'} from the settings")
+    body = values["extra_body"] if isinstance(values.get("extra_body"), dict) else {}
+    for key, source in {**_PAYLOAD, **_BOUND}.items():
+        if name := key if key in values else f"extra_body.{key}" if key in _PAYLOAD and key in body else None:
+            raise InputError(f"{section}.{name} is set by {source}: remove it from the settings")
+    for pattern, reason in ((_MOCKS, "LiteLLM would answer the call itself, without sending the request"),
+                            (_RESENDS, "the backend sends each request once, to --model, and resends a failed one "
+                                       "itself within its request limit")):
+        if found := [key for key in values if pattern.search(key)]:
+            raise InputError(f"{', '.join(f'{section}.{key}' for key in found)}: {reason}: remove "
+                             f"{'it' if len(found) == 1 else 'them'} from the settings")
     if found := [name for name in _names(values, section) if name.partition(".")[2] in _ENDPOINT
                  or _SECRET.search(name.rpartition(".")[2])]:  # credentials at every level
         raise InputError(f"{', '.join(found)}: settings are saved in run.json, so they hold no endpoint or "
