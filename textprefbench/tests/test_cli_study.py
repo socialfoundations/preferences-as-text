@@ -228,9 +228,10 @@ def test_tune_predictions_go_only_to_private_folders(root, tmp_path, capsys, mon
     (clone / "runs" / "S" / "popularity").mkdir(parents=True)
     (clone / "runs" / "S" / "popularity" / "amazon_x").symlink_to(clone / "visible", target_is_directory=True)
     monkeypatch.setattr(tune, "score", lambda *args, **kwargs: pytest.fail("scored"))
-    code, out, err = textprefbench(capsys, "tune", "fit", "--all", "--save-predictions", *argv[:-1],
-                                   clone / "runs" / "S")
-    assert code == 2 and "leads out of" in err and out == "" and os.listdir(clone / "visible") == [], err
+    for command in (["grid"], ["fit", "--all"]):
+        code, out, err = textprefbench(capsys, "tune", *command, "--save-predictions", *argv[:-1],
+                                       clone / "runs" / "S")
+        assert code == 2 and "leads out of" in err and out == "" and os.listdir(clone / "visible") == [], err
     found = tune.grid("popularity")
     with pytest.raises(InputError, match="out .* is inside the benchmark download"):
         tune.fit(Benchmark(root), found, found.configs()[0], "amazon_x", root / "study")

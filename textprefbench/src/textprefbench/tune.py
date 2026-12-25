@@ -24,7 +24,7 @@ import os
 import platform
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -262,11 +262,16 @@ def result_path(out: Path, grid: Grid, dataset: str, split: str, config: Config)
     return Path(out) / grid.name / dataset / split / f"{config.id}.json"
 
 
-def check_out(bench: Benchmark, out: Path, *, save_predictions: bool) -> None:
-    """InputError unless results may be written under `out`: outside the benchmark, and with `save_predictions`
-    (they name users) also outside a clone of the repository or ignored by git (`link.tables.check_locations`).
-    `fit` checks this before the scores, `tune fit` and `tune grid` before anything else."""
-    check_locations(bench, out, flag="out", private=save_predictions)
+def check_out(bench: Benchmark, out: Path, results: Iterable[Path] = (), *, save_predictions: bool,
+              flag: str = "out") -> None:
+    """InputError unless the result files `results` (`result_path`) and, with `save_predictions`, their predictions
+    may be written under `out` (`link.tables.check_locations`): outside the benchmark and the protected folders, also
+    through links, and with `save_predictions` (they name users) outside a clone of the repository or ignored by git,
+    with no link out of `out`. `fit` checks its result before the scores, `tune fit` and `tune grid` all of theirs
+    before anything else."""
+    check_locations(bench, out, flag=flag, private=save_predictions,  # predictions name users
+                    files=[file for path in results
+                           for file in (path, *([path.with_suffix(".parquet")] if save_predictions else []))])
 
 
 def fit(bench: Benchmark, grid: Grid, config: Config, dataset: str, out: Path, *, profiles: ProfileSet | None = None,
@@ -445,8 +450,7 @@ def _fit_split(bench: Benchmark, grid: Grid, config: Config, dataset: str, split
         raise InputError(f"config {config.id} is not a point of grid {grid.name}")
     config = points[config.id]  # the grid's own point: its index and values are recorded
     path = result_path(out, grid, dataset, split, config)
-    check_locations(bench, out, flag="out", private=save_predictions,  # predictions name users
-                    files=[path, *([path.with_suffix(".parquet")] if save_predictions else [])])
+    check_out(bench, out, [path], save_predictions=save_predictions)
     used = inputs(bench, config, dataset, split, profiles=profiles, tags=tags, allow_missing=allow_missing)
     wanted = {"grid_sha256": grid.sha256(), "config_id": config.id, "inputs_sha256": identity.inputs_sha256(used),
               "ties": ties}

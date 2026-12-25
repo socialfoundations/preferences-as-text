@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from textprefbench.data import Benchmark
     from textprefbench.llm.profiles import ProfileSet
     from textprefbench.tags import TagSet
+    from textprefbench.tune import Config, Grid
 
 LABELS = {"auc": "AUC", "ndcg@10": "NDCG@10", "mrr": "MRR", "recall@10": "Recall@10"}
 
@@ -227,13 +228,11 @@ def _configure_collect(parser: argparse.ArgumentParser) -> None:
 
 def grid_command(args: argparse.Namespace) -> None:
     """Print the `tune fit` commands of every dataset and grid; counts per grid on stderr."""
-    from textprefbench import tune
-
     bench, profiles, tags = _open(args)
-    tune.check_out(bench, args.out, save_predictions=args.save_predictions)  # as each command it prints checks it
     names = data.datasets(bench, args.dataset)
     counts: Counter[str] = Counter()
     grids = _grids(args)
+    _check_results(args, bench, names, [(found, found.configs()) for found in grids])  # as the commands check them
     for found in grids:  # every grid before the first command
         _check_method_inputs(bench, names, found.method, profiles, tags, args.allow_missing_profiles, ("train",))
     for found in grids:
@@ -261,16 +260,16 @@ def fit_command(args: argparse.Namespace) -> None:
     from textprefbench import tune
 
     bench, profiles, tags = _open(args)
-    tune.check_out(bench, args.out, save_predictions=args.save_predictions)
     names = data.datasets(bench, args.dataset)
     found = tune.grid(args.method, max_interactions=args.max_interactions, seed=args.seed)
-    _check_method_inputs(bench, names, found.method, profiles, tags, args.allow_missing_profiles, ("train",))
     configs = found.configs()
     if args.config:
         configs = [found.config(config_id) for config_id in dict.fromkeys(args.config)]
     elif args.part is not None:
         index, count = args.part
         configs = [config for config in configs if config.index % count == index]
+    _check_results(args, bench, names, [(found, configs)])
+    _check_method_inputs(bench, names, found.method, profiles, tags, args.allow_missing_profiles, ("train",))
     for dataset in names:
         for config in configs:
             path = tune.fit(bench, found, config, dataset, args.out, profiles=profiles, tags=tags,
@@ -278,6 +277,16 @@ def fit_command(args: argparse.Namespace) -> None:
                             allow_missing=args.allow_missing_profiles)
             means = json.loads(path.read_text(encoding="utf-8"))["means"]
             print(f"{dataset} {found.name} {config.id}: ndcg@10 {means['ndcg@10']:.4f} ({path})")
+
+
+def _check_results(args: argparse.Namespace, bench: Benchmark, names: Sequence[str],
+                   fits: Sequence[tuple[Grid, Sequence[Config]]]) -> None:
+    """`tune.check_out` of every train result of `fits` on the datasets `names`, before the first fit."""
+    from textprefbench import tune
+
+    tune.check_out(bench, args.out, [tune.result_path(args.out, found, dataset, "train", config)
+                                     for found, configs in fits for dataset in names for config in configs],
+                   save_predictions=args.save_predictions, flag="--out")
 
 
 def select_command(args: argparse.Namespace) -> None:
