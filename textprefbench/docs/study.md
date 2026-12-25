@@ -134,7 +134,8 @@ O/<grid>/<dataset>/test/<config id>.json    the chosen config on the test split,
 with them (`--save-predictions`, `select`), `O` must be outside a clone of the repository or a folder git ignores,
 and they are readable by you alone.
 
-A result file names its grid point (`config`, `config_id`, `grid_index`, `grid_sha256`), the digest of every table
+A result file names its grid point (`config`, `config_id`, `grid_index`) and its grid (`grid_sha256`: the method, the
+fixed values and the axes in their order, which sets the grid indices and so breaks ties), the digest of every table
 it read (`inputs`, own profiles and tags as `own:` digests), the profiles' writer model and the tags' embedder, the
 tie mode, unrounded means and the summary (AUC, NDCG@10, MRR, Recall@10, with 95% intervals), and the software and
 CPU of the fit. Results with other inputs refuse to mix: `select` names the inputs that differ.

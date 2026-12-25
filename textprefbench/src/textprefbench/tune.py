@@ -136,7 +136,9 @@ class Grid:
                          f"--method {self.method}`")
 
     def sha256(self) -> str:
-        return hashlib.sha256(identity.canonical_json({"method": self.method, "axes": dict(self.axes),
+        """The grid's identity: its method, fixed values and axes in their order, which sets the grid indices and so
+        the winner of a tie."""
+        return hashlib.sha256(identity.canonical_json({"method": self.method, "axes": list(self.axes.items()),
                                                        "fixed": dict(self.fixed)})).hexdigest()
 
 

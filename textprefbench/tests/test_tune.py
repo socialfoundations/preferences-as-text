@@ -271,6 +271,15 @@ def test_select_picks_the_best_and_breaks_ties_by_grid_order(bench, tmp_path, mo
     assert other.name == SMALL_CF.name and other.configs()[0].id == configs[0].id
     with pytest.raises(InputError, match="result of another grid"):
         tune.select(bench, other, "amazon_x", out)
+    # The order of the axes sets the grid indices, so the winner of a tie: the same points in another order are
+    # another grid, whose results would otherwise be selected with other indices
+    swapped = tune.Grid("cf", dict(reversed(SMALL_CF.axes.items())), dict(SMALL_CF.fixed))
+    assert {config.id for config in swapped.configs()} == {config.id for config in configs}
+    assert swapped.sha256() != SMALL_CF.sha256()
+    for step in (lambda: tune.select(bench, swapped, "amazon_x", out),
+                 lambda: tune.fit(bench, swapped, configs[1], "amazon_x", out)):
+        with pytest.raises(InputError, match="another grid|other inputs or settings"):
+            step()
 
 
 def test_select_refuses_results_of_other_inputs(bench, own, tmp_path, monkeypatch):
