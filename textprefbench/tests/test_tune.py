@@ -1,8 +1,8 @@
-"""tune: the paper's grids, one result file per config, selection on split train, the test fit, and the study rows;
-on the synthetic download with its link output, own profiles and fake-embedder item tags."""
+"""tune on the synthetic download: the paper's grids, results per config, selection, the test fit, study rows."""
 from __future__ import annotations
 
 import json
+import shutil
 
 import fakes
 import numpy as np
@@ -22,14 +22,9 @@ pytestmark = pytest.mark.usefixtures("fresh_memo")
 
 
 @pytest.fixture
-def bench(linked_bench):
-    return linked_bench
-
-
-@pytest.fixture
-def own(bench, tmp_path):
+def own(linked_bench, tmp_path):
     """Own profiles of every user and the item tags derived from them."""
-    return fakes.own_inputs(bench, tmp_path, bench.datasets)
+    return fakes.own_inputs(linked_bench, tmp_path, linked_bench.datasets)
 
 
 # --- grids -----------------------------------------------------------------------------------------------------
@@ -90,59 +85,58 @@ def test_paper_settings_are_grid_points():
 # --- scoring equals the baselines ------------------------------------------------------------------------------
 
 
-def test_cf_equals_the_clicks_1m_path(bench, monkeypatch):
+def test_cf_equals_the_clicks_1m_path(linked_bench, monkeypatch):
     pytest.importorskip("implicit")
     monkeypatch.setattr(baselines, "CLICKS_1M", {"amazon_x": CLICKS})
     found = tune.Grid("cf", {}, {**CLICKS, "seed": 0}).configs()[0]
     for split in datasets.SPLITS:
-        candidates, scores, settings = tune.score(bench, found, "amazon_x", split)
-        expected = baselines.score(bench, "clicks_1m", "amazon_x", split, options=baselines.Options())
+        candidates, scores, settings = tune.score(linked_bench, found, "amazon_x", split)
+        expected = baselines.score(linked_bench, "clicks_1m", "amazon_x", split, options=baselines.Options())
         assert candidates.equals(expected.candidates)
         np.testing.assert_array_equal(scores, expected.scores)
         assert settings["n_interactions"] == expected.settings["n_interactions"]
 
 
-def test_mlp_popularity_and_tag_overlap_equal_the_baselines(bench, monkeypatch):
+def test_mlp_popularity_and_tag_overlap_equal_the_baselines(linked_bench, monkeypatch):
     pytest.importorskip("sklearn")
     monkeypatch.setattr(mlp, "PAPER_SETTINGS", {"amazon_x": (1e-3, 2)})
     point = tune.Grid("mlp", {}, {"hidden": (128,), "alpha": 1e-3, "negatives_per_positive": 2,
                                   "sampling": "popularity", "seed": 0}).configs()[0]
     options = baselines.Options(refit=True)
     for split in datasets.SPLITS:
-        _, scores, _ = tune.score(bench, point, "amazon_x", split)
-        np.testing.assert_array_equal(scores, baselines.score(bench, "categorical_mlp", "amazon_x", split,
+        _, scores, _ = tune.score(linked_bench, point, "amazon_x", split)
+        np.testing.assert_array_equal(scores, baselines.score(linked_bench, "categorical_mlp", "amazon_x", split,
                                                               options=options).scores)
         for method in ("popularity", "tag_overlap"):
-            _, scores, _ = tune.score(bench, tune.grid(method).configs()[0], "amazon_x", split)
-            np.testing.assert_array_equal(scores, baselines.score(bench, method, "amazon_x", split).scores)
+            _, scores, _ = tune.score(linked_bench, tune.grid(method).configs()[0], "amazon_x", split)
+            np.testing.assert_array_equal(scores, baselines.score(linked_bench, method, "amazon_x", split).scores)
 
 
-def test_own_inputs_are_checked(bench, own, tmp_path):
+def test_own_inputs_are_checked(linked_bench, own, tmp_path):
     profiles, own_tags = own
     point = tune.grid("tag_overlap").configs()[0]
     with pytest.raises(InputError, match="own profiles need own item tags"):
-        tune.score(bench, point, "amazon_x", "train", profiles=profiles)
+        tune.score(linked_bench, point, "amazon_x", "train", profiles=profiles)
     with pytest.raises(InputError, match="derived from other profiles"):
-        tune.score(bench, point, "amazon_x", "train", tags=own_tags)
-    _, scores, _ = tune.score(bench, point, "amazon_x", "train", profiles=profiles, tags=own_tags)
+        tune.score(linked_bench, point, "amazon_x", "train", tags=own_tags)
+    _, scores, _ = tune.score(linked_bench, point, "amazon_x", "train", profiles=profiles, tags=own_tags)
     assert scores.max() > 0
-    fewer = ProfileSet(fakes.write_own_profiles(bench, tmp_path / "fewer", drop=1))
+    fewer = ProfileSet(fakes.write_own_profiles(linked_bench, tmp_path / "fewer", drop=1))
     with pytest.raises(InputError, match="own profiles cover 11 of 12 users of amazon_x"):
-        tune.score(bench, point, "amazon_x", "train", profiles=fewer, tags=own_tags)
+        tune.score(linked_bench, point, "amazon_x", "train", profiles=fewer, tags=own_tags)
 
 
-def test_inputs_cover_what_own_profiles_read(bench, own):
-    """With own profiles, the published profiles and user_order define the users they must cover (check_users):
-    both are recorded, for tag_overlap as for mlp."""
+def test_inputs_cover_what_own_profiles_read(linked_bench, own):
+    """With own profiles, the published profiles and user_order (the users to cover) are recorded."""
     profiles, own_tags = own
     for method in ("tag_overlap", "mlp"):
         config = tune.grid(method).configs()[0]
-        published = tune.inputs(bench, config, "amazon_x", "train")
-        mine = tune.inputs(bench, config, "amazon_x", "train", profiles=profiles, tags=own_tags)
+        published = tune.inputs(linked_bench, config, "amazon_x", "train")
+        mine = tune.inputs(linked_bench, config, "amazon_x", "train", profiles=profiles, tags=own_tags)
         assert "published_profiles/train" not in published
         assert mine["published_profiles/train"] == published["profiles/train"]
         assert mine["profiles/train"] == "own:" + profiles.digest("amazon_x", "train")
-        assert mine["user_order/train"] == bench.input_digest("amazon_x", "user_order", "train")
+        assert mine["user_order/train"] == linked_bench.input_digest("amazon_x", "user_order", "train")
         assert ("user_order/train" in published) == (method == "mlp")
 
 
@@ -156,26 +150,33 @@ def test_cf_and_mlp_grids_set_exactly_the_method_settings():
     assert tune.Grid("popularity", {"note": ("a", "b")}).configs()  # no settings to check
 
 
-def test_fit_records_the_grid_point(bench, tmp_path):
+def test_fit_records_the_grid_point(linked_bench, tmp_path):
     found = tune.Grid("popularity", {"note": ("a", "b")}, {"seed": 0})
     point = found.configs()[1]
-    path = tune.fit(bench, found, tune.Config("popularity", 0, dict(point.values)), "amazon_x", tmp_path / "s")
+    path = tune.fit(linked_bench, found, tune.Config("popularity", 0, dict(point.values)), "amazon_x", tmp_path / "s")
     assert json.loads(path.read_text())["grid_index"] == 1
     with pytest.raises(InputError, match="threads must be an integer >= 0"):
-        tune.fit(bench, found, point, "amazon_x", tmp_path / "t", threads=-1)
+        tune.fit(linked_bench, found, point, "amazon_x", tmp_path / "t", threads=-1)
 
 
-def test_fit_never_writes_into_the_download_through_a_link_in_out(bench, tmp_path):
-    """A result goes through a link in `out` into the download only if refused, with or without predictions."""
-    grid = tune.grid("popularity")
-    out = tmp_path / "grouped"
-    out.mkdir()
-    (out / grid.name).symlink_to(bench.root, target_is_directory=True)
-    before = sorted(bench.root.rglob("*"))
-    for predictions in (False, True):
-        with pytest.raises(InputError, match="is inside the benchmark download"):
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_outputs_are_refused(linked_bench, own, tmp_path):
+    """Into a clone where git does not ignore, the download (also through a link in `out`) or the link output."""
+    bench, grid = linked_bench, tune.grid("popularity")
+    embedder = tags.Embedder(fakes.FakeEmbedder(), "fake/embedder", "r1", "c" * 40)
+    (tmp_path / "grouped").mkdir()
+    (tmp_path / "grouped" / grid.name).symlink_to(bench.root, target_is_directory=True)
+    clone = fakes.make_clone(tmp_path / "clone", ["/runs/"])
+    before = sorted(tmp_path.rglob("*"))
+    for out, message in ((clone / "T", "not ignored by git"), (bench.root / "T", "inside the benchmark download"),
+                         (bench.linked / "T", "inside the link output")):
+        with pytest.raises(InputError, match=message):
+            tags.derive(bench, "amazon_x", out, embedder, profiles=own[0])
+    for out, predictions, named in ((bench.root / "study", False, "out .* "), (tmp_path / "grouped", False, ""),
+                                    (tmp_path / "grouped", True, "")):
+        with pytest.raises(InputError, match=named + "is inside the benchmark download"):
             tune.fit(bench, grid, grid.configs()[0], "amazon_x", out, save_predictions=predictions)
-    assert sorted(bench.root.rglob("*")) == before
+    assert sorted(tmp_path.rglob("*")) == before
 
 
 # --- fit, select ---------------------------------------------------------------------------------------------------
@@ -194,20 +195,21 @@ def spy_tables(monkeypatch, bench):
 
 @pytest.mark.parametrize("found", [SMALL_CF, SMALL_MLP, tune.grid("popularity"), tune.grid("tag_overlap")],
                          ids=lambda found: found.name)
-def test_train_fits_read_no_test_table(bench, own, tmp_path, monkeypatch, found):
+def test_train_fits_read_no_test_table(linked_bench, own, tmp_path, monkeypatch, found):
     pytest.importorskip("implicit")
     pytest.importorskip("sklearn")
     profiles, own_tags = own
-    read = spy_tables(monkeypatch, bench)
-    tune.fit(bench, found, found.configs()[0], "goodreads_x", tmp_path / "study", profiles=profiles, tags=own_tags)
+    read = spy_tables(monkeypatch, linked_bench)
+    tune.fit(linked_bench, found, found.configs()[0], "goodreads_x", tmp_path / "study", profiles=profiles,
+             tags=own_tags)
     assert read and all(split != "test" for _, split in read), read
 
 
-def test_fit_writes_one_result_and_resumes(bench, tmp_path, monkeypatch):
+def test_fit_writes_one_result_and_resumes(linked_bench, tmp_path, monkeypatch):
     pytest.importorskip("implicit")
     out = tmp_path / "study"
     config = SMALL_CF.configs()[1]
-    path = tune.fit(bench, SMALL_CF, config, "amazon_x", out, save_predictions=True)
+    path = tune.fit(linked_bench, SMALL_CF, config, "amazon_x", out, save_predictions=True)
     assert path == out / "cf-120" / "amazon_x" / "train" / f"{config.id}.json"
     result = json.loads(path.read_text())
     assert result["kind"] == "tune-result" and result["config"] == dict(config.values)
@@ -217,17 +219,17 @@ def test_fit_writes_one_result_and_resumes(bench, tmp_path, monkeypatch):
     assert set(result["means"]) == set(tune.REPORT_METRICS) == set(result["summary"]) - {"n_users"}
     assert round(result["means"]["ndcg@10"], 6) == result["summary"]["ndcg@10"]["mean"]
     predictions = metrics.read_predictions(path.with_suffix(".parquet"))
-    assert metrics.summarise(bench.candidates("amazon_x", "train"), predictions,
+    assert metrics.summarise(linked_bench.candidates("amazon_x", "train"), predictions,
                              metrics=tune.REPORT_METRICS) == result["summary"]
     monkeypatch.setattr(tune, "score", lambda *args, **kwargs: pytest.fail("a kept result is not scored again"))
-    assert tune.fit(bench, SMALL_CF, config, "amazon_x", out) == path
+    assert tune.fit(linked_bench, SMALL_CF, config, "amazon_x", out) == path
     with pytest.raises(InputError, match=r"\(ties differ\): use another --out"):
-        tune.fit(bench, SMALL_CF, config, "amazon_x", out, ties="numpy-2.3.5")
+        tune.fit(linked_bench, SMALL_CF, config, "amazon_x", out, ties="numpy-2.3.5")
     with pytest.raises(InputError, match="is not a point of grid"):
-        tune.fit(bench, SMALL_CF, tune.grid("cf").configs()[0], "amazon_x", out)
+        tune.fit(linked_bench, SMALL_CF, tune.grid("cf").configs()[0], "amazon_x", out)
 
 
-def test_select_picks_the_best_and_breaks_ties_by_grid_order(bench, tmp_path, monkeypatch):
+def test_select_picks_the_best_and_breaks_ties_by_grid_order(linked_bench, tmp_path, monkeypatch):
     calls = []
 
     def scorer(bench, config, dataset, split, **kwargs):
@@ -240,15 +242,15 @@ def test_select_picks_the_best_and_breaks_ties_by_grid_order(bench, tmp_path, mo
     monkeypatch.setattr(tune, "score", scorer)
     out = tmp_path / "study"
     configs = SMALL_CF.configs()
-    tune.fit(bench, SMALL_CF, configs[0], "amazon_x", out)
+    tune.fit(linked_bench, SMALL_CF, configs[0], "amazon_x", out)
     with pytest.raises(InputError, match="3 of 4 configs of cf-120 on amazon_x have no train result"):
-        tune.select(bench, SMALL_CF, "amazon_x", out)
-    partial = tune.select(bench, SMALL_CF, "amazon_x", out, partial=True)
+        tune.select(linked_bench, SMALL_CF, "amazon_x", out)
+    partial = tune.select(linked_bench, SMALL_CF, "amazon_x", out, partial=True)
     assert partial["selected"]["grid_index"] == 0 and len(partial["missing"]) == 3
     for config in configs[1:]:
-        tune.fit(bench, SMALL_CF, config, "amazon_x", out)
+        tune.fit(linked_bench, SMALL_CF, config, "amazon_x", out)
     calls.clear()
-    selected = tune.select(bench, SMALL_CF, "amazon_x", out)
+    selected = tune.select(linked_bench, SMALL_CF, "amazon_x", out)
     assert selected["selected"]["grid_index"] == 1
     assert [row["grid_index"] for row in selected["ranking"]] == [1, 3, 0, 2]
     assert calls == [(1, "test")]  # one test fit, of the chosen config
@@ -256,60 +258,60 @@ def test_select_picks_the_best_and_breaks_ties_by_grid_order(bench, tmp_path, mo
     assert test["split"] == "test" and test["config_id"] == configs[1].id and test["predictions"]["file"]
     assert json.loads((out / "cf-120" / "amazon_x" / "selected.json").read_text()) == selected
     calls.clear()
-    assert tune.select(bench, SMALL_CF, "amazon_x", out) == selected and calls == []  # the test result is kept
+    assert tune.select(linked_bench, SMALL_CF, "amazon_x", out) == selected and calls == []  # the test result is kept
     other = tune.Grid("cf", {**SMALL_CF.axes, "factors": (4, 6, 8)}, dict(SMALL_CF.fixed))  # shares its points
     assert other.name == SMALL_CF.name and other.configs()[0].id == configs[0].id
     with pytest.raises(InputError, match="result of another grid"):
-        tune.select(bench, other, "amazon_x", out)
+        tune.select(linked_bench, other, "amazon_x", out)
     # The order of the axes sets the grid indices, so the winner of a tie: the same points in another order are
     # another grid, whose results would otherwise be selected with other indices
     swapped = tune.Grid("cf", dict(reversed(SMALL_CF.axes.items())), dict(SMALL_CF.fixed))
     assert {config.id for config in swapped.configs()} == {config.id for config in configs}
     assert swapped.sha256() != SMALL_CF.sha256()
-    for step in (lambda: tune.select(bench, swapped, "amazon_x", out),
-                 lambda: tune.fit(bench, swapped, configs[1], "amazon_x", out)):
+    for step in (lambda: tune.select(linked_bench, swapped, "amazon_x", out),
+                 lambda: tune.fit(linked_bench, swapped, configs[1], "amazon_x", out)):
         with pytest.raises(InputError, match="another grid|other inputs or settings"):
             step()
 
 
-def test_select_refuses_results_of_other_inputs(bench, own, tmp_path, monkeypatch):
+def test_select_refuses_results_of_other_inputs(linked_bench, own, tmp_path, monkeypatch):
     profiles, own_tags = own
     out = tmp_path / "study"
     point = tune.grid("tag_overlap")
-    tune.fit(bench, point, point.configs()[0], "amazon_x", out, profiles=profiles, tags=own_tags)
+    tune.fit(linked_bench, point, point.configs()[0], "amazon_x", out, profiles=profiles, tags=own_tags)
     with pytest.raises(InputError, match="fitted on other inputs .*item_tags/train, profiles/train, "
                                          "published_profiles/train, user_order/train differ"):
-        tune.select(bench, point, "amazon_x", out)
-    selected = tune.select(bench, point, "amazon_x", out, profiles=profiles, tags=own_tags)
+        tune.select(linked_bench, point, "amazon_x", out)
+    selected = tune.select(linked_bench, point, "amazon_x", out, profiles=profiles, tags=own_tags)
     test = json.loads((out / "tag_overlap" / "amazon_x" / selected["test"]).read_text())
     assert test["profiles"] == {"test": {"digest": "own:" + profiles.digest("amazon_x", "test"),
                                          "writer_model": "fake/own-writer", "missing": 0}}
     assert test["tags"]["embedder"] == "fake/embedder" and test["tags"]["k"] == tags.K
 
 
-def test_a_missing_or_changed_test_prediction_file_is_fitted_again(bench, tmp_path, monkeypatch):
+def test_a_missing_or_changed_test_prediction_file_is_fitted_again(linked_bench, tmp_path, monkeypatch):
     out = tmp_path / "study"
     point = tune.grid("popularity")
-    tune.fit(bench, point, point.configs()[0], "amazon_x", out)
-    selected = tune.select(bench, point, "amazon_x", out)
+    tune.fit(linked_bench, point, point.configs()[0], "amazon_x", out)
+    selected = tune.select(linked_bench, point, "amazon_x", out)
     result = out / "popularity" / "amazon_x" / selected["test"]
     predictions = result.with_suffix(".parquet")
     kept = predictions.read_bytes()
     predictions.unlink()
     with pytest.raises(IntegrityError, match=r"are missing or differ .*: run `textprefbench tune select` for "
                                              r"popularity on amazon_x again"):
-        tune.collect(bench, out)
-    assert tune.select(bench, point, "amazon_x", out) == selected  # fitted again, not kept
-    assert predictions.read_bytes() == kept and len(tune.collect(bench, out)) == 1
+        tune.collect(linked_bench, out)
+    assert tune.select(linked_bench, point, "amazon_x", out) == selected  # fitted again, not kept
+    assert predictions.read_bytes() == kept and len(tune.collect(linked_bench, out)) == 1
     frame = metrics.read_predictions(predictions)
     frame.loc[0, "score"] += 1
     frame.to_parquet(predictions, index=False)
-    assert tune.select(bench, point, "amazon_x", out) == selected and predictions.read_bytes() == kept
+    assert tune.select(linked_bench, point, "amazon_x", out) == selected and predictions.read_bytes() == kept
     monkeypatch.setattr(tune, "score", lambda *args, **kwargs: pytest.fail("a complete test result is kept"))
-    assert tune.select(bench, point, "amazon_x", out) == selected
+    assert tune.select(linked_bench, point, "amazon_x", out) == selected
 
 
-def test_collect_rows_record_the_selection(bench, tmp_path, monkeypatch):
+def test_collect_rows_record_the_selection(linked_bench, tmp_path, monkeypatch):
     def scorer(bench, config, dataset, split, **kwargs):
         candidates = bench.candidates(dataset, split)
         return candidates, candidates.label.to_numpy(dtype=float) * (config.index + 1), {}
@@ -317,16 +319,16 @@ def test_collect_rows_record_the_selection(bench, tmp_path, monkeypatch):
     monkeypatch.setattr(tune, "score", scorer)
     out = tmp_path / "study"
     configs = SMALL_CF.configs()
-    tune.fit(bench, SMALL_CF, configs[0], "amazon_x", out)
-    selected = tune.select(bench, SMALL_CF, "amazon_x", out, metric="auc", partial=True)
-    (row,) = tune.collect(bench, out)
+    tune.fit(linked_bench, SMALL_CF, configs[0], "amazon_x", out)
+    selected = tune.select(linked_bench, SMALL_CF, "amazon_x", out, metric="auc", partial=True)
+    (row,) = tune.collect(linked_bench, out)
     assert row.settings["selection"] == {"metric": "auc", "n_configs": 4, "missing": [c.id for c in configs[1:]],
                                          "partial": True, "inputs_sha256": selected["inputs_sha256"]}
     assert tune.describe_selection(row.settings["selection"]) == "by auc, partial 1/4"
     for config in configs[1:]:
-        tune.fit(bench, SMALL_CF, config, "amazon_x", out)
-    tune.select(bench, SMALL_CF, "amazon_x", out)
-    (row,) = tune.collect(bench, out)
+        tune.fit(linked_bench, SMALL_CF, config, "amazon_x", out)
+    tune.select(linked_bench, SMALL_CF, "amazon_x", out)
+    (row,) = tune.collect(linked_bench, out)
     assert row.settings["selection"]["metric"] == "ndcg@10" and row.settings["selection"]["partial"] is False
     assert tune.describe_selection(row.settings["selection"]) == ""
     baselines.save(tmp_path / "study.json", [row])
@@ -334,32 +336,32 @@ def test_collect_rows_record_the_selection(bench, tmp_path, monkeypatch):
     assert saved["cf-120"]["settings"]["amazon_x"]["selection"]["n_configs"] == 4
 
 
-def test_select_takes_the_tie_mode_of_the_train_results(bench, tmp_path):
+def test_select_takes_the_tie_mode_of_the_train_results(linked_bench, tmp_path):
     out = tmp_path / "study"
     point = tune.grid("popularity")
-    tune.fit(bench, point, point.configs()[0], "amazon_x", out, ties="numpy-2.3.5")
-    selected = tune.select(bench, point, "amazon_x", out)
+    tune.fit(linked_bench, point, point.configs()[0], "amazon_x", out, ties="numpy-2.3.5")
+    selected = tune.select(linked_bench, point, "amazon_x", out)
     assert selected["ties"] == "numpy-2.3.5"
     assert json.loads((out / "popularity" / "amazon_x" / selected["test"]).read_text())["ties"] == "numpy-2.3.5"
     with pytest.raises(InputError, match="unknown selection metric"):
-        tune.select(bench, point, "amazon_x", out, metric="ndcg@5")
+        tune.select(linked_bench, point, "amazon_x", out, metric="ndcg@5")
 
 
 # --- collect -------------------------------------------------------------------------------------------------------
 
 
-def test_collect_rows_are_the_study_file(bench, tmp_path):
+def test_collect_rows_are_the_study_file(linked_bench, tmp_path):
     out = tmp_path / "study"
     for method in ("popularity", "tag_overlap"):
         found = tune.grid(method)
-        for dataset in bench.datasets:
-            tune.fit(bench, found, found.configs()[0], dataset, out)
-            tune.select(bench, found, dataset, out)
-    rows = tune.collect(bench, out)
+        for dataset in linked_bench.datasets:
+            tune.fit(linked_bench, found, found.configs()[0], dataset, out)
+            tune.select(linked_bench, found, dataset, out)
+    rows = tune.collect(linked_bench, out)
     assert [(row.method, row.dataset) for row in rows] == [("popularity", "amazon_x"), ("popularity", "goodreads_x"),
                                                            ("tag_overlap", "amazon_x"), ("tag_overlap", "goodreads_x")]
     for row in rows:
-        assert row.result == baselines.score(bench, row.method, row.dataset, "test").result | {
+        assert row.result == baselines.score(linked_bench, row.method, row.dataset, "test").result | {
             "recall@10": row.result["recall@10"]}
         assert set(row.result) == {"n_users", *tune.REPORT_METRICS}
         assert row.settings["grid"] == row.method and row.settings["train"]["n_users"] == 12
@@ -371,66 +373,56 @@ def test_collect_rows_are_the_study_file(bench, tmp_path):
     frame.loc[0, "score"] += 1
     frame.to_parquet(predictions, index=False)
     with pytest.raises(IntegrityError, match="are missing or differ from the file the result recorded"):
-        tune.collect(bench, out)
+        tune.collect(linked_bench, out)
 
 
-def test_collect_scores_text_runs_with_the_report_metrics(bench, tmp_path):
+def test_collect_scores_text_runs_with_the_report_metrics(linked_bench, tmp_path):
     out = tmp_path / "study"
     (out / "empty").mkdir(parents=True)
-    candidates = bench.candidates("amazon_x", "test")
+    candidates = linked_bench.candidates("amazon_x", "test")
     values = [round((k % 9) / 10, 1) for k in range(len(candidates))]
-    write_run(data.Benchmark(bench.root), tmp_path / "run", "amazon_x", values)
-    rows = tune.collect(data.Benchmark(bench.root), out, runs={"text_mine": tmp_path / "run"})
+    write_run(data.Benchmark(linked_bench.root), tmp_path / "run", "amazon_x", values)
+    rows = tune.collect(data.Benchmark(linked_bench.root), out, runs={"text_mine": tmp_path / "run"})
     assert [(row.method, row.dataset) for row in rows] == [("text_mine", "amazon_x")]
     assert rows[0].result == metrics.summarise(candidates, np.array(values), metrics=tune.REPORT_METRICS)
     for wrong in (tmp_path / "run" / "amazon_x", tmp_path / "empty"):  # one level too deep; no test split
         (tmp_path / "empty" / "amazon_x" / "train").mkdir(parents=True, exist_ok=True)
         with pytest.raises(InputError, match=rf"--runs text_mine={wrong} holds no <dataset>/test folder"):
-            tune.collect(data.Benchmark(bench.root), out, runs={"text_mine": wrong})
+            tune.collect(data.Benchmark(linked_bench.root), out, runs={"text_mine": wrong})
 
 
-def test_collect_scores_text_runs_with_the_tie_mode_of_the_selections(bench, tmp_path):
-    """A study tuned with --ties numpy-2.3.5 scores its text rows (heavily tied LLM scores) the same way and says
-    so; selections of different tie modes are refused."""
-
+def test_collect_scores_text_runs_with_the_tie_mode_of_the_selections(linked_bench, tmp_path):
+    """Text rows (heavily tied LLM scores) are scored with the study's tie mode; mixed tie modes are refused."""
     out = tmp_path / "study"
     point = tune.grid("popularity")
-    tune.fit(bench, point, point.configs()[0], "amazon_x", out, ties="numpy-2.3.5")
-    tune.select(bench, point, "amazon_x", out)
-    candidates = bench.candidates("amazon_x", "test")
+    tune.fit(linked_bench, point, point.configs()[0], "amazon_x", out, ties="numpy-2.3.5")
+    tune.select(linked_bench, point, "amazon_x", out)
+    candidates = linked_bench.candidates("amazon_x", "test")
     values = np.array([round((k % 9) / 10, 1) for k in range(len(candidates))])
-    write_run(data.Benchmark(bench.root), tmp_path / "run", "amazon_x", values.tolist())
-    rows = tune.collect(data.Benchmark(bench.root), out, runs={"text_mine": tmp_path / "run"})
+    write_run(data.Benchmark(linked_bench.root), tmp_path / "run", "amazon_x", values.tolist())
+    rows = tune.collect(data.Benchmark(linked_bench.root), out, runs={"text_mine": tmp_path / "run"})
     text = rows[-1]
     assert text.method == "text_mine" and text.settings["ties"] == "numpy-2.3.5" and text.rows == "study"
-    baselines.save(tmp_path / "study.json", rows)  # an ordinary row of the same run cannot replace it, nor join it
-    plain = baselines.score(data.Benchmark(bench.root), "text_mine", "amazon_x", "test",
-                            options=baselines.Options(runs={"text_mine": tmp_path / "run"}))
-    with pytest.raises(InputError, match="holds rows of a tune study for text_mine"):
-        baselines.save(tmp_path / "study.json", [plain])
-    baselines.save(tmp_path / "plain.json", [plain])
-    with pytest.raises(InputError, match="holds rows of every user of the split for text_mine"):
-        baselines.save(tmp_path / "plain.json", [text])
     assert text.result == metrics.summarise(candidates, values, metrics=tune.REPORT_METRICS, ties="numpy-2.3.5")
     assert text.result != metrics.summarise(candidates, values, metrics=tune.REPORT_METRICS)  # the modes differ here
     other = tune.grid("tag_overlap")
-    tune.fit(bench, other, other.configs()[0], "amazon_x", out)
-    tune.select(bench, other, "amazon_x", out)
+    tune.fit(linked_bench, other, other.configs()[0], "amazon_x", out)
+    tune.select(linked_bench, other, "amazon_x", out)
     with pytest.raises(InputError, match=r"use different tie modes \(average, numpy-2.3.5\)"):
-        tune.collect(bench, out)
+        tune.collect(linked_bench, out)
 
 
-def test_study_rows_saved_in_two_calls_keep_one_tie_mode(bench, tmp_path):
+def test_study_rows_saved_in_two_calls_keep_one_tie_mode(linked_bench, tmp_path):
     """The study rows a file holds already count: rows of another tie mode are refused, the file left as it was."""
     path = tmp_path / "study.json"
     for ties, method in (("average", "popularity"), ("numpy-2.3.5", "tag_overlap")):
         out = tmp_path / ties
         point = tune.grid(method)
-        tune.fit(bench, point, point.configs()[0], "amazon_x", out, ties=ties)
-        tune.select(bench, point, "amazon_x", out)
+        tune.fit(linked_bench, point, point.configs()[0], "amazon_x", out, ties=ties)
+        tune.select(linked_bench, point, "amazon_x", out)
         if ties == "average":
-            baselines.save(path, tune.collect(bench, out))
+            baselines.save(path, tune.collect(linked_bench, out))
     saved = path.read_bytes()
     with pytest.raises(InputError, match=r"would hold study rows of the tie modes average, numpy-2.3.5"):
-        baselines.save(path, tune.collect(bench, out))
+        baselines.save(path, tune.collect(linked_bench, out))
     assert path.read_bytes() == saved

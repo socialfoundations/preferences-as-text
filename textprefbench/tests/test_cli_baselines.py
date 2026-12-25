@@ -1,5 +1,4 @@
-"""`baselines` on a fake download: the method list, scoring with tables, exports and saved summaries, and --check
-against a synthetic reference file."""
+"""`baselines` on a fake download: the method list, scores, exports, saved summaries and --check."""
 import json
 import shutil
 from pathlib import Path
@@ -7,7 +6,7 @@ from pathlib import Path
 import fakes
 import pandas as pd
 import pytest
-from cli_fakes import textprefbench
+from cli_fakes import stub_run, textprefbench
 from test_baselines import row, with_reference
 
 from textprefbench import baselines
@@ -106,10 +105,8 @@ def test_default_methods_skip_what_cannot_be_scored(root, capsys):
 
 
 def test_score_a_run_and_the_matched_users(root, capsys, tmp_path):
-    from textprefbench import cli
-
     out = tmp_path / "run"
-    assert cli.main(["run", "--data", str(root), "--backend", "stub", "--out", str(out), "--max-users", "100"]) == 0
+    stub_run(capsys, root, out, users=100, dataset=None)
     code, text, _ = textprefbench(capsys, "baselines", "popularity", "text_stub", "--runs", f"text_stub={out}",
                                   "--data", root, "--matched")
     bench = Benchmark(root)
@@ -117,8 +114,7 @@ def test_score_a_run_and_the_matched_users(root, capsys, tmp_path):
                               options=baselines.Options(runs={"text_stub": out})).result
     assert code == 0 and f"| stub | {matched['ndcg@10']['mean']:.4f} |" in text and "(N users)" not in text
     small = tmp_path / "small"  # a run of 3 users: its means are marked as over fewer users than popularity's
-    assert cli.main(["run", "--data", str(root), "--backend", "stub", "--out", str(small), "--max-users", "3",
-                     "--dataset", "amazon_x"]) == 0
+    stub_run(capsys, root, small)
     code, text, _ = textprefbench(capsys, "baselines", "popularity", "text_stub", "--runs", f"text_stub={small}",
                                   "--data", root, "--dataset", "amazon_x")
     three = baselines.score(bench, "text_stub", "amazon_x", "test",
@@ -146,8 +142,7 @@ def test_check_exits_1_on_a_difference(referenced, capsys):
 
 
 def test_check_says_once_per_method_what_it_skipped(referenced, capsys):
-    """A reference row of a run without --runs (the open-weight rows), and reasons that name their dataset: one line
-    for all datasets, after the rest."""
+    """One line per skipped method for all datasets, after the rest."""
     reference = json.loads((referenced / "reference_results.json").read_text())
     with_reference(referenced, {**reference, "text_other": reference["popularity"]})
     shutil.rmtree(referenced / "weights")
@@ -205,44 +200,33 @@ def test_an_export_file_inside_the_link_output_is_refused(root, capsys, tmp_path
     assert sorted(linked.rglob("*")) == before
 
 
-def test_a_save_file_of_another_shape_is_refused_before_scoring(root, capsys, tmp_path, monkeypatch):
-    from textprefbench import baselines
-
-    path = tmp_path / "bad.json"
-    path.write_text("[1]")
-    monkeypatch.setattr(baselines, "score", lambda *args, **kw: pytest.fail("scored before checking --save"))
-    code, out, err = textprefbench(capsys, "baselines", "popularity", "--data", root, "--save", path, "--export",
-                                   tmp_path / "scores")
-    assert code == 2 and f"--save {path} is not a results file" in err and not out
-    assert not (tmp_path / "scores").exists()
+TRAIN_ROW = {"amazon_x": {"train": {"n_users": 1}}}
 
 
-def test_an_mlp_refit_of_another_split_than_the_saved_one_is_refused_before_the_fit(root, capsys, tmp_path,
-                                                                                    monkeypatch):
-    """A refit's settings name its split, so `save` would refuse it after the fit: the CLI refuses it first."""
-    path = tmp_path / "results.json"
-    path.write_text(json.dumps({"categorical_mlp": {"settings": {"amazon_x": {"split": "train"}},
-                                                    "results": {"amazon_x": {"train": {"n_users": 1}}}}}))
-    monkeypatch.setattr(baselines, "score", lambda *args, **kw: pytest.fail("scored before checking --save"))
-    code, out, err = textprefbench(capsys, "baselines", "categorical_mlp", "--refit", "--data", root, "--save", path)
-    assert code == 2 and not out
-    assert f"--save {path} holds categorical_mlp on amazon_x (train), and a refit on test has other settings" in err
-
-
-def test_a_save_refused_after_scoring_writes_no_export(root, capsys, tmp_path):
-    """The merge into --save is checked whole before any prediction file is replaced."""
+@pytest.mark.parametrize("saved, argv, message, scored", [
+    pytest.param("[1]", ["popularity"], "--save {save} is not a results file", False, id="another shape"),
+    pytest.param({"categorical_mlp": {"settings": {"amazon_x": {"split": "train"}}, "results": TRAIN_ROW}},
+                 ["categorical_mlp", "--refit"],
+                 "--save {save} holds categorical_mlp on amazon_x (train), and a refit on test has other settings",
+                 False, id="a refit of another split"),  # a refit's settings name its split: refused before the fit
+    pytest.param({"popularity": {"settings": {"amazon_x": {"seed": 8}}, "results": TRAIN_ROW}}, ["popularity"],
+                 "holds popularity on amazon_x (train) with other settings (seed differ)", True,
+                 id="refused after scoring")])
+def test_a_refused_save_leaves_save_and_export_untouched(root, capsys, tmp_path, monkeypatch, saved, argv, message,
+                                                         scored):
+    """Refused before scoring where possible; otherwise the merge is checked whole before any export is replaced."""
     path, export = tmp_path / "results.json", tmp_path / "scores"
-    path.write_text(json.dumps({"popularity": {"settings": {"amazon_x": {"seed": 8}},
-                                               "results": {"amazon_x": {"train": {"n_users": 1}}}}}))
-    saved = path.read_bytes()
-    code, _, err = textprefbench(capsys, "baselines", "popularity", "--data", root, "--save", path, "--export", export)
-    assert code == 2 and "holds popularity on amazon_x (train) with other settings (seed differ)" in err, err
-    assert path.read_bytes() == saved and not export.exists()
+    path.write_text(saved if isinstance(saved, str) else json.dumps(saved))
+    before = path.read_bytes()
+    if not scored:
+        monkeypatch.setattr(baselines, "score", lambda *args, **kw: pytest.fail("scored before checking --save"))
+    code, out, err = textprefbench(capsys, "baselines", *argv, "--data", root, "--save", path, "--export", export)
+    assert code == 2 and (out == "" or scored) and message.format(save=path) in err, err
+    assert path.read_bytes() == before and not export.exists()
 
 
 def test_a_save_where_an_export_goes_is_refused_before_scoring(root, capsys, tmp_path, monkeypatch):
-    """--save at a file --export writes, at a folder that holds one, or at a link to either is refused before the
-    fits; a summary next to the exports is not."""
+    """--save at a file or folder --export writes (or a link to one) is refused before the fits."""
     export = tmp_path / "scores"
     prediction = export / "popularity" / "test" / "amazon_x.parquet"
     (tmp_path / "alias.json").symlink_to(prediction)
@@ -260,8 +244,7 @@ def test_a_save_where_an_export_goes_is_refused_before_scoring(root, capsys, tmp
 
 
 def test_two_exports_that_are_one_file_through_a_link_are_refused_before_scoring(root, capsys, tmp_path, monkeypatch):
-    """A method's export folder linked to another's (or one file linked to another) would make the later scores
-    replace the earlier: refused before the fits. Exports that only share a folder are not."""
+    """Exports that are one file through a link would overwrite each other: refused before the fits."""
     export = tmp_path / "scores"
     (export / "popularity" / "test").mkdir(parents=True)
     (export / "random").symlink_to(export / "popularity", target_is_directory=True)
@@ -281,8 +264,7 @@ def test_two_exports_that_are_one_file_through_a_link_are_refused_before_scoring
 
 
 def test_matched_rows_never_replace_the_full_ones(root, capsys, tmp_path):
-    """--matched rows go to their own file and export folder: saving them over a method's rows of every user is
-    refused, and their scores are written to <method>/test-matched/."""
+    """--matched rows go to their own file and to <method>/test-matched/, never over the full rows."""
     path, export = tmp_path / "results.json", tmp_path / "scores"
     code, _, err = textprefbench(capsys, "baselines", "popularity", "--data", root, "--save", path)
     assert code == 0, err

@@ -1,5 +1,4 @@
-"""`tags` and `tune` on a fake download: item tags with a fake embedder, the printed fit commands run as given,
-select, collect and the study file, exit codes and refused output folders."""
+"""`tags` and `tune` on a fake download: tag sets, the printed fit commands run as given, select, collect, refusals."""
 import json
 import os
 import shlex
@@ -8,12 +7,10 @@ import stat
 
 import fakes
 import pytest
-from cli_fakes import make_download, textprefbench
+from cli_fakes import fit_and_select, make_download, stub_run, textprefbench
 
-from textprefbench import datasets, tags, tune
+from textprefbench import baselines, datasets, tags, tune
 from textprefbench.data import Benchmark
-from textprefbench.errors import InputError
-from textprefbench.llm.profiles import ProfileSet
 
 SMALL = {"cf": tune.Grid("cf", {"factors": (4, 6), "regularization": (0.01,), "alpha": (1.0,), "iterations": (3,)},
                          {"max_interactions": 120, "seed": 0}),
@@ -84,9 +81,6 @@ def test_tags_writes_the_tag_sets(root, tmp_path, capsys, fake_embedder):
     code, _, err = textprefbench(capsys, "tags", "--data", root, "--linked", linked, "--profiles", fewer, "--out",
                                  tmp_path / "tags2")
     assert code == 2 and "own profiles cover 11 of 12 users" in err and len(fake_embedder) == 2  # before the load
-    for place in (root / "x", linked / "x"):
-        code, _, err = textprefbench(capsys, "tags", "--data", root, "--linked", linked, "--out", place)
-        assert code == 2 and "choose a folder outside it" in err
 
 
 @pytest.mark.needs_file_modes
@@ -94,10 +88,7 @@ def test_tags_writes_the_tag_sets(root, tmp_path, capsys, fake_embedder):
                                   "read-only checkpoints", "folder at the lock", "lock linked to nothing",
                                   "unreadable lock", "done, read-only"])
 def test_tags_checks_the_files_of_every_dataset_before_the_load(root, tmp_path, capsys, fake_embedder, case):
-    """A tag file of the second dataset that a link leads out of --out, a dataset folder this user cannot write
-    (also one with a damaged table to replace), a checkpoint folder that is a link or read-only, or a lock that is a
-    folder, links to nothing or cannot be read stops `tags` before the embedder loads, with nothing written for the
-    first dataset. A dataset whose tags are all written needs no lock, so a read-only folder of it is fine."""
+    """Any dataset's unusable tag file, folder, checkpoint or lock stops `tags` before the embedder loads."""
     out, folder = tmp_path / "tags", tmp_path / "tags" / "goodreads_x"
     argv = ["tags", "--data", root, "--linked", fakes.linked_dir(root), "--out", out]
     folder.mkdir(parents=True)
@@ -233,8 +224,7 @@ def test_collect_marks_selections_by_another_metric_or_partial(root, tmp_path, c
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
 def test_select_refuses_a_named_pipe_at_selected_json_without_blocking(root, tmp_path, capsys):
-    """Reading the earlier selection from a pipe would wait for a writer forever (bounded here by an alarm): `tune
-    select` refuses it at once, before the fit."""
+    """Reading a pipe would wait for a writer forever: refused at once, before the fit."""
     common = ["--data", root, "--method", "popularity", "--out", tmp_path / "study", "--dataset", "amazon_x"]
     assert textprefbench(capsys, "tune", "fit", "--all", *common)[0] == 0
     pipe = tmp_path / "study" / "popularity" / "amazon_x" / "selected.json"
@@ -245,120 +235,139 @@ def test_select_refuses_a_named_pipe_at_selected_json_without_blocking(root, tmp
     assert not list((tmp_path / "study" / "popularity" / "amazon_x").glob("test*"))
 
 
-def test_tags_go_only_to_private_folders(root, tmp_path, capsys, fake_embedder):
-    """Tags of own profiles may quote private text: in a clone of the repository, an --out that git does not ignore
-    is refused before the embedder loads, and by `tags.derive`; new folders are 0700."""
+TAGS = ["tags", "--data", "{root}", "--linked", "{linked}", "--profiles", "{profiles}", "--dataset", "amazon_x",
+        "--out"]
+TUNE = ["--data", "{root}", "--method", "popularity", "--dataset", "amazon_x", "--out", "{out}"]
+BASELINES = ["baselines", "popularity", "--data", "{root}", "--linked", "{linked}", "--dataset", "amazon_x"]
+IN_LINKED = "is inside the link output {linked}: write it elsewhere"
+LINK = {"tags": "amazon_x", "tune": "popularity/amazon_x", "baselines": "popularity"}  # where the link out of --out is
+GIT = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+REFUSED = [  # (argv, where the output goes, message)
+    *[(TAGS + ["{out}"], where, message) for where, message in (
+        ("clone", "not ignored by git"), ("link", "leads out of"), ("download", "choose a folder outside it"),
+        ("link output", "choose a folder outside it"))],
+    *[(["tune", *step, *TUNE], where, message)
+      for step in (["grid", "--save-predictions"], ["fit", "--all", "--save-predictions"])
+      for where, message in (("clone", "not ignored by git"), ("link", "leads out of"))],
+    (["tune", "select", *TUNE], "clone", "not ignored by git"),
+    (["tune", "fit", "--all", *TUNE], "download", "inside the benchmark download"),
+    (BASELINES + ["--export", "{out}"], "clone", "not ignored by git"),
+    (BASELINES + ["--export", "{out}"], "link", "leads out of"),
+    (BASELINES + ["--export", "{out}"], "download", "is inside the benchmark download"),
+    (BASELINES + ["--export", "{out}"], "link output", "--export {out} " + IN_LINKED),
+    (BASELINES + ["--save", "{out}.json"], "download", "is inside the benchmark download"),
+    (BASELINES + ["--save", "{out}.json"], "link output", "--save {out}.json " + IN_LINKED),
+]
+
+
+def destination(where, tmp_path, root, link):
+    """--out in a clone where git does not ignore, behind a `link` out of it, in the download or the link output."""
+    if where in ("download", "link output"):
+        return (root if where == "download" else fakes.linked_dir(root)) / "x"
     clone = fakes.make_clone(tmp_path / "clone", ["/runs/"])
-    linked = fakes.linked_dir(root)
-    profiles = fakes.write_own_profiles(Benchmark(root), tmp_path / "profiles")
-    argv = ["tags", "--data", root, "--linked", linked, "--profiles", profiles, "--dataset", "amazon_x"]
-    code, _, err = textprefbench(capsys, *argv, "--out", clone / "T")
-    assert code == 2 and "not ignored by git" in err and fake_embedder == [] and not (clone / "T").exists()
-    embedder = tags.Embedder(fakes.FakeEmbedder(), "fake/embedder", "r1", "c" * 40)
-    for out, message in ((clone / "T", "not ignored by git"), (root / "T", "inside the benchmark download"),
-                         (linked / "T", "inside the link output")):
-        with pytest.raises(InputError, match=message):
-            tags.derive(Benchmark(root, linked=linked), "amazon_x", out, embedder, profiles=ProfileSet(profiles))
-        assert not out.exists()
+    if where == "clone":
+        return clone / "out"
     (clone / "visible").mkdir()
-    (clone / "runs" / "L").mkdir(parents=True)
-    (clone / "runs" / "L" / "amazon_x").symlink_to(clone / "visible", target_is_directory=True)
-    code, _, err = textprefbench(capsys, *argv, "--out", clone / "runs" / "L")
-    assert code == 2 and "leads out of" in err and fake_embedder == [] and os.listdir(clone / "visible") == [], err
-    code, _, err = textprefbench(capsys, *argv, "--out", clone / "runs" / "T")
+    (clone / "runs" / "L" / link).parent.mkdir(parents=True)
+    (clone / "runs" / "L" / link).symlink_to(clone / "visible", target_is_directory=True)
+    return clone / "runs" / "L"
+
+
+def tree(folder):
+    """Every path under `folder` (links not followed), with the size of each file."""
+    return {path: path.lstat().st_size if path.is_file() else None for path in folder.rglob("*")}
+
+
+@pytest.mark.parametrize("argv, where, message", [
+    pytest.param(*row, marks=[GIT] if row[1] in ("clone", "link") else [],
+                 id=f"{' '.join(arg for arg in row[0][:2] if arg[0] not in '-{')} {row[0][-2]} {row[1]}")
+    for row in REFUSED])
+def test_outputs_are_refused_before_any_work(root, tmp_path, capsys, monkeypatch, fake_embedder, argv, where,
+                                             message):
+    """Outputs naming users or quoting private text: refused before the embedder loads or a config is scored."""
+    monkeypatch.setattr(tune, "score", lambda *args, **kwargs: pytest.fail("scored"))
+    monkeypatch.setattr(baselines, "score", lambda *args, **kwargs: pytest.fail("scored"))
+    values = {"root": root, "linked": fakes.linked_dir(root),
+              "profiles": fakes.write_own_profiles(Benchmark(root), tmp_path / "profiles"),
+              "out": destination(where, tmp_path, root, LINK[argv[0]])}
+    before = tree(tmp_path)
+    code, out, err = textprefbench(capsys, *[arg.format(**values) for arg in argv])
+    assert code == 2 and out == "" and message.format(**values) in err, err
+    assert fake_embedder == [] and tree(tmp_path) == before
+
+
+@GIT
+def test_outputs_in_a_clone_go_where_git_ignores(root, tmp_path, capsys, fake_embedder):
+    """New tag folders are 0700 and their files 0600; results without predictions name no user."""
+    clone = fakes.make_clone(tmp_path / "clone", ["/runs/"])
+    profiles = fakes.write_own_profiles(Benchmark(root), tmp_path / "profiles")
+    code, _, err = textprefbench(capsys, "tags", "--data", root, "--linked", fakes.linked_dir(root), "--profiles",
+                                 profiles, "--dataset", "amazon_x", "--out", clone / "runs" / "T")
     assert code == 0, err
     assert stat.S_IMODE((clone / "runs" / "T" / "amazon_x").stat().st_mode) == 0o700
     assert stat.S_IMODE(tags.tags_path(clone / "runs" / "T", "amazon_x", "test").stat().st_mode) == 0o600
+    code, _, err = textprefbench(capsys, "baselines", "random", "--data", root, "--export", clone / "runs" / "scores")
+    assert code == 0 and any((clone / "runs" / "scores").rglob("*.parquet")), err
+    code, _, err = textprefbench(capsys, "tune", "fit", "--all", "--data", root, "--method", "popularity",
+                                 "--dataset", "amazon_x", "--out", clone / "study")
+    assert code == 0, err
 
 
-@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
-def test_tune_predictions_go_only_to_private_folders(root, tmp_path, capsys, monkeypatch):
-    """`tune fit --save-predictions` and `tune select` write predictions (user ids): in a clone of the repository
-    only where git ignores, with no link out of --out, checked before the fit (and by `tune grid` before it prints
-    a command); `tune.fit` never writes into the benchmark."""
-    clone = fakes.make_clone(tmp_path / "clone", ["/runs/"])
-    argv = ["--data", root, "--method", "popularity", "--dataset", "amazon_x", "--out", clone / "study"]
-    for command in (["grid", "--save-predictions"], ["fit", "--all", "--save-predictions"], ["select"]):
-        code, printed, err = textprefbench(capsys, "tune", *command, *argv)
-        assert code == 2 and "not ignored by git" in err and printed == "" and not (clone / "study").exists(), err
-    code, _, err = textprefbench(capsys, "tune", "fit", "--all", *argv)
-    assert code == 0, err  # without predictions: results only
-    (clone / "visible").mkdir()
-    (clone / "runs" / "S" / "popularity").mkdir(parents=True)
-    (clone / "runs" / "S" / "popularity" / "amazon_x").symlink_to(clone / "visible", target_is_directory=True)
-    monkeypatch.setattr(tune, "score", lambda *args, **kwargs: pytest.fail("scored"))
-    for command in (["grid"], ["fit", "--all"]):
-        code, out, err = textprefbench(capsys, "tune", *command, "--save-predictions", *argv[:-1],
-                                       clone / "runs" / "S")
-        assert code == 2 and "leads out of" in err and out == "" and os.listdir(clone / "visible") == [], err
+def _result(out):
     found = tune.grid("popularity")
-    with pytest.raises(InputError, match="out .* is inside the benchmark download"):
-        tune.fit(Benchmark(root), found, found.configs()[0], "amazon_x", root / "study")
-    assert not (root / "study").exists()
+    return tune.result_path(out, found, "amazon_x", "train", found.configs()[0])
+
+
+def _read_only_out(out, fit):
+    out.mkdir()
+    return out
+
+
+def _with_results(change=None, read_only_out=False):
+    """After a fit, its predictions `change`d; returns the folder to make read-only (--out, or that of the result)."""
+    def setup(out, fit):
+        fit()
+        if change:
+            change(_result(out).with_suffix(".parquet"))
+        return out if read_only_out else _result(out).parent
+    return setup
+
+
+UNWRITABLE = "is not a folder this user can write"
 
 
 @pytest.mark.needs_file_modes
-@pytest.mark.parametrize("case", ["file", "read-only", "folder"])
-def test_tune_results_that_cannot_be_written_stop_before_scoring(root, tmp_path, capsys, monkeypatch, case):
-    """An --out that is a file, a folder this user cannot write, or a folder in place of a result JSON is refused by
-    `tune grid` and `tune fit` before a command is printed or a config scored, also without --save-predictions; the
-    results already in a read-only folder are reused."""
+@pytest.mark.parametrize("setup, predictions, code, message", [
+    pytest.param(lambda out, fit: out.touch(), False, 2, "is a file", id="out is a file"),
+    pytest.param(_read_only_out, False, 2, UNWRITABLE, id="read-only out"),
+    pytest.param(lambda out, fit: _result(out).mkdir(parents=True), False, 2, "is a folder", id="a folder at a result"),
+    pytest.param(_with_results(read_only_out=True), False, 0, "", id="read-only results, reused"),
+    pytest.param(_with_results(), True, 0, "", id="intact predictions, reused"),
+    pytest.param(_with_results(lambda path: path.write_bytes(b"not the recorded file")), True, 2, UNWRITABLE,
+                 id="damaged predictions"),
+    pytest.param(_with_results(lambda path: path.unlink()), True, 2, UNWRITABLE, id="missing predictions")])
+def test_tune_outputs_that_cannot_be_written_stop_before_scoring(root, tmp_path, capsys, monkeypatch, setup,
+                                                                 predictions, code, message):
+    """Refused before a command is printed or a config scored; results already there are reused."""
     out = tmp_path / "study"
     argv = ["--data", root, "--method", "popularity", "--dataset", "amazon_x", "--out", out]
-    message = {"file": "is a file", "read-only": "is not a folder this user can write", "folder": "is a folder"}[case]
-    if case == "file":
-        out.touch()
-    elif case == "read-only":
-        out.mkdir(mode=0o555)
-    else:
-        found = tune.grid("popularity")
-        tune.result_path(out, found, "amazon_x", "train", found.configs()[0]).mkdir(parents=True)
-    try:
-        with monkeypatch.context() as patch:
-            patch.setattr(tune, "score", lambda *args, **kwargs: pytest.fail("scored"))
-            for command in (["grid"], ["fit", "--all"]):
-                code, printed, err = textprefbench(capsys, "tune", *command, *argv)
-                assert code == 2 and printed == "" and message in err, err
-        if case == "read-only":
-            out.chmod(0o700)
-            assert textprefbench(capsys, "tune", "fit", "--all", *argv)[0] == 0
-            out.chmod(0o555)
-            monkeypatch.setattr(tune, "score", lambda *args, **kwargs: pytest.fail("scored again"))
-            for command in (["grid"], ["fit", "--all"]):
-                code, printed, err = textprefbench(capsys, "tune", *command, *argv)
-                assert code == 0 and "popularity" in printed, err
-    finally:
-        if out.is_dir():
-            out.chmod(0o700)
+    argv += ["--save-predictions"] if predictions else []
 
+    def fit():
+        assert textprefbench(capsys, "tune", "fit", "--all", *argv)[0] == 0
 
-@pytest.mark.needs_file_modes
-@pytest.mark.parametrize("case", ["intact", "damaged", "missing"])
-def test_tune_predictions_to_replace_in_a_read_only_folder_stop_before_scoring(root, tmp_path, capsys, monkeypatch,
-                                                                               case):
-    """With --save-predictions, a result whose predictions file is intact is reused in a folder this user cannot
-    write; one whose predictions are damaged (another digest) or missing would be written again, so `tune grid` and
-    `tune fit` refuse it before a command is printed or a config scored."""
-    out = tmp_path / "study"
-    argv = ["--data", root, "--method", "popularity", "--dataset", "amazon_x", "--out", out, "--save-predictions"]
-    assert textprefbench(capsys, "tune", "fit", "--all", *argv)[0] == 0
-    found = tune.grid("popularity")
-    predictions = tune.result_path(out, found, "amazon_x", "train", found.configs()[0]).with_suffix(".parquet")
-    if case == "damaged":
-        predictions.write_bytes(b"not the recorded file")
-    elif case == "missing":
-        predictions.unlink()
+    read_only = setup(out, fit) or tmp_path / "none"
     monkeypatch.setattr(tune, "score", lambda *args, **kwargs: pytest.fail("scored"))
-    predictions.parent.chmod(0o555)
+    if read_only.is_dir():
+        read_only.chmod(0o555)
     try:
         for command in (["grid"], ["fit", "--all"]):
-            code, printed, err = textprefbench(capsys, "tune", *command, *argv)
-            if case == "intact":
-                assert code == 0 and "popularity" in printed, err
-            else:
-                assert code == 2 and printed == "" and "is not a folder this user can write" in err, err
+            found, printed, err = textprefbench(capsys, "tune", *command, *argv)
+            assert found == code and message in err, err
+            assert printed == "" if code else "popularity" in printed
     finally:
-        predictions.parent.chmod(0o700)
+        if read_only.is_dir():
+            read_only.chmod(0o700)
 
 
 def test_grid_checks_profiles_and_tags_before_printing(root, tmp_path, capsys, fake_embedder):
@@ -386,8 +395,7 @@ def test_grid_checks_profiles_and_tags_before_printing(root, tmp_path, capsys, f
 
 
 def test_train_tuning_needs_the_train_tags_only(root, tmp_path, capsys, fake_embedder):
-    """`tags --split train` is enough for `tune grid` and `tune fit`, which fit on train; `tune select`, which fits
-    on test, asks for the test tags."""
+    """`tune grid` and `tune fit` fit on train; `tune select` fits on test and asks for its tags."""
     linked, bench = fakes.linked_dir(root), Benchmark(root)
     own = fakes.write_own_profiles(bench, tmp_path / "own")
     assert textprefbench(capsys, "tags", "--data", root, "--linked", linked, "--profiles", own, "--out",
@@ -431,30 +439,6 @@ def test_collect_names_the_users_of_a_sampled_run():
     assert "users" not in study._table([row("cf-120", 500, 0.5)], ["amazon_x"])
 
 
-def test_tune_refusals(root, tmp_path, capsys, small_grids):
-    profiles = fakes.write_own_profiles(Benchmark(root), tmp_path / "profiles")
-    code, _, err = textprefbench(capsys, "tune", "grid", "--data", root, "--profiles", profiles, "--out",
-                                 tmp_path / "o", "--method", "mlp")
-    assert code == 2 and "needs own item tags" in err
-    # cf grids train on the pool of a link output: refused before any command is printed
-    for methods in ([], ["--method", "popularity", "--method", "cf_default"]):
-        code, out, err = textprefbench(capsys, "tune", "grid", "--data", root, "--out", tmp_path / "o", "--parts",
-                                       "2", *methods)
-        assert code == 2 and out == "" and "link rebuild amazon_x --raw RAW --out DIR`" in err and "--linked DIR" in err
-    code, out, _ = textprefbench(capsys, "tune", "grid", "--data", root, "--out", tmp_path / "o", "--method",
-                                 "popularity")
-    assert code == 0 and out.count("--method popularity") == 2
-    partial = tmp_path / "partial"
-    shutil.copytree(fakes.linked_dir(root), partial)
-    (partial / datasets.table_path("amazon_x", "interactions", "pool")).unlink()  # a link output without the pool
-    code, out, err = textprefbench(capsys, "tune", "grid", "--data", root, "--linked", partial, "--out",
-                                   tmp_path / "o", "--method", "cf")
-    assert code == 2 and out == "" and f"has no {datasets.table_path('amazon_x', 'interactions', 'pool')}" in err
-    code, _, err = textprefbench(capsys, "tune", "fit", "--data", root, "--out", root / "o", "--method",
-                                 "popularity", "--all")
-    assert code == 2 and "inside the benchmark download" in err
-
-
 @pytest.mark.needs_file_modes
 # 0o444 lists but cannot be searched (Path.is_dir is False on 3.14), 0o111 is searched but not listed (Path.glob skips)
 @pytest.mark.parametrize("hide, mode", [
@@ -462,19 +446,12 @@ def test_tune_refusals(root, tmp_path, capsys, small_grids):
     ("run/amazon_x", 0), ("run/amazon_x", 0o444), ("run/amazon_x/test", 0), ("run/amazon_x/test", 0o111),
     ("shards/amazon_x", 0), ("shards/amazon_x/test", 0)])
 def test_collect_stops_on_a_folder_it_cannot_read(root, tmp_path, capsys, mode, hide):
-    """A selection or a --runs folder that cannot be read stops the collection (exit 74) before --save is
-    written: a study without its rows would look complete, and a run not started. So does `evaluate` of the run,
-    also of one found by its shard folders only (no run-<split>.json), which is no folder of predictions, also with
-    a CSV file not named after a dataset at its top."""
-    from textprefbench import cli
-
+    """Exit 74 before --save: a study without its rows would look complete, a run not started."""
     study, path = tmp_path / "study", tmp_path / "study.json"
     run = tmp_path / ("shards" if hide.startswith("shards") else "run")
     for method in ("popularity", "tag_overlap"):
-        for step in (["fit", "--all"], ["select"]):
-            assert textprefbench(capsys, "tune", *step, "--data", root, "--method", method, "--out", study)[0] == 0
-    assert cli.main(["run", "--data", str(root), "--backend", "stub", "--out", str(run), "--max-users", "3",
-                     "--dataset", "amazon_x"]) == 0
+        fit_and_select(capsys, root, study, method)
+    stub_run(capsys, root, run)
     if run.name == "shards":
         (run / "run-test.json").unlink()
         (run / "notes.csv").write_text("a,b\n")
@@ -493,17 +470,10 @@ def test_collect_stops_on_a_folder_it_cannot_read(root, tmp_path, capsys, mode, 
 
 @pytest.mark.needs_file_modes
 def test_a_folder_that_holds_no_dataset_is_not_read(root, tmp_path, capsys):
-    """A folder of a run or of predictions files that is named after no dataset (logs, say) holds nothing they
-    read: one that cannot be read does not stop `evaluate` or `tune collect`. Nor do files named like a shard folder
-    (a log of it, say), or the shard of another split, which `evaluate` without outputs never lists, nor any folder
-    in a folder of predictions files, also one named after a dataset or a split: that folder is not a run."""
-    from textprefbench import cli
-
+    """Folders and files `evaluate` and `collect` never read (logs, other splits) do not stop them."""
     study, run, preds = tmp_path / "study", tmp_path / "run", tmp_path / "preds"
-    for step in (["fit", "--all", "--save-predictions"], ["select"]):
-        assert textprefbench(capsys, "tune", *step, "--data", root, "--method", "popularity", "--out", study)[0] == 0
-    assert cli.main(["run", "--data", str(root), "--backend", "stub", "--out", str(run), "--max-users", "3",
-                     "--dataset", "amazon_x"]) == 0
+    fit_and_select(capsys, root, study, "popularity", "--save-predictions")
+    stub_run(capsys, root, run)
     preds.mkdir()
     shutil.copy(next((study / "popularity" / "amazon_x" / "train").glob("*.parquet")), preds / "amazon_x.parquet")
     for name in ("part-0-of-1.log", "part-0-of-1.tar.gz", "part-1-of-x"):
@@ -527,14 +497,9 @@ def test_a_folder_that_holds_no_dataset_is_not_read(root, tmp_path, capsys):
 
 
 def test_collect_says_when_only_the_runs_were_found(root, tmp_path, capsys):
-    """A --out without selections (such as a wrong folder) next to --runs: the text rows are printed and saved,
-    with a notice that nothing was selected."""
-    from textprefbench import cli
-
+    """A --out without selections (a wrong folder, say) is named, not silently empty."""
     run = tmp_path / "run"
-    assert cli.main(["run", "--data", str(root), "--backend", "stub", "--out", str(run), "--max-users", "3",
-                     "--dataset", "amazon_x"]) == 0
-    capsys.readouterr()
+    stub_run(capsys, root, run)
     code, out, err = textprefbench(capsys, "tune", "collect", "--data", root, "--out", tmp_path / "wrong", "--runs",
                                    f"text_stub={run}")
     assert code == 0 and "| text_stub |" in out
@@ -543,6 +508,12 @@ def test_collect_says_when_only_the_runs_were_found(root, tmp_path, capsys):
 
 
 @pytest.mark.parametrize("argv, code, message", [
+    (["grid", "--profiles", "{profiles}", "--method", "mlp"], 2, "needs own item tags"),
+    *[(["grid", "--parts", "2", *methods], 2, ("link rebuild amazon_x --raw RAW --out DIR`", "--linked DIR"))
+      for methods in ([], ["--method", "popularity", "--method", "cf_default"])],  # cf grids read the link's pool
+    (["grid", "--method", "popularity"], 0, ""),
+    (["grid", "--linked", "{partial}", "--method", "cf"], 2,
+     f"has no {datasets.table_path('amazon_x', 'interactions', 'pool')}"),
     (["fit", "--method", "popularity", "--all", "--threads", "-1"], 2, "integer >= 0"),
     (["select", "--method", "popularity", "--threads", "-1"], 2, "integer >= 0"),
     (["fit", "--method", "cf", "--all"], 2, "link rebuild"),  # cf reads the pool of a link output
@@ -553,13 +524,17 @@ def test_collect_says_when_only_the_runs_were_found(root, tmp_path, capsys):
     (["fit", "--method", "popularity", "--all", "--allow-missing-profiles"], 2, "is for own profiles"),
 ])
 def test_tune_step_refusals(root, tmp_path, capsys, small_grids, argv, code, message):
-    found, _, err = textprefbench(capsys, "tune", argv[0], "--data", root, "--out", tmp_path / "o", *argv[1:])
-    assert found == code and message in err, err
+    partial = shutil.copytree(fakes.linked_dir(root), tmp_path / "partial")  # a link output without the pool
+    (partial / datasets.table_path("amazon_x", "interactions", "pool")).unlink()
+    values = {"profiles": fakes.write_own_profiles(Benchmark(root), tmp_path / "profiles"), "partial": partial}
+    found, out, err = textprefbench(capsys, "tune", argv[0], "--data", root, "--out", tmp_path / "o",
+                                    *[arg.format(**values) for arg in argv[1:]])
+    assert found == code and all(part in err for part in ((message,) if isinstance(message, str) else message)), err
+    assert out == "" or code == 0
 
 
 def test_select_with_default_caps_after_a_fit_with_the_default_cap(root, tmp_path, capsys, baselines_extra):
-    """`tune fit` fits one cap (1000000 by default), `tune select` defaults to both Table 1 caps: a cap without train
-    results is skipped with a note while another cap has some; with none, the error names --max-interactions."""
+    """`tune select` defaults to both caps: one without train results is skipped, none at all is an error."""
     inputs = ["--data", root, "--linked", fakes.linked_dir(root), "--out", tmp_path / "study", "--dataset",
               "amazon_x", "--method", "cf_default"]
     code, _, err = textprefbench(capsys, "tune", "select", *inputs)

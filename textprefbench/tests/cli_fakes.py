@@ -34,3 +34,17 @@ def write_profiler_inputs(root: Path, dataset: str, split: str, texts: list[str]
     frame["profiler_input"] = texts
     frame.to_parquet(path, index=False)
     fakes.reference_link_output(root)
+
+
+def stub_run(capsys, root: Path, out: Path, users: int = 3, dataset: str | None = "amazon_x") -> None:
+    """A run of the stub backend over `users` users of `dataset` (None: every dataset) into `out`."""
+    code, _, err = textprefbench(capsys, "run", "--data", root, "--backend", "stub", "--out", out, "--max-users",
+                                 users, *(["--dataset", dataset] if dataset else []))
+    assert code == 0, err
+
+
+def fit_and_select(capsys, root: Path, out: Path, method: str, *fit_flags) -> None:
+    """`tune fit --all` then `tune select` of `method` into `out`."""
+    for step in (["fit", "--all", *fit_flags], ["select"]):
+        code, _, err = textprefbench(capsys, "tune", *step, "--data", root, "--method", method, "--out", out)
+        assert code == 0, err
