@@ -351,7 +351,7 @@ def _render_line(stats: dict[str, Any]) -> str:
 
     cf = stats.get("cf_train_test")
     if cf:
-        estimate = " (estimate: with the users step 1.1 filtered out)" if stats.get("cf_train_test_estimated") else ""
+        estimate = " (estimate: may include users removed at step 1.1)" if stats.get("cf_train_test_estimated") else ""
         parts.append(f"CF train interactions {_fmt_int(cf)}{estimate}")
 
     n_pos = stats.get("suptab_n_positive")
