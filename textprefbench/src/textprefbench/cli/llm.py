@@ -331,11 +331,8 @@ def evaluate(args: argparse.Namespace) -> int | None:
 
 
 def _check_outputs(args: argparse.Namespace, run: bool, exported: Sequence[str] = ()) -> None:
-    """InputError if an output of `evaluate` (--save, --per-user, --export) would overwrite what it reads or another
-    output: PATH or --candidates (also through a symlink or a hard link), a place in the run folder PATH (also in a
-    folder that a link there leads to, or a file a link there leads to), a file of predictions (.parquet, .csv,
-    .csv.gz) in the folder PATH or one that a link there leads to (an atomic replace would turn the link into the
-    output), or the file --export writes for a dataset of `exported`."""
+    """InputError if an output of `evaluate` would overwrite what it reads or another output (docs/runs.md), also
+    through a link (an atomic replace would turn a link into the output); `exported`: the datasets --export writes."""
     named = (("--save", args.save), ("--per-user", args.per_user), ("--export", args.export))
     outputs = [(flag, Path(value)) for flag, value in named if value is not None and flag != "--export"]
     if args.export is not None:
@@ -358,10 +355,9 @@ def _check_outputs(args: argparse.Namespace, run: bool, exported: Sequence[str] 
 
 
 def _read_places(path: Path, run: bool) -> tuple[set[Path], set[Path]]:
-    """The folders that no output of `evaluate` may go into and the files it must not replace, resolved, as links
-    lead: for a run folder PATH, PATH and the folders of its shards (`<dataset>/<split>/part-i-of-n`,
-    `store.part_folders`) with their split and dataset folders, and the files in them; for a folder of predictions,
-    its prediction files."""
+    """The folders that no output of `evaluate` may go into and the files it must not replace, resolved: for a run
+    folder, it and the folders of its shards with their split and dataset folders, and the files in them; for a folder
+    of predictions, its prediction files."""
     from textprefbench.llm import store
 
     def real(path: Path) -> Path:
@@ -515,7 +511,7 @@ def _evaluate_candidates(args: argparse.Namespace) -> None:
 
 
 def _read_candidates(path: Path) -> pd.DataFrame:
-    """A candidates file (user_id, item_id, label): Parquet, CSV or gzipped CSV; ids as text (`metrics.read_csv`)."""
+    """A candidates file (user_id, item_id, label): Parquet, CSV or gzipped CSV; ids as text."""
     import pandas as pd
     from pyarrow import ArrowException
 

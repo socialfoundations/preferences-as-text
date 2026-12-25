@@ -188,7 +188,7 @@ def checked(settings: Settings, backend: str) -> Settings:
 
 
 def same(settings: Settings, description: dict) -> bool:
-    """Whether a run description (run.json) records `settings` (`describe`)."""
+    """Whether a run description (run.json) records `settings`."""
     described = describe(settings)
     return all(description.get(key) == described.get(key) for key in {*asdict(settings), *described} - {"engine"})
 
@@ -293,7 +293,7 @@ def _check_vllm(settings: Settings) -> None:
 def describe(settings: Settings) -> dict:
     """The settings that define a run; engine options may differ between sessions, so they are kept with those.
     Empty request sections and no prompt limit are left out, so that runs of prefs-bench and earlier profile runs
-    keep their identity. Values as run.json stores them (`_plain`)."""
+    keep their identity. Values as run.json stores them."""
     values = _plain(asdict(settings), "the settings")
     del values["engine"]
     for name in ("request", "retry_request", "max_prompt_tokens"):

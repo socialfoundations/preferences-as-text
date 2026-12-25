@@ -324,7 +324,7 @@ class ShardLock:
 
     @staticmethod
     def _gone(held: dict) -> bool:
-        """Whether the lock names a process that is gone (`fileio.holder_gone`), or this process, none of whose threads
+        """Whether the lock names a process that is gone, or this process, none of whose threads
         holds it (`_held`, checked under `_registry`): then an earlier process of this host and PID namespace with the
         same pid left it."""
         pid = held.get("pid")
