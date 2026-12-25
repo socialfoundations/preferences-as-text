@@ -943,20 +943,20 @@ def test_calls_failing_after_close_log_nothing(monkeypatch, caplog, capsys):
     backend.submit([request("late"), request("later")])
     time.sleep(0.1)
     backend.close()
-    assert backend.in_flight_after_close()
+    assert api.calls_out()
     client_log.error("from the main thread")
     bystander = threading.Thread(target=client_log.error, args=("from another thread",))  # e.g. another backend's
     bystander.start()
     bystander.join()
     no_thread = logging.LogRecord("llm_api_client.api_client", logging.ERROR, __file__, 1, "x", None, None)
     no_thread.thread = None  # logging.logThreads = False
-    assert api._QUIET.filter(no_thread)
+    assert api._silenced(no_thread)
     release.set()
     assert finished.wait(5)
     deadline = time.monotonic() + 5
-    while backend.in_flight_after_close() and time.monotonic() < deadline:
+    while api.calls_out() and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert not backend.in_flight_after_close()
+    assert not api.calls_out()
     client_records = [record.getMessage() for record in caplog.records if record.name == client_log.name]
     assert "a record before the close" not in caplog.text and client_records[0] == redaction.WITHHELD
     assert "from the main thread" in caplog.text

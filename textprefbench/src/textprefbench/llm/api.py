@@ -96,9 +96,9 @@ NATURAL_FINISH = ("stop", "end_turn", "stop_sequence", "STOP", "STOP_SEQUENCE", 
 FLAGS = {"base_url": "--base-url", "max_rpm": "--max-rpm", "max_tpm": "--max-tpm", "workers": "--workers",
          "timeout_s": "--timeout", "max_requests": "--max-requests"}
 _UNREAD = object()  # the finish reason of a response body not read, or without a list of choices
-_BODY = threading.local()  # .finish: the finish reason in the body of the response of this thread's call
 # The call this thread runs (`_recording`): .backend (None: no call), .sent (its request went out), .status (the HTTP
-# status of its last response), .refused (the stop message of a request of the call that was not sent, or None)
+# status of its last response), .refused (the stop message of a request of the call that was not sent, or None),
+# .finish (the finish reason in the body of its response, `_native_finish`)
 _CALL = threading.local()
 _SILENT = logging.Logger("textprefbench.llm.api.client")  # the client's logger: it would log errors with the prompt
 _SILENT.disabled = True
@@ -222,18 +222,11 @@ def _finish(choice, raw):
 
 
 def _after_call(details) -> None:
-    """LiteLLM's `logger_fn`, bound to every call; after the call, on its thread: keeps in `_BODY` the finish reason of
-    the response body as sent (`_native_finish`), before LiteLLM maps it, and marks the call's success as logged, so
-    that LiteLLM's logging thread neither serializes the response (pydantic may warn about it, quoting the reply,
-    whatever the warning filters are by then) nor passes it to callbacks."""
-    if not isinstance(details, dict) or details.get("log_event_type") != "post_api_call":
-        return
-    details["has_logged_sync_success"] = True
-    body = details.get("original_response")
-    try:
-        _BODY.finish = _native_finish(json.loads(body) if isinstance(body, (str, bytes)) else body)
-    except ValueError:  # not JSON: the reason is unknown
-        pass
+    """LiteLLM's `logger_fn`, bound to every call: marks the call's success as logged, so that LiteLLM's logging
+    thread neither serializes the response (pydantic may warn about it, quoting the reply, whatever the warning
+    filters are by then) nor passes it to callbacks."""
+    if isinstance(details, dict) and details.get("log_event_type") == "post_api_call":
+        details["has_logged_sync_success"] = True
 
 
 def _no_history(**unused) -> None:
@@ -256,14 +249,21 @@ def odd_fields(body: bytes) -> list[str] | None:
     LiteLLM serializes the response within the call, which pydantic warns about, quoting the value: the reply. The
     fields are those that strict validation refuses, which also names a value that lax validation converts (a number
     as a string). The values are never shown. A body that is not a JSON object is left to the client."""
+    return _odd_fields(_json(body))
+
+
+def _json(body: bytes):
+    try:
+        return json.loads(body)
+    except ValueError:
+        return None
+
+
+def _odd_fields(data) -> list[str] | None:
     import pydantic
     from openai._models import construct_type
     from openai.types.chat import ChatCompletion
 
-    try:
-        data = json.loads(body)
-    except ValueError:
-        return None
     if not isinstance(data, dict):
         return None
     try:
@@ -332,24 +332,17 @@ def _count(owner, name: str) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-class _Quiet(logging.Filter):
-    """Drops the records that a closed backend's own threads (its workers, and the client's threads running its
-    calls) log while some of its calls are still out: once a run stops (a signal, an error), their replies are
-    dropped, and LiteLLM would log each failure of those calls. Records of other threads, such as those of another
-    backend or of LiteLLM's own background threads, are kept. The `textprefbench` command does not wait for those
-    calls (`calls_out`). A filter of a logger runs on the thread that logs, which is the one checked (`record.thread`
-    is None when `logging.logThreads` is off)."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.closed: weakref.WeakSet[ChatAPIBackend] = weakref.WeakSet()
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        return not any(backend.silences(threading.get_ident()) for backend in list(self.closed))
-
-
-_QUIET = _Quiet()
 _LIVE: weakref.WeakSet[ChatAPIBackend] = weakref.WeakSet()  # every started backend
+
+
+def _silenced(record: logging.LogRecord) -> bool:
+    """The logging filter `close` adds: drops the records that a closed backend's own threads (its workers, and the
+    client's threads running its calls) log while some of its calls are still out. Once a run stops (a signal, an
+    error), their replies are dropped, and LiteLLM would log each failure of those calls. Records of other threads,
+    such as those of another backend or of LiteLLM's own background threads, are kept. A filter of a logger runs on
+    the thread that logs, which is the one checked (`record.thread` is None when `logging.logThreads` is off)."""
+    thread = threading.get_ident()
+    return not any(backend._closed and backend._in_flight and thread in backend._threads for backend in list(_LIVE))
 
 
 def _private(thread: int) -> bool:
@@ -367,8 +360,9 @@ def _count_tokens(messages, **unused) -> int:
 
 def calls_out() -> bool:
     """Whether a closed backend of this process still has calls out. The client runs each call on a thread that the
-    interpreter joins at exit, so such a call holds up the exit until it returns (up to the timeout of a call)."""
-    return any(backend.in_flight_after_close() for backend in list(_QUIET.closed))
+    interpreter joins at exit, so such a call holds up the exit until it returns (up to the timeout of a call); the
+    `textprefbench` command does not wait for them."""
+    return any(backend._closed and backend._in_flight for backend in list(_LIVE))
 
 
 class _Failure(NamedTuple):
@@ -380,6 +374,26 @@ class _Failure(NamedTuple):
 
     def __str__(self) -> str:
         return self.name if self.status is None else f"{self.name}, HTTP {self.status}"
+
+
+class _Outcome(NamedTuple):
+    """What a call gave (`_recording`), passed back through the client as the call's response: the response or None,
+    the failure or None, the finish reason in the response body (or _UNREAD), whether its request went out, and the
+    thread that ran it. Its text is constant: the client formats a call's response into a debug line."""
+
+    response: Any
+    failure: _Failure | None
+    finish: object
+    sent: bool
+    thread: int
+
+    def __repr__(self) -> str:
+        return "<call outcome>"
+
+    __str__ = __repr__
+
+
+_NOT_MADE = _Outcome(None, None, _UNREAD, False, 0)  # the client did not make the call
 
 
 def _error(error: BaseException) -> _Failure:
@@ -469,13 +483,9 @@ class ChatAPIBackend:
         self._held: list[tuple[bool, Reply]] = []  # refusals that may come from the settings: (retry kind, reply)
         # request kind (False: first attempts, True: retry_request) -> keys refused since the last reply of that kind
         self._refused: dict[bool, set[tuple[str, ...]]] = {}
-        self._errors: dict[int, _Failure] = {}  # id(messages) -> error of a call in flight
-        self._finishes: dict[int, object] = {}  # id(messages) -> finish reason in the response body (`_after_call`)
-        self._went_out: set[int] = set()  # id(messages) of the calls in flight whose request was sent
-        self._errors_lock = threading.Lock()
         # Threads that may log about this backend's calls: {thread ident: number of calls or workers it runs}
         self._threads: collections.Counter[int] = collections.Counter()
-        self._call_threads: dict[int, int] = {}  # id(messages) -> ident of the client thread running that call
+        self._threads_lock = threading.Lock()
         self._stopped: str | None = None  # why no further request is sent
         self._closed = False
 
@@ -618,9 +628,8 @@ class ChatAPIBackend:
             self._held.clear()
             self._replies.clear()
             if self._in_flight:
-                _QUIET.closed.add(self)
                 for name in redaction.REDACTED_LOGGERS:
-                    logging.getLogger(name).addFilter(_QUIET)  # added once: addFilter skips a filter already there
+                    logging.getLogger(name).addFilter(_silenced)  # added once: addFilter skips a filter already there
             idle = not self._in_flight  # else the last call back closes the HTTP client (`_work`)
             self._lock.notify_all()
         self._client = None
@@ -636,20 +645,12 @@ class ChatAPIBackend:
         if self._http is not None:
             self._http.close()
 
-    def in_flight_after_close(self) -> bool:
-        """Whether the backend is closed while some of its calls are still out."""
-        return self._closed and self._in_flight > 0
-
-    def silences(self, thread: int) -> bool:
-        """Whether a log record of `thread` is dropped: the backend is closed with calls out, and the thread is one of
-        its workers or runs one of its calls (`_Quiet`)."""
-        return self.in_flight_after_close() and thread in self._threads
-
     def _thread(self, ident: int, change: int) -> None:
-        """Count a call or worker that `ident` starts (1) or ends (-1); the caller holds `_errors_lock`."""
-        self._threads[ident] += change
-        if self._threads[ident] <= 0:
-            del self._threads[ident]
+        """Count a call or worker that `ident` starts (1) or ends (-1)."""
+        with self._threads_lock:
+            self._threads[ident] += change
+            if self._threads[ident] <= 0:
+                del self._threads[ident]
 
     # --- workers ---------------------------------------------------------------------------------------------
 
@@ -703,55 +704,46 @@ class ChatAPIBackend:
         _CALL.sent = True
 
     def _response_hook(self, response) -> None:
-        """After each response of the backend's HTTP client: refuse a redirect, whose request would go out again, and
-        a reply with fields of other types than the OpenAI client declares (`odd_fields`)."""
+        """After each response of the backend's HTTP client: keep the finish reason of its body, before LiteLLM maps
+        it, and refuse a redirect, whose request would go out again, and a reply with fields of other types than the
+        OpenAI client declares (`odd_fields`)."""
         _CALL.status = response.status_code
         if response.has_redirect_location:
             _refuse(f"the backend's HTTP client refused a redirect of the endpoint, HTTP {response.status_code}: "
                     f"check {self._hint()}; rerun to resume")
-        if response.is_success and (odd := odd_fields(response.read())) is not None:
+        if not response.is_success:
+            return
+        _CALL.finish = _native_finish(data := _json(response.read()))
+        if (odd := _odd_fields(data)) is not None:
             _refuse(f"the endpoint's reply has fields of another type than the Chat Completions format gives them"
                     f"{': ' + ', '.join(odd) if odd else ''}, which pydantic would quote in a warning when LiteLLM "
                     f"converts the reply, so it was not used: check that {self._hint()} name an endpoint that answers "
                     "in that format")
 
     def _recording(self, call):
-        """`call`, keeping by the id of the call's messages that it was made, the class and status of what it raises
-        (the client returns None for a failed call), and the finish reason of the response body (`_after_call`).
-        A call that the backend's HTTP client refused a request of (`_CALL.refused`), whatever LiteLLM made of it,
-        or that sent no request through that client (LiteLLM may have sent it some other way), fails with a stop."""
-        errors, finishes, lock = self._errors, self._finishes, self._errors_lock
-
-        def recorded(**kwargs):
-            ident = id(kwargs.get("messages"))
-            with lock:
-                errors[ident] = _Failure("no response", None, "failed")
-                if ident not in self._call_threads:  # counted until `_send` is back: the client logs after the call
-                    self._call_threads[ident] = threading.get_ident()
-                    self._thread(self._call_threads[ident], 1)
-            _BODY.finish = _UNREAD
-            _CALL.backend, _CALL.sent, _CALL.status, _CALL.refused = self, False, None, None
-            raised = failure = None
+        """`call`, returning its _Outcome instead of its response, and never raising. A call that the backend's HTTP
+        client refused a request of (`_CALL.refused`), whatever LiteLLM made of it, or that sent no request through
+        that client (LiteLLM may have sent it some other way), fails with a stop."""
+        def recorded(**kwargs) -> _Outcome:
+            thread = threading.get_ident()
+            self._thread(thread, 1)  # counted until `_send` is back: the client logs after the call
+            vars(_CALL).update(backend=self, sent=False, status=None, refused=None, finish=_UNREAD)
+            response = failure = None
             try:
                 response = call(**kwargs)
             except Exception as error:
-                raised, failure = error, _error(error)
+                failure = _error(error)
             finally:
                 _CALL.backend = None
             if (stop := _CALL.refused) is None and not _CALL.sent:
                 stop = (f"a call {'returned' if failure is None else f'failed ({failure})'} without sending its "
                         "request through the backend's HTTP client, so LiteLLM may have sent it past the checks of "
                         "that client: check --model and the request settings (--set request.*)")
-            with lock:
-                if _CALL.sent:
-                    self._went_out.add(ident)
-                if stop is not None or failure is not None:
-                    errors[ident] = failure if stop is None else _Failure(stop, None, "stop")
-                else:
-                    finishes[ident] = _BODY.finish
-            if stop is None and raised is not None:
-                raise raised
-            return None if stop is not None else response
+            if stop is not None:
+                response, failure = None, _Failure(stop, None, "stop")
+            elif response is None and failure is None:
+                failure = _Failure("no response", None, "failed")
+            return _Outcome(response, failure, _CALL.finish, _CALL.sent, thread)
 
         return recorded
 
@@ -770,20 +762,19 @@ class ChatAPIBackend:
         return f"{'' if self.base_url is None else self.flags['base_url'] + ', '}--model and ${self.key_env}"
 
     def _work(self) -> None:
-        with self._errors_lock:
-            self._thread(threading.get_ident(), 1)
+        self._thread(threading.get_ident(), 1)
         try:
             while (request := self._next()) is not None:
                 try:
-                    response, error, finish, sent = self._send(request)
+                    outcome = self._send(request)
                 except Exception as raised:  # never lose a request: a failure of this call, which may have sent it
-                    response, error, finish, sent = None, _Failure(type(raised).__name__, None, "failed"), _UNREAD, True
+                    outcome = _Outcome(None, _Failure(type(raised).__name__, None, "failed"), _UNREAD, True, 0)
                 with self._lock:
                     self._in_flight -= 1
-                    self._sent += sent
+                    self._sent += outcome.sent
                     try:
                         if not self._closed:
-                            self._settle(request, response, error, finish)
+                            self._settle(request, outcome)
                     except Exception as raised:  # neither answered nor queued: stop, so that poll cannot hang
                         self._stop(f"the api backend failed on a call ({type(raised).__name__}); rerun to resume")
                     last = self._closed and not self._in_flight
@@ -791,8 +782,7 @@ class ChatAPIBackend:
                 if last:
                     self._close_http()
         finally:
-            with self._errors_lock:
-                self._thread(threading.get_ident(), -1)
+            self._thread(threading.get_ident(), -1)
 
     def _next(self) -> Request | None:
         """The next request to send, counted in flight; waits while there is none. None once closed. --max-requests
@@ -814,39 +804,32 @@ class ChatAPIBackend:
                 self._lock.wait(wait)
         return None
 
-    def _send(self, request: Request) -> tuple[Any, _Failure | None, object, bool]:
-        """One call: (the response or None if it failed, the error the call raised or None, the finish reason in the
-        response body or _UNREAD, whether its request was sent). The client's history is emptied after each call."""
+    def _send(self, request: Request) -> _Outcome:
+        """One call through the client; the client's history is emptied after it. If the client raises, `_work`
+        counts the request as sent; a call thread it then never returns stays counted, so its records stay withheld."""
         client = self._client
         if client is None:  # closed meanwhile
-            return None, None, _UNREAD, False
-        messages = list(request.chat)  # its own list: the id that finds the call's error
-        payload = {"model": self.model, "messages": messages, **self._settings.request,
+            return _NOT_MADE
+        payload = {"model": self.model, "messages": request.chat, **self._settings.request,
                    **(self._settings.retry_request if request.attempt > 1 else {})}
         try:
-            response = client.make_requests([payload], sanitize=False)[0]
-        except Exception as raised:  # the client returns None for a failed call; anything it raises is a failure too
-            response = None
-            with self._errors_lock:
-                self._errors.setdefault(id(messages), _Failure(type(raised).__name__, None, "failed"))
+            outcome = client.make_requests([payload], sanitize=False)[0]
         finally:
             client.history.clear()  # in case the client still keeps one
-            with self._errors_lock:
-                if (thread := self._call_threads.pop(id(messages), None)) is not None:
-                    self._thread(thread, -1)
-        ident = id(messages)
-        with self._errors_lock:
-            sent = ident in self._went_out
-            self._went_out.discard(ident)
-            return response, self._errors.pop(ident, None), self._finishes.pop(ident, _UNREAD), sent
+        if not isinstance(outcome, _Outcome):  # None: the client did not make the call
+            return _NOT_MADE
+        self._thread(outcome.thread, -1)
+        return outcome
 
-    def _settle(self, request: Request, response, error, finish=_UNREAD) -> None:
+    def _settle(self, request: Request, outcome: _Outcome) -> None:
         """Keep the reply of a call, or the refusal, or send a failed request again later, or stop (the caller holds
         the lock)."""
         retry = request.attempt > 1 and bool(self._settings.retry_request)
         ident = (request.key, request.attempt)
+        response, error = outcome.response, outcome.failure
         try:
-            reply = None if response is None else to_reply(request, response, self._settings.answer_after, finish)
+            reply = None if response is None else to_reply(request, response, self._settings.answer_after,
+                                                           outcome.finish)
         except Exception as raised:  # a response object whose fields raise
             reply, response, error = None, None, _Failure(f"a response that cannot be read: {type(raised).__name__}",
                                                           None, "failed")

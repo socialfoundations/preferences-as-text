@@ -35,7 +35,7 @@ _PAYLOAD = {"model": "--model", "messages": "the benchmark's prompts",
 # Call arguments the backend binds to every call (a request field of the same name would replace them), and those
 # that send the request to another model or provider than --model (deployment_id: an Azure deployment).
 _BOUND = {"timeout": "the backend's timeout", "client": "the backend",
-          "logger_fn": "the backend, which reads the provider's finish reason with it",
+          "logger_fn": "the backend, which marks each call as logged with it",
           "api_version": "$AZURE_API_VERSION", "deployment_id": "--model", "custom_llm_provider": "--model",
           "azure": "--model"}
 # Options of LiteLLM and its clients that resend a request or send it to another model; the backend binds no retries
