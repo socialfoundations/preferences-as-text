@@ -90,7 +90,8 @@ def save_user_interactions_eval_artifacts(*, candidates: pd.DataFrame, scores: n
     Rows with a NaN score are left out of the metrics and the CSV (counted as n_invalid_eval_samples).
     `num_profile_interactions`: user_id -> number of profile interactions. `data_details` must not hold the
     counts computed here (COUNTED). `extra_eval_stats`: more top-level keys (they must not collide with the
-    standard ones, WRITTEN included). Both files are written atomically, the eval stats last."""
+    standard ones, WRITTEN included). Both files are written atomically and 0600 (`fileio.write_private`: a failed
+    write is `errors.unwritable`), the eval stats last."""
     if clash := [key for key in COUNTED if key in data_details]:
         raise InputError(f"data_details key {clash[0]!r} is computed from the scores: leave it out")
     scores = np.asarray(scores)
@@ -148,7 +149,8 @@ def save_user_interactions_eval_artifacts(*, candidates: pd.DataFrame, scores: n
     eval_stats["predictions_path"] = preds_path.as_posix()
     stats_file = results_dir / f"{results_file_prefix}_eval_stats.json"
     eval_stats["eval_stats_path"] = stats_file.as_posix()
-    fileio.write_atomic(stats_file, lambda path: path.write_text(json.dumps(eval_stats, indent=4), encoding="utf-8"))
+    fileio.write_private(stats_file, lambda path: path.write_text(json.dumps(eval_stats, indent=4), encoding="utf-8"),
+                         within=results_dir)
     logger.info("Saved evaluation stats to `%s`", stats_file.as_posix())
     print(f"Saved evaluation stats to `{stats_file.as_posix()}`")
     return eval_stats

@@ -13,6 +13,9 @@ whose answers are stored under --run-dir (a rerun resumes).
 Split `train` holds the paper's validation users. `--param KEY=VALUE` sets a model parameter (values are Python
 literals: `--param hidden_layer_sizes=[64,32]`); `--seed` is the job seed: the subsample of `--n-eval-users` and the
 default seed of the seeded models.
+
+Exit codes: 2 an input error, also a --results-dir that cannot be written; 3 stopped (a full disk or quota, an LLM
+run cut short: a rerun resumes); 74 another operating-system error, such as an I/O error.
 """
 from __future__ import annotations
 
@@ -110,6 +113,11 @@ def main(argv: list[str] | None = None) -> int:
     except TextPrefBenchError as error:
         print(f"error: {error}", file=sys.stderr)
         return 3 if isinstance(error, (Incomplete, RunStopped)) else 2  # 3: stopped, a rerun resumes
+    except OSError as error:
+        if not error.errno:
+            raise
+        print(f"error: system error: {error}; fix its cause and rerun the command", file=sys.stderr)
+        return 74  # as the textprefbench command: an operating-system error such as EIO
     finally:
         for handler in logging.getLogger().handlers[len(handlers):]:
             logging.getLogger().removeHandler(handler)

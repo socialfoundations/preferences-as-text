@@ -609,6 +609,28 @@ def test_an_io_error_of_a_dataset_write_exits_74(built, tmp_path, monkeypatch, c
     assert "system error" in err and "Traceback" not in err and not list(tmp_path.rglob("*.partial"))
 
 
+@pytest.mark.parametrize("target", ["log", "predictions", "stats"])
+@pytest.mark.parametrize("code, status", [("ENOSPC", 3), ("EACCES", 2), ("EIO", 74)])
+def test_a_failed_results_write_is_one_line(built, tmp_path, monkeypatch, capsys, target, code, status):
+    """The log, the predictions and the eval stats: a full disk stops (3), a destination that cannot be written is
+    an input error (2), any other operating-system error is 74; each is one line, and no eval stats are left."""
+    def reject(path):
+        raise OSError(getattr(errno, code), os.strerror(getattr(errno, code)), str(path))
+
+    if target == "log":
+        monkeypatch.setattr(run_eval, "setup_log_file", lambda **kwargs: reject(kwargs["file_path"]))
+    else:
+        write = eval_artifacts.fileio.write_atomic
+        suffix = "_predictions.csv" if target == "predictions" else "_eval_stats.json"
+        monkeypatch.setattr(eval_artifacts.fileio, "write_atomic", lambda path, fn: reject(path) if str(
+            path).endswith(suffix) else write(path, fn))
+    assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
+                          "--model", "random_baseline", "--results-dir", str(tmp_path / "r")]) == status
+    err = capsys.readouterr().err
+    assert [line[:7] for line in err.splitlines() if "Errno" in line] == ["error: "] and "Traceback" not in err, err
+    assert not list(tmp_path.rglob("*_eval_stats.json"))
+
+
 SIGTERMED = """
 import sys, time
 from types import ModuleType
