@@ -11,17 +11,16 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from textprefbench import fileio
+from textprefbench import baselines, fileio, metrics, tune
+from textprefbench import tags as item_tags
 from textprefbench.cli import _common, data
 from textprefbench.datasets import SPLITS
 from textprefbench.errors import InputError
+from textprefbench.llm import profiles as llm_profiles
+from textprefbench.models import tag_features
 
 if TYPE_CHECKING:
-    from textprefbench.baselines import Scored
     from textprefbench.data import Benchmark
-    from textprefbench.llm.profiles import ProfileSet
-    from textprefbench.tags import TagSet
-    from textprefbench.tune import Config, Grid
 
 
 def configure(command: str, parser: argparse.ArgumentParser) -> None:
@@ -44,8 +43,6 @@ def configure(command: str, parser: argparse.ArgumentParser) -> None:
 
 
 def _configure_tags(parser: argparse.ArgumentParser) -> None:
-    from textprefbench import tags
-
     _common.add_data(parser)
     group = parser.add_argument_group("inputs")
     group.add_argument("--linked", type=Path, metavar="DIR", required=True,
@@ -61,15 +58,16 @@ def _configure_tags(parser: argparse.ArgumentParser) -> None:
                        help="dataset to tag; repeat for several (default: all present; one GPU job each is faster)")
     group.add_argument("--split", action="append", choices=SPLITS, metavar="SPLIT",
                        help="vocabulary to match: test or train; repeat for both (default: both)")
-    group.add_argument("--k", type=_common.positive, default=tags.K, metavar="N",
-                       help=f"tags per item (default: {tags.K}, as the paper and the benchmark)")
-    group.add_argument("--embedder", default=tags.EMBEDDER, metavar="ID",
-                       help=f"sentence-transformers model, a Hugging Face id or a folder (default: {tags.EMBEDDER})")
+    group.add_argument("--k", type=_common.positive, default=item_tags.K, metavar="N",
+                       help=f"tags per item (default: {item_tags.K}, as the paper and the benchmark)")
+    group.add_argument("--embedder", default=item_tags.EMBEDDER, metavar="ID",
+                       help="sentence-transformers model, a Hugging Face id or a folder (default: "
+                            f"{item_tags.EMBEDDER})")
     group.add_argument("--embedder-revision", metavar="REV",
                        help="revision of --embedder; `none` for the latest (default: for the default embedder the "
                             "one of the benchmark's item tags, else the latest)")
-    group.add_argument("--batch-size", type=_common.positive, default=tags.BATCH_SIZE, metavar="N",
-                       help=f"items per embedding block and tags per batch (default: {tags.BATCH_SIZE})")
+    group.add_argument("--batch-size", type=_common.positive, default=item_tags.BATCH_SIZE, metavar="N",
+                       help=f"items per embedding block and tags per batch (default: {item_tags.BATCH_SIZE})")
     group.add_argument("--device", metavar="DEV", help="torch device (default: a GPU when there is one)")
     group.add_argument("--steal-lock", action="store_true",
                        help="take over a dataset folder whose lock names a job that is gone")
@@ -79,25 +77,22 @@ def _configure_tags(parser: argparse.ArgumentParser) -> None:
 def tags_command(args: argparse.Namespace) -> None:
     """Derive the item tags of each dataset; every input, and the identity of files already there, is checked
     before the embedder loads, and nothing is loaded when every split is already written."""
-    from textprefbench import tags
-    from textprefbench.llm.profiles import ProfileSet
-
     bench = data.open_benchmark(args, linked=args.linked)
-    profiles = ProfileSet(args.profiles) if args.profiles is not None else None
+    profiles = llm_profiles.ProfileSet(args.profiles) if args.profiles is not None else None
     names = data.datasets(bench, args.dataset)
     splits = list(dict.fromkeys(args.split or SPLITS))
     if args.embedder_revision is None:
-        revision = tags.DEFAULT
+        revision = item_tags.DEFAULT
     else:
         revision = None if args.embedder_revision in ("none", "") else args.embedder_revision
-    embedder = tags.describe_embedder(args.embedder, revision=revision)
-    todo = [tags.pending(bench, dataset, args.out, embedder, profiles=profiles, splits=splits, k=args.k,
-                         batch_size=args.batch_size, allow_missing=args.allow_missing_profiles)
+    embedder = item_tags.describe_embedder(args.embedder, revision=revision)
+    todo = [item_tags.pending(bench, dataset, args.out, embedder, profiles=profiles, splits=splits, k=args.k,
+                              batch_size=args.batch_size, allow_missing=args.allow_missing_profiles)
             for dataset in names]  # fails before the (long) model load
     if any(todo):
-        embedder = tags.open_embedder(args.embedder, revision=revision, device=args.device)
+        embedder = item_tags.open_embedder(args.embedder, revision=revision, device=args.device)
     for dataset, left in zip(names, todo):
-        found = [tags.tags_path(args.out, dataset, split) for split in splits] if not left else tags.derive(
+        found = [item_tags.tags_path(args.out, dataset, split) for split in splits] if not left else item_tags.derive(
             bench, dataset, args.out, embedder, profiles=profiles, splits=splits, k=args.k,
             batch_size=args.batch_size, allow_missing=args.allow_missing_profiles, steal=args.steal_lock)
         for path in found:  # a dataset with nothing left to write is not locked: its folder may be read-only
@@ -137,8 +132,6 @@ def _add_inputs(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_grid_choice(parser: argparse.ArgumentParser, *, many: bool) -> None:
-    from textprefbench import tune
-
     group = parser.add_argument_group("grid")
     if many:
         group.add_argument("--method", action="append", choices=tune.METHODS, metavar="M",
@@ -155,8 +148,6 @@ def _add_grid_choice(parser: argparse.ArgumentParser, *, many: bool) -> None:
 
 
 def _add_fit_options(group: argparse._ArgumentGroup) -> None:
-    from textprefbench import metrics
-
     group.add_argument("--threads", type=_threads, default=0, metavar="N",
                        help="threads of the cf fits (default: 0, all cores); the MLP fits on one thread")
     group.add_argument("--ties", choices=metrics.TIE_MODES, default="average",
@@ -192,8 +183,6 @@ def _configure_fit(parser: argparse.ArgumentParser) -> None:
 
 
 def _configure_select(parser: argparse.ArgumentParser) -> None:
-    from textprefbench import tune
-
     _add_inputs(parser)
     _add_grid_choice(parser, many=True)
     group = parser.add_argument_group("select")
@@ -249,8 +238,6 @@ def grid_command(args: argparse.Namespace) -> None:
 
 def fit_command(args: argparse.Namespace) -> None:
     """Fit the chosen configs of the grid on split train, per dataset."""
-    from textprefbench import tune
-
     bench, profiles, tags = _open(args)
     names = data.datasets(bench, args.dataset)
     found = tune.grid(args.method, max_interactions=args.max_interactions, seed=args.seed)
@@ -272,10 +259,8 @@ def fit_command(args: argparse.Namespace) -> None:
 
 
 def _check_results(args: argparse.Namespace, bench: Benchmark, names: Sequence[str],
-                   fits: Sequence[tuple[Grid, Sequence[Config]]]) -> None:
+                   fits: Sequence[tuple[tune.Grid, Sequence[tune.Config]]]) -> None:
     """`tune.check_out` of every train result of `fits` on the datasets `names`, before the first fit."""
-    from textprefbench import tune
-
     tune.check_out(bench, args.out, [tune.result_path(args.out, found, dataset, "train", config)
                                      for found, configs in fits for dataset in names for config in configs],
                    save_predictions=args.save_predictions, flag="--out")
@@ -283,8 +268,6 @@ def _check_results(args: argparse.Namespace, bench: Benchmark, names: Sequence[s
 
 def select_command(args: argparse.Namespace) -> None:
     """Select per dataset and grid; print the chosen config and its train and test means."""
-    from textprefbench import tune
-
     bench, profiles, tags = _open(args)
     fileio.check_private(args.out)  # the test predictions name users
     names = data.datasets(bench, args.dataset)
@@ -317,16 +300,12 @@ def select_command(args: argparse.Namespace) -> None:
 
 def _fitted(out: Path, grid, dataset: str) -> bool:
     """Whether some config of `grid` has a train result on `dataset` under `out`."""
-    from textprefbench import tune
-
     return any(tune.result_path(out, grid, dataset, "train", config).is_file() for config in grid.configs())
 
 
 def _other_cap_only(grid, dataset: str, grids: list, fitted: dict) -> bool:
     """Whether `grid`, a cf grid of one cap, has no train result on `dataset` while a grid of the same method and
     another cap has: `tune fit` fits one cap (1000000 by default), `tune select` defaults to both."""
-    from textprefbench import tune
-
     return (grid.method in tune.CF_METHODS and not fitted[grid.name, dataset]
             and any(other.method == grid.method and fitted[other.name, dataset] for other in grids))
 
@@ -334,8 +313,6 @@ def _other_cap_only(grid, dataset: str, grids: list, fitted: dict) -> bool:
 def _earlier_selection(path: Path) -> dict | None:
     """The `tune.selection` of an existing selected.json; None if there is none (or it is not one). InputError if
     it is no file (a named pipe, say), before the fit."""
-    from textprefbench import tune
-
     try:
         return tune.selection(fileio.read_json(path, "choose another --out"))
     except (KeyError, TypeError):
@@ -349,8 +326,6 @@ def _ranked(found: dict) -> str:
 
 def collect_command(args: argparse.Namespace) -> int | None:
     """Print the study table and write --save."""
-    from textprefbench import baselines, tune
-
     runs = _common.runs(args.runs)
     bench = data.open_benchmark(args, linked=args.linked)
     if args.save is not None:
@@ -367,18 +342,16 @@ def collect_command(args: argparse.Namespace) -> int | None:
     return None
 
 
-def _table(rows: list[Scored], names: list[str]) -> str:
+def _table(rows: list[baselines.Scored], names: list[str]) -> str:
     """One Markdown table per metric: rows by datasets, test means with the train means in brackets; a cell of a
     selection by another metric than the paper's, or among part of the grid (`--partial`), says so in square
     brackets, and a mean over fewer users than the most of its column (a text run made with --max-users) names its
     number of users."""
-    from textprefbench import tune
-
-    def note(row: Scored) -> str:
+    def note(row: baselines.Scored) -> str:
         chosen = row.settings.get("selection")
         return tune.describe_selection(chosen) if isinstance(chosen, dict) else ""
 
-    def cell(row: Scored, metric: str) -> str:
+    def cell(row: baselines.Scored, metric: str) -> str:
         train = row.settings.get("train")
         text = f"{row.result[metric]['mean']:.4f}"
         text += f" ({train[metric]['mean']:.4f})" if isinstance(train, dict) and metric in train else ""
@@ -399,29 +372,23 @@ def _table(rows: list[Scored], names: list[str]) -> str:
 # --- helpers ---------------------------------------------------------------------------------------------------
 
 
-def _open(args: argparse.Namespace) -> tuple[Benchmark, ProfileSet | None, TagSet | None]:
-    from textprefbench.llm.profiles import ProfileSet
-    from textprefbench.tags import TagSet
-
+def _open(args: argparse.Namespace) -> tuple[Benchmark, llm_profiles.ProfileSet | None, item_tags.TagSet | None]:
     bench = data.open_benchmark(args, linked=args.linked)
     data.outside(bench, args.out, "--out")
-    profiles = ProfileSet(args.profiles) if args.profiles is not None else None
-    tags = TagSet(args.tags) if args.tags is not None else None
+    profiles = llm_profiles.ProfileSet(args.profiles) if args.profiles is not None else None
+    tags = item_tags.TagSet(args.tags) if args.tags is not None else None
     if args.allow_missing_profiles and profiles is None:
         raise InputError("--allow-missing-profiles is for own profiles: pass --profiles DIR, or leave it out")
     return bench, profiles, tags
 
 
-def _check_method_inputs(bench: Benchmark, names: list[str], method: str, profiles: ProfileSet | None,
-                         tags: TagSet | None, allow_missing: bool = False, splits: Sequence[str] = SPLITS) -> None:
+def _check_method_inputs(bench: Benchmark, names: list[str], method: str,
+                         profiles: llm_profiles.ProfileSet | None, tags: item_tags.TagSet | None,
+                         allow_missing: bool = False, splits: Sequence[str] = SPLITS) -> None:
     """Refuse a method whose inputs are missing or do not belong together, before any command or fit: for the tag
     methods, own profiles that miss users and item tags of other profiles, in `splits` (train for `tune grid` and
     `tune fit`, so that train tuning can start before the test profiles exist; both for `tune select`, which fits
     on test); for cf, the pool interactions (not read)."""
-    from textprefbench import tune
-    from textprefbench.llm.profiles import check_users
-    from textprefbench.models.tag_features import check_item_tags
-
     if method in ("mlp", "tag_overlap"):
         if profiles is not None and tags is None:
             raise InputError(f"{method} with own profiles needs own item tags from them: run `textprefbench tags "
@@ -429,8 +396,8 @@ def _check_method_inputs(bench: Benchmark, names: list[str], method: str, profil
         for dataset in names:
             for split in splits:
                 if profiles is not None:
-                    check_users(profiles, bench, dataset, split, allow_missing=allow_missing)
-                check_item_tags(bench, dataset, split, profiles=profiles, tags=tags)
+                    llm_profiles.check_users(profiles, bench, dataset, split, allow_missing=allow_missing)
+                tag_features.check_item_tags(bench, dataset, split, profiles=profiles, tags=tags)
     if method not in tune.CF_METHODS:
         return
     for dataset in names:
@@ -439,16 +406,12 @@ def _check_method_inputs(bench: Benchmark, names: list[str], method: str, profil
 
 
 def _grids(args: argparse.Namespace) -> list:
-    from textprefbench import tune
-
     caps = args.max_interactions or list(tune.TABLE1_CAPS)
     return tune.grids(args.method or tune.METHODS, caps=list(dict.fromkeys(caps)), seed=args.seed)
 
 
 def _fit_argv(args: argparse.Namespace, bench: Benchmark, dataset: str, found) -> list[str]:
     """The `textprefbench tune fit` arguments of one dataset and grid, with absolute paths."""
-    from textprefbench import tune
-
     argv = ["textprefbench", "tune", "fit", "--data", str(bench.root)]
     if args.revision is not None:  # its commit: the folder's, which also holds offline and after a branch moves
         argv += ["--revision", bench.revision or args.revision]

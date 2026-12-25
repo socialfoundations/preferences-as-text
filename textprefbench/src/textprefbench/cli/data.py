@@ -9,15 +9,16 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
 
+from textprefbench import datasets as layout
+from textprefbench import hub
 from textprefbench.cli import _common
+from textprefbench.data import Benchmark
 from textprefbench.errors import InputError
-
-if TYPE_CHECKING:
-    from textprefbench.data import Benchmark
-    from textprefbench.llm.backends import Chat
-    from textprefbench.llm.tasks import Task
+from textprefbench.link import tables as link_tables
+from textprefbench.llm import backends, profiles, tasks
+from textprefbench.llm import settings as llm_settings
+from textprefbench.text import prompts
 
 PARTS = ("core", "baselines", "linking")  # the parts of `download --include`, in hub.PARTS order
 TYPO_CUTOFF = 0.9  # `preview --template` takes a name this close to a benchmark dataset's for a typo
@@ -68,8 +69,6 @@ def offline(args: argparse.Namespace) -> bool | None:
 
 def refuse_offline(args: argparse.Namespace, needs: str) -> None:
     """InputError if --offline or $HF_HUB_OFFLINE is set: the command `needs` the network."""
-    from textprefbench import hub
-
     if args.offline:
         raise InputError(f"{needs} over the network: leave out --offline")
     if hub.is_offline():
@@ -78,8 +77,6 @@ def refuse_offline(args: argparse.Namespace, needs: str) -> None:
 
 def open_benchmark(args: argparse.Namespace, *, linked: Path | None = None) -> Benchmark:
     """The benchmark of the data options (--data, --revision, --offline), with the link output `linked`."""
-    from textprefbench.data import Benchmark
-
     return Benchmark.open(args.data, revision=args.revision, linked=linked, offline=offline(args))
 
 
@@ -105,13 +102,11 @@ def datasets(bench: Benchmark, names: Sequence[str] | None) -> list[str]:
 def outside(bench: Benchmark, path: Path, flag: str, *, linked: Path | None = None) -> Path:
     """`path`, after `link.tables.check_outside` (`linked`: the link output, default `bench.linked`). Outputs with
     private text are checked by `link.tables.check_locations`."""
-    from textprefbench.link.tables import check_outside
-
-    check_outside(bench, path, flag, "write it elsewhere", linked=linked, holds=True)
+    link_tables.check_outside(bench, path, flag, "write it elsewhere", linked=linked, holds=True)
     return Path(path)
 
 
-def show_chat(title: str, chat: Chat) -> None:
+def show_chat(title: str, chat: backends.Chat) -> None:
     """Print a chat as prefs-bench's preview did: a title line, then each message under its role."""
     print(f"===== {title}\n")
     for message in chat:
@@ -123,8 +118,6 @@ def show_chat(title: str, chat: Chat) -> None:
 
 def download(args: argparse.Namespace) -> None:
     """Fetch and check the parts; print the folder, the commit and the size of each part."""
-    from textprefbench import hub
-
     include = args.include or ["core"]
     root = hub.download(revision=args.revision, local_dir=args.local_dir, include=include,
                         offline=hub.is_offline(offline(args)))
@@ -155,13 +148,11 @@ def preview(args: argparse.Namespace) -> None:
     if args.template:
         _templates(args)
         return
-    from textprefbench.llm import profiles, tasks
-
     bench = open_benchmark(args, linked=args.linked)
     own = profiles.ProfileSet(args.profiles) if args.profiles is not None else None
     limit, count, note = _profiler_tokens(args) if args.profiler else (0, None, "")
     for dataset in datasets(bench, args.dataset):
-        task: Task
+        task: tasks.Task
         if args.profiler:
             task = profiles.profile_task(bench, dataset, args.split, max_users=args.max_users, shard=(0, 1),
                                          max_prompt_tokens=limit, count=count)
@@ -181,27 +172,22 @@ def preview(args: argparse.Namespace) -> None:
 def _profiler_tokens(args: argparse.Namespace) -> tuple[int, Callable[..., int], str]:
     """(max_prompt_tokens of `profile`'s settings, its token count, a note for the title): the model's tokenizer
     for vllm with --model (a Hugging Face one), else the byte estimate of the api and stub backends."""
-    from textprefbench.llm import settings as llm_settings
-    from textprefbench.llm.backends import estimate_tokens
-
     settings = llm_settings.load(args.model or "", args.backend, args.settings, args.overrides,
                                  task=llm_settings.PROFILE)
     limit, note = settings.max_prompt_tokens, ", tokens estimated as UTF-8 bytes / 4.4"
     if args.backend != "vllm" or args.model is None:
-        return limit, estimate_tokens, note
+        return limit, backends.estimate_tokens, note
     from textprefbench.llm.vllm import chat_tokens, open_tokenizer
 
     if (tokenizer := open_tokenizer(args.model, settings, args.trust_remote_code)) is None:
-        return limit, estimate_tokens, (f"{note}: engine.tokenizer_mode {settings.engine['tokenizer_mode']} loads "
-                                        "its tokenizer only in the engine")
+        return limit, backends.estimate_tokens, (f"{note}: engine.tokenizer_mode "
+                                                 f"{settings.engine['tokenizer_mode']} loads its tokenizer only in "
+                                                 "the engine")
     return limit, lambda chat, limit=None: chat_tokens(tokenizer, chat, settings.template), ""
 
 
 def _templates(args: argparse.Namespace) -> None:
     """The chats with placeholders, for each --dataset (default: the six benchmark datasets)."""
-    from textprefbench import datasets as layout
-    from textprefbench.text import prompts
-
     if args.linked is not None or args.profiles is not None:
         raise InputError("--template reads no data: leave out --linked and --profiles")
     names = list(dict.fromkeys(args.dataset or layout.DATASETS))  # other names than DATASETS: own datasets

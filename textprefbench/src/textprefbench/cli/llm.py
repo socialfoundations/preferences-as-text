@@ -12,19 +12,18 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from textprefbench import fileio
+import pandas as pd
+import pyarrow as pa
+
+from textprefbench import fileio, metrics
 from textprefbench.cli import _common, data, map_os_error
 from textprefbench.errors import Incomplete, InputError, counted, missing_extra
+from textprefbench.link import tables as link_tables
+from textprefbench.llm import backends, profiles, results, runner, store, tasks
+from textprefbench.llm import settings as llm_settings
 
 if TYPE_CHECKING:
-    import pandas as pd
-
     from textprefbench.data import Benchmark
-    from textprefbench.llm.backends import Backend
-    from textprefbench.llm.profiles import ProfileSet
-    from textprefbench.llm.settings import Settings
-    from textprefbench.llm.store import RunFolder
-    from textprefbench.llm.tasks import Task
 
 # backend: (flag, dest) of the options that only it reads
 BACKEND_OPTIONS = {"vllm": (("--gpus", "gpus"), ("--seed", "seed"), ("--trust-remote-code", "trust_remote_code")),
@@ -60,13 +59,11 @@ def configure(command: str, parser: argparse.ArgumentParser) -> None:
 def run(args: argparse.Namespace) -> int | None:
     """Score the candidate pairs of the sampled users; resumes when repeated. 1 if the user declines to send API
     requests."""
-    from textprefbench.llm import profiles, tasks
-
     bench, settings = _start(args, "score")
     own = profiles.ProfileSet(args.profiles) if args.profiles is not None else None
     linked = args.linked is not None
 
-    def task(dataset: str, backend: Backend) -> Task:
+    def task(dataset: str, backend: backends.Backend) -> tasks.Task:
         return tasks.score_task(bench, dataset, args.split, max_users=args.max_users, shard=args.shard,
                                 linked=linked, own_profiles=own)
 
@@ -78,11 +75,9 @@ def run(args: argparse.Namespace) -> int | None:
 def profile(args: argparse.Namespace) -> int | None:
     """Write own profiles of the sampled users from their profiler inputs; export each dataset once every user is
     settled. 1 if the user declines to send API requests."""
-    from textprefbench.llm import profiles
-
     bench, settings = _start(args, "profile")
 
-    def task(dataset: str, backend: Backend) -> Task:
+    def task(dataset: str, backend: backends.Backend) -> tasks.Task:
         return profiles.profile_task(bench, dataset, args.split, max_users=args.max_users, shard=args.shard,
                                      max_prompt_tokens=settings.max_prompt_tokens, count=backend.prompt_tokens)
 
@@ -103,8 +98,6 @@ def profile(args: argparse.Namespace) -> int | None:
 def _export(args: argparse.Namespace, bench: Benchmark, dataset: str) -> bool | None:
     """Export the profiles of one dataset and say where: True; None if its run is incomplete; False after printing
     an input error (also an --out that cannot be written, `map_os_error`)."""
-    from textprefbench.llm import profiles
-
     try:
         try:
             path = profiles.export(args.out, dataset, args.split, bench=bench)
@@ -123,11 +116,8 @@ def _export(args: argparse.Namespace, bench: Benchmark, dataset: str) -> bool | 
     return True
 
 
-def _start(args: argparse.Namespace, task: str) -> tuple[Benchmark, Settings]:
+def _start(args: argparse.Namespace, task: str) -> tuple[Benchmark, llm_settings.Settings]:
     """Check the options that belong to one backend, load the settings of `task` and open the benchmark."""
-    from textprefbench.link.tables import check_locations
-    from textprefbench.llm import settings as llm_settings
-
     _check_backend_options(args)
     if args.backend == "api":
         data.refuse_offline(args, "--backend api sends requests to an endpoint")
@@ -140,7 +130,7 @@ def _start(args: argparse.Namespace, task: str) -> tuple[Benchmark, Settings]:
     source = args.settings or llm_settings.find_file(args.model, args.backend) or "default.toml only"
     print(f"Settings from {source}: {settings}", flush=True)
     bench = data.open_benchmark(args, linked=args.linked)
-    check_locations(bench, args.out)  # not in the download, the link output, a cache, the package or a clone
+    link_tables.check_locations(bench, args.out)  # not in the download, the link output, a cache, the package, a clone
     return bench, settings
 
 
@@ -170,13 +160,11 @@ def _backend_defaults() -> dict:
     return vars(parser.parse_args([]))
 
 
-def _execute(args: argparse.Namespace, bench: Benchmark, settings: Settings,
-             task_of: Callable[[str, Backend], Task], *,
-             sent: str | None, linked: bool = False, own_profiles: ProfileSet | None = None) -> list[str] | None:
+def _execute(args: argparse.Namespace, bench: Benchmark, settings: llm_settings.Settings,
+             task_of: Callable[[str, backends.Backend], tasks.Task], *, sent: str | None, linked: bool = False,
+             own_profiles: profiles.ProfileSet | None = None) -> list[str] | None:
     """Make the shard folder of every dataset, confirm API requests, and run them; returns the datasets, or None if
     the user declined to send the requests."""
-    from textprefbench.llm import runner, store
-
     names = data.datasets(bench, args.dataset)
     planned = runner.planned_session(args.backend, args.model, settings, seed=args.seed,
                                      trust_remote_code=args.trust_remote_code)
@@ -195,7 +183,7 @@ def _execute(args: argparse.Namespace, bench: Benchmark, settings: Settings,
     return names
 
 
-def _backend(args: argparse.Namespace, settings: Settings) -> Backend:
+def _backend(args: argparse.Namespace, settings: llm_settings.Settings) -> backends.Backend:
     """The backend of --backend, made before any work so that its options and its extra are checked first (no model
     loaded, the library not imported)."""
     if args.backend in EXTRAS and not _installed(EXTRAS[args.backend][0]):
@@ -212,9 +200,7 @@ def _backend(args: argparse.Namespace, settings: Settings) -> Backend:
         return ChatAPIBackend(args.model, settings, base_url=args.base_url, api_key_env=args.api_key_env,
                               max_rpm=args.max_rpm, max_tpm=args.max_tpm, workers=args.workers,
                               timeout_s=args.timeout, max_requests=args.max_requests)
-    from textprefbench.llm.backends import StubBackend
-
-    return StubBackend()
+    return backends.StubBackend()
 
 
 def _installed(module: str) -> bool:
@@ -227,19 +213,17 @@ def _installed(module: str) -> bool:
         return False
 
 
-def _confirm(args: argparse.Namespace, work: Sequence[tuple[Task, RunFolder]], sent: str | None,
+def _confirm(args: argparse.Namespace, work: Sequence[tuple[tasks.Task, store.RunFolder]], sent: str | None,
              endpoint: str) -> bool:
     """Say how many requests at most go to which endpoint (the only one the backend sends to); ask on a terminal,
     else require --yes."""
-    from textprefbench.llm.tasks import NOUNS
-
     open_keys = [(folder, key) for task, folder in work for key in task.keys() if folder.open(key)]
     bound = sum(folder.attempts.allowed - folder.attempts.tries[key] for folder, key in open_keys)
     if not bound:
         return True
     # A request that fails in transport uses no attempt and is sent once more (a second failure stops the run), so
     # the calls are at most twice the attempts left; --max-requests counts every call.
-    keys = f"{counted(len(open_keys), 'open ' + NOUNS[work[0][0].name])}"
+    keys = f"{counted(len(open_keys), 'open ' + tasks.NOUNS[work[0][0].name])}"
     if args.max_requests is not None and args.max_requests < 2 * bound:
         most = f"at most {counted(args.max_requests, 'request')} (--max-requests) for {keys}"
     else:
@@ -267,8 +251,6 @@ def _confirm(args: argparse.Namespace, work: Sequence[tuple[Task, RunFolder]], s
 
 
 def _configure_evaluate(parser: argparse.ArgumentParser) -> None:
-    from textprefbench.metrics import DEFAULT_METRICS, TIE_MODES
-
     parser.add_argument("path", type=Path, metavar="PATH",
                         help="a run folder (the --out of `run`), a predictions file (user_id, item_id, score: "
                              ".parquet, .csv or .csv.gz), or a folder of <dataset>.parquet predictions")
@@ -280,12 +262,12 @@ def _configure_evaluate(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--candidates", type=Path, metavar="FILE",
                        help="candidates file (user_id, item_id, label) for a predictions file, as the benchmark's "
                             "evaluate.py; reads nothing else")
-    group.add_argument("--ties", choices=TIE_MODES, default="average",
+    group.add_argument("--ties", choices=metrics.TIE_MODES, default="average",
                        help="average: expected value over the orders of tied scores (default); numpy-2.3.5: the "
                             "paper's tables; numpy-2.3.5-negated: the paper's per-user files")
-    group.add_argument("--metrics", type=_metric_list, default=DEFAULT_METRICS, metavar="LIST",
+    group.add_argument("--metrics", type=_metric_list, default=metrics.DEFAULT_METRICS, metavar="LIST",
                        help="comma-separated metrics: auc, ndcg@k, mrr, precision@k, recall@k (default: "
-                            f"{','.join(DEFAULT_METRICS)})")
+                            f"{','.join(metrics.DEFAULT_METRICS)})")
     group.add_argument("--save", type=Path, metavar="FILE", help="also write the metrics, with 95%% intervals, as JSON")
     group.add_argument("--per-user", type=Path, metavar="CSV", help="also write the metrics of every user")
     group.add_argument("--export", type=Path, metavar="DIR",
@@ -303,8 +285,6 @@ def _metric_list(text: str) -> tuple[str, ...]:
 def evaluate(args: argparse.Namespace) -> int | None:
     """Metrics of a run folder, a predictions file or a folder of predictions; 1 if nothing could be evaluated."""
     path = args.path
-    from textprefbench.llm import store
-
     if not fileio.exists(path):
         raise InputError(f"{path}: no such run folder or predictions file")
     # A run folder holds run-<split>.json or <dataset>/<split>/part-i-of-n (its datasets are checked once known).
@@ -358,8 +338,6 @@ def _read_places(path: Path, run: bool) -> tuple[set[Path], set[Path]]:
     """The folders that no output of `evaluate` may go into and the files it must not replace, resolved: for a run
     folder, it and the folders of its shards with their split and dataset folders, and the files in them; for a folder
     of predictions, its prediction files."""
-    from textprefbench.llm import store
-
     def real(path: Path) -> Path:
         return Path(os.path.realpath(path))  # a loop of links is no file that evaluate reads
 
@@ -372,8 +350,6 @@ def _read_places(path: Path, run: bool) -> tuple[set[Path], set[Path]]:
 
 
 def _evaluate_run(args: argparse.Namespace, bench: Benchmark) -> int | None:
-    from textprefbench.llm import results
-
     if args.partial:
         raise InputError("--partial applies to prediction files: a run folder is evaluated on its complete "
                          "datasets; pass --max-users N to evaluate its first N users")
@@ -392,12 +368,10 @@ def _evaluate_run(args: argparse.Namespace, bench: Benchmark) -> int | None:
             return 1
         print(results.show(found, len(names)))
         if args.per_user is not None:
-            from textprefbench.metrics import KEYS, read_predictions
-
             tables = {}
             for dataset in found:
-                scores = read_predictions(export / f"{dataset}.parquet")
-                candidates = bench.candidates(dataset, args.split).merge(scores[KEYS], on=KEYS)
+                scores = metrics.read_predictions(export / f"{dataset}.parquet")
+                candidates = bench.candidates(dataset, args.split).merge(scores[metrics.KEYS], on=metrics.KEYS)
                 tables[dataset] = (candidates, scores)
             _write_per_user(args, tables)
     if args.save is not None:
@@ -406,21 +380,18 @@ def _evaluate_run(args: argparse.Namespace, bench: Benchmark) -> int | None:
 
 
 def _evaluate_predictions(args: argparse.Namespace, bench: Benchmark) -> int | None:
-    from textprefbench.llm import results
-    from textprefbench.metrics import read_predictions, summarise
-
     files = _prediction_files(args, bench)
     tables, found = {}, {}
     hint = ("check --max-users, or pass --partial" if args.max_users is not None else
             "pass --max-users N if they are the benchmark's first N sampled users, or --partial")
     for dataset, file in files.items():
         full = bench.candidates(dataset, args.split, max_users=args.max_users)
-        what, predictions = f"{file} ({dataset}, {args.split})", read_predictions(file)
+        what, predictions = f"{file} ({dataset}, {args.split})", metrics.read_predictions(file)
         if args.max_users is not None:
             _within_sample(full, predictions, what, args.max_users)
         candidates, scores = _covered(full, predictions, what, partial=args.partial, hint=hint)
         tables[dataset] = candidates, scores
-        found[dataset] = summarise(candidates, scores, metrics=args.metrics, ties=args.ties)
+        found[dataset] = metrics.summarise(candidates, scores, metrics=args.metrics, ties=args.ties)
     print(results.show(found, len(files), run_columns=False))
     if args.per_user is not None:
         _write_per_user(args, tables)
@@ -465,12 +436,9 @@ def _covered(candidates: pd.DataFrame, scores: pd.DataFrame, what: str, *, parti
              hint: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """(candidates, scores) to evaluate: all of them when every user's candidates have a score; with `partial`,
     those of the users whose candidates all have one (printing how many); else InputError naming `hint`."""
-    import pandas as pd
-
-    from textprefbench.metrics import KEYS
-
-    scored = scores.loc[scores.score.notna(), KEYS].drop_duplicates()
-    found = candidates[KEYS].merge(scored, on=KEYS, how="left", indicator=True)["_merge"].eq("both").to_numpy()
+    scored = scores.loc[scores.score.notna(), metrics.KEYS].drop_duplicates()
+    merged = candidates[metrics.KEYS].merge(scored, on=metrics.KEYS, how="left", indicator=True)
+    found = merged["_merge"].eq("both").to_numpy()
     complete = pd.Series(found, index=candidates.user_id.to_numpy(dtype=object)).groupby(level=0, sort=False).all()
     n_complete, n_users = int(complete.sum()), len(complete)
     if n_complete == n_users:
@@ -489,9 +457,6 @@ def _covered(candidates: pd.DataFrame, scores: pd.DataFrame, what: str, *, parti
 def _evaluate_candidates(args: argparse.Namespace) -> None:
     """The benchmark's evaluate.py: a predictions file against a candidates file, nothing else read. Prints the means
     as evaluate.py does; --save writes the summary with 95% intervals, as the other inputs of `evaluate`."""
-    from textprefbench.metrics import evaluate as metrics_evaluate
-    from textprefbench.metrics import read_predictions, summarise
-
     for flag, given in (("--data", args.data is not None), ("--revision", args.revision is not None),
                         ("--dataset", bool(args.dataset)), ("--split", args.split != "test"),
                         ("--max-users", args.max_users is not None), ("--export", args.export is not None)):
@@ -499,36 +464,31 @@ def _evaluate_candidates(args: argparse.Namespace) -> None:
             raise InputError(f"{flag} needs the benchmark: leave out --candidates, or leave out {flag}")
     if not args.path.is_file():
         raise InputError(f"--candidates takes one predictions file, not the folder {args.path}")
-    candidates, scores = _covered(_read_candidates(args.candidates), read_predictions(args.path), str(args.path),
-                                  partial=args.partial, hint="pass --partial")
-    per_user, means = metrics_evaluate(candidates, scores, metrics=args.metrics, ties=args.ties)
+    candidates, scores = _covered(_read_candidates(args.candidates), metrics.read_predictions(args.path),
+                                  str(args.path), partial=args.partial, hint="pass --partial")
+    per_user, means = metrics.evaluate(candidates, scores, metrics=args.metrics, ties=args.ties)
     if args.per_user is not None:
         _write_csv(args.per_user, per_user.reset_index())
     for name, value in means.items():
         print(f"{name}: {value:.6f}" if name != "n_users" else f"{name}: {value}")
     if args.save is not None:
-        fileio.write_json_atomic(args.save, summarise(candidates, scores, metrics=args.metrics, ties=args.ties))
+        fileio.write_json_atomic(args.save, metrics.summarise(candidates, scores, metrics=args.metrics, ties=args.ties))
 
 
 def _read_candidates(path: Path) -> pd.DataFrame:
     """A candidates file (user_id, item_id, label): Parquet, CSV or gzipped CSV; ids as text."""
-    import pandas as pd
-    from pyarrow import ArrowException
-
-    from textprefbench.metrics import KEYS, read_csv
-
     if not path.is_file():
         raise InputError(f"--candidates {path}: no such file")
     parquet = path.name.lower().endswith(".parquet")
     if not parquet and not path.name.lower().endswith((".csv", ".csv.gz")):
         raise InputError(f"--candidates {path}: a candidates file ends in .parquet, .csv or .csv.gz")
     try:
-        frame = pd.read_parquet(path) if parquet else read_csv(path, "label")
-    except (ArrowException, ValueError, OSError, EOFError) as error:
+        frame = pd.read_parquet(path) if parquet else metrics.read_csv(path, "label")
+    except (pa.ArrowException, ValueError, OSError, EOFError) as error:
         raise InputError(f"--candidates {path}: not a readable candidates file ({type(error).__name__})") from None
-    if missing := [column for column in (*KEYS, "label") if column not in frame.columns]:
+    if missing := [column for column in (*metrics.KEYS, "label") if column not in frame.columns]:
         raise InputError(f"--candidates {path} has no column {', '.join(missing)}: it needs user_id, item_id, label")
-    for key in KEYS:
+    for key in metrics.KEYS:
         if not pd.api.types.is_string_dtype(frame[key]):
             frame[key] = frame[key].map(str, na_action="ignore")
     return frame
@@ -536,11 +496,7 @@ def _read_candidates(path: Path) -> pd.DataFrame:
 
 def _write_per_user(args: argparse.Namespace, tables: dict[str, tuple[pd.DataFrame, pd.DataFrame]]) -> None:
     """One CSV row per dataset and user (columns dataset, user_id and the metrics)."""
-    import pandas as pd
-
-    from textprefbench.metrics import per_user
-
-    frames = [per_user(candidates, scores, metrics=args.metrics, ties=args.ties).reset_index()
+    frames = [metrics.per_user(candidates, scores, metrics=args.metrics, ties=args.ties).reset_index()
               .assign(dataset=dataset) for dataset, (candidates, scores) in tables.items()]
     table = pd.concat(frames, ignore_index=True)
     _write_csv(args.per_user, table[["dataset", *table.columns[:-1]]])

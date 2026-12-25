@@ -9,13 +9,13 @@ from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from textprefbench import baselines as methods
 from textprefbench import datasets, fileio
 from textprefbench.cli import _common, data
 from textprefbench.datasets import SPLITS
 from textprefbench.errors import Incomplete, InputError, MissingExtra
 
 if TYPE_CHECKING:
-    from textprefbench.baselines import Check, Options, Scored
     from textprefbench.data import Benchmark
 
 PAIR = ["user_id", "item_id"]
@@ -58,8 +58,6 @@ def configure(command: str, parser: argparse.ArgumentParser) -> None:
 
 
 def baselines(args: argparse.Namespace) -> int | None:
-    from textprefbench import baselines as methods
-
     keys = list(dict.fromkeys(args.methods))
     options = methods.Options(threads=args.threads, seed=args.seed, linked=args.linked, refit=args.refit,
                               runs=_common.runs(args.runs))
@@ -77,9 +75,7 @@ def baselines(args: argparse.Namespace) -> int | None:
     return _score(args, keys, options)
 
 
-def _methods_table(keys: list[str], options: Options) -> str:
-    from textprefbench import baselines as methods
-
+def _methods_table(keys: list[str], options: methods.Options) -> str:
     needs = {"baselines": "the baselines part", "extra": "the baselines extra", "linked": "--linked", "run": "--runs"}
     lines = ["| Method | Name | Kind | Needs | Reference row |", "|---|---|---|---|---|"]
     for key in keys:
@@ -90,13 +86,11 @@ def _methods_table(keys: list[str], options: Options) -> str:
     return "\n".join(lines)
 
 
-def _check(args: argparse.Namespace, keys: list[str], options: Options) -> int:
-    from textprefbench import baselines as methods
-
+def _check(args: argparse.Namespace, keys: list[str], options: methods.Options) -> int:
     bench = data.open_benchmark(args, linked=args.linked)
     names = data.datasets(bench, args.dataset) if args.dataset else None
     checks = methods.check(bench, keys or None, names, matched=args.matched, options=options)
-    skipped: dict[tuple[str, str], list[Check]] = {}
+    skipped: dict[tuple[str, str], list[methods.Check]] = {}
     for found in checks:
         if found.status == "skipped":  # a reason names its dataset: grouped with the name left out
             skipped.setdefault((found.method, found.detail.replace(found.dataset, "<dataset>")), []).append(found)
@@ -113,10 +107,8 @@ def _check(args: argparse.Namespace, keys: list[str], options: Options) -> int:
     return 1 if counts["differs"] else 0
 
 
-def _score(args: argparse.Namespace, keys: list[str], options: Options) -> None:
+def _score(args: argparse.Namespace, keys: list[str], options: methods.Options) -> None:
     """Score each method on each dataset and print the tables; write --export and --save."""
-    from textprefbench import baselines as methods
-
     split = args.split or "test"
     if args.matched and split != "test":
         raise InputError("the matched users are test users: leave out --split train")
@@ -179,12 +171,10 @@ def _check_export(args: argparse.Namespace, bench: Benchmark, keys: list[str], s
 
 
 def _scored(args: argparse.Namespace, bench: Benchmark, names: list[str], keys: list[str], split: str,
-            options: Options, *, skip: bool) -> list[Scored]:
+            options: methods.Options, *, skip: bool) -> list[methods.Scored]:
     """The methods `keys` on each dataset. With `skip` (the default methods: those read from files, clicks_1m with
     --linked, and the runs), a method is skipped, with the reason, where an optional input is missing; otherwise
     that stops."""
-    from textprefbench import baselines as methods
-
     scored = []
     for dataset in names:
         for key in keys:
@@ -197,12 +187,10 @@ def _scored(args: argparse.Namespace, bench: Benchmark, names: list[str], keys: 
     return scored
 
 
-def _table(scored: list[Scored], names: list[str], options: Options) -> str:
+def _table(scored: list[methods.Scored], names: list[str], options: methods.Options) -> str:
     """One Markdown table per metric: methods by datasets, means of the summaries. A mean over fewer users than the
     most of its column (such as the first 100 sampled test users of the leaderboard's GPT-6 rows) names its number of
     users, and a note says so."""
-    from textprefbench import baselines as methods
-
     blocks, fewer = _common.metric_tables(scored, names, METRICS, _common.LABELS.__getitem__,
                                           lambda key: methods.method(key, options).label,
                                           lambda row, metric: f"{row.result[metric]['mean']:.4f}")

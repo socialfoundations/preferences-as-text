@@ -10,11 +10,11 @@ from typing import TYPE_CHECKING
 from textprefbench.cli import _common, data
 from textprefbench.datasets import SPLITS
 from textprefbench.errors import InputError, counted
-from textprefbench.sources import MIRRORS, TASKS
+from textprefbench.link import rebuild, tables
+from textprefbench.sources import MIRRORS, TASKS, SourceFile, Sources
 
 if TYPE_CHECKING:
     from textprefbench.data import Benchmark
-    from textprefbench.sources import SourceFile, Sources
 
 # task: (help, what it writes)
 WRITES = {"items": ("the items' original text with community reviews",
@@ -83,8 +83,6 @@ def _datasets(bench: Benchmark, found: Sources, name: str) -> list[str]:
 
 def list_sources(args: argparse.Namespace) -> None:
     """URLs of the upstream files a task reads, one per line; their sizes on stderr."""
-    from textprefbench.sources import Sources
-
     bench = data.open_benchmark(args)
     found = Sources(bench)
     files: dict[str, SourceFile] = {}
@@ -103,9 +101,6 @@ def link(args: argparse.Namespace) -> None:
     """Prepare the upstream files of each dataset (downloaded with --download, checked by SHA-256), then write its
     tables. Every check that reads no upstream file comes first, including (without --download) that the files of
     every dataset are there."""
-    from textprefbench.link import rebuild, tables
-    from textprefbench.sources import Sources
-
     if args.download:
         data.refuse_offline(args, "--download fetches the upstream files")
     if args.task == "rebuild":
@@ -148,8 +143,6 @@ def _refuse_missing(found: Sources, raw: Path, needed: dict[str, list[SourceFile
 
 def _needed(found: Sources, dataset: str, task: str, split: str | None, out: Path) -> list[SourceFile]:
     """The upstream files a task reads; profiler-inputs reads no item file when `out` holds the items already."""
-    from textprefbench.link import rebuild
-
     if task == "profiler-inputs" and rebuild.has_items(out, dataset):
         return found.files_for(dataset, "reviews", split)
     return found.files_for(dataset, task, split)
@@ -157,8 +150,6 @@ def _needed(found: Sources, dataset: str, task: str, split: str | None, out: Pat
 
 def verify_output(args: argparse.Namespace) -> None:
     """Check every linked table present under --out; say which are missing."""
-    from textprefbench.link import rebuild
-
     bench = data.open_benchmark(args)
     if args.dataset != "all":
         data.select([args.dataset], bench.datasets, bench.root)
