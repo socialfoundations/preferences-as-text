@@ -1,4 +1,4 @@
-"""Parsers of the Amazon list and dict fields, strict by default, and the check against lists split into characters.
+"""Strict parsers of the Amazon list and dict fields, and the check against lists split into characters.
 
 DuckDB returns the JSON columns `categories`, `features`, `description` and `details` as strings. A string is parsed
 as JSON and never split into characters: iterating over it was the metadata garbling of the paper's first Amazon runs.
@@ -7,17 +7,13 @@ A list of single characters in a record means a column was not parsed; `check_re
 from __future__ import annotations
 
 import json
-import logging
 import math
 from collections.abc import Iterable, Mapping
+from typing import NoReturn
 
 from textprefbench.errors import InputError, IntegrityError
 
 LIST_FIELDS = ("categories", "features", "description")
-MAX_WARNINGS = 5  # per field and process, in non-strict mode
-
-logger = logging.getLogger(__name__)
-_fallbacks: dict[str, int] = {}
 
 
 class AmazonMetadataError(InputError):
@@ -36,20 +32,12 @@ def is_missing(value: object) -> bool:
     return name in ("float16", "float32", "longdouble") and bool(value != value)  # numpy floats not float subclasses
 
 
-def _unparseable(kind: str, value: object, field: str | None, strict: bool) -> None:
-    """Raise in strict mode; else count the value and warn for the first MAX_WARNINGS of its field."""
+def _unparseable(kind: str, value: object, field: str | None) -> NoReturn:
     preview = repr(value)
     if len(preview) > 120:
         preview = preview[:117] + "..."
-    message = f"Amazon field {field or '?'!r}: cannot parse {type(value).__name__} value as a JSON {kind} ({preview})"
-    if strict:
-        raise AmazonMetadataError(f"{message}; fix the value, or pass strict=False to keep it whole")
-    key = f"{kind}:{field or '?'}"
-    _fallbacks[key] = count = _fallbacks.get(key, 0) + 1
-    if count <= MAX_WARNINGS:
-        logger.warning("%s: %s, never split into characters%s", message,
-                       "kept as one element" if kind == "list" else "dropped",
-                       "; further warnings for this field are not shown" if count == MAX_WARNINGS else "")
+    raise AmazonMetadataError(f"Amazon field {field or '?'!r}: cannot parse {type(value).__name__} value as a JSON "
+                              f"{kind} ({preview}); fix the value")
 
 
 def _elements(values: Iterable, field: str | None) -> list[str]:
@@ -67,7 +55,7 @@ def _elements(values: Iterable, field: str | None) -> list[str]:
     return out
 
 
-def _json_list(value: str, field: str | None, strict: bool) -> list[str]:
+def _json_list(value: str, field: str | None) -> list[str]:
     try:
         parsed = json.loads(value)
     except ValueError:
@@ -77,39 +65,36 @@ def _json_list(value: str, field: str | None, strict: bool) -> list[str]:
     if isinstance(parsed, list):
         return _elements(parsed, field)
     if isinstance(parsed, dict):
-        _unparseable("list", value, field, strict)
-        return [value]
+        _unparseable("list", value, field)
     return [str(parsed)]
 
 
-def parse_list(value, *, field: str | None = None, strict: bool = True) -> list[str]:
+def parse_list(value, *, field: str | None = None) -> list[str]:
     """A metadata value as `list[str]`; a string is never split into characters.
 
     - missing (None, NaN, `pd.NA`) or JSON `null` -> `[]`; `bytes` are decoded as UTF-8 first
     - a JSON array, list, tuple or array -> its elements as `str` (missing ones dropped; nested lists raise)
     - a JSON scalar -> `[str(scalar)]`
-    - a JSON object, invalid JSON or another type -> AmazonMetadataError; with `strict=False`, the value as one
-      element and a warning (at most MAX_WARNINGS per field)
+    - a JSON object, invalid JSON or another type -> AmazonMetadataError
     """
     if is_missing(value):
         return []
     if isinstance(value, (bytes, bytearray)):
         value = bytes(value).decode("utf-8")
     if isinstance(value, str):
-        return _json_list(value, field, strict)
+        return _json_list(value, field)
     if isinstance(value, (list, tuple)):
         return _elements(value, field)
     if hasattr(value, "tolist"):  # numpy arrays, pandas Series
         as_list = value.tolist()
         if isinstance(as_list, list):
             return _elements(as_list, field)
-    _unparseable("list", value, field, strict)
-    return [str(value)]
+    _unparseable("list", value, field)
 
 
-def parse_dict(value, *, field: str | None = None, strict: bool = True) -> dict:
-    """A metadata value as `dict`: missing or JSON `null` -> `{}`; a dict is returned as it is; a JSON object string
-    -> the parsed dict; anything else -> AmazonMetadataError, or with `strict=False` `{}` and a warning."""
+def parse_dict(value, *, field: str | None = None) -> dict:
+    """A metadata value as `dict`: missing or JSON `null` -> `{}`; a dict as it is; a JSON object string -> the parsed
+    dict; anything else -> AmazonMetadataError."""
     if is_missing(value):
         return {}
     if isinstance(value, dict):
@@ -125,8 +110,7 @@ def parse_dict(value, *, field: str | None = None, strict: bool = True) -> dict:
             return {}
         if isinstance(parsed, dict):
             return parsed
-    _unparseable("object", value, field, strict)
-    return {}
+    _unparseable("object", value, field)
 
 
 def is_char_split_list(value) -> bool:

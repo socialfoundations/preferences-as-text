@@ -1,8 +1,6 @@
-"""text.amazon: the list and dict parsers (cases of the paper's test_amazon_schema and test_amazon_integrity), strict
-by default, and the check against lists split into characters."""
+"""text.amazon: the list and dict parsers (cases of the paper's test_amazon_schema and test_amazon_integrity), strict,
+and the check against lists split into characters."""
 from __future__ import annotations
-
-import logging
 
 import numpy as np
 import pandas as pd
@@ -11,8 +9,6 @@ import pytest
 from textprefbench.errors import InputError, IntegrityError
 from textprefbench.text import amazon
 from textprefbench.text.amazon import AmazonMetadataError, parse_dict, parse_list
-
-LOGGER = "textprefbench.text.amazon"
 
 
 @pytest.mark.parametrize("value, expected", [
@@ -38,29 +34,10 @@ def test_parse_list_strict_by_default(value):
     assert isinstance(error.value, InputError)
 
 
-def test_parse_list_lenient_keeps_the_value_whole(caplog: pytest.LogCaptureFixture):
-    with caplog.at_level(logging.WARNING, logger=LOGGER):
-        assert parse_list("hello", field="lenient_one", strict=False) == ["hello"]
-        assert parse_list('{"a":1}', field="lenient_one", strict=False) == ['{"a":1}']
-        value = "['CDs & Vinyl', 'Rock']"
-        assert parse_list(value, field="lenient_one", strict=False) == [value]
-    assert len(caplog.records) == 3 and all("lenient_one" in r.getMessage() for r in caplog.records)
-
-
-def test_lenient_warnings_capped_per_field(caplog: pytest.LogCaptureFixture):
-    with caplog.at_level(logging.WARNING, logger=LOGGER):
-        for _ in range(amazon.MAX_WARNINGS + 3):
-            parse_list("x y z", field="capped_field", strict=False)
-        parse_list("x y z", field="other_field", strict=False)
-    fields = [r.getMessage().split("'")[1] for r in caplog.records]
-    assert fields == ["capped_field"] * amazon.MAX_WARNINGS + ["other_field"]
-
-
 def test_nested_lists_always_raise():
     for value in (["a", ["nested"]], '["a", ["nested"]]', ["a", {"b": 1}], [np.array(["x"])]):
-        for strict in (True, False):
-            with pytest.raises(AmazonMetadataError, match="nested"):
-                parse_list(value, strict=strict)
+        with pytest.raises(AmazonMetadataError, match="nested"):
+            parse_list(value)
 
 
 def test_numpy_scalar_elements():
@@ -75,7 +52,10 @@ def test_numpy_scalar_elements():
 
 @pytest.mark.parametrize("value", ["hello", "null", '"Rock"', "123", '{"a":1}', "['a', 'b']", "[]", '["ab"]'])
 def test_never_char_split(value):
-    result = parse_list(value, strict=False)
+    try:
+        result = parse_list(value)
+    except AmazonMetadataError:
+        return
     assert result != list(value) or len(value) <= 1
 
 
@@ -94,12 +74,9 @@ def test_parse_dict_passes_a_dict_through():
 
 
 @pytest.mark.parametrize("value", ["not valid json", "{'Brand': 'Sony'}", "[1]", '["a","b"]', 7])
-def test_parse_dict_strict_and_lenient(value, caplog: pytest.LogCaptureFixture):
+def test_parse_dict_strict(value):
     with pytest.raises(AmazonMetadataError, match="details"):
         parse_dict(value, field="details")
-    with caplog.at_level(logging.WARNING, logger=LOGGER):
-        assert parse_dict(value, field=f"details_{value!r}", strict=False) == {}
-    assert caplog.records
 
 
 @pytest.mark.parametrize("value", [
