@@ -451,10 +451,13 @@ class TagSet:
 
 def _read_tags(path: Path, vocabulary: str) -> pa.Table:
     """The COLUMNS of the item tags file `path`, checked (other columns are left out, of the table and of its
-    digest); InputError for a file that is not such a table."""
+    digest); InputError for a file that is not such a table. A failed system call (an OSError with an errno: the file
+    cannot be read, not a bad table) passes unchanged."""
     try:
         arrow = datasets.read_parquet(path).replace_schema_metadata(None)
     except (OSError, ValueError) as error:
+        if isinstance(error, OSError) and error.errno is not None:
+            raise
         raise InputError(f"{path} is not a Parquet table ({error}): derive it again") from None
     arrow = datasets.without_string_view(arrow)
     _check_tag_table(arrow, path, vocabulary)
@@ -590,7 +593,8 @@ def _kept(folder: Path, dataset: str, split: str, wanted: dict, *, unknown: Sequ
 
 
 def _file_digest(path: Path, split: str) -> str | None:
-    """The table digest of an item tags file, as `TagSet` reads it; None if it is not such a table."""
+    """The table digest of an item tags file, as `TagSet` reads it; None if it is not such a table (an OSError of
+    reading it passes: a file that cannot be read now is no evidence that it must be derived again)."""
     try:
         return identity.table_digest(_read_tags(path, split))
     except InputError:

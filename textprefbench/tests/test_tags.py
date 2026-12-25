@@ -1,8 +1,10 @@
 """The embedding tag matcher with a fake embedder: order (most similar first, ties in vocabulary order), prompts;
 the derivation of own item tags (vocabularies, item texts, blocks, checkpoints, files) and TagSet."""
+import errno
 import json
 import os
 import shutil
+from pathlib import Path
 
 import fakes
 import numpy as np
@@ -308,6 +310,33 @@ def test_provenance_is_bound_to_its_table(linked_bench, tmp_path, monkeypatch):
     with pytest.raises(OSError, match="stopped"):
         tags.derive(linked_bench, "amazon_x", out, embedder(), profiles=own, batch_size=9, splits=["test"])
     assert path.is_file() and not path.with_suffix(".json").exists()
+
+
+@pytest.mark.parametrize("number", [errno.EIO, errno.EACCES])
+def test_a_tag_table_that_cannot_be_read_is_kept(linked_bench, tmp_path, monkeypatch, number):
+    """A failed read of a tag table is no evidence that it must be derived again: its OSError passes (exit 74, or 2
+    in a destination), with nothing embedded and both files kept."""
+    out = tmp_path / "tags"
+    tags.derive(linked_bench, "amazon_x", out, embedder(), batch_size=9)
+    path = tags.tags_path(out, "amazon_x", "test")
+    kept = {file: (file.stat().st_ino, file.read_bytes()) for file in (path, path.with_suffix(".json"))}
+    read = datasets.read_parquet
+
+    def failing(target, *args, **kwargs):
+        if Path(target) == path:
+            raise OSError(number, os.strerror(number), str(target))
+        return read(target, *args, **kwargs)
+
+    monkeypatch.setattr(datasets, "read_parquet", failing)
+    again = embedder()
+    for call in (lambda: tags.derive(linked_bench, "amazon_x", out, again, batch_size=9),
+                 lambda: tags.pending(linked_bench, "amazon_x", out, described(), batch_size=9),
+                 lambda: tags.TagSet(out).item_tags("amazon_x", "test")):
+        with pytest.raises(OSError) as raised:
+            call()
+        assert raised.value.errno == number and not isinstance(raised.value, InputError)
+    assert again.model.calls == []
+    assert {file: (file.stat().st_ino, file.read_bytes()) for file in kept} == kept
 
 
 @pytest.mark.parametrize("folder", ["k=5", "model=small"])
