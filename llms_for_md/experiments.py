@@ -494,8 +494,9 @@ def run_llm(model_name: str, bench: Benchmark, dataset: str, split: str, out: Pa
             steal_lock: bool = False) -> Scored:
     """Score the candidates with an API LLM through `textprefbench.llm` (the source's scoring prompt, the dataset's
     profiles and item texts); answers are stored under `out`, a rerun resumes, and a pair without a score after all
-    attempts gets 0.5. `params`: LLM_DEFAULTS. `backend_factory`: a backend instead of ChatAPIBackend (tests).
-    `steal_lock`: take over the lock of a job that is gone (`runner.run`).
+    attempts gets 0.5 (float64 scores). One `out` per set of scored users: a folder with answers for users outside
+    `candidates` is refused before any request. `params`: LLM_DEFAULTS. `backend_factory`: a backend instead of
+    ChatAPIBackend (tests). `steal_lock`: take over the lock of a job that is gone (`runner.run`).
 
     The defaults send the paper's requests: `seed` = PAPER_SEED (None: the model file's, or none; a `request.seed`
     in `set` wins, and `temperature` wins over `set`) and 2 `attempts` per pair (the paper's one retry of an invalid
