@@ -24,7 +24,7 @@ from build_dataset import add_source_arguments, load_source, split_config
 from textprefbench.errors import InputError, TextPrefBenchError
 
 from llms_for_md import protocol, stats
-from llms_for_md.pipeline.commons import failed, write_appendix_statistics
+from llms_for_md.pipeline.commons import failed, make_results_dir, write_appendix_statistics
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -45,6 +45,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.appendix_stats and args.results_dir is None:
             raise InputError("--appendix-stats needs --results-dir, the folder of appendix_stats.json")
         config = split_config(args)
+        if args.appendix_stats:
+            make_results_dir(args.results_dir)  # before the database loads
         source = load_source(args)
         split = protocol.split_users(source, config, np.random.RandomState(config.seed))
         summary = stats.split_summary(source, split)

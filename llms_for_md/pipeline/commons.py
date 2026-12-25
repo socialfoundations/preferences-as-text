@@ -13,6 +13,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from textprefbench import fileio
+from textprefbench.errors import unwritable
+
 if TYPE_CHECKING:
     from llms_for_md.protocol import Split
     from llms_for_md.sources import SourceTables
@@ -108,18 +111,31 @@ def write_appendix_statistics(source: SourceTables, split: Split, *, results_dir
                               filename: str = "appendix_stats.json") -> Path:
     """Write the split summary (`stats.split_summary`, unless given) and the appendix statistics
     (`stats.appendix_statistics`; `include_dataset` adds the expensive whole-database distributions) to
-    `results_dir/filename` as one JSON file, for the appendix-report builder. Distributions are pre-binned."""
+    `results_dir/filename` as one JSON file, for the appendix-report builder. Distributions are pre-binned. A failed
+    write (also of `make_results_dir`, which a script calls before its work) is `errors.unwritable`."""
     from llms_for_md import stats
 
-    results_dir = Path(results_dir)
-    results_dir.mkdir(parents=True, exist_ok=True)
+    results_dir = make_results_dir(results_dir)
     if basic_summary is None:
         basic_summary = stats.split_summary(source, split)
     payload = {"dataset_tag": dataset_tag(source), "split_details": dataclasses.asdict(split.config),
                "basic_summary": basic_summary,
                "appendix_statistics": stats.appendix_statistics(source, split, include_dataset=include_dataset)}
     out_path = results_dir / filename
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2, sort_keys=True, default=str)
+    text = json.dumps(payload, indent=2, sort_keys=True, default=str)
+    try:
+        fileio.write_atomic(out_path, lambda temporary: temporary.write_text(text, encoding="utf-8"))
+    except OSError as error:
+        raise unwritable(error, f"cannot write {out_path}", "choose another --results-dir") from None
     logger.info("Wrote appendix statistics to %s", out_path.as_posix())
     return out_path
+
+
+def make_results_dir(results_dir: Path) -> Path:
+    """`results_dir`, created if missing; `errors.unwritable` if it cannot be (a file there is an InputError)."""
+    results_dir = Path(results_dir)
+    try:
+        results_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise unwritable(error, f"cannot make --results-dir {results_dir}", "choose another --results-dir") from None
+    return results_dir

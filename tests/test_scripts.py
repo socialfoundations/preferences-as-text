@@ -921,6 +921,26 @@ def test_print_split_stats(built, tmp_path, capsys):
                                    "--appendix-stats"]) == 2
 
 
+@pytest.mark.parametrize("code, status", [("ENOSPC", 3), ("EACCES", 2), ("EIO", 74)])
+def test_print_split_stats_checks_the_results_dir_first(built, tmp_path, monkeypatch, capsys, code, status):
+    """A file as --results-dir is refused (2) before the database loads; a failed write of the appendix statistics
+    is 3 (full disk), 2 or 74, in one line."""
+    argv = ["--db-path", str(built["db"]), "--category", fx.GENRE, "--dataset", DATASET, *SPLIT_ARGS,
+            "--appendix-stats", "--log-level", "WARNING", "--results-dir"]
+    (tmp_path / "file").write_text("")
+    with monkeypatch.context() as patch:
+        patch.setattr(print_split_stats, "load_source", lambda args: pytest.fail("the database was loaded"))
+        assert print_split_stats.main([*argv, str(tmp_path / "file")]) == 2
+    assert "--results-dir" in capsys.readouterr().err
+
+    def reject(path, fn):
+        raise OSError(getattr(errno, code), os.strerror(getattr(errno, code)), str(path))
+    monkeypatch.setattr(fileio, "write_atomic", reject)
+    assert print_split_stats.main([*argv, str(tmp_path / "stats")]) == status
+    err = capsys.readouterr().err
+    assert [line[:7] for line in err.splitlines() if "Errno" in line] == ["error: "] and "Traceback" not in err, err
+
+
 def test_cluster_tags(built, tmp_path, monkeypatch):
     pytest.importorskip("sklearn")
     loaded = []
