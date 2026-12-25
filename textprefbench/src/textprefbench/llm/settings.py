@@ -262,8 +262,9 @@ def _check_request(section: str, values: dict) -> None:
     which run.json and leaderboard rows would keep."""
     body = values["extra_body"] if isinstance(values.get("extra_body"), dict) else {}
     for key, source in {**_PAYLOAD, **_BOUND}.items():
-        if name := key if key in values else f"extra_body.{key}" if key in _PAYLOAD and key in body else None:
-            raise InputError(f"{section}.{name} is set by {source}: remove it from the settings")
+        for name, fields in ((key, values), (f"extra_body.{key}", body if key in _PAYLOAD else {})):
+            if key in fields:
+                raise InputError(f"{section}.{name} is set by {source}: remove it from the settings")
     for pattern, reason in ((_MOCKS, "LiteLLM would answer the call itself, without sending the request"),
                             (_RESENDS, "the backend sends each request once, to --model, and resends a failed one "
                                        "itself within its request limit")):
