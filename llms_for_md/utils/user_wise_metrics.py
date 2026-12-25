@@ -369,6 +369,18 @@ def run_eval_stats(run_dir: Path) -> Path | None:
     return files[0] if files else None
 
 
+def selected_eval_stats(folder: Path) -> list[Path] | None:
+    """The eval stats of the runs a selection folder (of `summarize_best_results.py`: SUMMARY.md and a link per
+    selected run folder) selects: of each folder in it but the _STALE-DB- ones, the run it holds directly
+    (`run_eval_stats`), never one in a folder below it. None for a folder that is no selection."""
+    folder = Path(folder)
+    if not (folder / "SUMMARY.md").is_file():
+        return None
+    runs = (run_eval_stats(entry) for entry in sorted(folder.iterdir())
+            if entry.is_dir() and "_STALE-DB-" not in entry.name)
+    return [stats for stats in runs if stats is not None]
+
+
 def find_predictions_csv(eval_stats_path: Path) -> Path | None:
     """Locate the predictions CSV that matches *eval_stats_path*.
 

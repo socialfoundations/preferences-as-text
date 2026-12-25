@@ -18,7 +18,7 @@ from matplotlib.lines import Line2D
 
 from llms_for_md.figures.metrics import get_metric_fn
 from llms_for_md.pipeline import site_config
-from llms_for_md.utils.user_wise_metrics import find_predictions_csv, run_eval_stats
+from llms_for_md.utils.user_wise_metrics import find_predictions_csv, run_eval_stats, selected_eval_stats
 
 # Results and images roots; None = the site defaults (`default_results_root`, `default_imgs_root`), resolved on use,
 # so that an installed copy of the package never defaults into site-packages. `configure_results_layout` sets them.
@@ -607,7 +607,8 @@ def find_and_parse_result_files(
     eval_stats_pattern: str = "**/*eval_stats.json",
     predictions_pattern: str = "*_predictions.csv",
 ) -> list[dict]:
-    """Find and load all eval stats files under a directory.
+    """Find and load all eval stats files under a directory: of a selection folder, the run each of its run folders
+    holds directly (`selected_eval_stats`); of any other, every one below it.
 
     Parameters
     ----------
@@ -624,20 +625,21 @@ def find_and_parse_result_files(
         List of result dictionaries augmented with prediction paths.
     """
     results: list[dict] = []
-    # Use os.walk with followlinks=True so symlinked subdirectories are traversed
     import fnmatch
     import os
-    eval_stats_paths: list[Path] = []
-    for dirpath, _dirnames, filenames in os.walk(root_dir, followlinks=True):
-        # Skip stale-DB symlinks: summarize_best_results.py tags run dirs with
-        # an older db_hash via a "_STALE-DB-<hash>" suffix; those entries stay
-        # listed in SUMMARY.md but must not feed plots when a fresh sibling run
-        # exists, otherwise the plot caption picks up the wrong model name.
-        if "_STALE-DB-" in Path(dirpath).name:
-            continue
-        for fname in filenames:
-            if fnmatch.fnmatch(fname, "*eval_stats.json"):
-                eval_stats_paths.append(Path(dirpath) / fname)
+    eval_stats_paths = selected_eval_stats(root_dir)
+    if eval_stats_paths is None:  # no selection: os.walk with followlinks=True traverses symlinked subdirectories
+        eval_stats_paths = []
+        for dirpath, _dirnames, filenames in os.walk(root_dir, followlinks=True):
+            # Skip stale-DB symlinks: summarize_best_results.py tags run dirs with
+            # an older db_hash via a "_STALE-DB-<hash>" suffix; those entries stay
+            # listed in SUMMARY.md but must not feed plots when a fresh sibling run
+            # exists, otherwise the plot caption picks up the wrong model name.
+            if "_STALE-DB-" in Path(dirpath).name:
+                continue
+            for fname in filenames:
+                if fnmatch.fnmatch(fname, "*eval_stats.json"):
+                    eval_stats_paths.append(Path(dirpath) / fname)
     for file_path in eval_stats_paths:
         with file_path.open("r") as f:
             result_dict = json.load(f)

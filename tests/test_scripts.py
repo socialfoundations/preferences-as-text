@@ -550,6 +550,45 @@ def test_a_selection_refuses_a_folder_of_several_runs(built, tmp_path, monkeypat
             "n_profile_interactions_actual"]
 
 
+def test_a_selection_reads_the_run_each_of_its_folders_holds(built, tmp_path, monkeypatch, capsys):
+    """A selected run folder holds its run directly: the figures never read a fit in a folder below it (cf/current/
+    later) in its place. Two selected run folders of one name (cf/current, popularity/current) would share one link:
+    the selection refuses them before it changes a link of either split."""
+    import summarize_best_results
+
+    from llms_for_md.figures import plotting
+
+    stamps = iter(range(10))
+    monkeypatch.setattr(eval_artifacts, "results_file_prefix", lambda model, split: f"2026-01-01_0{next(stamps)}_x")
+    root = tmp_path / "goodreads_history-and-biography_gpt-5"
+    runs = (("collaborative_filtering_baseline", 60, "cf/current"), ("collaborative_filtering_baseline", 150,
+            "cf/current/later"), ("review_count_baseline", None, "popularity/current"))
+    for split, folder in (("train", "validation"), ("test", "test")):
+        for model, cap, where in runs:
+            extra = [*CF_PARAMS, "--n-train-interactions", str(cap)] if cap else []
+            assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", split,
+                                  "--model", model, *extra, "--results-dir", str(root / folder / where),
+                                  "--log-level", "WARNING"]) == 0
+    monkeypatch.setattr(sys, "argv", [
+        "summarize_best_results.py", "--results-dir", str(root), "--selection-metric", "user_wise_ndcg_at_10",
+        "--update-symlinks", "--symlinks-dir", "cap-60",
+        "--config-filter", "CollaborativeFilteringClassifier:n_train_interactions=60"])
+    with pytest.raises(SystemExit) as raised:
+        summarize_best_results.main()
+    assert raised.value.code == 1 and "have the same name current" in capsys.readouterr().err
+    assert not list(root.glob("*/cap-60*"))
+    for folder in ("validation", "test"):
+        (root / folder / "popularity" / "current").rename(root / folder / "popularity" / "other")
+    summarize_best_results.main()
+    for folder in ("validation", "test"):
+        selected = root / folder / "cap-60_sel-ndcg-at-10"
+        assert sorted(link.name for link in selected.iterdir() if link.is_symlink()) == ["current", "other"]
+        bundle = plotting.load_results_bundle(dataset_name=selected, results_base_dir=root, create_images_dir=False,
+                                              selection_metric="user_wise_ndcg_at_10")
+        assert len(bundle.model_results) == 2
+        assert bundle.model_results["CollaborativeFilteringClassifier"]["data_details"]["n_train_interactions"] == 60
+
+
 def split_by_cap(folder: Path) -> None:
     """Move the files of each CF run in `folder` to a folder of its train cap next to it, cf-<cap>."""
     for stats in folder.glob("*_eval_stats.json"):

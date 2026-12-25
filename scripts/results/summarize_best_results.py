@@ -1398,9 +1398,14 @@ def _resolve_split_dir(split_name, results_dir):
     return candidate if candidate.is_dir() else None
 
 
+class NameClash(ValueError):
+    """Two selected run folders of one split have the same name, which a selection gives their links."""
+
+
 def _collect_desired_symlinks(rows, result_key, stale_key, asm_dir,
                               split_name, summary, verbose):
-    """Build ``{link_name: (link_target, model_type_key)}`` for one split."""
+    """Build ``{link_name: (link_target, model_type_key)}`` for one split; NameClash if two selected run folders
+    would get one link name (one model would be dropped)."""
     desired = {}
     for row in rows:
         result = row.get(result_key)
@@ -1419,6 +1424,9 @@ def _collect_desired_symlinks(rows, result_key, stale_key, asm_dir,
         if stale_hash:
             link_name += f"_STALE-DB-{stale_hash}"
         link_target = os.path.relpath(run_dir, asm_dir)
+        if link_name in desired and desired[link_name][0] != link_target:
+            raise NameClash(f"the selected {split_name} run folders {desired[link_name][0]} and {link_target} have "
+                            f"the same name {link_name}, which a selection gives their links: rename one")
         desired[link_name] = (link_target, row["model_type_key"])
     return desired
 
@@ -1568,6 +1576,7 @@ def update_symlinks(rows, results_dir, dry_run=False, verbose=False,
             if result and (run_dir := _get_run_dir(result)) is not None and run_dir.is_dir():
                 run_eval_stats(run_dir)
 
+    plans = []  # both splits' links before any change (NameClash)
     for split_name, result_key, stale_key in [
         ("validation", "val_result", "val_stale_db_hash"),
         ("test", "test_result", "test_stale_db_hash"),
@@ -1575,14 +1584,14 @@ def update_symlinks(rows, results_dir, dry_run=False, verbose=False,
         split_dir = _resolve_split_dir(split_name, results_dir)
         if split_dir is None:
             continue
-
         asm_dir = split_dir / symlinks_dir
         desired = _collect_desired_symlinks(
             rows, result_key, stale_key, asm_dir, split_name,
             summary, verbose)
-        if not desired:
-            continue
+        if desired:
+            plans.append((split_name, asm_dir, desired))
 
+    for split_name, asm_dir, desired in plans:
         if not dry_run:
             asm_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1861,7 +1870,7 @@ def main():
 
 def _update_symlinks_or_exit(rows, args):
     """`update_symlinks` for the command line: its counts on stderr; exit 1, with no link changed, for a selected
-    run folder with several runs (`run_eval_stats`)."""
+    run folder with several runs (`run_eval_stats`) or two selected run folders of one name (`NameClash`)."""
     print(f"\nUpdating {args.symlinks_dir}/ symlinks ...", file=sys.stderr)
     # A human-readable config filter description for SUMMARY.md
     filters_desc = "; ".join(args.config_filters) if args.config_filters else None
@@ -1875,7 +1884,7 @@ def _update_symlinks_or_exit(rows, args):
             config_filters_desc=filters_desc,
             candidate_set=args.candidate_set,
         )
-    except SeveralRuns as error:
+    except (SeveralRuns, NameClash) as error:
         print(f"error: {error}; no link was changed", file=sys.stderr)
         sys.exit(1)
     label = "Dry-run summary" if args.dry_run else "Symlink summary"
