@@ -7,15 +7,15 @@ text profile and the item's description go into the benchmark's scoring prompt (
 ```mermaid
 flowchart LR
     prompt["prompt"] --> ended{"reply ended<br/>on its own?"}
-    ended -- yes --> marker{"answer_after in the reply?<br/>(always, if it is empty)"}
-    marker -- yes --> answer["answer: the text after the last marker<br/>(the whole reply if answer_after is empty)"]
+    ended -->|yes| marker{"answer_after in the reply?<br/>(always, if it is empty)"}
+    marker -->|yes| answer["answer: the text after the last marker<br/>(the whole reply if answer_after is empty)"]
     answer --> number{"an [[n]] in the answer?"}
-    number -- yes --> score["score: the first [[n]] / 10"]
-    ended -- "no: cut at the token limit" --> left{"attempts left?<br/>(--attempts, 5)"}
-    marker -- no --> left
-    number -- no --> left
-    left -- yes --> prompt
-    left -- no --> half["the pair counts as 0.5"]
+    number -->|yes| score["score: the first [[n]] / 10"]
+    ended -->|no: cut at the token limit| left{"attempts left?<br/>(--attempts, 5)"}
+    marker -->|no| left
+    number -->|no| left
+    left -->|yes| prompt
+    left -->|no| half["the pair counts as 0.5"]
 ```
 
 ## One folder per run
