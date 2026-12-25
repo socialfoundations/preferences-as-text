@@ -14,6 +14,7 @@ if no other process did so first, and a download holds `<file>.part.lock` while 
 """
 from __future__ import annotations
 
+import errno
 import glob
 import gzip
 import hashlib
@@ -519,10 +520,21 @@ def _receive(response, url: str, part: Path, start: int, length: int, other_size
 
 
 def _create(path: Path, *, append: bool | None = None) -> int:
-    """A descriptor of `path` for writing, a new file of mode 0600 (`append` None: it must not exist; True: appended
-    to if it does, False: emptied)."""
-    flags = os.O_WRONLY | os.O_CREAT | {None: os.O_EXCL, True: os.O_APPEND, False: os.O_TRUNC}[append]
-    return os.open(path, flags, 0o600)
+    """A descriptor of `path` for writing, of mode 0600 also if it existed with another (`append` None: it must not
+    exist; True: appended to if it does, False: emptied). InputError for a symbolic link, never followed."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | {None: os.O_EXCL, True: os.O_APPEND, False: os.O_TRUNC}[append]
+    try:
+        descriptor = os.open(path, flags, 0o600)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise InputError(f"{path} is a symbolic link: remove it, or choose another --raw") from None
+        raise
+    try:
+        os.fchmod(descriptor, 0o600)
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return descriptor
 
 
 def _copy(response, file, part: Path, left: int) -> bool:

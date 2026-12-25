@@ -106,6 +106,30 @@ def test_appending_creates_missing_files_only_after_every_check(tmp_path):
     assert first.read_bytes() == second.read_bytes() == b""
 
 
+def test_appending_refuses_a_special_file_before_opening_it(tmp_path, monkeypatch):
+    """A FIFO (or a device, which an open may act on) is refused without being opened."""
+    first, second = tmp_path / "answers.jsonl", tmp_path / "reasoning.jsonl"
+    os.mkfifo(second)
+    opened, real_open = [], os.open
+    monkeypatch.setattr(os, "open", lambda path, *args: opened.append(path) or real_open(path, *args))
+    with pytest.raises(InputError, match="reasoning.jsonl is not a file"), fileio.append_private([first, second]):
+        pass
+    assert second not in opened and not first.exists()
+
+
+def test_appending_refuses_a_file_of_another_user_before_any_change(tmp_path, monkeypatch):
+    """Its mode could not be set: neither file is cut or made 0600."""
+    first, second = tmp_path / "answers.jsonl", tmp_path / "reasoning.jsonl"
+    for path in (first, second):
+        path.write_bytes(b'{}\n{"a"')
+        path.chmod(0o644)
+    monkeypatch.setattr(os, "geteuid", lambda: os.stat(first).st_uid + 1)
+    with pytest.raises(InputError, match="answers.jsonl belongs to another user"), \
+            fileio.append_private([first, second]):
+        pass
+    assert all(path.read_bytes() == b'{}\n{"a"' and path.stat().st_mode & 0o777 == 0o644 for path in (first, second))
+
+
 def test_take_over_replaces_a_stale_lock_once(tmp_path):
     """Of processes that found the same stale lock, one replaces it; the others leave the new lock alone, also one
     that read the stale lock before the winner replaced it."""

@@ -473,6 +473,24 @@ def test_download_without_ranges_restarts(monkeypatch, tmp_path):
     assert sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7).read_bytes() == b"abcdefg"
 
 
+@pytest.mark.parametrize("ranges", [True, False])
+def test_a_part_is_never_written_through_a_link_and_ends_0600(monkeypatch, tmp_path, ranges):
+    """A part file that is a link (here to another file of the raw folder) is refused and its target kept; a part an
+    earlier version left with another mode gives a 0600 file."""
+    other, part = tmp_path / "other", tmp_path / "test.gz.part"
+    other.write_bytes(b"ab")
+    part.symlink_to(other)
+    monkeypatch.setattr(sources, "_open", Server(b"abcdefg", 3 if ranges else 7, ranges=ranges))
+    with pytest.raises(InputError, match="test.gz.part is a symbolic link"):
+        sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7)
+    assert other.read_bytes() == b"ab" and not (tmp_path / "test.gz").exists()
+    part.unlink()
+    part.write_bytes(b"ab")
+    part.chmod(0o644)
+    path = sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7)
+    assert path.read_bytes() == b"abcdefg" and stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
 def test_download_refusals(monkeypatch, tmp_path):
     monkeypatch.setattr(sources, "_open", Server(b"abcdefg", 3))
     with pytest.raises(InputError, match="https only"):

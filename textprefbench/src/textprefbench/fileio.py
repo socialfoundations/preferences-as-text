@@ -20,7 +20,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
-from stat import S_ISDIR, S_ISREG
+from stat import S_ISDIR, S_ISLNK, S_ISREG
 from typing import TYPE_CHECKING, TextIO
 
 from textprefbench.errors import InputError, unwritable
@@ -203,8 +203,8 @@ def write_private(path: Path, write: Callable[[Path], object], *, within: Path |
 def append_private(paths: Sequence[Path], *, within: Path | None = None) -> Iterator[list[TextIO]]:
     """The JSON Lines files `paths` with private text opened to append lines (line-buffered UTF-8), for their single
     writer (under its lock). Every file is checked before any is changed: `check_private` (in `within`), then opened
-    without following a final symbolic link, and refused unless it is a regular file with no other name (a hard
-    link elsewhere, perhaps where git does not ignore it, would show every line). Only then are the missing ones
+    without following a final symbolic link, and refused unless it is a regular file of this user with no other name
+    (a hard link elsewhere, perhaps where git does not ignore it, would show every line). Only then are the missing ones
     created, each made 0600 and cut after its last complete line (a killed writer leaves a partial one), through the
     descriptors checked. A refused file keeps its content and mode."""
     paths = [Path(path) for path in paths]
@@ -226,31 +226,53 @@ def append_private(paths: Sequence[Path], *, within: Path | None = None) -> Iter
 
 def _open_append(path: Path, create: bool) -> int | None:
     """A descriptor of `path` for reading and appending, None if it does not exist and not `create`; InputError for a
-    symbolic link, a folder or another special file, a file with another name (hard link), or one that is no longer
+    symbolic link, a folder or another special file (refused before it is opened, which may act on a device), a file
+    with another name (hard link) or of another user (whose mode this process cannot set), or one that is no longer
     the file at the place `check_private` checked."""
+    if not _present(path) and not create:
+        return None
     flags = os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_CREAT if create else 0)
     try:
         descriptor = os.open(path, flags, 0o600)
-    except FileNotFoundError:
-        if create:
-            raise
-        return None
     except OSError as error:
         if error.errno not in (errno.ELOOP, errno.EISDIR, errno.ENXIO):
             raise
-        raise InputError(f"{path} is {'a symbolic link' if error.errno == errno.ELOOP else 'not a file'}: remove "
-                         "it, or write the run to another folder") from None
+        raise _not_appendable(path, error.errno == errno.ELOOP) from None
     try:
-        found, named = os.fstat(descriptor), os.lstat(resolved(path.parent) / path.name)
-        if not S_ISREG(found.st_mode) or (found.st_dev, found.st_ino) != (named.st_dev, named.st_ino):
-            raise InputError(f"{path} is not a file: remove it, or write the run to another folder")
-        if found.st_nlink != 1:
-            raise InputError(f"{path} has another name (a hard link), which would show what is written: replace "
-                             "it with a copy, or write the run to another folder")
+        _check_appendable(path, descriptor)
     except BaseException:
         os.close(descriptor)
         raise
     return descriptor
+
+
+def _present(path: Path) -> bool:
+    """Whether `path` exists; InputError if it is no regular file, before it is opened."""
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return False
+    if not S_ISREG(mode):
+        raise _not_appendable(path, S_ISLNK(mode))
+    return True
+
+
+def _not_appendable(path: Path, link: bool) -> InputError:
+    return InputError(f"{path} is {'a symbolic link' if link else 'not a file'}: remove it, or write the run to "
+                      "another folder")
+
+
+def _check_appendable(path: Path, descriptor: int) -> None:
+    """InputError unless the file open as `descriptor` is a regular file of this user (or of any, for root), with no
+    other name, and still the one named `path`."""
+    found, named = os.fstat(descriptor), os.lstat(resolved(path.parent) / path.name)
+    if not S_ISREG(found.st_mode) or (found.st_dev, found.st_ino) != (named.st_dev, named.st_ino):
+        raise _not_appendable(path, False)
+    if found.st_nlink != 1:
+        raise InputError(f"{path} has another name (a hard link), which would show what is written: replace it "
+                         "with a copy, or write the run to another folder")
+    if found.st_uid != os.geteuid() and os.geteuid() != 0:
+        raise InputError(f"{path} belongs to another user: write the run to another folder")
 
 
 # --- atomic writes --------------------------------------------------------------------------------------------

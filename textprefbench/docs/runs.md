@@ -46,8 +46,8 @@ pipe.
     reasoning.jsonl the reasoning of each request
 ```
 
-The two reply files are plain files with a single name, created readable by you alone: a symbolic link or a hard
-link in their place is refused before either file is changed.
+The two reply files are plain files of your own with a single name, created readable by you alone: a symbolic link, a
+hard link, a special file or another user's file in their place is refused before either file is changed.
 
 `run.json` holds the model, dataset, split, `max_users`, shard, attempts, item text, settings (`answer_after`,
 `template`, `sampling`, and for API runs `request` and `retry_request`), the scoring rule, the input digests (`inputs`,
