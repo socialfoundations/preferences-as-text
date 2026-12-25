@@ -1392,20 +1392,42 @@ def test_a_resend_within_a_call_is_not_sent(sends):
 
 def test_a_call_through_another_http_client_is_not_sent(sends, monkeypatch):
     """LiteLLM sends some calls through its Responses API, with an HTTP client of its own, by the model or the
-    request (here a responses/ model, past the check at start): nothing is sent, and the run stops; other threads
-    send as before."""
+    request (here a responses/ model, past the check at start): nothing is sent, and the run stops (which check
+    stops it depends on the LiteLLM version); other threads send as before."""
     import httpx
 
     monkeypatch.setattr(ChatAPIBackend, "_check_model", lambda backend: None)
     backend = _start(sends, "openai/responses/gpt-4o")
     backend.submit([request("a")])
-    with pytest.raises(RunStopped, match="^LiteLLM would send the call through an HTTP client of its own"):
+    with pytest.raises(RunStopped):
         drain(backend)
     backend.close()
     assert sends.made == []
     with httpx.Client() as client:
         assert client.post("https://api.example.org/v1").status_code == 200
     assert sends.made == [(False, "api.example.org", "/v1")]
+
+
+def test_another_http_client_does_not_send_within_a_call(monkeypatch):
+    """A request of another HTTP client than the backend's, on the thread of a call, is not sent: the run stops,
+    naming it."""
+    import httpx
+
+    sent = []
+    monkeypatch.setattr(httpx.Client, "_send_single_request", lambda client, request, *args, **kwargs: (
+        sent.append(request.url.host), httpx.Response(200, request=request))[1])
+
+    def elsewhere(kwargs):
+        with httpx.Client() as client:
+            client.post("https://elsewhere.example.org/v1/responses")
+        return testing.fake_completion("[[6]]")
+
+    backend, _, _ = started(monkeypatch, elsewhere, workers=1)
+    backend.submit([request("a")])
+    with pytest.raises(RunStopped, match="^LiteLLM would send the call through an HTTP client of its own"):
+        drain(backend)
+    backend.close()
+    assert sent == []
 
 
 @pytest.mark.parametrize("raised", [None, RuntimeError])
