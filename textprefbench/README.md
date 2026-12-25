@@ -86,68 +86,28 @@ OpenAI's, or `azure/<deployment>`. Before it sends anything, `run` says how many
 confirm (`--yes` without a terminal). See
 [API endpoints](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/models.md#api-endpoints) for keys, rate limits and retries.
 
-## Own profiles
+## More tasks
 
-Write profiles with your own model from the users' reviews, then score with them:
-
-```bash
-textprefbench link profiler-inputs goodreads_mystery_thriller_crime --raw sources --out linked --download
-textprefbench profile --model M --linked linked --out profiles --dataset goodreads_mystery_thriller_crime \
-    --split train --max-users 20
-textprefbench run --model M --profiles profiles --out scores --dataset goodreads_mystery_thriller_crime \
-    --split train --max-users 20
-textprefbench evaluate scores --split train
-```
-
-`M` is a model id, such as `Qwen/Qwen3-0.6B`. The first command downloads the upstream files of that dataset (about
-6 GB, 25 GB on disk; `textprefbench link sources` prints the sizes) and rebuilds the profiler inputs. Profiler prompts
-hold all of a user's reviews, so `profile` needs a long context; it shortens prompts over 100,000 tokens (0.9% of
-the users; [long profiler inputs](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/profiles.md#long-profiler-inputs)). See
-[own profiles](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/profiles.md) and [linking](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/linking.md).
-
-## Full study
-
-The paper's whole study with one open-weight model: `link rebuild`, then `profile` for both splits, `run` with those
-profiles (the Text row), `tags` from them, and `tune` for CF and the categorical MLP, tuned on the train split and
-reported on the test split. See [full study](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/study.md).
-
-## Baselines
-
-```bash
-textprefbench download --include baselines
-textprefbench baselines --check
-```
-
-`baselines` scores the reference methods (random, popularity, tag overlap, two ALS models, the categorical MLP and
-the published language-model files); `--check` compares them with `reference_results.json` and exits with 1 if one
-differs. See [baselines](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/baselines.md).
-
-## Data versions
-
-The package pins the benchmark revision it was tested with (`textprefbench --version` names it). `--revision` takes
-another branch, tag or commit with a warning. `--data DIR` or `TEXTPREFBENCH_DATA` points at a download outside the
-cache, `--offline` or `HF_HUB_OFFLINE=1` keeps every command off the network (`link --download` and `--backend api`
-then refuse to start). A run records the digests of the files
-and prompts it used, so a later revision that only adds results keeps it valid. See [data](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/data.md).
+| Task | Command | Guide |
+|---|---|---|
+| Write profiles with your own model from the users' reviews, then score with them | `link profiler-inputs`, `profile`, `run --profiles` | [Own profiles](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/profiles.md) |
+| Run the whole study with one open-weight model: profiles of both splits, the Text row, item tags, CF and the categorical MLP tuned on train and reported on test | `link rebuild`, `profile`, `run`, `tags`, `tune` | [Full study](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/study.md) |
+| Score the reference baselines and compare them with `reference_results.json` | `download --include baselines`, then `baselines --check` (exit 1 on a difference) | [Baselines](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/baselines.md) |
+| Use another benchmark revision, a download outside the cache, or no network | `--revision REV`; `--data DIR` or `TEXTPREFBENCH_DATA`; `--offline` or `HF_HUB_OFFLINE=1` (`link --download` and `--backend api` refuse) | [Data](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/data.md) |
+| Rebuild the original item text, the reviews behind each profile or the full benchmark from the upstream files | `link items`, `link reviews`, `link rebuild` | [Linking](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/linking.md) |
+| Pick metrics and tie modes | `evaluate runs/my-model --metrics auc,ndcg@5 --ties average` | [Metrics](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/metrics.md) |
+| Run folders, resuming, exit codes, private outputs; model settings and reasoning markers | `run`, `evaluate` | [Runs](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/runs.md), [Models](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/models.md) |
+| Load tables, score and evaluate in Python | `textprefbench.load()` | [Python API](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/python-api.md) |
+| Run the tests and make a release | `pytest textprefbench/tests` | [Development](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/development.md) |
 
 ## Tested with
 
 | vLLM | torch | transformers | Checks |
 |---|---|---|---|
 | 0.22.1 | 2.11.0 | 4.57.6 | the GPU tests and a stopped and resumed run; one A100, Python 3.12 (the oldest tested; the extra allows 0.22.0) |
-| 0.32.0 | 2.13.0 | 5.19.0 | open-weight runs on the leaderboard |
-| 0.34.0 | 2.14.0 | 5.22.2 | open-weight runs on the leaderboard |
 | 0.35.0 | 2.14.0 | 5.25.1 | the GPU tests, the quick start and a stopped and resumed run; one A100, Python 3.12 (the latest release on 2026-12-23) |
-| 0.36.0rc1.dev322 | 2.14.0+cu132 | 5.27.1 | open-weight runs on the leaderboard |
 
-[Models](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/models.md) lists which
-leaderboard model needed which build.
-
-## Documentation
-
-[Data](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/data.md) · [Runs](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/runs.md) · [Models](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/models.md) · [Own profiles](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/profiles.md) ·
-[Metrics](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/metrics.md) · [Linking](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/linking.md) · [Baselines](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/baselines.md) ·
-[Full study](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/study.md) · [Python API](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/python-api.md) · [Development](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/development.md)
+[Models](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/models.md#vllm) lists the builds of the leaderboard's open-weight runs.
 
 ## Citation
 
