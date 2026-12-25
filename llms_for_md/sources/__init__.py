@@ -10,7 +10,6 @@ import contextlib
 import hashlib
 import os
 import shutil
-import tempfile
 import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -97,14 +96,11 @@ def _require_columns(frame: pd.DataFrame, columns, what: str) -> None:
 
 
 def local_copy(db_path: Path | str, tmp_dir: Path | str | None, *, refresh: bool = False) -> Path:
-    """`db_path`, or its copy in `tmp_dir`, for file systems without locks. The copy is named after the source's
-    resolved path and reused while the source keeps the size, modification time, inode and change time recorded
-    next to the copy in `<copy>.source`, so another database of the same name, or a changed one, is never read in its
-    place. The record is written only for a source last modified or changed `textprefbench.fileio.SETTLED_S` before
-    the copy began: a later change then gets other timestamps even where they count whole seconds. A copy of a source
-    modified more recently serves this call only. `refresh`: copy again in any case. The copy is written to a
-    temporary file and renamed when complete, so a reader never sees a partial copy; processes copying the same
-    database into one `tmp_dir` take turns (lock file `<copy>.lock`, where locks work)."""
+    """`db_path`, or its copy in `tmp_dir`, for file systems without locks. The copy is reused while the source keeps
+    the size, times and inode recorded in `<copy>.source`, written only for a source settled
+    (`textprefbench.fileio.SETTLED_S`) before the copy began, so a changed or other database is never read in its
+    place. `refresh`: copy again. Copies are atomic and private (0600); processes copying one database take turns
+    (`<copy>.lock`, where locks work)."""
     db_path = Path(db_path).expanduser()
     if not db_path.is_file():
         raise InputError(f"{db_path} is not a database file: pass the path of the source database")
@@ -130,22 +126,19 @@ def local_copy(db_path: Path | str, tmp_dir: Path | str | None, *, refresh: bool
     with _locked(copy.with_name(copy.name + ".lock")):
         if reusable():  # made by another process while this one waited
             return copy
-        handle, partial = tempfile.mkstemp(dir=copy.parent, prefix=copy.name + ".", suffix=".partial")
-        os.close(handle)
-        try:
-            stamp.unlink(missing_ok=True)
-            before, start = source.stat(), time.time()
+        stamp.unlink(missing_ok=True)
+        before, start = source.stat(), time.time()
+
+        def copy_whole(partial: Path) -> None:
+            fileio.create_private(partial)
             shutil.copyfile(source, partial)
-            after = source.stat()
-            if version(after) != version(before) or os.stat(partial).st_size != after.st_size:
+            if version(source.stat()) != version(before) or os.stat(partial).st_size != before.st_size:
                 raise InputError(f"{db_path} changed while it was copied to {copy.parent}, or the copy is short: "
                                  "check the free space there and run again")
-            os.replace(partial, copy)
-            if start - max(after.st_mtime, after.st_ctime) >= fileio.SETTLED_S:
-                stamp.write_text(version(after))
-        finally:
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(partial)
+
+        fileio.write_atomic(copy, copy_whole)
+        if start - max(before.st_mtime, before.st_ctime) >= fileio.SETTLED_S:
+            stamp.write_text(version(before))
     return copy
 
 

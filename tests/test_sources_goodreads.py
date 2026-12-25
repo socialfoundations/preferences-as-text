@@ -4,6 +4,7 @@ from __future__ import annotations
 import multiprocessing
 import os
 import sqlite3
+import stat
 import time
 from datetime import datetime
 from pathlib import Path
@@ -67,6 +68,7 @@ def test_tmp_dir_copy(tmp_path, db):
     source = goodreads.load(db, fx.GENRE, tmp_dir=tmp_path / "tmp")
     assert local_copy(db, tmp_path / "tmp").parent == tmp_path / "tmp"
     assert local_copy(db, tmp_path / "tmp").stat().st_size == db.stat().st_size
+    assert stat.S_IMODE(local_copy(db, tmp_path / "tmp").stat().st_mode) == 0o600
     assert len(source.interactions) == len(goodreads.load(db, fx.GENRE).interactions)
 
 
