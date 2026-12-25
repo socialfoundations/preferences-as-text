@@ -160,8 +160,7 @@ def main():
          "--splits", "test", "--metric", "user_wise_ndcg_at_10", *common),
     ]
     if not args.main:
-        commands.insert(0, ("build_ensemble_tables.py", "--cf-variants", "all", "--results-only",
-                            "--results-root", results, "--output-dir", output / "tables"))
+        commands.insert(0, ("build_ensemble_tables.py", "--results-root", results, "--output-dir", output / "tables"))
     if not args.main and not args.tables:
         commands.append(("plot_supplement.py", "--archive", archive, "--output", figs))
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:

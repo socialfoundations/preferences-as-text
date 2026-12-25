@@ -38,8 +38,7 @@ def test_tables_only_needs_no_plot_inputs(runner, tmp_path, monkeypatch):
 
     def run(command, **kwargs):
         commands.append(command)
-        assert command[command.index("--results-root") + 1] == results
-        assert "--results-only" in command
+        assert command[3:] == ["--results-root", results, "--output-dir", output / "tables"]
         target = command[command.index("--output-dir") + 1]
         target.mkdir(parents=True)
         for name, count in runner.TABLES.items():

@@ -488,10 +488,11 @@ def _summarize(scores, rows, alpha, base_rows=None):
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate the LaTeX results tables of base models and ensembles.",
-    )
-    parser.add_argument(
-        "--results-only", action="store_true", help="Accepted for compatibility: only the results tables are written."
+        description=(
+            "Generate the LaTeX results tables of base models and ensembles. The Interactions (CF) rows are "
+            "{100K, 1M} train interactions x {tuned, default HP}: tuned rows are val-best on --selection-metric, "
+            "default-HP rows use out-of-the-box ALS (factors=100, reg=0.01, alpha=1.0, iters=15)."
+        ),
     )
     parser.add_argument(
         "--selection-metric",
@@ -509,16 +510,6 @@ def main() -> None:
         help="Paired-Wilcoxon significance threshold for tie detection.",
     )
     parser.add_argument("--output-dir", required=True, help="Output directory.")
-    parser.add_argument(
-        "--cf-variants",
-        choices=["all"],
-        default="all",
-        help=(
-            "The Interactions (CF) rows: four rows -- {100K, 1M} train interactions x {tuned, default "
-            "HP}. Tuned rows are val-best on --selection-metric; default-HP rows use out-of-the-box ALS "
-            "(factors=100, reg=0.01, alpha=1.0, iters=15)."
-        ),
-    )
     parser.add_argument(
         "--results-root",
         default=None,
@@ -538,8 +529,7 @@ def main() -> None:
     timestamp = datetime.now().isoformat(timespec="seconds")
     print(
         f"[{timestamp}] Generating tables: variant={VARIANT!r}, "
-        f"selection_metric={args.selection_metric!r}, alpha={args.alpha}, "
-        f"cf_variants={args.cf_variants!r}"
+        f"selection_metric={args.selection_metric!r}, alpha={args.alpha}"
     )
     print(
         "  CF-variant mode: 'Interactions' expanded into "

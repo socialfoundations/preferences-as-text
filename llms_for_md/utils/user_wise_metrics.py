@@ -58,17 +58,6 @@ PACKAGE_NAME: dict[str, str] = {
     "user_wise_precision_at_10": "precision@10",
 }
 
-# SUMMARY.md column suffix per metric; must match METRIC_COLUMNS of scripts/results/summarize_best_results.py.
-SUMMARY_METRIC_COLUMN_LABEL: dict[str, str] = {
-    "user_wise_auc": "AUC",
-    "user_wise_precision_at_10": "P@10",
-    "user_wise_recall_at_10": "R@10",
-    "user_wise_mrr": "MRR",
-    "user_wise_ndcg_at_10": "NDCG@10",
-    "ndcg_at_10": "NDCG@10 (CSV)",
-    "stratified_auc": "Strat. AUC (k<80)",
-}
-
 # Base name of the symlink directories of summarize_best_results.py (variants extend it; see selected_models_dirname).
 DEFAULT_SELECTED_MODELS_BASE = "all-selected-models"
 
@@ -81,99 +70,6 @@ def metric_display_label(metric: str) -> str:
 def metric_filename_slug(metric: str) -> str:
     """Filename-safe slug for *metric* (e.g. 'ndcg-at-10')."""
     return METRIC_FILENAME_SLUG.get(metric, metric.replace("_", "-"))
-
-
-def summary_column_label(metric: str) -> str | None:
-    """Return the SUMMARY.md column-label suffix for *metric*.
-
-    e.g. ``user_wise_mrr`` → ``"MRR"`` (used by callers to build header
-    names like ``"Val MRR"`` / ``"Test MRR"``). Returns ``None`` for
-    metrics not present in any SUMMARY.md.
-    """
-    return SUMMARY_METRIC_COLUMN_LABEL.get(metric)
-
-
-def _locate_summary_table_column(lines: list[str], column_name: str
-                                 ) -> tuple[int, int] | None:
-    """Find the header row of the main SUMMARY.md metrics table and the
-    index of *column_name* in it. Returns ``(header_idx, col_idx)`` or
-    ``None`` if either is missing."""
-    header_idx = next(
-        (i for i, line in enumerate(lines) if line.startswith("| Model")),
-        None,
-    )
-    if header_idx is None:
-        return None
-    header_cells = [c.strip() for c in lines[header_idx].strip("|").split("|")]
-    try:
-        return header_idx, header_cells.index(column_name)
-    except ValueError:
-        return None
-
-
-def _find_summary_row_cell(lines: list[str], header_idx: int, col_idx: int,
-                           model_label_prefix: str) -> str | None:
-    """Walk the main metrics table after *header_idx* and return the
-    *col_idx*-th cell of the first row whose Model cell starts with
-    *model_label_prefix*. Stops at the first non-``|`` line (footnote or
-    ``## Run Directories``)."""
-    for line in lines[header_idx + 2:]:
-        if not line.startswith("|"):
-            break
-        if "---" in line:
-            continue
-        cells = [c.strip() for c in line.strip("|").split("|")]
-        if not cells:
-            continue
-        model = cells[0].rstrip(" *")
-        if not model.startswith(model_label_prefix):
-            continue
-        return cells[col_idx] if col_idx < len(cells) else None
-    return None
-
-
-def parse_summary_metric_value(summary_path: Path,
-                               model_label_prefix: str,
-                               split: str,
-                               metric: str) -> float | None:
-    """Read the value of *metric* for *split* from the first row whose
-    Model cell starts with *model_label_prefix* in a SUMMARY.md emitted by
-    ``scripts/results/summarize_best_results.py``.
-
-    Header lookup is by **name**, not position — the SUMMARY layout depends
-    on ``METRIC_COLUMNS`` and ``--show-config``, both of which can change.
-
-    Returns ``None`` on any miss: file not found, header missing, model
-    row missing, cell empty/dash, or value unparseable.
-    """
-    if split not in ("validation", "test"):
-        raise ValueError(
-            f"split must be 'validation' or 'test', got {split!r}")
-    label = summary_column_label(metric)
-    if label is None:
-        return None
-    column_name = f"{'Val' if split == 'validation' else 'Test'} {label}"
-
-    summary_path = Path(summary_path)
-    if not summary_path.is_file():
-        return None
-    try:
-        lines = summary_path.read_text().splitlines()
-    except OSError:
-        return None
-
-    located = _locate_summary_table_column(lines, column_name)
-    if located is None:
-        return None
-    header_idx, col_idx = located
-    cell = _find_summary_row_cell(
-        lines, header_idx, col_idx, model_label_prefix)
-    if cell is None or cell in ("", "-"):
-        return None
-    try:
-        return float(cell)
-    except ValueError:
-        return None
 
 
 _SEL_SUFFIX_RE = re.compile(r"_sel-([A-Za-z0-9._-]+)$")

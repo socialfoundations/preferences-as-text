@@ -248,8 +248,9 @@ def _load_split(dataset: str, split: str, metric: str,
     `axis` (filter and `actual_n` as in `_resolve_actual_n`), deduplicated
     by resolved path. Row keys: actual_n, pool, select (`_SELECTION_METRIC`),
     report (`metric`), fingerprint, run_order, and with `predictions` the
-    run's predictions CSV (opt-in: the lookup stats files the intersection
-    script's glob/json caches do not cover)."""
+    run's predictions CSV. That lookup is opt-in because `find_predictions_csv`
+    stats files outside the cached glob/json proxies of
+    compute_cf_llm_intersection_points.py, which must not trigger it."""
     split_dir = RESULTS_ROOT / dataset / split
     if not split_dir.is_dir():
         return []

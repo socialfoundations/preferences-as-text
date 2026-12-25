@@ -12,18 +12,6 @@ import seaborn as sns
 from llms_for_md.figures import plotting
 
 
-DEFAULT_MODEL_PLOT_ORDER: list[str] = [
-    "Popularity",
-    "Interactions",
-    "Unsupervised Tabular",
-    "Text",
-    "Categorical",
-    "Text + Interactions",
-    "Text + Categorical",
-    "Interactions + Categorical",
-    "Text + Interactions + Categorical",
-]
-
 # Legend relabels applied by the paper plots: the zero-shot LLM row is
 # shown as plain "Text". gpt-5 is the default; ``register_text_llm_names``
 # (CLI ``--llm-model-names``) adds other LLMs, e.g. ``bifrost/gpt-6.1-sol``.
@@ -109,13 +97,10 @@ def _multi_dataset_images_dir(
 
 def _select_model_preds(
     model_preds: Mapping[str, pd.DataFrame],
-    model_names: Iterable[str] | None = None,
+    model_names: Iterable[str],
 ) -> dict[str, pd.DataFrame]:
-    """The predictions of `model_names` (all if None) in that order; a name ending with the LLM classifier name
-    matches the bundle's only LLM key, and missing models are skipped with a warning."""
-    if model_names is None:
-        return dict(model_preds)
-
+    """The predictions of `model_names` in that order; a name ending with the LLM classifier name matches the
+    bundle's only LLM key, and missing models are skipped with a warning."""
     resolved: list[str] = []
     for name in model_names:
         if name is None:
@@ -146,13 +131,10 @@ def _select_model_preds(
 def _resolve_plot_order(
     bundle: plotting.ResultsBundle,
     *,
-    model_names: Iterable[str] | None,
+    model_names: Iterable[str],
     label_overrides: Mapping[str, str],
 ) -> list[str]:
-    """Display labels in the order of `model_names` (DEFAULT_MODEL_PLOT_ORDER if None), after `label_overrides`."""
-    if model_names is None:
-        return list(DEFAULT_MODEL_PLOT_ORDER)
-
+    """Display labels in the order of `model_names`, after `label_overrides`."""
     ordered_labels: list[str] = []
     for model_name in model_names:
         pretty_label = bundle.pretty_model_names.get(model_name, model_name)
@@ -173,25 +155,21 @@ def _shorten_dataset_name(name: str) -> str:
 def plot_metric_moving_average_multiple_datasets(
     *,
     datasets: Sequence[str],
-    dataset_labels: Sequence[str] | None = None,
+    dataset_labels: Sequence[str],
+    model_names: Iterable[str],
+    figsize: tuple[float, float],
+    images_dir: Path,
     metric_name: str = "roc_auc",
     max_interactions: int = 80,
     window_size: int = 20,
-    model_names: Iterable[str] | None = None,
-    savefig: bool = True,
     shade_between_models: tuple[str, str] | None = None,
     plot_name_suffix: str | None = None,
-    figsize: tuple[float, float] | None = None,
-    images_dir: Path | None = None,
     variant: str | None = None,
 ) -> tuple[plt.Figure, np.ndarray]:
     """Rolling-average metric by profile length, one panel per dataset on a shared y-axis whose limits are the union
     of the datasets' `plotting.DATASET_METRIC_YLIM` ranges (widened to fit the data)."""
     if not datasets:
         raise ValueError("datasets must contain at least one dataset key.")
-
-    if dataset_labels is None:
-        dataset_labels = list(datasets)
     if len(dataset_labels) != len(datasets):
         raise ValueError("dataset_labels must match the length of datasets.")
 
@@ -199,9 +177,6 @@ def plot_metric_moving_average_multiple_datasets(
 
     bundles = [_load_bundle(dataset, variant) for dataset in datasets]
     n_datasets = len(datasets)
-
-    if figsize is None:
-        figsize = (4.2 * n_datasets, 3)
 
     fig = plt.figure(figsize=figsize, dpi=300)
     grid = fig.add_gridspec(1, n_datasets, wspace=0.07)
@@ -214,8 +189,7 @@ def plot_metric_moving_average_multiple_datasets(
 
     available = [
         pair for pair in (
-            plotting.get_dataset_metric_ylim(bundle.dataset_name, metric_name, include_ensembles=False)
-            for bundle in bundles
+            plotting.get_dataset_metric_ylim(bundle.dataset_name, metric_name) for bundle in bundles
         ) if pair is not None
     ]
     shared_ylim = (min(pair[0] for pair in available), max(pair[1] for pair in available)) if available else None
@@ -224,30 +198,21 @@ def plot_metric_moving_average_multiple_datasets(
         plotting.apply_plot_theme()
         plotting.plot_models_performance_by_number_of_interactions_moving_average(
             _select_model_preds(bundle.model_predictions, model_names),
+            ax=axes[idx],
+            model_color=bundle.model_color,
+            model_line_style=bundle.model_line_style,
             metric_name=metric_name,
             max_interactions=max_interactions,
-            savefig=False,
-            fig_ax=(fig, axes[idx]),
             window_size=window_size,
-            plot_scatter=False,
             shade_between_models=shade_between_models,
             ylim=shared_ylim,
             title=label,
             pretty_model_names=bundle.pretty_model_names,
-            model_color=bundle.model_color,
-            model_line_style=bundle.model_line_style,
-            model_marker=bundle.model_marker,
-            images_dir=bundle.images_dir,
-            eval_split=bundle.eval_split,
         )
 
         if idx > 0:
             axes[idx].set_ylabel("")
             axes[idx].tick_params(axis="y", left=False, labelleft=False)
-
-        legend = axes[idx].get_legend()
-        if legend is not None:
-            legend.remove()
     plotting.widen_ylim_to_fit_data(axes)
 
     axes[0].set_ylabel(_metric_ylabel(metric_name, bundles[0].eval_split))
@@ -266,17 +231,15 @@ def plot_metric_moving_average_multiple_datasets(
         )
     fig.tight_layout()
 
-    if savefig:
-        output_dir = images_dir or bundles[0].images_dir
-        datasets_slug = "_vs_".join(_shorten_dataset_name(name) for name in datasets)
-        plot_name = (
-            f"moving-average_multi-datasets_{datasets_slug}_"
-            f"metric-{metric_name.replace('_', '-')}_"
-            f"up-to-{max_interactions}_window-{window_size}"
-        )
-        if plot_name_suffix:
-            plot_name = f"{plot_name}_{plotting.sanitize_name(plot_name_suffix)}"
-        plotting.save_fig(fig, plot_name, images_dir=output_dir, eval_split=bundles[0].eval_split)
+    datasets_slug = "_vs_".join(_shorten_dataset_name(name) for name in datasets)
+    plot_name = (
+        f"moving-average_multi-datasets_{datasets_slug}_"
+        f"metric-{metric_name.replace('_', '-')}_"
+        f"up-to-{max_interactions}_window-{window_size}"
+    )
+    if plot_name_suffix:
+        plot_name = f"{plot_name}_{plotting.sanitize_name(plot_name_suffix)}"
+    plotting.save_fig(fig, plot_name, images_dir=images_dir, eval_split=bundles[0].eval_split)
 
     return fig, np.array(axes)
 
@@ -284,18 +247,14 @@ def plot_metric_moving_average_multiple_datasets(
 def plot_barplots_all_users_multiple_datasets(
     *,
     datasets: Sequence[str],
-    dataset_labels: Sequence[str] | None = None,
-    metric_name: str = "roc_auc",
-    model_names: Iterable[str] | None = None,
-    include_ensembles: bool = False,
-    ci: int = 95,
-    fixed_ylim: tuple[float, float] | None = None,
-    sharey: bool = False,
-    figsize: tuple[float, float] | None = None,
-    savefig: bool = True,
-    images_dir: Path | None = None,
-    plot_name_suffix: str | None = None,
+    dataset_labels: Sequence[str],
+    model_names: Iterable[str],
+    figsize: tuple[float, float],
+    images_dir: Path,
     dataset_group_sizes: Sequence[int],
+    metric_name: str = "roc_auc",
+    fixed_ylim: tuple[float, float] | None = None,
+    plot_name_suffix: str | None = None,
     fixed_ylim_per_group: Sequence[tuple[float, float]] | None = None,
     legend_ncol: int | None = None,
     stacked_groups: bool = False,
@@ -303,7 +262,8 @@ def plot_barplots_all_users_multiple_datasets(
     profile_windows: Sequence[tuple[str, float, float]] | None = None,
     variant: str | None = None,
 ) -> tuple[plt.Figure, np.ndarray]:
-    """Barplots of the mean per-user metric (bootstrap CIs), one panel per dataset in one row with wider gaps
+    """Barplots of the mean per-user metric (95% bootstrap CIs) of the bundles with ensembles, on a shared y-range
+    unless `fixed_ylim_per_group` sets one per group: one panel per dataset in one row with wider gaps
     between the `dataset_group_sizes` groups, or with `stacked_groups` one row per group. With `profile_windows`
     ((label, min_k, max_k), not with `stacked_groups`) each dataset gets one panel per profile-length window, under
     a dataset label. `legend_label_replacements` shortens legend labels only; bar order and colors keep the full
@@ -312,9 +272,6 @@ def plot_barplots_all_users_multiple_datasets(
 
     if not datasets:
         raise ValueError("datasets must contain at least one dataset key.")
-
-    if dataset_labels is None:
-        dataset_labels = list(datasets)
     if len(dataset_labels) != len(datasets):
         raise ValueError("dataset_labels must match the length of datasets.")
 
@@ -330,9 +287,7 @@ def plot_barplots_all_users_multiple_datasets(
 
     plotting.apply_plot_theme()
 
-    bundles = [_load_bundle(dataset, variant) for dataset in datasets]
-    if include_ensembles:
-        bundles = [plotting.augment_bundle_with_ensembles(bundle) for bundle in bundles]
+    bundles = [plotting.augment_bundle_with_ensembles(_load_bundle(dataset, variant)) for dataset in datasets]
 
     n_datasets = len(datasets)
     n_windows = len(profile_windows) if profile_windows is not None else 1
@@ -340,8 +295,6 @@ def plot_barplots_all_users_multiple_datasets(
     if stacked_groups:
         n_rows = len(dataset_group_sizes)
         n_cols = max(dataset_group_sizes)
-        if figsize is None:
-            figsize = (2.0 * n_cols, 2.5 * n_rows)
         fig, axes_grid = plt.subplots(
             n_rows, n_cols, figsize=figsize, dpi=300, squeeze=False,
         )
@@ -356,17 +309,9 @@ def plot_barplots_all_users_multiple_datasets(
                     axes_grid[row, col].set_visible(False)
         axes = np.array(flat_axes)
     else:
-        if figsize is None:
-            figsize = (2.0 * n_panels, 2.5)
         fig, axes = plt.subplots(1, n_panels, figsize=figsize, dpi=300)
         if n_panels == 1:
             axes = np.array([axes])
-
-    # Dataset-specific ylims
-    ylims_default = [
-        plotting.get_dataset_metric_ylim(dataset, metric_name, include_ensembles=False)
-        for dataset in datasets
-    ]
 
     if fixed_ylim_per_group is not None:
         if len(fixed_ylim_per_group) != len(dataset_group_sizes):
@@ -379,16 +324,14 @@ def plot_barplots_all_users_multiple_datasets(
             ylims.extend([group_ylim] * size)
     elif fixed_ylim is not None:
         ylims = [fixed_ylim for _ in datasets]
-    elif sharey:
-        available = [pair for pair in ylims_default if pair is not None]
-        if available:
-            ymin = min(pair[0] for pair in available)
-            ymax = max(pair[1] for pair in available)
-            ylims = [(ymin, ymax) for _ in datasets]
-        else:
-            ylims = [None for _ in datasets]
     else:
-        ylims = ylims_default
+        # One y-range for all panels: the union of the datasets' ranges.
+        available = [
+            pair for pair in (plotting.get_dataset_metric_ylim(dataset, metric_name) for dataset in datasets)
+            if pair is not None
+        ]
+        shared = (min(p[0] for p in available), max(p[1] for p in available)) if available else None
+        ylims = [shared for _ in datasets]
 
     group_start_indices: set[int] = {0}
     cum = 0
@@ -482,7 +425,7 @@ def plot_barplots_all_users_multiple_datasets(
             order=order,
             palette=palette,
             estimator=np.mean,
-            errorbar=("ci", ci) if ci is not None else None,
+            errorbar=("ci", 95),
             seed=0,  # reproducible bootstrap CIs across re-renders
             dodge=False,
             ax=ax,
@@ -533,8 +476,7 @@ def plot_barplots_all_users_multiple_datasets(
                 show_yticks = idx in panel_group_start_indices
                 show_ylabel = idx == 0
             else:
-                show_yticks = idx == 0 or not sharey
-                show_ylabel = show_yticks
+                show_yticks = show_ylabel = idx == 0
 
             _plot_single_panel(
                 axes[idx],
@@ -669,21 +611,11 @@ def plot_barplots_all_users_multiple_datasets(
         borderpad=0.3,
     )
 
-    if savefig:
-        output_dir = images_dir or bundles[0].images_dir
-        datasets_slug = "_vs_".join(
-            _shorten_dataset_name(name) for name in datasets
-        )
-        plot_name = (
-            f"barplots_all-users_{datasets_slug}_"
-            f"metric-{metric_name.replace('_', '-')}"
-        )
-        if plot_name_suffix:
-            plot_name = f"{plot_name}_{plotting.sanitize_name(plot_name_suffix)}"
-        plotting.save_fig(
-            fig, plot_name, images_dir=output_dir,
-            eval_split=bundles[0].eval_split,
-        )
+    datasets_slug = "_vs_".join(_shorten_dataset_name(name) for name in datasets)
+    plot_name = f"barplots_all-users_{datasets_slug}_metric-{metric_name.replace('_', '-')}"
+    if plot_name_suffix:
+        plot_name = f"{plot_name}_{plotting.sanitize_name(plot_name_suffix)}"
+    plotting.save_fig(fig, plot_name, images_dir=images_dir, eval_split=bundles[0].eval_split)
 
     return fig, axes
 
@@ -691,16 +623,12 @@ def plot_barplots_all_users_multiple_datasets(
 def _resolve_main_keys(
     initial_dataset: str,
     *,
-    omit_unsupervised_tabular: bool,
     variant: str | None = None,
-) -> tuple[
-    plotting.ResultsBundle, str, str, str | None, str, list[str], list[str],
-]:
-    """``(bundle, popularity_key, cf_key, llm_key, tabular_key, model_names, model_names_with_all_ensembles)`` of
-    the first dataset's bundle (with ensembles)."""
+) -> tuple[plotting.ResultsBundle, str, str, str | None, str, list[str]]:
+    """``(bundle, popularity_key, cf_key, llm_key, tabular_key, ensemble_model_names)`` of the first dataset's
+    bundle (with ensembles); ``ensemble_model_names`` are the LLM and the Fig. 5 ensembles present in the bundle."""
     bundle = _load_bundle(initial_dataset, variant)
-    available_models = list(bundle.model_predictions.keys())
-    if not available_models:
+    if not bundle.model_predictions:
         raise RuntimeError(f"No models available in bundle for {initial_dataset}.")
 
     # Augment bundle with ensembles (2-way and 3-way, excluding Random and Popularity)
@@ -716,71 +644,24 @@ def _resolve_main_keys(
     cf_key = pretty_to_key.get("Interactions", "CollaborativeFilteringClassifier")
     popularity_key = pretty_to_key.get("Popularity", "PopularityClassifier")
     tabular_key = pretty_to_key.get("Categorical", "SupervisedTabularClassifier")
-    unsup_tabular_key = pretty_to_key.get("Unsupervised Tabular", "TabularClassifier")
 
-    # Build model list: base models + selected ensemble
-    model_names = [
-        popularity_key,
-        cf_key,
-        llm_key,
-        tabular_key,
-        "Text + Interactions + Categorical",
-    ]
-    model_names_with_all_ensembles = [
+    ensemble_model_names = [
         llm_key,
         "Text + Categorical",
         "Text + Interactions",
         "Interactions + Categorical",
         "Text + Interactions + Categorical",
     ]
-
-    # Remove None entries (e.g. when llm_key is not available)
-    model_names = [m for m in model_names if m is not None]
-    model_names_with_all_ensembles = [
-        m for m in model_names_with_all_ensembles if m is not None
-    ]
-
-    # Optionally omit Unsupervised Tabular from all model lists
-    if omit_unsupervised_tabular:
-        model_names = [m for m in model_names if m != unsup_tabular_key]
-        model_names_with_all_ensembles = [
-            m for m in model_names_with_all_ensembles if m != unsup_tabular_key
-        ]
-
-    missing_models = [
-        name for name in model_names if name not in bundle.model_predictions
-    ]
-    if missing_models:
-        print(
-            f"Warning: missing models in {initial_dataset} predictions; "
-            f"skipping {missing_models}."
-        )
-        model_names = [name for name in model_names if name in bundle.model_predictions]
-
-    missing_ensemble_models = [
-        name for name in model_names_with_all_ensembles
-        if name not in bundle.model_predictions
-    ]
-    if missing_ensemble_models:
-        print(
-            f"Warning: missing models in {initial_dataset} predictions; "
-            f"skipping {missing_ensemble_models}."
-        )
-        model_names_with_all_ensembles = [
-            name for name in model_names_with_all_ensembles
-            if name in bundle.model_predictions
-        ]
-
-    print(f"[{initial_dataset}] Plotting with models: {model_names}")
-    return (
-        bundle, popularity_key, cf_key, llm_key, tabular_key,
-        model_names, model_names_with_all_ensembles,
-    )
+    missing = [name for name in ensemble_model_names if name is not None and name not in bundle.model_predictions]
+    if missing:
+        print(f"Warning: missing models in {initial_dataset} predictions; skipping {missing}.")
+    ensemble_model_names = [name for name in ensemble_model_names if name in bundle.model_predictions]
+    print(f"[{initial_dataset}] Fig. 5 models: {ensemble_model_names}")
+    return bundle, popularity_key, cf_key, llm_key, tabular_key, ensemble_model_names
 
 
 def run_combined_plots(
-    *, omit_unsupervised_tabular: bool, variant: str | None = None,
-    metric_name: str = "roc_auc", main_only: bool = False,
+    *, variant: str | None = None, metric_name: str = "roc_auc", main_only: bool = False,
 ) -> None:
     """Render the paper's combined AZ+GR plots of the test users (6 datasets, 1 panel each): both layouts of Fig. 5
     and, unless `main_only`, the cold/warm barplots and the text-vs-tabular moving average."""
@@ -803,23 +684,13 @@ def run_combined_plots(
     print("\n=== Combined AZ+GR: generating test split plots ===")
     datasets = [d + "_test" for d in base_datasets]
 
-    (
-        _bundle, popularity_key, cf_key, llm_key, tabular_key,
-        _model_names, model_names_with_all_ensembles,
-    ) = _resolve_main_keys(
-        datasets[0], omit_unsupervised_tabular=omit_unsupervised_tabular,
-        variant=variant,
+    bundle, popularity_key, cf_key, llm_key, tabular_key, model_names_with_all_ensembles = _resolve_main_keys(
+        datasets[0], variant=variant,
     )
-    multi_images_dir = _multi_dataset_images_dir(
-        _bundle, "amazon_and_goodreads_all"
-    )
+    multi_images_dir = _multi_dataset_images_dir(bundle, "amazon_and_goodreads_all")
     barplot_kwargs = dict(
         datasets=datasets,
         dataset_labels=dataset_labels,
-        ci=95,
-        savefig=True,
-        sharey=True,
-        include_ensembles=True,
         dataset_group_sizes=[3, 3],
         images_dir=multi_images_dir,
         variant=variant,
@@ -891,7 +762,6 @@ def run_combined_plots(
             model_names=[popularity_key, llm_key, tabular_key],
             shade_between_models=(llm_key, tabular_key),
             plot_name_suffix="text-vs-tabular",
-            savefig=True,
             # Match the width of Figure 1 in plot_cf_scaling_curve.py.
             figsize=(17.0, 2.2),
             images_dir=multi_images_dir,
@@ -917,11 +787,6 @@ if __name__ == "__main__":
         "--combined",
         action="store_true",
         help="Generate the combined GR+AZ plots (6 panels, one per dataset; the only suite, also without this flag).",
-    )
-    _parser.add_argument(
-        "--omit-unsupervised-tabular",
-        action="store_true",
-        help="Omit the Unsupervised Tabular model from all rendered plots.",
     )
     _parser.add_argument(
         "--variants",
@@ -1000,7 +865,6 @@ if __name__ == "__main__":
         print(f"\n########## Variant: {_variant}  metric={_args.metric} ##########")
         run_combined_plots(
             main_only=_args.main_only,
-            omit_unsupervised_tabular=_args.omit_unsupervised_tabular,
             variant=_variant,
             metric_name=_args.metric,
         )

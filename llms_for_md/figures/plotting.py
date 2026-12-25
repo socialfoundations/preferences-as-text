@@ -14,7 +14,6 @@ import pandas as pd
 import seaborn as sns
 from matplotlib import pyplot as plt
 from matplotlib.colors import to_rgb
-from matplotlib.lines import Line2D
 
 from llms_for_md.figures.metrics import get_metric_fn
 from llms_for_md.pipeline import site_config
@@ -38,7 +37,6 @@ def default_imgs_root() -> Path:
     return DEFAULT_IMGS_ROOT if DEFAULT_IMGS_ROOT is not None else site_config.repo_root() / "imgs"
 
 
-DEFAULT_MARKERS_LIST = ["o", "s", "D", "v", "P", "X", "d", "H", "p", "8"]
 DEFAULT_LINESTYLES_LIST = ["-", "--", "-.", ":"]
 
 DATASET_RESULTS_SUBDIRS: dict[str, Path] = {
@@ -92,18 +90,6 @@ DEFAULT_MODEL_LINESTYLES: dict[str, str] = {
     "Unsupervised Tabular": "--",
     "Interactions + Categorical": "-.",
     "Text + Interactions + Categorical": "-",
-}
-DEFAULT_MODEL_MARKERS: dict[str, str] = {
-    "Random": "o",
-    "Popularity": "s",
-    "Interactions": "D",
-    "Categorical": "v",
-    "Unsupervised Tabular": "^",
-    "Text": "8",
-    "Text + Interactions": "P",
-    "Text + Categorical": "X",
-    "Interactions + Categorical": "d",
-    "Text + Interactions + Categorical": "H",
 }
 # Link: https://coolors.co/808080-aa4a44-2f8c8c-d08a2e-7c6b73-b55f34-8a7054
 DEFAULT_MODEL_PALETTE: dict[str, str] = {
@@ -163,36 +149,15 @@ DEFAULT_METRIC_YLIM: dict[str, tuple[float, float]] = {
     "recall_at_10": (0.15, 0.65),
 }
 
-# Additional y-axis headroom when ensemble models are plotted
-ENSEMBLE_YLIM_EXTENSION: float = 0.10
 
-
-def get_dataset_metric_ylim(
-    dataset_name: str | None,
-    metric_name: str,
-    *,
-    include_ensembles: bool = False,
-) -> tuple[float, float] | None:
+def get_dataset_metric_ylim(dataset_name: str | None, metric_name: str) -> tuple[float, float] | None:
     """Recommended (ymin, ymax) of a dataset and metric, else the metric's default, else None. A ``_test`` suffix is
-    stripped (test plots reuse the validation ranges); `include_ensembles` adds ENSEMBLE_YLIM_EXTENSION on top."""
-    ylim = None
+    stripped (test plots reuse the validation ranges)."""
     if dataset_name is not None:
-        # Test-split keys (e.g. "amazon_toys_games_test") share the same
-        # metric ranges as their validation siblings.
         canonical = dataset_name[:-5] if dataset_name.endswith("_test") else dataset_name
-        key = (canonical, metric_name)
-        if key in DATASET_METRIC_YLIM:
-            ylim = DATASET_METRIC_YLIM[key]
-
-    # Fall back to metric-only defaults
-    if ylim is None:
-        ylim = DEFAULT_METRIC_YLIM.get(metric_name)
-
-    # Extend upper limit for ensemble models
-    if ylim is not None and include_ensembles:
-        ylim = (ylim[0], ylim[1] + ENSEMBLE_YLIM_EXTENSION)
-
-    return ylim
+        if (canonical, metric_name) in DATASET_METRIC_YLIM:
+            return DATASET_METRIC_YLIM[(canonical, metric_name)]
+    return DEFAULT_METRIC_YLIM.get(metric_name)
 
 
 def _visible_y_data(ax: plt.Axes) -> np.ndarray:
@@ -272,7 +237,6 @@ class ResultsBundle:
     pretty_model_names: OrderedDict[str, str]
     model_color: dict[str, tuple]
     model_line_style: dict[str, str]
-    model_marker: dict[str, str]
 
 
 def resolve_results_base_dir(results_base_dir: str | Path | None = None) -> Path:
@@ -766,7 +730,6 @@ def augment_bundle_with_ensembles(
     for ensemble_name in ensembles:
         bundle.model_color[ensemble_name] = to_rgb(DEFAULT_MODEL_PALETTE.get(ensemble_name, "#888888"))
         bundle.model_line_style[ensemble_name] = DEFAULT_MODEL_LINESTYLES.get(ensemble_name, "--")
-        bundle.model_marker[ensemble_name] = DEFAULT_MODEL_MARKERS.get(ensemble_name, "+")
 
     return bundle
 
@@ -885,7 +848,6 @@ def build_model_style_maps(
     *,
     pretty_model_names: Mapping[str, str] | None = None,
     llm_model_key: str | None = None,
-    palette_name: str = "tab10",
 ) -> tuple[dict[str, tuple], dict[str, str]]:
     """(model_color, model_line_style) of the models; the order of `pretty_model_names` decides who gets colors
     first."""
@@ -910,7 +872,7 @@ def build_model_style_maps(
         if palette_label is not None:
             model_color[name] = to_rgb(DEFAULT_MODEL_PALETTE[palette_label])
 
-    palette = sns.color_palette(palette_name, n_colors=max(len(color_order), 5))
+    palette = sns.color_palette("tab10", n_colors=max(len(color_order), 5))
     palette_idx = 0
     for name in color_order:
         if name not in model_color:
@@ -930,127 +892,30 @@ def build_model_style_maps(
     return model_color, model_line_style
 
 
-def build_model_markers(
-    model_names: Iterable[str],
-    *,
-    pretty_model_names: Mapping[str, str] | None = None,
-    llm_model_key: str | None = None,
-    markers: Sequence[str] | None = None,
-) -> dict[str, str]:
-    """Build a marker mapping for model names."""
-    marker_cycle = DEFAULT_MARKERS_LIST if markers is None else list(markers)
-    model_markers: dict[str, str] = {}
-    for name in model_names:
-        style_label = resolve_model_style_label(
-            name, pretty_model_names=pretty_model_names, llm_model_key=llm_model_key
-        )
-        if style_label in DEFAULT_MODEL_MARKERS:
-            model_markers[name] = DEFAULT_MODEL_MARKERS[style_label]
-
-    cycle_idx = 0
-    for name in model_names:
-        if name not in model_markers:
-            model_markers[name] = marker_cycle[cycle_idx % len(marker_cycle)]
-            cycle_idx += 1
-
-    return model_markers
-
-
-def ensure_style_maps(
-    model_names: Iterable[str],
-    *,
-    pretty_model_names: Mapping[str, str] | None = None,
-    llm_model_key: str | None = None,
-    model_color: Mapping[str, tuple] | None = None,
-    model_line_style: Mapping[str, str] | None = None,
-    model_marker: Mapping[str, str] | None = None,
-    palette_name: str = "tab10",
-) -> tuple[dict[str, tuple], dict[str, str], dict[str, str]]:
-    """Ensure style mappings cover all model names."""
-    model_names = list(model_names)
-    base_colors, base_styles = build_model_style_maps(
-        model_names, pretty_model_names=pretty_model_names, llm_model_key=llm_model_key, palette_name=palette_name
-    )
-    colors = dict(base_colors if model_color is None else model_color)
-    styles = dict(base_styles if model_line_style is None else model_line_style)
-    markers = dict(
-        build_model_markers(
-            model_names,
-            pretty_model_names=pretty_model_names,
-            llm_model_key=llm_model_key,
-        )
-        if model_marker is None
-        else model_marker
-    )
-
-    palette = sns.color_palette(palette_name, n_colors=max(len(model_names), 5))
-    for idx, name in enumerate(model_names):
-        if name not in colors:
-            colors[name] = palette[idx % len(palette)]
-        if name not in styles:
-            styles[name] = DEFAULT_LINESTYLES_LIST[idx % len(DEFAULT_LINESTYLES_LIST)]
-        if name not in markers:
-            markers[name] = DEFAULT_MARKERS_LIST[idx % len(DEFAULT_MARKERS_LIST)]
-
-    return colors, styles, markers
-
-
-def apply_plot_theme(
-    *,
-    style: str = "whitegrid",
-    grid_linestyle: str = "--",
-    grid_alpha: float = 0.7,
-    rc: Mapping[str, object] | None = None,
-) -> None:
+def apply_plot_theme() -> None:
     """Set the seaborn theme used by every plot (global state)."""
-    rc_values = {"grid.linestyle": grid_linestyle, "grid.alpha": grid_alpha}
-    if rc:
-        rc_values.update(rc)
-    sns.set_theme(style=style, rc=rc_values)
+    sns.set_theme(style="whitegrid", rc={"grid.linestyle": "--", "grid.alpha": 0.7})
 
 
-def sanitize_name(name: str, *, omit_org: bool = False) -> str:
+def sanitize_name(name: str) -> str:
     """Sanitize a name for use in a figure file name: "_" becomes "-" and other characters "_" (unlike
     llms_for_md.pipeline.commons.sanitize_name, used for results file names)."""
-    if omit_org:
-        if "/" in name:
-            name = name.split("/")[-1]
-        if "--" in name:
-            name = name.split("--")[-1]
-
     name = re.sub("[_]", "-", name)
     name = re.sub(r"[^a-zA-Z0-9-]", "_", name.lower())
     return name
 
 
-def save_fig(
-    fig: plt.Figure,
-    name: str,
-    *,
-    images_dir: Path,
-    eval_split: str | None = None,
-    prefix: str = "all-together",
-    dpi: int = 300,
-    formats: Sequence[str] = ("png", "pdf"),
-    bbox_inches: str = "tight",
-    verbose: bool = True,
-) -> plt.Figure:
-    """Save ``<prefix>_<name>[.<eval_split>]`` in each format under `images_dir`; returns the figure."""
+def save_fig(fig: plt.Figure, name: str, *, images_dir: Path, eval_split: str | None = None) -> None:
+    """Save ``all-together_<name>[.<eval_split>]`` as PNG and PDF under `images_dir`."""
     images_dir = Path(images_dir)
     images_dir.mkdir(parents=True, exist_ok=True)
-
-    safe_name = sanitize_name(name)
-    file_base = f"{prefix}_{safe_name}"
+    file_base = f"all-together_{sanitize_name(name)}"
     if eval_split:
         file_base = f"{file_base}.{eval_split}"
-
-    for fmt in formats:
+    for fmt in ("png", "pdf"):
         out_path = images_dir / f"{file_base}.{fmt}"
-        fig.savefig(out_path, dpi=dpi, bbox_inches=bbox_inches)
-        if verbose:
-            print(f"Saved plot to {out_path.as_posix()}")
-
-    return fig
+        fig.savefig(out_path, dpi=300, bbox_inches="tight")
+        print(f"Saved plot to {out_path.as_posix()}")
 
 
 def _load_parallel_val_results(results_root_dir: Path) -> list[dict] | None:
@@ -1119,11 +984,6 @@ def load_results_bundle(
     model_color, model_line_style = build_model_style_maps(
         model_preds.keys(), pretty_model_names=pretty_names, llm_model_key=llm_model_key
     )
-    model_marker = build_model_markers(
-        model_preds.keys(),
-        pretty_model_names=pretty_names,
-        llm_model_key=llm_model_key,
-    )
     images_dir = resolve_images_dir(
         results_root_dir,
         images_base_dir=images_base_dir,
@@ -1148,7 +1008,6 @@ def load_results_bundle(
         pretty_model_names=pretty_names,
         model_color=model_color,
         model_line_style=model_line_style,
-        model_marker=model_marker,
     )
 
 
@@ -1159,19 +1018,6 @@ def per_user_metric(df: pd.DataFrame, metric_name: str) -> pd.Series:
     for uid, group in df.groupby("user_id"):
         scores[uid] = metric_fn(group)
     return pd.Series(scores, name=metric_name)
-
-
-def _order_model_preds(
-    model_preds: Mapping[str, pd.DataFrame],
-    pretty_model_names: Mapping[str, str],
-    *,
-    reverse: bool = False,
-) -> list[tuple[str, pd.DataFrame]]:
-    """Order model predictions by pretty name order then remaining."""
-    sorted_models = [(name, model_preds[name]) for name in pretty_model_names.keys() if name in model_preds]
-    remaining_models = [(name, model_preds[name]) for name in model_preds.keys() if name not in pretty_model_names]
-    ordered = sorted_models + remaining_models
-    return list(reversed(ordered)) if reverse else ordered
 
 
 def _moving_average_curve(df: pd.DataFrame, metric_fn, max_interactions: int, window_half: int) -> pd.DataFrame:
@@ -1227,8 +1073,6 @@ def _shade_between(ax: plt.Axes, curves: Mapping[str, pd.DataFrame], models: tup
 # Y-axis label and default limits of the moving-average plot per metric.
 _MOVING_AVERAGE_AXES: dict[str, tuple[str, tuple[float, float]]] = {
     "roc_auc": ("ROC AUC", (0.60, 0.83)),
-    "precision_at_10": ("Precision @10", (0.20, 0.55)),
-    "balanced_accuracy": ("Balanced Accuracy", (0.50, 0.75)),
     "ndcg_at_10": ("NDCG @10", (0.20, 0.60)),
     "mean_reciprocal_rank": ("MRR", (0.15, 0.65)),
     "recall_at_10": ("Recall @10", (0.15, 0.65)),
@@ -1238,114 +1082,51 @@ _MOVING_AVERAGE_AXES: dict[str, tuple[str, tuple[float, float]]] = {
 def plot_models_performance_by_number_of_interactions_moving_average(
     model_preds: Mapping[str, pd.DataFrame],
     *,
+    ax: plt.Axes,
+    model_color: Mapping[str, tuple],
+    model_line_style: Mapping[str, str],
     metric_name: str = "roc_auc",
     max_interactions: int = 50,
-    savefig: bool = True,
-    fig_ax: tuple[plt.Figure, plt.Axes] | None = None,
     window_size: int = 5,
-    plot_scatter: bool = True,
     shade_between_models: tuple[str, str] | None = None,
     ylim: tuple[float, float] | None = None,
-    figsize: tuple[float, float] | None = None,
-    title: str | None = "Preference Predictability vs. User Profile Length",
+    title: str | None = None,
     pretty_model_names: Mapping[str, str] | None = None,
-    model_color: Mapping[str, tuple] | None = None,
-    model_line_style: Mapping[str, str] | None = None,
-    model_marker: Mapping[str, str] | None = None,
-    images_dir: Path | None = None,
-    eval_split: str | None = None,
-) -> tuple[plt.Axes, ...]:
-    """Per-user metric against profile length, as a moving average over `window_size` lengths, one line per model
-    (optionally with the windows' means as dots). `shade_between_models` fills between two models' curves; `ylim`
-    defaults to the metric's `_MOVING_AVERAGE_AXES` range. Returns ``(ax,)``."""
+) -> None:
+    """Per-user metric against profile length on `ax`, as a moving average over `window_size` lengths, one line per
+    model. `shade_between_models` fills between two models' curves; `ylim` defaults to the metric's
+    `_MOVING_AVERAGE_AXES` range. The caller draws the legend from the lines' labels."""
     metric_fn = get_metric_fn(metric_name)
-
-    if figsize is None:
-        figsize = (6, 3.5) if len(model_preds) <= 8 else (7.5, 4)
-
-    if fig_ax is None:
-        fig, ax1 = plt.subplots(figsize=figsize, dpi=300)
-    else:
-        fig, ax1 = fig_ax
-
     pretty_model_names = normalize_pretty_model_names(model_preds.keys(), pretty_names=pretty_model_names)
-    model_color, model_line_style, model_marker = ensure_style_maps(
-        model_preds.keys(),
-        pretty_model_names=pretty_model_names,
-        model_color=model_color,
-        model_line_style=model_line_style,
-        model_marker=model_marker,
-    )
-    model_preds_list = _order_model_preds(model_preds, pretty_model_names, reverse=True)
     model_curve_data: dict[str, pd.DataFrame] = {}
 
-    for model_name, df in model_preds_list:
-        scatter_agg_data = _moving_average_curve(df, metric_fn, max_interactions, window_size // 2)
-        pretty_model_name = pretty_model_names.get(model_name, model_name)
-        model_curve_data[model_name] = scatter_agg_data[["num_profile_interactions", "metric_score"]].copy()
-
-        if plot_scatter:
-            ax1.scatter(
-                scatter_agg_data["num_profile_interactions"],
-                scatter_agg_data["metric_score"],
-                color=model_color[model_name],
-                marker=model_marker[model_name],
-                alpha=0.3,
-                s=10,
-                label="_nolegend_",
-            )
-
-        ax1.plot(
-            scatter_agg_data["num_profile_interactions"],
-            scatter_agg_data["metric_score"],
+    # Reverse of the pretty-name order (which covers every model), so the first model is drawn on top.
+    for model_name in reversed(pretty_model_names):
+        if model_name not in model_preds:
+            continue
+        df = model_preds[model_name]
+        curve = _moving_average_curve(df, metric_fn, max_interactions, window_size // 2)
+        model_curve_data[model_name] = curve[["num_profile_interactions", "metric_score"]].copy()
+        ax.plot(
+            curve["num_profile_interactions"],
+            curve["metric_score"],
             color=model_color[model_name],
             linestyle=model_line_style[model_name],
-            label=pretty_model_name,
-            linewidth=1 if plot_scatter else 2,
+            label=pretty_model_names.get(model_name, model_name),
+            linewidth=2,
             alpha=0.8,
         )
 
     if shade_between_models is not None:
-        _shade_between(ax1, model_curve_data, shade_between_models)
+        _shade_between(ax, model_curve_data, shade_between_models)
 
     ylabel, default_ylim = _MOVING_AVERAGE_AXES.get(metric_name, (metric_name.replace("_", " ").title(), None))
-    ax1.set_xlabel("Profile interactions")
-    ax1.set_ylabel(ylabel)
+    ax.set_xlabel("Profile interactions")
+    ax.set_ylabel(ylabel)
     if title is not None:
-        ax1.set_title(title, y=1.00)
+        ax.set_title(title, y=1.00)
 
-    ax1.set_xlim(5 - 0.5, max_interactions + 0.5)
+    ax.set_xlim(5 - 0.5, max_interactions + 0.5)
     ylim = ylim or default_ylim
     if ylim is not None:
-        ax1.set_ylim(*ylim)
-
-    legend_handles = []
-    legend_labels = []
-    for model_name, _ in model_preds_list:
-        pretty_name = pretty_model_names.get(model_name, model_name)
-        legend_handles.append(
-            Line2D(
-                [0],
-                [0],
-                color=model_color[model_name],
-                linestyle=model_line_style[model_name],
-                marker=model_marker[model_name],
-                markersize=5,
-                lw=2,
-                label=pretty_name,
-            )
-        )
-        legend_labels.append(pretty_name)
-
-    # The current axes' legend; a multi-panel caller removes it before its own layout.
-    plt.legend(handles=legend_handles, labels=legend_labels, loc="lower right", framealpha=0.8)
-
-    if savefig and images_dir is not None:
-        sanitized_metric = metric_name.replace("_", "-")
-        plot_name = (
-            f"{len(model_preds_list)}-models_metric-{sanitized_metric}-by-interactions_"
-            f"up-to-{max_interactions}-userwise-moving-avg-{window_size}"
-        )
-        save_fig(fig, plot_name, images_dir=images_dir, eval_split=eval_split)
-
-    return (ax1,)
+        ax.set_ylim(*ylim)
