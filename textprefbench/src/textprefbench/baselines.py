@@ -279,7 +279,7 @@ def merged(path: Path, scored: Sequence[Scored], *, bench: Benchmark | None = No
     for rows of two kinds under one method, splits of one dataset with other settings, study rows of two tie modes,
     or a path inside a `link.tables.protected` folder of `bench`. One writer at a time: concurrent saves lose rows."""
     path = Path(path)
-    if bench is not None:
+    if bench is not None:  # also through a final link: a cache snapshot's files are links to its blobs
         from textprefbench.link.tables import check_outside
 
         check_outside(bench, path, "--save", "write the results elsewhere")

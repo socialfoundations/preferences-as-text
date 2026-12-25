@@ -103,14 +103,11 @@ def datasets(bench: Benchmark, names: Sequence[str] | None) -> list[str]:
 
 
 def outside(bench: Benchmark, path: Path, flag: str, *, linked: Path | None = None) -> Path:
-    """`path`, refused if it is inside a `link.tables.protected` folder (`linked`: the link output, default
-    `bench.linked`; `link.tables.check_outside`) or holds the download. Outputs with private text are checked by
-    `link.tables.check_locations`."""
+    """`path`, after `link.tables.check_outside` (`linked`: the link output, default `bench.linked`). Outputs with
+    private text are checked by `link.tables.check_locations`."""
     from textprefbench.link.tables import check_outside
 
-    resolved, root = check_outside(bench, path, flag, "write it elsewhere", linked=linked), bench.root.resolve()
-    if root.is_relative_to(resolved):
-        raise InputError(f"{flag} {path} holds the benchmark download {bench.root}: write it elsewhere")
+    check_outside(bench, path, flag, "write it elsewhere", linked=linked)
     return Path(path)
 
 
