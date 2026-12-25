@@ -72,7 +72,7 @@ def test_client_limits_and_session(monkeypatch):
     backend, record, session = started(monkeypatch, ok(), max_rpm=60, max_tpm=1000, workers=3, timeout_s=30)
     assert record.clients[0].options == {"max_requests_per_minute": 60, "max_tokens_per_minute": 1000,
                                          "max_workers": 1, "max_delay_seconds": 30}
-    assert session == {"endpoint": "http://localhost:8000",
+    assert session == {"endpoint": "http://localhost:8000", "api_base": "http://localhost:8000/v1",
                        "client": {"max_rpm": 60, "max_tpm": 1000, "workers": 3, "timeout_s": 30}}
     assert backend.queue_limit == 12 + 2 * 20 and backend.count_tokens("text") is None  # room for held refusals
     backend.close()
@@ -237,6 +237,38 @@ def test_settings_are_checked_and_copied_where_the_backend_sends_them(monkeypatc
     drain(backend)
     backend.close()
     assert record.clients[0].requests[0].keys() == {"model", "messages", "temperature"}
+
+
+@pytest.mark.parametrize("model, changes", [
+    ("azure/deployment", {"AZURE_API_BASE": "https://other-resource.example.org"}),
+    ("azure/deployment", {"AZURE_API_VERSION": "2025-04-01-preview"}),
+    (MODEL, {"base_url": "http://LOCALHOST:8000/other/"})])
+def test_a_run_resumes_only_on_its_endpoint(monkeypatch, bench, tmp_path, model, changes):
+    """An Azure deployment name belongs to its resource, and the model behind an API root to that root: a run resumes
+    only on the same API root and version (in any spelling of the same URL), and another one is refused before a
+    request."""
+    monkeypatch.setenv("AZURE_API_KEY", KEY)
+    monkeypatch.setenv("AZURE_API_BASE", "https://resource.example.org")
+    monkeypatch.setenv("AZURE_API_VERSION", "2025-01-01-preview")
+    record = install_api(monkeypatch, ok())
+    task = tasks.score_task(bench, DS, "test", max_users=2, shard=(0, 1), linked=False, own_profiles=None)
+
+    def run(base_url, **kw):
+        options = settings.load(model, "api")
+        return run_task(bench, tmp_path, DS, "test", task, lambda: ChatAPIBackend(
+            model, options, base_url=base_url if model == MODEL else None, workers=1, **kw), backend="api",
+            model=model, options=options, max_users=2)
+
+    for base_url in [URL, "http://localhost:8000/v1/"][:2 if model == MODEL else 1]:  # the same root, spelled otherwise
+        with pytest.raises(RunStopped, match="--max-requests reached"):
+            run(base_url, max_requests=1)
+    for name, value in changes.items():
+        if name.isupper():
+            monkeypatch.setenv(name, value)
+    sent = sum(len(client.requests) for client in record.clients)
+    with pytest.raises(InputError, match="holds a run with a different api_"):
+        run(changes.get("base_url", URL))
+    assert sum(len(client.requests) for client in record.clients) == sent
 
 
 def test_python_sequences_are_checked_and_saved_as_lists(monkeypatch, bench, tmp_path):

@@ -15,8 +15,9 @@ writes in it (a dataset folder of `--out` that is the link output, or a link to 
 a folder git ignores (as the README's are), with no link inside it that leads out of it; the Python API checks this
 too. New run folders and their files are readable by you alone: replies may quote what the model read.
 Repeat the command to resume an interrupted run; pairs that have a score or no attempts left are not asked again. A
-command whose model, revision, seed, sampling, template, request fields, inputs, `--max-users`, `--attempts` or
-number of shards differ from the saved run is refused. Only the GPUs and the engine options that fit a model to them
+command whose model, revision, seed, sampling, template, request fields, API root and version (`--base-url`, or
+`$AZURE_API_BASE` and `$AZURE_API_VERSION`: a model or deployment name means a model at that root only), inputs,
+`--max-users`, `--attempts` or number of shards differ from the saved run is refused. Only the GPUs and the engine options that fit a model to them
 (`max_num_seqs`, `max_num_batched_tokens`, `gpu_memory_utilization`, `kv_cache_memory_bytes`, `cpu_offload_gb`,
 `pipeline_parallel_size`) may change between sessions. For a model given by Hub id, the revision counts by the commit
 it loads: pin it from the first session with `--set engine.revision=<commit>`, or, if the branch moved during a run,

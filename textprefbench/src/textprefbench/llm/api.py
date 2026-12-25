@@ -115,6 +115,15 @@ def check_base_url(base_url: str, name: str = "--base-url") -> str:
     return f"{url.scheme}://{url.netloc}"
 
 
+def _api_root(base_url: str) -> str:
+    """An API root as a run records it: the same root in any spelling (case of the scheme and host, the default port,
+    a final /) gives the same text."""
+    url = urlsplit(base_url)
+    scheme, host, port = _origin(url)
+    host = f"[{host}]" if ":" in host else host
+    return f"{scheme}://{host}{'' if port == _PORTS.get(scheme) else f':{port}'}{url.path.rstrip('/')}"
+
+
 def _origin(url) -> tuple:
     """(scheme, host, port) of a URL: of urllib's split or of httpx's URL."""
     host = url.hostname if hasattr(url, "hostname") else url.host
@@ -386,8 +395,9 @@ class ChatAPIBackend:
         return copy.deepcopy(self._settings)
 
     def start(self) -> dict:
-        """Make the client (one rate limit for all workers) and start the workers; the session fields: the endpoint
-        and the client's limits.
+        """Make the client (one rate limit for all workers) and start the workers; the session fields: the endpoint,
+        the API root and (Azure) version, which belong to the run's identity (a deployment or model name means a model
+        at that root only), and the client's limits.
 
         Sets LITELLM_LOCAL_MODEL_COST_MAP to True unless it is set, so that LiteLLM fetches no cost map from the
         network; refuses to bind a key while `litellm.set_verbose` is on (it prints every call, key included, to
@@ -429,8 +439,10 @@ class ChatAPIBackend:
         self._client = client
         for number in range(self.workers):
             threading.Thread(target=self._work, name=f"textprefbench-api-{number}", daemon=True).start()
-        return {"endpoint": self.endpoint, "client": {"max_rpm": self.max_rpm, "max_tpm": self.max_tpm,
-                                                      "workers": self.workers, "timeout_s": self.timeout_s}}
+        version = {"api_version": bound["api_version"]} if "api_version" in bound else {}
+        return {"endpoint": self.endpoint, "api_base": _api_root(self._root), **version,
+                "client": {"max_rpm": self.max_rpm, "max_tpm": self.max_tpm, "workers": self.workers,
+                           "timeout_s": self.timeout_s}}
 
     def _check_model(self) -> None:
         """InputError if LiteLLM would send every call through its Responses API, with a client of its own (by the
