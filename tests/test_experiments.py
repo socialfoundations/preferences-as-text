@@ -11,6 +11,7 @@ from textprefbench.data import Benchmark
 from textprefbench.errors import InputError, IntegrityError, RunStopped
 from textprefbench.models import als, matrix
 
+from _fakes import GATEWAY, install_api
 from llms_for_md import experiments
 
 TINY = "goodreads_tiny"
@@ -515,44 +516,9 @@ def test_leak_guard_checks_the_pairs_content(fixture_bench, tmp_path):
     experiments.check_pairs_against_candidates(experiments.read_pairs(path), candidates, "pairs")
 
 
-# ── the API path of run_llm (ChatAPIBackend with a fake llm_api_client) ─────
-
-def _fake_gateway(monkeypatch, reply, *, options: dict | None = None, asked: list | None = None):
-    """A fake llm_api_client whose clients answer with `reply(kwargs)` and keep their options (`client.options`);
-    the patched get_backend_options returns `options` (a gateway for bifrost/ models, else {}) and appends the names
-    asked to `asked`; the backend binds
-    a stand-in provider client, and an Azure endpoint for azure/ models. Returns the list of clients made."""
-    import sys
-    from types import ModuleType
-
-    from textprefbench import testing
-    from textprefbench.llm import api
-
-    from llms_for_md import llm_providers
-
-    clients = []
-
-    def make(**options):
-        clients.append(testing.FakeAPIClient(reply))
-        clients[-1].options = options
-        return clients[-1]
-
-    def backend_options(name: str) -> dict:
-        if asked is not None:
-            asked.append(name)
-        gateway = {"base_url": "https://gateway.example.org/openai", "api_key_env": "BIFROST_KEY"}
-        return options if options is not None else gateway if name.startswith("bifrost/") else {}
-
-    module = ModuleType("llm_api_client")
-    module.APIClient = make
-    monkeypatch.setitem(sys.modules, "llm_api_client", module)
-    monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
-    monkeypatch.setattr(api.ChatAPIBackend, "_provider_client", lambda backend, bound: "provider client")
-    monkeypatch.setattr(llm_providers, "get_backend_options", backend_options)
-    for name, value in {"AZURE_API_BASE": "https://resource.example.org", "AZURE_API_VERSION": "2025-01-01",
-                        "AZURE_API_KEY": "azure-key-value"}.items():
-        monkeypatch.setenv(name, value)
-    return clients
+def fake_gateway(monkeypatch, reply, *, options: dict = GATEWAY, asked: list | None = None):
+    """The fake API of `install_api` with the Bifrost gateway's options and a stand-in provider client."""
+    return install_api(monkeypatch, reply, provider_client="provider client", options=options, asked=asked)
 
 
 def test_run_llm_names_its_params_in_the_messages_of_the_backend(fixture_bench, tmp_path, monkeypatch):
@@ -560,7 +526,7 @@ def test_run_llm_names_its_params_in_the_messages_of_the_backend(fixture_bench, 
     from textprefbench import testing
 
     bench, _ = fixture_bench
-    clients = _fake_gateway(monkeypatch, lambda kwargs: testing.fake_completion("[[7]]"))
+    clients = fake_gateway(monkeypatch, lambda kwargs: testing.fake_completion("[[7]]")).clients
     monkeypatch.setenv("BIFROST_KEY", "secret-key-value")
     with pytest.raises(InputError, match=r"exceed --param max_api_tpm .*: raise --param max_api_tpm$"):
         experiments.run_llm("bifrost/fake-model", bench, FIXTURE, "test", tmp_path, {"max_api_tpm": 2})
@@ -574,7 +540,7 @@ def test_run_llm_names_the_gateway_by_its_variable(fixture_bench, tmp_path, monk
     """The gateway's root comes from $BIFROST_API_BASE, which the backend's messages name (scripts/run_eval.py has
     no --base-url): an insecure root is refused before a request, and failing requests name it in the advice."""
     bench, _ = fixture_bench
-    _fake_gateway(monkeypatch, lambda kwargs: reply, options={"base_url": gateway, "api_key_env": "BIFROST_KEY"})
+    fake_gateway(monkeypatch, lambda kwargs: reply, options={**GATEWAY, "base_url": gateway})
     monkeypatch.setenv("BIFROST_KEY", "secret-key-value")
     with pytest.raises((InputError, RunStopped), match=message) as raised:
         experiments.run_llm("bifrost/fake-model", bench, FIXTURE, "test", tmp_path, {"workers": 1})
@@ -590,13 +556,10 @@ def test_run_llm_default_backend_wires_the_gateway(fixture_bench, tmp_path, monk
     from textprefbench import testing
 
     bench, _ = fixture_bench
-    called, asked = [], []
-
-    def reply(kwargs: dict):
-        called.append(kwargs)
-        return testing.fake_completion("Score [[7]]", prompt_tokens=11, completion_tokens=3, reasoning_tokens=2)
-
-    clients = _fake_gateway(monkeypatch, reply, asked=asked)
+    asked = []
+    fake = fake_gateway(monkeypatch, lambda kwargs: testing.fake_completion(
+        "Score [[7]]", prompt_tokens=11, completion_tokens=3, reasoning_tokens=2), asked=asked)
+    clients, called = fake.clients, fake.called
     monkeypatch.setenv("BIFROST_KEY", "secret-key-value")
     scored = experiments.run_llm("bifrost/fake-model", bench, FIXTURE, "test", tmp_path,
                                  {"attempts": 2, "workers": 2, "max_api_rpm": 50, "max_api_tpm": 9000,
@@ -637,7 +600,7 @@ def test_run_llm_sends_the_paper_seed(fixture_bench, tmp_path, monkeypatch, mode
     from textprefbench import testing
 
     bench, _ = fixture_bench
-    clients = _fake_gateway(monkeypatch, lambda kwargs: testing.fake_completion("Score [[6]]"))
+    clients = fake_gateway(monkeypatch, lambda kwargs: testing.fake_completion("Score [[6]]")).clients
     experiments.run_llm(model, bench, FIXTURE, "test", tmp_path, params)
     requests = clients[0].requests
     assert requests and {r.get("seed") for r in requests} == {seed}
@@ -652,7 +615,7 @@ def test_run_llm_allows_the_paper_attempts(fixture_bench, tmp_path, monkeypatch)
     from textprefbench import testing
 
     bench, _ = fixture_bench
-    clients = _fake_gateway(monkeypatch, lambda kwargs: testing.fake_completion("no score here"))
+    clients = fake_gateway(monkeypatch, lambda kwargs: testing.fake_completion("no score here")).clients
     scored = experiments.run_llm("azure/fake-model", bench, FIXTURE, "test", tmp_path)
     n = len(bench.candidates(FIXTURE, "test"))
     assert experiments.DEFAULT_ATTEMPTS == 2 and scored.details["attempts"] == 2

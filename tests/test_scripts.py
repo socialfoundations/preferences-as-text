@@ -6,14 +6,13 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
-import errno
 import json
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -25,6 +24,7 @@ from textprefbench.llm.backends import estimate_tokens
 from textprefbench.text import prompts
 
 import _goodreads_fixtures as fx
+from _fakes import AZURE, assert_one_error_line, install_api, os_error, write_selection
 import build_dataset
 import cluster_user_tags_validation_fit
 import generate_item_tags
@@ -69,32 +69,9 @@ class FakeEmbedder:
         return np.asarray(rows, dtype=np.float32)
 
 
-# The endpoint of azure/ models: the requests of the fake client below go nowhere.
-AZURE = {"AZURE_API_BASE": "https://resource.example.org", "AZURE_API_VERSION": "2025-01-01",
-         "AZURE_API_KEY": "fake-azure-key"}
-
-
 def fake_api(monkeypatch, reply) -> list:
-    """Install a fake `llm_api_client` whose clients answer every request with `reply(messages)`, with no provider
-    client (nothing is sent) and an Azure endpoint; returns the request list."""
-    from textprefbench.llm import api
-
-    requests: list = []
-
-    def make(**options):
-        def answer(kwargs: dict):
-            requests.append(kwargs)
-            return testing.fake_completion(reply(kwargs["messages"]))
-        return testing.FakeAPIClient(answer)
-
-    module = ModuleType("llm_api_client")
-    module.APIClient = make
-    monkeypatch.setitem(sys.modules, "llm_api_client", module)
-    monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
-    monkeypatch.setattr(api.ChatAPIBackend, "_provider_client", lambda backend, bound: None)
-    for name, value in AZURE.items():
-        monkeypatch.setenv(name, value)
-    return requests
+    """A fake API that answers `reply(messages)` and sends nothing; returns the requests that reach it."""
+    return install_api(monkeypatch, lambda kwargs: testing.fake_completion(reply(kwargs["messages"]))).called
 
 
 def profile_replies():
@@ -548,8 +525,7 @@ def test_a_selection_refuses_a_folder_of_several_runs(built, tmp_path, monkeypat
     manual = root / "test" / "manual_sel-ndcg-at-10"
     manual.mkdir()
     (manual / "cf").symlink_to(root / "test" / "cf", target_is_directory=True)
-    (manual / "SUMMARY.md").write_text("## Run Directories\n\n| Model | Validation | Test |\n| --- | --- | --- |\n"
-                                       "| Collaborative Filtering | - | `cf` |\n")
+    write_selection(manual, [("Collaborative Filtering", None, "cf")])
     for reader in (figure_cap, stats_total):
         with pytest.raises(ValueError, match="give each configuration its own --results-dir"):
             reader(manual)
@@ -781,7 +757,7 @@ def test_a_failed_dataset_write_leaves_no_partial_file(built, tmp_path, monkeypa
 
     def full(arrow, path):
         path.write_bytes(b"part")
-        raise OSError(errno.ENOSPC, "No space left on device", str(path))
+        raise os_error("ENOSPC", path)
 
     monkeypatch.setattr(datasets, "write_parquet", full)
     for _ in range(3):
@@ -797,7 +773,7 @@ def test_an_io_error_of_a_dataset_write_exits_74(built, tmp_path, monkeypatch, c
     """An operating-system error such as EIO is one line and exit 74, as for the textprefbench command: also at the
     write of the profiles, after every request."""
     def broken(arrow, path):
-        raise OSError(errno.EIO, "Input/output error", str(path))
+        raise os_error("EIO", path)
 
     if script == "generate_profiles":
         assert build(built["db"], tmp_path / "x") == 0
@@ -815,7 +791,7 @@ def test_a_failed_results_write_is_one_line(built, tmp_path, monkeypatch, capsys
     """The log, the predictions and the eval stats: a full disk stops (3), a destination that cannot be written is
     an input error (2), any other operating-system error is 74; each is one line, and no eval stats are left."""
     def reject(path):
-        raise OSError(getattr(errno, code), os.strerror(getattr(errno, code)), str(path))
+        raise os_error(code, path)
 
     if target == "log":
         monkeypatch.setattr(run_eval, "setup_log_file", lambda **kwargs: reject(kwargs["file_path"]))
@@ -826,8 +802,7 @@ def test_a_failed_results_write_is_one_line(built, tmp_path, monkeypatch, capsys
             path).endswith(suffix) else write(path, fn))
     assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", "test",
                           "--model", "random_baseline", "--results-dir", str(tmp_path / "r")]) == status
-    err = capsys.readouterr().err
-    assert [line[:7] for line in err.splitlines() if "Errno" in line] == ["error: "] and "Traceback" not in err, err
+    assert_one_error_line(capsys.readouterr().err)
     assert not list(tmp_path.rglob("*_eval_stats.json"))
 
 
@@ -1065,13 +1040,12 @@ def test_a_failed_pairs_record_is_written_by_a_rerun(built, tmp_path, monkeypatc
     def fail_record(*extra: str) -> None:
         def reject(path, fn):
             if str(path).endswith(".json"):
-                raise OSError(getattr(errno, code), os.strerror(getattr(errno, code)), str(path))
+                raise os_error(code, path)
             return write(path, fn)
         with monkeypatch.context() as patch:
             patch.setattr(generate_train_tabular_pairs.fileio, "write_atomic", reject)
             assert pairs(built, tmp_path, *args, *extra) == status
-        err = capsys.readouterr().err
-        assert [line[:7] for line in err.splitlines() if "Errno" in line] == ["error: "] and "Traceback" not in err
+        assert_one_error_line(capsys.readouterr().err)
 
     fail_record()
     (path,) = tmp_path.glob("*.parquet")
@@ -1107,14 +1081,14 @@ def test_a_pairs_record_without_its_pairs_is_kept(built, tmp_path, monkeypatch, 
 
     def full(destination, fn):
         if Path(destination) == path:
-            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(destination))
+            raise os_error("ENOSPC", destination)
         return write(destination, fn)
 
     unlink = Path.unlink
 
     def locked(self, *a, **k):
         if self == record:
-            raise OSError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+            raise os_error("EACCES", self)
         return unlink(self, *a, **k)
 
     with monkeypatch.context() as patch:
@@ -1197,11 +1171,10 @@ def test_print_split_stats_checks_the_results_dir_first(built, tmp_path, monkeyp
             assert "--results-dir" in capsys.readouterr().err
 
     def reject(path, fn):
-        raise OSError(getattr(errno, code), os.strerror(getattr(errno, code)), str(path))
+        raise os_error(code, path)
     monkeypatch.setattr(fileio, "write_atomic", reject)
     assert print_split_stats.main([*argv, str(tmp_path / "stats")]) == status
-    err = capsys.readouterr().err
-    assert [line[:7] for line in err.splitlines() if "Errno" in line] == ["error: "] and "Traceback" not in err, err
+    assert_one_error_line(capsys.readouterr().err)
 
 
 def test_cluster_tags(built, tmp_path, monkeypatch):

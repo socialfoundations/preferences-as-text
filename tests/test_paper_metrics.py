@@ -9,6 +9,7 @@ import pytest
 from sklearn.metrics import roc_auc_score
 from textprefbench.metrics import paper_argsort
 
+from _fakes import write_selection
 from llms_for_md.figures.metrics import expected_calibration_error, get_metric_fn
 from llms_for_md.metrics import compute_metrics
 from llms_for_md.utils.user_wise_metrics import (
@@ -217,12 +218,10 @@ def test_multi_llm_metrics_take_cf_from_the_tree_of_the_figures():
 def _selected_tree(root, runs):
     """A results tree whose test selection holds one run per model-row label, with the predictions of its rows."""
     variant = root / "test" / "sel"
-    table = ["## Run Directories", "", "| Model | Validation | Test |", "| --- | --- | --- |"]
-    for k, (label, rows) in enumerate(runs.items()):
+    for k, rows in enumerate(runs.values()):
         (variant / f"run{k}").mkdir(parents=True)
         _predictions(variant / f"run{k}" / "x_predictions.csv", rows, k)
-        table.append(f"| {label} | - | `run{k}` |")
-    (variant / "SUMMARY.md").write_text("\n".join(table) + "\n")
+    write_selection(variant, [(label, None, f"run{k}") for k, label in enumerate(runs)])
     return str(root)
 
 

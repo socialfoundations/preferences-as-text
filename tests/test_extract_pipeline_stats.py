@@ -3,6 +3,7 @@ import json
 
 import extract_pipeline_stats as stats
 import pytest
+from _fakes import selection, write_selection
 
 from llms_for_md.utils.user_wise_metrics import RUN_DIRECTORIES, summary_rows
 
@@ -25,8 +26,7 @@ def test_selection_directories_of_the_pipeline_docs(tmp_path, capsys):
     variant = "all-selected-models-cf-train-interactions-1M_sel-ndcg-at-10"
     folder = tmp_path / "test" / variant
     (folder / "r").mkdir(parents=True)
-    (folder / "SUMMARY.md").write_text("## Run Directories\n\n| Model | Validation | Test |\n| --- | --- | --- |\n"
-                                       "| LLM (gpt-5) | - | `r` |\n")
+    write_selection(folder, [("LLM (gpt-5)", None, "r")])
     (folder / "r" / "x_eval_stats.json").write_text('{"data_details": {"n_eval_samples": 5300}}')
     found = stats._extract_dataset(tmp_path, "user_wise_ndcg_at_10", "all-selected-models-cf-train-interactions-1M")
     assert found["_test_runs"] == {"LLM (gpt-5)": "r"} and found["test_n_eval_samples"] == 5300
@@ -47,8 +47,7 @@ def test_cf_train_interactions_of_a_capped_run(tmp_path):
         for split, details in (("test", test), ("validation", validation)):
             folder = tmp_path / split / f"{variant}_sel-ndcg-at-10"
             (folder / "r").mkdir(parents=True)
-            (folder / "SUMMARY.md").write_text("## Run Directories\n\n| Model | Validation | Test |\n"
-                                               "| --- | --- | --- |\n| Collaborative Filtering | `r` | `r` |\n")
+            write_selection(folder, [("Collaborative Filtering", "r", "r")])
             details = {"n_eval_samples": 50, **details}
             (folder / "r" / "x_eval_stats.json").write_text(json.dumps({"data_details": details}))
         found = stats._extract_dataset(tmp_path, "user_wise_ndcg_at_10", variant)
@@ -71,8 +70,7 @@ def test_no_cf_count_without_a_selected_cf_run(tmp_path):
     (tmp_path / "step0" / "log.1.0.out").write_text(json.dumps({"dataset": "d", "eval_split": {"splits": splits}}))
     folder = tmp_path / "test" / "all-selected-models_sel-ndcg-at-10"
     (folder / "llm").mkdir(parents=True)
-    (folder / "SUMMARY.md").write_text("## Run Directories\n\n| Model | Validation | Test |\n| --- | --- | --- |\n"
-                                       "| LLM (gpt-5) | - | `llm` |\n")
+    write_selection(folder, [("LLM (gpt-5)", None, "llm")])
     (folder / "llm" / "x_eval_stats.json").write_text('{"data_details": {"n_eval_samples": 50}}')
     found = stats._extract_dataset(tmp_path, "user_wise_ndcg_at_10")
     assert "cf_train_test" not in found and "CF" not in stats._render_line(found)
@@ -94,8 +92,7 @@ SELECTION = """# Best Model Selection: x
 | LLM (gpt-5) * | - | `llm` |
 | Popularity (all) | `pv` | `pt_STALE-DB-abc` |
 """
-MANUAL = ("## Run Directories\n\n| Model | Validation | Test |\n| --- | --- | --- |\n"
-          "| Collaborative Filtering | - | `cf` |\n")
+MANUAL = selection([("Collaborative Filtering", None, "cf")])
 
 
 @pytest.mark.parametrize("text, section, expected", [
