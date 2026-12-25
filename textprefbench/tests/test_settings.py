@@ -128,6 +128,29 @@ def test_subclasses_of_plain_values_are_sent_as_their_values():
         "reasoning_effort": ("high", str), "max_completion_tokens": (4096, int), "temperature": (0.5, float)}
 
 
+def test_text_subclass_keys_are_checked_and_saved_as_their_text():
+    """A key given from Python as an enum of text is checked and saved as its text, at any level: a credential's
+    name is refused in nested tables and lists too, and another key is sent as plain text."""
+    import enum
+
+    class Field(str, enum.Enum):
+        KEY = "api_key"
+        HEADERS = "headers"
+        EFFORT = "reasoning_effort"
+
+    for request in ({Field.KEY: "x"}, {"extra_body": {Field.KEY: "x"}},
+                    {"extra_body": {"routes": [{"name": "r", Field.HEADERS: {"a": "b"}}]}}):
+        options = settings.load("openai/m", "api")
+        options.update({"request": request})
+        with pytest.raises(InputError, match="hold no endpoint or credential"):
+            settings.checked(options, "api")
+    options = settings.load("openai/m", "api")
+    options.update({"request": {Field.EFFORT: "high", "extra_body": {Field.EFFORT: "low"}}})
+    sent = settings.checked(options, "api").request
+    assert sent["reasoning_effort"] == "high" and sent["extra_body"] == {"reasoning_effort": "low"}
+    assert all(type(key) is str for key in [*sent, *sent["extra_body"]])
+
+
 @pytest.mark.parametrize("override", ["answer_after", "sampling.max_tokens", "=3", "sampling. x=3", "sampling.=3",
                                       "answer_after=3", "template=high", "max_tokens=3"])
 def test_malformed_overrides_are_refused(override):

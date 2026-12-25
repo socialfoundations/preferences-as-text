@@ -221,9 +221,10 @@ def _split(values: dict, where: str) -> tuple[dict, dict]:
 
 def _plain(values, where: str, name: str = ""):
     """A copy of `values` as JSON stores it (run.json): tables with text keys, lists (also of a tuple), text, finite
-    numbers, true, false and null; so that a run compares equal to its run.json. Anything else is refused: TOML dates
-    and times, nan and inf (which would never equal itself), other objects; naming the key only, since a value next
-    to it may be a credential."""
+    numbers, true, false and null, subclasses as their plain values (keys too: the checks of a key, such as a
+    credential's name, see the text JSON writes); so that a run compares equal to its run.json. Anything else is
+    refused: TOML dates and times, nan and inf (which would never equal itself), other objects; naming the key only,
+    since a value next to it may be a credential."""
     def inner(key) -> str:
         return f"{name}.{key}" if name else str(key)
 
@@ -231,7 +232,7 @@ def _plain(values, where: str, name: str = ""):
         if any(not isinstance(key, str) for key in values):
             raise InputError(f"{where}: {name or 'the settings'} has a key that is not text, which run.json cannot "
                              "store")
-        return {key: _plain(value, where, inner(key)) for key, value in values.items()}
+        return {str.__str__(key): _plain(value, where, inner(str.__str__(key))) for key, value in values.items()}
     if isinstance(values, (list, tuple)):
         return [_plain(value, where, inner(index)) for index, value in enumerate(values)]
     if isinstance(values, _DATES):
