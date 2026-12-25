@@ -6,7 +6,7 @@ Covers functions not tested in test_summarize_best_results.py:
 - _is_val_test_pairs, _build_cross_split_test_index, _find_test_match
 - _user_auc, _binned_mean (and NDCG@k via llms_for_md.utils.user_wise_metrics.user_metric)
 - get_data_fingerprint, _has_any_hash, _oldest_timestamp
-- _stale_db_hash, _get_run_dir, _run_dir_name
+- _stale_db_hash, _get_run_dir
 - _dedup_and_group, _best_from_split, _annotate_results
 - _fmt, _model_label, format_markdown, format_csv
 """
@@ -31,7 +31,6 @@ from summarize_best_results import (
     _model_label,
     _normalize_value,
     _oldest_timestamp,
-    _run_dir_name,
     _stale_db_hash,
     _supervised_tabular_cross_split_fp,
     _user_auc,
@@ -649,7 +648,7 @@ class TestStaleDbHash:
 
 
 # ---------------------------------------------------------------------------
-# Path helpers: _get_run_dir, _run_dir_name
+# Path helper: _get_run_dir
 # ---------------------------------------------------------------------------
 
 class TestGetRunDir:
@@ -665,14 +664,14 @@ class TestGetRunDir:
 class TestRunDirName:
     def test_extracts_basename(self):
         result = {"_file_path": "/results/val/2026-01-01_abc123/eval_stats.json"}
-        assert _run_dir_name(result) == "2026-01-01_abc123"
+        assert _get_run_dir(result).name == "2026-01-01_abc123"
 
     def test_none_result(self):
-        assert _run_dir_name(None) is None
+        assert _get_run_dir(None) is None
 
     def test_no_file_path(self):
-        assert _run_dir_name({"_file_path": ""}) is None
-        assert _run_dir_name({}) is None
+        assert _get_run_dir({"_file_path": ""}) is None
+        assert _get_run_dir({}) is None
 
 
 # ---------------------------------------------------------------------------
