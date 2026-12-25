@@ -59,3 +59,17 @@ def test_cf_train_interactions_of_a_capped_run(tmp_path):
                    {"n_profile_interactions_actual": 8}) == (63 + 9, 416 + 8)
     assert extract("all-selected-models-cf-train-users-30", {"n_train_users": 30},
                    {"n_train_users": None, "n_train_interactions": None}) == (None, 416 + 10)
+
+
+def test_no_cf_count_without_a_selected_cf_run(tmp_path):
+    """A selection without a CF run has no CF training interactions, even next to a step-0 log."""
+    splits = {"train": {"interactions_total": 416}, "test": {"interactions_profile": 12}}
+    (tmp_path / "step0").mkdir()
+    (tmp_path / "step0" / "log.1.0.out").write_text(json.dumps({"dataset": "d", "eval_split": {"splits": splits}}))
+    folder = tmp_path / "test" / "all-selected-models_sel-ndcg-at-10"
+    (folder / "llm").mkdir(parents=True)
+    (folder / "SUMMARY.md").write_text("## Run Directories\n\n| Model | Validation | Test |\n| --- | --- | --- |\n"
+                                       "| LLM (gpt-5) | - | `llm` |\n")
+    (folder / "llm" / "x_eval_stats.json").write_text('{"data_details": {"n_eval_samples": 50}}')
+    found = stats._extract_dataset(tmp_path, "user_wise_ndcg_at_10")
+    assert "cf_train_test" not in found and "CF" not in stats._render_line(found)

@@ -16,8 +16,8 @@ Numbers collected per dataset:
   ``data_details.n_train_interactions_actual`` (no count when the run did not record it), plus the profile
   interactions it folded in, ``data_details.n_profile_interactions_actual``. Older runs did not record the latter:
   ``splits.test.interactions_profile`` of the step-0 log stands in, marked as an estimate (it also counts the users
-  that step 1.1 filtered out for lack of a profile). A selected run folder with several runs is refused
-  (``run_eval_stats``).
+  that step 1.1 filtered out for lack of a profile). No count without a selected CF run. A selected run folder
+  with several runs is refused (``run_eval_stats``).
 * **SupTab (interaction_mlp) train interactions** —
   ``classifier_details.training_stats.n_positive`` from the best SupTab test run.
 * **LLM test cost** — ``api_stats.total_cost`` from the best LLM test run; for runs of the package, which
@@ -151,7 +151,9 @@ def _cf_train_total(root: Path, runs: dict[str, str], train: dict, split: dict) 
     step-0 log, an estimate: it counts the users without a profile that step 1.1 filtered out."""
     key = next((k for k in runs if k.startswith("Collaborative Filtering")), None)
     stats = None if key is None else run_eval_stats(root / runs[key])
-    details = {} if stats is None else _load_json(stats).get("data_details", {})
+    if stats is None:  # no CF run selected, or none in its folder
+        return None
+    details = _load_json(stats).get("data_details", {})
     capped = details.get("n_train_users") is not None or details.get("n_train_interactions") is not None
     pool = details.get("n_train_interactions_actual") if capped else train.get("interactions_total")
     profile = details.get("n_profile_interactions_actual")
