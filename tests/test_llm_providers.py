@@ -1,7 +1,9 @@
 """Tests for API provider routing (Bifrost AI Gateway). The wiring into the package's API backend is tested in
 test_experiments.py (test_run_llm_default_backend_wires_the_gateway)."""
+import contextlib
+import importlib
+import logging
 import sys
-from unittest.mock import patch, MagicMock
 
 import pytest
 
@@ -9,21 +11,11 @@ from llms_for_md import llm_providers
 
 
 @pytest.fixture
-def mock_openai(monkeypatch):
-    """Stub the `openai` module (not installed in CI)."""
-    openai_module = MagicMock(name="openai")
-    monkeypatch.setitem(sys.modules, "openai", openai_module)
-    return openai_module
-
-
-@pytest.fixture
-def bifrost_env(monkeypatch, mock_openai):
+def bifrost_env(monkeypatch):
     monkeypatch.setenv("BIFROST_KEY", "fake-test-key")
     monkeypatch.setenv("BIFROST_API_BASE", "https://gateway.example/openai")
     monkeypatch.delenv("SSL_CERT_FILE", raising=False)
     monkeypatch.setattr(llm_providers, "SYSTEM_CA_BUNDLE_PATHS", ("/nonexistent/ca.crt",))
-    monkeypatch.setattr(llm_providers, "register_model_info_if_unknown", MagicMock())
-    return mock_openai
 
 
 def test_to_litellm_model_name():
@@ -42,13 +34,6 @@ def test_backend_options_bifrost(bifrost_env):
 
     # The name of the key's variable, not the key: the backend reads it and makes the client that sends requests
     assert options == {"base_url": "https://gateway.example/openai", "api_key_env": "BIFROST_KEY", "ca_bundle": None}
-    client_kwargs = bifrost_env.OpenAI.call_args.kwargs  # the client that reads the model listing
-    assert client_kwargs["base_url"] == "https://gateway.example/openai"
-    assert client_kwargs["api_key"] == "fake-test-key"
-    assert client_kwargs["max_retries"] == 0
-    bifrost_env.DefaultHttpxClient.assert_called_once_with(verify=True)  # no CA bundle found
-    llm_providers.register_model_info_if_unknown.assert_called_once_with(bifrost_env.OpenAI.return_value,
-                                                                         "bifrost/example-chat")
 
 
 def test_backend_options_bifrost_api_base_override(bifrost_env, monkeypatch):
@@ -60,7 +45,6 @@ def test_backend_options_bifrost_missing_api_base(bifrost_env, monkeypatch):
     monkeypatch.delenv("BIFROST_API_BASE", raising=False)
     with pytest.raises(RuntimeError, match="BIFROST_API_BASE"):
         llm_providers.get_backend_options("bifrost/example-chat")
-    bifrost_env.OpenAI.assert_not_called()
 
 
 def test_backend_options_bifrost_missing_key(monkeypatch):
@@ -82,74 +66,42 @@ def test_ca_bundle_from_env(monkeypatch):
     assert llm_providers.get_ca_bundle_path() == "/some/ca-bundle.crt"
 
 
-def test_ca_bundle_used_for_ssl_verification(bifrost_env, monkeypatch):
+def test_ca_bundle_is_given_to_the_backend(bifrost_env, monkeypatch):
     monkeypatch.setenv("SSL_CERT_FILE", "/some/ca-bundle.crt")
-    with patch.object(llm_providers.ssl, "create_default_context") as mock_ssl_context:
-        options = llm_providers.get_backend_options("bifrost/example-model")
-    mock_ssl_context.assert_called_once_with(cafile="/some/ca-bundle.crt")
-    bifrost_env.DefaultHttpxClient.assert_called_once_with(verify=mock_ssl_context.return_value)
-    assert options["ca_bundle"] == "/some/ca-bundle.crt"  # the backend verifies the gateway with it too
+    assert llm_providers.get_backend_options("bifrost/example-model")["ca_bundle"] == "/some/ca-bundle.crt"
 
 
-@pytest.fixture
-def mock_litellm(monkeypatch):
-    litellm_module = MagicMock(name="litellm")
-    monkeypatch.setitem(sys.modules, "litellm", litellm_module)
-    return litellm_module
+@pytest.mark.parametrize("api_base, refused", [
+    ("http://gateway.example/openai", True),  # plain HTTP to a host that is not local
+    ("https://gateway.example/openai?mark=QUERY-MARKER", True),
+    ("https://gateway.example/openai", False)])
+def test_backend_options_send_nothing_before_the_backend_checks_the_gateway(monkeypatch, caplog, api_base, refused):
+    """Making the paper's backend for a model LiteLLM does not know sends no request (no model listing, no key) to
+    the gateway, valid or not: only the backend sends, to the URL it has checked, through its own HTTP client."""
+    pytest.importorskip("openai")
+    from textprefbench.errors import InputError
+    from textprefbench.llm import settings
 
+    from llms_for_md import experiments
 
-def _gateway_model(model_id, **info):
-    model = MagicMock()
-    model.id = model_id
-    model.model_extra = info
-    return model
+    sent = []
 
+    def handle(transport, request):
+        sent.append(request.url.host)
+        return sys.modules[type(request).__module__.partition(".")[0]].Response(
+            307, headers={"Location": "https://elsewhere.example/v1/models"}, request=request)
 
-def test_register_model_info_skipped_if_known(mock_litellm):
-    client = MagicMock()
-    llm_providers.register_model_info_if_unknown(client, "bifrost/example-chat")
-    mock_litellm.get_model_info.assert_called_once_with("openai/example-chat")
-    mock_litellm.register_model.assert_not_called()
-    client.with_options.assert_not_called()
-
-
-def test_register_model_info_from_gateway(mock_litellm):
-    mock_litellm.get_model_info.side_effect = Exception("This model isn't mapped yet")
-    client = MagicMock()
-    client.base_url = "https://bifrost.example/openai/"
-    client.with_options.return_value.models.list.return_value = [
-        _gateway_model("azure/other-model", max_input_tokens=1, max_output_tokens=1, pricing={}),
-        _gateway_model(
-            "azure/example-chat", max_input_tokens=10000, max_output_tokens=1000,
-            pricing={"prompt": "0.0000020000", "completion": "0.0000100000", "input_cache_read": "0.0000002000"}),
-    ]
-
-    llm_providers.register_model_info_if_unknown(client, "bifrost/example-chat")
-
-    client.with_options.assert_called_once_with(base_url="https://bifrost.example/v1")
-    mock_litellm.register_model.assert_called_once_with({
-        "openai/example-chat": {
-            "litellm_provider": "openai",
-            "mode": "chat",
-            "max_input_tokens": 10000,
-            "max_output_tokens": 1000,
-            "input_cost_per_token": 2e-06,
-            "output_cost_per_token": 1e-05,
-            "cache_read_input_token_cost": 2e-07,
-        },
-    })
-
-
-def test_register_model_info_failure_only_warns(mock_litellm, caplog):
-    mock_litellm.get_model_info.side_effect = Exception("This model isn't mapped yet")
-    client = MagicMock()
-    client.base_url = "https://bifrost.example/openai"
-    client.with_options.return_value.models.list.return_value = []   # model not listed
-
-    llm_providers.register_model_info_if_unknown(client, "bifrost/example-model")
-
-    mock_litellm.register_model.assert_not_called()
-    assert "cost tracking will report $0" in caplog.text
+    for name in ("httpx", "httpx2"):  # the HTTP library of older and of newer OpenAI clients
+        with contextlib.suppress(ImportError):
+            monkeypatch.setattr(importlib.import_module(name).HTTPTransport, "handle_request", handle)
+    monkeypatch.setenv("BIFROST_KEY", "fake-test-key")
+    monkeypatch.setenv("BIFROST_API_BASE", api_base)
+    caplog.set_level(logging.DEBUG)
+    model = "bifrost/model-unknown-to-litellm"
+    with pytest.raises(InputError) if refused else contextlib.nullcontext():
+        experiments.api_backend(model, settings.load(model, "api"), max_rpm=10, max_tpm=10_000, workers=1,
+                                timeout_s=2, max_requests=1)
+    assert sent == [] and "QUERY-MARKER" not in caplog.text
 
 
 def test_gateway_requests_are_sent_once(monkeypatch):
@@ -189,7 +141,6 @@ def test_gateway_requests_are_sent_once(monkeypatch):
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
     monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
-    monkeypatch.setattr(llm_providers, "register_model_info_if_unknown", MagicMock())
     servers = [ThreadingHTTPServer(("127.0.0.1", 0), Gateway) for _ in range(2)]
     for server in servers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
