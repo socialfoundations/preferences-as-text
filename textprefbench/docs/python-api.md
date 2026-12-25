@@ -77,9 +77,10 @@ found = results.evaluate(bench, "runs/stub", "test", ["amazon_movies_tv"])
 
 `textprefbench.llm.vllm.VLLMBackend(model, settings, gpus=, seed=, trust_remote_code=)` and
 `textprefbench.llm.api.ChatAPIBackend(model, settings, base_url=, api_key_env=, ca_bundle=, ...)` are the other
-backends; `ca_bundle` names the CA certificates that verify the endpoint. A backend, and `runner.description`, check
-the settings as `settings.load` does and keep a copy as `run.json` stores it (a tuple becomes a list; `backend.settings`
-and the vLLM engine options `backend.engine` give copies, so changing them changes nothing): change the settings
+backends; `ca_bundle` names the CA certificates that verify the endpoint. A backend, `runner.description` and
+`runner.planned_session` check the settings as `settings.load` does and keep a copy as `run.json` stores it (a tuple
+becomes a list; `backend.settings` and the vLLM engine options `backend.engine` give copies, so changing them changes
+nothing): change the settings
 (`Settings.update`) before making the run folders and the backend, or `runner.run` refuses the run before the model is
 loaded. It also refuses a backend whose `backend.planned` (its model, and for vLLM its seed and engine options) is not
 the run folder's `runner.planned_session`. Own profiles:

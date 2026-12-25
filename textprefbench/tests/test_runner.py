@@ -13,6 +13,7 @@ from llm_fakes import (
     PAIRS,
     SETTINGS,
     content,
+    description,
     install_vllm,
     new_run,
     pair_task,
@@ -271,6 +272,20 @@ def test_a_backend_for_another_model_is_refused(tmp_path, monkeypatch):
     with pytest.raises(InputError, match="^the engine seed of the backend and of the run folder differ"):
         runner.run([(pair_task(), folder)], lambda: VLLMBackend("org/m", SETTINGS, seed=7), SETTINGS)
     assert record.engines == [] and not (part(tmp_path) / "run.json").exists()
+
+
+def test_a_plan_from_python_tuples_is_the_backends(tmp_path, monkeypatch):
+    """Engine options given from Python as tuples plan what the backend starts with (lists, as run.json stores
+    them), so the run starts."""
+    record = install_vllm(monkeypatch, lambda text, n: "r</think>[[5]]")
+    options = settings.Settings(answer_after="</think>")
+    options.update({"engine": {"hf_overrides": {"architectures": ("ExampleForCausalLM",)}}})
+    plan = runner.planned_session("vllm", "org/m", options)
+    assert plan == VLLMBackend("org/m", options).planned
+    folder = store.RunFolder(tmp_path, description(), plan, PAIRS, pair_task())
+    runner.run([(pair_task(), folder)], lambda: VLLMBackend("org/m", options), options)
+    assert len(record.engines) == 1 and json.loads((part(tmp_path) / "run.json").read_text())["sessions"][0][
+        "engine"] == {"hf_overrides": {"architectures": ["ExampleForCausalLM"]}}
 
 
 def test_a_backend_without_a_plan_is_not_compared(tmp_path):

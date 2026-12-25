@@ -71,12 +71,14 @@ def description(bench: Benchmark, dataset: str, split: str, *, model: str, backe
 
 def planned_session(backend: str, model: str, settings: Settings, *, seed: int = 0,
                     trust_remote_code: bool = False) -> dict:
-    """The session fields known before the backend starts: model_path, and for vllm the engine seed and options."""
+    """The session fields known before the backend starts: model_path, and for vllm the engine seed and options, of
+    the checked copy of `settings` that the backend starts with (`settings.checked`: tuples become lists)."""
     if backend != "vllm":
         return {"model_path": model}
     from textprefbench.llm.vllm import engine_options
 
-    return {"model_path": model, "seed": seed, "engine": engine_options(settings, trust_remote_code)}
+    return {"model_path": model, "seed": seed,
+            "engine": engine_options(llm_settings.checked(settings, backend), trust_remote_code)}
 
 
 def preflight(task: Task, folder: RunFolder, backend: Backend, todo: list[tuple] | None = None) -> None:
