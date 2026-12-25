@@ -173,25 +173,8 @@ def get_dataset_metric_ylim(
     *,
     include_ensembles: bool = False,
 ) -> tuple[float, float] | None:
-    """Look up the recommended y-axis limits for a dataset/metric pair.
-
-    Parameters
-    ----------
-    dataset_name : str or None
-        Dataset name (e.g., "goodreads_fantasy"). A trailing
-        ``"_test"`` suffix is stripped before lookup so that test-split
-        plots reuse the validation-split ranges.
-    metric_name : str
-        Metric name (e.g., "roc_auc").
-    include_ensembles : bool, default=False
-        If True, extends the upper y-axis limit by ENSEMBLE_YLIM_EXTENSION
-        to accommodate typically higher ensemble performance.
-
-    Returns
-    -------
-    tuple[float, float] or None
-        (ymin, ymax) tuple if found, otherwise None.
-    """
+    """Recommended (ymin, ymax) of a dataset and metric, else the metric's default, else None. A ``_test`` suffix is
+    stripped (test plots reuse the validation ranges); `include_ensembles` adds ENSEMBLE_YLIM_EXTENSION on top."""
     ylim = None
     if dataset_name is not None:
         # Test-split keys (e.g. "amazon_toys_games_test") share the same
@@ -274,39 +257,7 @@ def widen_ylim_to_fit_data(
 
 @dataclass(slots=True)
 class ResultsBundle:
-    """Container for parsed results and plotting metadata.
-
-    Parameters
-    ----------
-    dataset_name : str
-        Logical dataset name, e.g. "goodreads_history".
-    results_root_dir : pathlib.Path
-        Directory containing the evaluation results for the dataset.
-    results_base_dir : pathlib.Path
-        Base directory that contains all result subfolders.
-    images_dir : pathlib.Path
-        Directory where plots should be saved.
-    results_list : list[dict]
-        Parsed evaluation stats payloads, one per model.
-    model_results : dict[str, dict]
-        Mapping from classifier class name to the stats dictionary.
-    model_predictions : dict[str, pandas.DataFrame]
-        Mapping from classifier class name to predictions DataFrame.
-    eval_split : str or None
-        Evaluation split identifier used in filenames, if available.
-    llm_model_key : str or None
-        Key in `model_results` that identifies the LLM classifier.
-    llm_model_name : str or None
-        Human-readable LLM model name.
-    pretty_model_names : collections.OrderedDict
-        Mapping from model key to pretty label.
-    model_color : dict[str, tuple]
-        Mapping from model key to matplotlib color.
-    model_line_style : dict[str, str]
-        Mapping from model key to line style.
-    model_marker : dict[str, str]
-        Mapping from model key to marker style.
-    """
+    """Parsed results of one results folder and their plot metadata, keyed by classifier class name."""
 
     dataset_name: str
     results_root_dir: Path
@@ -325,19 +276,7 @@ class ResultsBundle:
 
 
 def resolve_results_base_dir(results_base_dir: str | Path | None = None) -> Path:
-    """Resolve the base directory that stores results.
-
-    Parameters
-    ----------
-    results_base_dir : str or pathlib.Path or None, default=None
-        Path to the results base directory. If None, uses the default
-        local results folder.
-
-    Returns
-    -------
-    pathlib.Path
-        Absolute path to the results base directory.
-    """
+    """Resolve the base directory that stores results."""
     base_dir = default_results_root() if results_base_dir is None else Path(results_base_dir)
     return base_dir.expanduser().resolve()
 
@@ -352,24 +291,10 @@ def configure_results_layout(
     """Point the module-level results/imgs roots and dataset map elsewhere.
 
     Used to run the paper tooling against another results tree (e.g. the
-    trees of another LLM, ``<results>/<dataset>_gpt-6/``) without
-    touching the defaults. All arguments are optional; ``None`` keeps the
-    current value, so calling with no arguments is a no-op.
-
-    Parameters
-    ----------
-    results_root : str or pathlib.Path or None
-        New default results base dir (replaces ``DEFAULT_RESULTS_ROOT``).
-    imgs_root : str or pathlib.Path or None
-        New default images base dir (replaces ``DEFAULT_IMGS_ROOT``).
-    model_suffix : str or None
-        Dataset-dir suffix to swap in for ``base_model_suffix`` in every
-        ``DATASET_RESULTS_SUBDIRS`` entry whose dataset dir ends with
-        ``_<base_model_suffix>`` (e.g. ``gpt-6``:
-        ``amazon_Movies_TV_gpt-5`` -> ``amazon_Movies_TV_gpt-6``). Entries
-        with other suffixes are left as is.
-    base_model_suffix : str, default="gpt-5"
-        Suffix that ``model_suffix`` replaces.
+    trees of another LLM, ``<results>/<dataset>_gpt-6/``). ``None`` keeps
+    the current value. `model_suffix` replaces ``_<base_model_suffix>`` in
+    the dataset dirs of ``DATASET_RESULTS_SUBDIRS`` that end with it
+    (``amazon_Movies_TV_gpt-5`` -> ``amazon_Movies_TV_gpt-6``), in place.
     """
     global DEFAULT_RESULTS_ROOT, DEFAULT_IMGS_ROOT
     if results_root is not None:
@@ -386,22 +311,7 @@ def configure_results_layout(
 
 
 def resolve_results_dir(dataset_name: str | Path, *, results_base_dir: str | Path | None = None) -> Path:
-    """Resolve the results directory for a dataset key or path.
-
-    Parameters
-    ----------
-    dataset_name : str or pathlib.Path
-        Dataset key (e.g., "goodreads_history") or a direct path.
-        If a relative path is provided, it is resolved under
-        `results_base_dir` when possible.
-    results_base_dir : str or pathlib.Path or None, default=None
-        Base directory for results. If None, uses the default base dir.
-
-    Returns
-    -------
-    pathlib.Path
-        Absolute path to the resolved results directory.
-    """
+    """Absolute results directory of a dataset key or a path (a relative path is taken under the base dir)."""
     if isinstance(dataset_name, Path):
         return dataset_name.expanduser().resolve()
 
@@ -422,23 +332,7 @@ def resolve_results_dir(dataset_name: str | Path, *, results_base_dir: str | Pat
 
 
 def infer_data_name_from_results_dir(results_root_dir: Path) -> str:
-    """Infer a high-level dataset name from a results path.
-
-    Parameters
-    ----------
-    results_root_dir : pathlib.Path
-        Results directory path.
-
-    Returns
-    -------
-    str
-        Dataset name, e.g. "goodreads_fantasy" or "goodreads_history".
-
-    Raises
-    ------
-    ValueError
-        If no dataset name can be inferred.
-    """
+    """Infer a high-level dataset name from a results path."""
     path_lower = results_root_dir.as_posix().lower()
     if "goodreads" in path_lower:
         if "fantasy" in path_lower:
@@ -465,33 +359,8 @@ def resolve_images_dir(
     results_base_dir: str | Path | None = None,
     create: bool = True,
 ) -> Path:
-    """Resolve the images directory corresponding to a results folder.
-
-    When ``results_root_dir`` is under the results base directory, the
-    images path mirrors the relative structure::
-
-        results/goodreads_mystery-thriller-crime_gpt-5/validation/all-selected-models/
-        →  imgs/goodreads_mystery-thriller-crime_gpt-5/validation/all-selected-models/
-
-    Otherwise, falls back to a flat ``imgs/<dataset_name>/`` layout.
-
-    Parameters
-    ----------
-    results_root_dir : pathlib.Path
-        Results directory path.
-    images_base_dir : str or pathlib.Path or None, default=None
-        Root folder for images. If None, uses the default images root.
-    results_base_dir : str or pathlib.Path or None, default=None
-        Root folder for results. Used to compute the relative path.
-        If None, uses the default results root.
-    create : bool, default=True
-        Whether to create the images directory if missing.
-
-    Returns
-    -------
-    pathlib.Path
-        Resolved images directory.
-    """
+    """Images folder of a results folder: its path relative to the results base under the images base
+    (``results/<dataset>/test/<variant>/`` -> ``imgs/<dataset>/test/<variant>/``), else ``imgs/<dataset name>/``."""
     imgs_base = default_imgs_root() if images_base_dir is None else Path(images_base_dir)
     imgs_base = imgs_base.expanduser().resolve()
 
@@ -514,16 +383,6 @@ def resolve_images_dir(
 def find_and_parse_result_files(root_dir: Path) -> list[dict]:
     """Find and load all eval stats files under a directory: of a selection folder, the run each of its run folders
     holds directly (`selected_eval_stats`); of any other, every one below it.
-
-    Parameters
-    ----------
-    root_dir : pathlib.Path
-        Root directory to search.
-
-    Returns
-    -------
-    list[dict]
-        List of result dictionaries augmented with prediction paths.
     """
     results: list[dict] = []
     import fnmatch
@@ -557,19 +416,8 @@ def find_and_parse_result_files(root_dir: Path) -> list[dict]:
 
 
 def _variant_id(classifier_details: Mapping) -> tuple:
-    """Return a hashable variant identifier within a ``class_name``.
-
-    Several classifier classes have multiple "variants" that the
-    ``summarize_best_results.py`` script keeps as separate rows of the same
-    ``class_name`` in the ``all-selected-models`` directory.  This helper
-    returns the discriminator used to tell those variants apart, so that the
-    plot loader can pick the right one (e.g. via cross-split val lookup).
-
-    For ``SupervisedTabularClassifier`` the discriminator is
-    ``scoring_function``; for any LLM classifier it is ``model_name``; for
-    every other class there is conventionally only one variant per
-    ``class_name`` so an empty tuple is returned.
-    """
+    """What tells apart the variants of one ``class_name`` that summarize_best_results.py keeps as separate rows:
+    ``scoring_function`` of the tag MLP, ``model_name`` of an LLM; other classes have one variant."""
     cn = classifier_details.get("class_name", "")
     if cn == "SupervisedTabularClassifier":
         return (classifier_details.get("scoring_function"),)
@@ -580,15 +428,8 @@ def _variant_id(classifier_details: Mapping) -> tuple:
 
 def _selection_metric(result: Mapping,
                       selection_metric: str = "user_wise_auc") -> float:
-    """Return the model-selection metric for *result*.
-
-    The default is mean per-user AUC. Ranking metrics such as the paper's
-    selection criterion (``user_wise_ndcg_at_10``) are read from a sidecar
-    JSON or computed from predictions by
-    :func:`llms_for_md.utils.user_wise_metrics.load_aggregate_metric`.
-    Results lacking the requested metric are excluded via ``-inf`` rather
-    than falling back to a different metric.
-    """
+    """The selection metric of *result* (ranking metrics through `load_aggregate_metric`). A result without it
+    gets ``-inf``: it is never selected by another metric instead."""
     if selection_metric == "user_wise_auc":
         em = result.get("eval_metrics") or {}
         metric = em.get("user_wise_auc")
@@ -609,39 +450,9 @@ def build_model_results(
     val_results_list: Sequence[dict] | None = None,
     selection_metric: str = "user_wise_auc",
 ) -> dict[str, dict]:
-    """Build a model results mapping keyed by classifier class name.
-
-    When multiple results share the same ``class_name`` (e.g. several
-    ``SupervisedTabularClassifier`` runs with different ``scoring_function``
-    variants, or several LLM runs with different ``model_name`` values), the
-    "best" one is kept.
-
-    "Best" is defined as the variant with the highest *validation*
-    *selection_metric*. When loading a test bundle, pass
-    ``val_results_list`` so that the variant chosen on validation is what
-    gets loaded for test (avoids the bias of selecting on the same split
-    that's about to be evaluated). When ``val_results_list`` is ``None``
-    (e.g. when loading a validation bundle directly), the in-bundle
-    metric is used as a fallback, which is equivalent.
-
-    Parameters
-    ----------
-    results_list : sequence of dict
-        Parsed evaluation stats dictionaries from the bundle being loaded.
-    val_results_list : sequence of dict or None, default=None
-        Parsed evaluation stats from the parallel validation directory, used
-        only to look up validation metrics per ``(class_name, variant_id)``
-        pair when *results_list* contains multiple variants of the same
-        ``class_name``.
-    selection_metric : str, default="user_wise_auc"
-        Metric on which to pick the val-best variant. One of the
-        ``SUPPORTED_METRICS`` defined in ``llms_for_md.utils.user_wise_metrics``.
-
-    Returns
-    -------
-    dict[str, dict]
-        Mapping from classifier class name to its (best) stats dictionary.
-    """
+    """One result per classifier class name: of several variants (`_variant_id`), the one with the best
+    *validation* selection metric. A test bundle passes ``val_results_list`` so that test results never select;
+    without it (a validation bundle) the in-bundle metric is that validation metric."""
     # Build val metric lookup: (class_name, variant_id) -> selection_metric
     val_metric: dict[tuple[str, tuple], float] = {}
     if val_results_list:
@@ -680,13 +491,8 @@ def build_model_results(
 
 
 def _build_synthetic_predictions(result: dict) -> pd.DataFrame | None:
-    """Build a per-user DataFrame from eval_stats.json when predictions CSV is missing.
-
-    Uses ``user_wise_metrics`` and ``user_num_profile_interactions`` to
-    construct a one-row-per-user DataFrame with pre-computed metric columns.
-
-    Returns None if the required fields are not available.
-    """
+    """One row per user with the precomputed metrics of eval_stats.json (``user_wise_metrics``), for runs without
+    a predictions CSV; None without those fields."""
     user_metrics = result.get("user_wise_metrics")
     user_interactions = result.get("user_num_profile_interactions")
     if not user_metrics or not user_interactions:
@@ -720,17 +526,6 @@ def load_model_predictions(model_results: Mapping[str, dict]) -> dict[str, pd.Da
 
     When a predictions CSV is missing, falls back to constructing a
     per-user DataFrame from ``user_wise_metrics`` in the eval stats.
-
-    Parameters
-    ----------
-    model_results : mapping
-        Mapping from model name to the stats dictionary containing a
-        `predictions_path` field.
-
-    Returns
-    -------
-    dict[str, pandas.DataFrame]
-        Mapping from model name to predictions DataFrame.
     """
     model_preds: dict[str, pd.DataFrame] = {}
     for model_name, result in model_results.items():
@@ -753,18 +548,7 @@ def load_model_predictions(model_results: Mapping[str, dict]) -> dict[str, pd.Da
 
 
 def infer_eval_split(model_results: Mapping[str, dict]) -> str | None:
-    """Infer the evaluation split from model results metadata.
-
-    Parameters
-    ----------
-    model_results : mapping
-        Mapping from model name to stats dictionary.
-
-    Returns
-    -------
-    str or None
-        The evaluation split if present, otherwise None.
-    """
+    """Infer the evaluation split from model results metadata."""
     for result in model_results.values():
         if "eval_split" in result:
             return result["eval_split"]
@@ -776,20 +560,7 @@ def infer_llm_model_details(
     *,
     llm_key_substring: str = LLM_KEY,
 ) -> tuple[str | None, str | None]:
-    """Infer the LLM model key and label from model results.
-
-    Parameters
-    ----------
-    model_results : mapping
-        Mapping from model name to stats dictionary.
-    llm_key_substring : str, default="UserItemInteractionLLMClassifier"
-        Substring used to identify the LLM classifier key.
-
-    Returns
-    -------
-    tuple[str or None, str or None]
-        (llm_model_key, llm_model_name) if found, otherwise (None, None).
-    """
+    """Infer the LLM model key and label from model results."""
     for key in model_results:
         if llm_key_substring in key:
             model_name = model_results[key]["classifier_details"].get("model_name", "")
@@ -803,20 +574,7 @@ def normalize_llm_model_keys(
     model_results: Mapping[str, dict],
     model_preds: Mapping[str, pd.DataFrame],
 ) -> tuple[dict[str, dict], dict[str, pd.DataFrame]]:
-    """Normalize LLM model keys to a canonical name.
-
-    Parameters
-    ----------
-    model_results : mapping
-        Mapping from model name to stats dictionary.
-    model_preds : mapping
-        Mapping from model name to predictions DataFrame.
-
-    Returns
-    -------
-    tuple[dict[str, dict], dict[str, pandas.DataFrame]]
-        Updated mappings with the canonical LLM key applied.
-    """
+    """Normalize LLM model keys to a canonical name."""
     canonical_key = LLM_KEY
     llm_candidates = [key for key in model_results if key.endswith(LLM_KEY)]
     if not llm_candidates:
@@ -875,20 +633,7 @@ def _dedupe_for_merge(
     *,
     key_cols: Sequence[str],
 ) -> pd.DataFrame:
-    """Deduplicate predictions to one row per key for 1:1 merges.
-
-    Parameters
-    ----------
-    df : pandas.DataFrame
-        Predictions DataFrame.
-    key_cols : sequence of str
-        Columns that form the unique key.
-
-    Returns
-    -------
-    pandas.DataFrame
-        Deduplicated DataFrame.
-    """
+    """Deduplicate predictions to one row per key for 1:1 merges."""
     df = df.sort_values(list(key_cols)).drop_duplicates(subset=list(key_cols), keep="last")
     return df.reset_index(drop=True)
 
@@ -899,22 +644,7 @@ def create_ensemble_predictions(
     *,
     key_cols: Sequence[str] = DEFAULT_ENSEMBLE_KEY_COLS,
 ) -> pd.DataFrame:
-    """Create ensemble predictions by averaging scores from multiple models.
-
-    Parameters
-    ----------
-    model_preds : mapping
-        Mapping from model name to predictions DataFrame.
-    model_keys : sequence of str
-        Model keys to include in the ensemble.
-    key_cols : sequence of str, default=("user_id", "item_id", "num_profile_interactions")
-        Columns that form the unique key for merging.
-
-    Returns
-    -------
-    pandas.DataFrame
-        Ensemble predictions DataFrame with averaged scores.
-    """
+    """Create ensemble predictions by averaging scores from multiple models."""
     if len(model_keys) < 2:
         raise ValueError("Ensemble requires at least 2 models.")
 
@@ -954,22 +684,7 @@ def _get_short_model_label(
     llm_model_key: str | None,
     pretty_model_names: Mapping[str, str] | None,
 ) -> str:
-    """Get short label for a model key used in ensemble naming.
-
-    Parameters
-    ----------
-    model_key : str
-        Internal model key.
-    llm_model_key : str or None
-        Key for the LLM classifier.
-    pretty_model_names : mapping or None
-        Pretty name mapping.
-
-    Returns
-    -------
-    str
-        Short label (e.g., "Text", "Interactions", "Categorical").
-    """
+    """Get short label for a model key used in ensemble naming."""
     if model_key in CLASS_LABELS:
         return CLASS_LABELS[model_key]
     if llm_model_key is not None and model_key == llm_model_key:
@@ -988,18 +703,7 @@ ENSEMBLE_LABEL_ORDER: tuple[str, ...] = ("Text", "Interactions", "Categorical")
 
 
 def _canonicalize_ensemble_name(labels: Sequence[str]) -> str:
-    """Sort labels into canonical order for consistent ensemble naming.
-
-    Parameters
-    ----------
-    labels : sequence of str
-        Model labels to combine into an ensemble name.
-
-    Returns
-    -------
-    str
-        Canonical ensemble name with labels in consistent order.
-    """
+    """Sort labels into canonical order for consistent ensemble naming."""
     def sort_key(label: str) -> tuple[int, str]:
         if label in ENSEMBLE_LABEL_ORDER:
             return (ENSEMBLE_LABEL_ORDER.index(label), label)
@@ -1017,26 +721,7 @@ def build_ensembles(
     key_cols: Sequence[str] = DEFAULT_ENSEMBLE_KEY_COLS,
     pretty_model_names: Mapping[str, str] | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """Build all 2-way and 3-way ensembles from eligible base models.
-
-    Parameters
-    ----------
-    model_preds : mapping
-        Mapping from model name to predictions DataFrame.
-    llm_model_key : str or None, default=None
-        Key for the LLM classifier.
-    exclude_models : sequence of str, default=("RandomClassifier", "PopularityClassifier")
-        Model keys to exclude from ensembling.
-    key_cols : sequence of str, default=("user_id", "item_id", "num_profile_interactions")
-        Columns that form the unique key for merging.
-    pretty_model_names : mapping or None, default=None
-        Pretty name mapping for labeling ensembles.
-
-    Returns
-    -------
-    dict[str, pandas.DataFrame]
-        Mapping from ensemble name to predictions DataFrame.
-    """
+    """Build all 2-way and 3-way ensembles from eligible base models."""
     from itertools import combinations
 
     # Filter eligible models (exclude Random, Popularity, and existing ensembles)
@@ -1062,20 +747,7 @@ def augment_bundle_with_ensembles(
     *,
     exclude_models: Sequence[str] = ("RandomClassifier", "PopularityClassifier"),
 ) -> "ResultsBundle":
-    """Augment a results bundle with ensemble predictions and styles.
-
-    Parameters
-    ----------
-    bundle : ResultsBundle
-        Existing results bundle.
-    exclude_models : sequence of str, default=("RandomClassifier", "PopularityClassifier")
-        Model keys to exclude from ensembling.
-
-    Returns
-    -------
-    ResultsBundle
-        Updated bundle with ensemble predictions and styles added.
-    """
+    """Augment a results bundle with ensemble predictions and styles."""
     ensembles = build_ensembles(
         bundle.model_predictions,
         llm_model_key=bundle.llm_model_key,
@@ -1105,22 +777,7 @@ def build_pretty_model_names(
     llm_model_name: str | None,
     extra_names: Mapping[str, str] | None = None,
 ) -> OrderedDict[str, str]:
-    """Build a pretty-label mapping for common classifiers.
-
-    Parameters
-    ----------
-    llm_model_key : str or None
-        Classifier key for the LLM model.
-    llm_model_name : str or None
-        Human-readable model name for the LLM.
-    extra_names : mapping or None, default=None
-        Extra model labels to include or override.
-
-    Returns
-    -------
-    collections.OrderedDict
-        Ordered mapping from model key to pretty label.
-    """
+    """Build a pretty-label mapping for common classifiers."""
     pretty_names = OrderedDict(DEFAULT_PRETTY_MODEL_NAMES)
 
     if llm_model_key is not None:
@@ -1139,20 +796,7 @@ def normalize_pretty_model_names(
     *,
     pretty_names: Mapping[str, str] | None = None,
 ) -> OrderedDict[str, str]:
-    """Normalize pretty names to include all model keys.
-
-    Parameters
-    ----------
-    model_names : iterable of str
-        Model keys that must be present in the output mapping.
-    pretty_names : mapping or None, default=None
-        Optional mapping of model keys to labels.
-
-    Returns
-    -------
-    collections.OrderedDict
-        Ordered mapping that includes all model names.
-    """
+    """Normalize pretty names to include all model keys."""
     normalized: OrderedDict[str, str] = OrderedDict()
     if pretty_names:
         normalized.update(pretty_names)
@@ -1167,20 +811,7 @@ def normalize_model_palette_label(
     *,
     llm_model_key: str | None = None,
 ) -> str | None:
-    """Normalize a model name into a default palette label.
-
-    Parameters
-    ----------
-    model_name : str
-        Model key name or ensemble name.
-    llm_model_key : str or None, default=None
-        Key for the LLM classifier, if available.
-
-    Returns
-    -------
-    str or None
-        Palette label if supported, otherwise None.
-    """
+    """Normalize a model name into a default palette label."""
     if model_name == "PopularityClassifier":
         return "Popularity"
     if model_name in CLASS_LABELS:
@@ -1215,22 +846,7 @@ def resolve_model_style_label(
     pretty_model_names: Mapping[str, str] | None = None,
     llm_model_key: str | None = None,
 ) -> str:
-    """Resolve a model name to the style label key.
-
-    Parameters
-    ----------
-    model_name : str
-        Model key name or ensemble name.
-    pretty_model_names : mapping or None, default=None
-        Mapping from model key to pretty label.
-    llm_model_key : str or None, default=None
-        Key for the LLM classifier, if available.
-
-    Returns
-    -------
-    str
-        Style label used for lookups in style dictionaries.
-    """
+    """Resolve a model name to the style label key."""
     palette_label = normalize_model_palette_label(model_name, llm_model_key=llm_model_key)
     if palette_label is not None:
         return palette_label
@@ -1246,25 +862,7 @@ def filter_models_for_plotting(
     llm_model_key: str | None = None,
     include_models: Iterable[str] | None = None,
 ) -> tuple[dict[str, pd.DataFrame], dict[str, dict]]:
-    """Filter model outputs to the default plotting set.
-
-    Parameters
-    ----------
-    model_preds : mapping
-        Mapping from model name to predictions DataFrame.
-    model_results : mapping
-        Mapping from model name to evaluation results.
-    llm_model_key : str or None, default=None
-        Key for the LLM classifier, if available.
-    include_models : iterable of str or None, default=None
-        Explicit model keys to include. If None, uses the default palette
-        allowlist.
-
-    Returns
-    -------
-    tuple
-        (filtered_model_preds, filtered_model_results).
-    """
+    """(preds, results) of `include_models`, or by default of the models with a palette entry."""
     if include_models is not None:
         selected = list(include_models)
         missing = [name for name in selected if name not in model_preds]
@@ -1289,24 +887,8 @@ def build_model_style_maps(
     llm_model_key: str | None = None,
     palette_name: str = "tab10",
 ) -> tuple[dict[str, tuple], dict[str, str]]:
-    """Build default color and line-style mappings for models.
-
-    Parameters
-    ----------
-    model_names : iterable of str
-        Model keys used for plotting.
-    pretty_model_names : mapping or None, default=None
-        Optional ordered mapping used to prioritize colors.
-    llm_model_key : str or None, default=None
-        Key for the LLM classifier, if available.
-    palette_name : str, default="tab10"
-        Seaborn palette name to use.
-
-    Returns
-    -------
-    tuple
-        (model_color, model_line_style) dictionaries.
-    """
+    """(model_color, model_line_style) of the models; the order of `pretty_model_names` decides who gets colors
+    first."""
     ordered_names = list(
         normalize_pretty_model_names(model_names, pretty_names=pretty_model_names).keys()
     )
@@ -1355,24 +937,7 @@ def build_model_markers(
     llm_model_key: str | None = None,
     markers: Sequence[str] | None = None,
 ) -> dict[str, str]:
-    """Build a marker mapping for model names.
-
-    Parameters
-    ----------
-    model_names : iterable of str
-        Model keys.
-    pretty_model_names : mapping or None, default=None
-        Optional pretty label mapping used for marker lookups.
-    llm_model_key : str or None, default=None
-        Key for the LLM classifier, if available.
-    markers : sequence of str or None, default=None
-        Marker sequence to cycle through.
-
-    Returns
-    -------
-    dict[str, str]
-        Mapping from model name to marker.
-    """
+    """Build a marker mapping for model names."""
     marker_cycle = DEFAULT_MARKERS_LIST if markers is None else list(markers)
     model_markers: dict[str, str] = {}
     for name in model_names:
@@ -1401,30 +966,7 @@ def ensure_style_maps(
     model_marker: Mapping[str, str] | None = None,
     palette_name: str = "tab10",
 ) -> tuple[dict[str, tuple], dict[str, str], dict[str, str]]:
-    """Ensure style mappings cover all model names.
-
-    Parameters
-    ----------
-    model_names : iterable of str
-        Model keys.
-    pretty_model_names : mapping or None, default=None
-        Ordered mapping used to prioritize colors.
-    llm_model_key : str or None, default=None
-        Key for the LLM classifier, if available.
-    model_color : mapping or None, default=None
-        Existing color mapping.
-    model_line_style : mapping or None, default=None
-        Existing line-style mapping.
-    model_marker : mapping or None, default=None
-        Existing marker mapping.
-    palette_name : str, default="tab10"
-        Palette name to use when adding missing colors.
-
-    Returns
-    -------
-    tuple
-        (model_color, model_line_style, model_marker) with all keys covered.
-    """
+    """Ensure style mappings cover all model names."""
     model_names = list(model_names)
     base_colors, base_styles = build_model_style_maps(
         model_names, pretty_model_names=pretty_model_names, llm_model_key=llm_model_key, palette_name=palette_name
@@ -1460,24 +1002,7 @@ def apply_plot_theme(
     grid_alpha: float = 0.7,
     rc: Mapping[str, object] | None = None,
 ) -> None:
-    """Apply a consistent seaborn theme for plots.
-
-    Parameters
-    ----------
-    style : str, default="whitegrid"
-        Seaborn style name.
-    grid_linestyle : str, default="--"
-        Line style for grid lines.
-    grid_alpha : float, default=0.7
-        Alpha for grid lines.
-    rc : mapping or None, default=None
-        Extra rc parameters to pass to seaborn.
-
-    Returns
-    -------
-    None
-        This function mutates seaborn's global theme state.
-    """
+    """Set the seaborn theme used by every plot (global state)."""
     rc_values = {"grid.linestyle": grid_linestyle, "grid.alpha": grid_alpha}
     if rc:
         rc_values.update(rc)
@@ -1510,34 +1035,7 @@ def save_fig(
     bbox_inches: str = "tight",
     verbose: bool = True,
 ) -> plt.Figure:
-    """Save a figure to the images directory.
-
-    Parameters
-    ----------
-    fig : matplotlib.figure.Figure
-        Figure to save.
-    name : str
-        Base name for the file.
-    images_dir : pathlib.Path
-        Output directory for plot files.
-    eval_split : str or None, default=None
-        Optional evaluation split suffix.
-    prefix : str, default="all-together"
-        Prefix to prepend to the filename.
-    dpi : int, default=300
-        Resolution for saved figures.
-    formats : sequence of str, default=("png", "pdf")
-        File formats to write.
-    bbox_inches : str, default="tight"
-        Matplotlib bbox_inches parameter.
-    verbose : bool, default=True
-        Whether to print saved file paths.
-
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The same figure object, for convenience.
-    """
+    """Save ``<prefix>_<name>[.<eval_split>]`` in each format under `images_dir`; returns the figure."""
     images_dir = Path(images_dir)
     images_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1556,20 +1054,8 @@ def save_fig(
 
 
 def _load_parallel_val_results(results_root_dir: Path) -> list[dict] | None:
-    """Locate the parallel ``validation/`` directory and parse its eval stats.
-
-    Used by :func:`load_results_bundle` to enable cross-split (val→test)
-    selection of the best SupTab/LLM variant inside
-    :func:`build_model_results`.
-
-    Walks up the path looking for an ancestor directory whose name is
-    ``test`` (or ``train``); the parallel validation dir is the same path
-    with that ancestor renamed to ``validation``.  When the bundle is
-    already a validation bundle (or no parallel directory exists), returns
-    ``None`` so that ``build_model_results`` falls back to using the
-    in-bundle metric (which, for a validation bundle, *is* the validation
-    metric).
-    """
+    """Eval stats of the parallel validation folder (the closest ``test``/``train`` path part renamed), for the
+    validation selection in `build_model_results`; None for a validation bundle or without that folder."""
     p = Path(results_root_dir).resolve()
     parts = list(p.parts)
     # Walk down from the deepest ancestor so the closest "test" wins.
@@ -1596,27 +1082,8 @@ def load_results_bundle(
     include_models: Iterable[str] | None = None,
     selection_metric: str = "user_wise_auc",
 ) -> ResultsBundle:
-    """Load results and metadata into a reusable bundle.
-
-    Parameters
-    ----------
-    dataset_name : str or pathlib.Path
-        Dataset key or results directory path.
-    results_base_dir : str or pathlib.Path or None, default=None
-        Base directory for results paths.
-    images_base_dir : str or pathlib.Path or None, default=None
-        Base directory for image outputs.
-    create_images_dir : bool, default=True
-        Whether to create the images directory.
-    include_models : iterable of str or None, default=None
-        Explicit model keys to include. If None, uses the default palette
-        allowlist.
-
-    Returns
-    -------
-    ResultsBundle
-        Populated results bundle for plotting.
-    """
+    """Load a dataset key's or results folder's runs, predictions and plot styles; `include_models` defaults to the
+    models with a palette entry."""
     results_base_dir = resolve_results_base_dir(results_base_dir)
     results_root_dir = resolve_results_dir(dataset_name, results_base_dir=results_base_dir)
     results_list = find_and_parse_result_files(results_root_dir)
@@ -1624,12 +1091,6 @@ def load_results_bundle(
     for result in [*results_list, *(val_results_list or [])]:  # SeveralRuns: a selection links run folders
         run_eval_stats(Path(result["eval_stats_path"]).parent)
 
-    # When loading a non-validation bundle (e.g. test/all-selected-models),
-    # also load the parallel validation directory's eval_stats so that
-    # ``build_model_results`` can pick the SupTab/LLM variant whose
-    # *validation* metric is best — instead of the variant whose own
-    # in-bundle (test) metric happens to be best, which would bias
-    # selection on the evaluation split.
     model_results = build_model_results(
         results_list,
         val_results_list=val_results_list,
@@ -1692,20 +1153,7 @@ def load_results_bundle(
 
 
 def per_user_metric(df: pd.DataFrame, metric_name: str) -> pd.Series:
-    """Compute per-user metric values.
-
-    Parameters
-    ----------
-    df : pandas.DataFrame
-        Predictions DataFrame with a `user_id` column.
-    metric_name : str
-        Metric name supported by `get_metric_fn`.
-
-    Returns
-    -------
-    pandas.Series
-        Series indexed by user id with metric scores.
-    """
+    """Compute per-user metric values."""
     metric_fn = get_metric_fn(metric_name)
     scores = {}
     for uid, group in df.groupby("user_id"):
@@ -1719,22 +1167,7 @@ def _order_model_preds(
     *,
     reverse: bool = False,
 ) -> list[tuple[str, pd.DataFrame]]:
-    """Order model predictions by pretty name order then remaining.
-
-    Parameters
-    ----------
-    model_preds : mapping
-        Mapping from model name to predictions DataFrame.
-    pretty_model_names : mapping
-        Ordered mapping of model names.
-    reverse : bool, default=False
-        Whether to reverse the resulting list.
-
-    Returns
-    -------
-    list[tuple[str, pandas.DataFrame]]
-        Ordered list of (model_name, preds_df).
-    """
+    """Order model predictions by pretty name order then remaining."""
     sorted_models = [(name, model_preds[name]) for name in pretty_model_names.keys() if name in model_preds]
     remaining_models = [(name, model_preds[name]) for name in model_preds.keys() if name not in pretty_model_names]
     ordered = sorted_models + remaining_models

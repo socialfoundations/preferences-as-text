@@ -70,16 +70,12 @@ LLM_VAL_MODEL = "azure/gpt-5-mini"
 FINGERPRINT_KEYS = ("factors", "iterations", "regularization", "alpha",
                     "label_prevalence")
 
-# Tolerance for snapping `n_train_interactions_actual` to its configured
-# target. The sampler walks users one at a time until the cap is met or
-# exceeded, so two runs both aiming at the same target land slightly
-# above the cap by up to the largest user's interaction count. The drift
-# grows with cap (audit on real runs: ~116 for cap=10K, up to ~375 for
-# cap=100K, ~50 for cap=3M). A relative tolerance of 2% of the cap with
-# a 100-interaction floor catches all observed drifts and stays well
-# below the gap between adjacent log-spaced targets (worst case 1K→3K,
-# gap=2K ≫ 2% × 3K = 60). Pool-exhausted runs (actual ≪ cap) stay
-# unsnapped — their delta is orders of magnitude larger than tolerance.
+# Tolerance for snapping `n_train_interactions_actual` to its cap: the
+# sampler adds whole users until the cap is met, so runs land above it by up
+# to one user's interactions (observed: ~116 at 10K, ~375 at 100K, ~50 at
+# 3M). 2% of the cap with a floor of 100 covers that and stays far below the
+# gap between log-spaced caps (1K->3K: 2K vs 60); pool-exhausted runs
+# (actual << cap) stay unsnapped.
 INTERACTIONS_TOLERANCE_ABS = 100
 INTERACTIONS_TOLERANCE_REL = 0.02
 
@@ -93,13 +89,11 @@ def configure_layout(*, results_root: Path | None = None,
                      model_suffix: str | None = None,
                      llm_test_model: str | None = None,
                      llm_val_model: str | None = None) -> None:
-    """Retarget the module at another results tree (e.g. the tree of another LLM).
+    """Retarget the module at another results tree (e.g. of another LLM).
 
-    ``None`` keeps the current value, so a bare call is a no-op. Dataset
-    lists and ``DATASET_COLORS`` are rewritten **in place** (``_gpt-5`` ->
-    ``_<model_suffix>``) so modules that hold references to them (e.g.
-    ``scripts/analysis/compute_cf_llm_intersection_points.py``) follow.
-    """
+    ``None`` keeps the current value. The dataset lists and ``DATASET_COLORS``
+    are renamed in place (``_gpt-5`` -> ``_<model_suffix>``) so modules
+    holding them (compute_cf_llm_intersection_points.py) follow."""
     global RESULTS_ROOT, IMGS_DIR, LLM_TEST_MODEL, LLM_VAL_MODEL
     if results_root is not None:
         RESULTS_ROOT = Path(results_root)
@@ -205,25 +199,13 @@ def _compute_pool(dd: dict) -> int | None:
 
 
 def _resolve_actual_n(dd: dict, axis: str) -> int | None:
-    """Compute the `actual_n` (x-axis value) for a CF run, in the units of
-    the requested axis.
+    """The x value of a CF run on `axis`, or None if the run is on the other axis.
 
-    - `axis="users"`: bin by training-user count.
-      Returns `min(configured_n_train_users, pool_users)`, or `pool_users`
-      for full-train runs (no cap recorded). Excludes runs that have a
-      `n_train_interactions` cap set but no `n_train_users` cap — those
-      belong to the interactions-axis ablation and conflate axes if
-      mixed in. Full-train runs (neither key) are kept on this axis.
-
-    - `axis="interactions"`: bin by training-interaction count.
-      Returns `n_train_interactions_actual` from the run's data_details,
-      snapped to the configured `n_train_interactions` target when they
-      agree within `INTERACTIONS_TOLERANCE`. Snapping ensures that two
-      runs aiming at the same target (e.g. both 3M, landing at 2,999,973
-      and 3,000,022) share a bucket. When `actual` is far below the
-      configured cap (pool exhausted), `actual` is kept as-is so the
-      point lands at the true train size. Excludes runs that don't have
-      `n_train_interactions_actual` recorded."""
+    users: min(configured cap, pool), or the pool for a full-train run; runs
+    with an interactions cap belong to the other ablation. interactions:
+    `n_train_interactions_actual`, snapped to the configured cap within the
+    tolerance so that runs aiming at one cap share a point; a pool exhausted
+    far below the cap keeps its actual size."""
     if axis == "users":
         if dd.get("n_train_interactions") is not None:
             return None
@@ -480,12 +462,8 @@ def _save(fig, out_base: Path, extra_artists=()) -> None:
 
 
 def _style_xonly_grid(ax) -> None:
-    """Hero-style background grid, shared by every log-x training-size
-    line plot (hero, scaling curves, pairwise win-rate): vertical (x)
-    gridlines only — they tie the curves back to the training-set sizes
-    that drive the story; horizontal lines add noise. Both tones sit
-    well below the data ink (the seaborn whitegrid default is too
-    prominent and competes with the curves)."""
+    """Faint vertical gridlines only: they tie the curves to the training
+    sizes; horizontal lines and seaborn's default tone compete with them."""
     ax.grid(False, axis="y")
     ax.grid(True, axis="x", which="major", color="0.80", linewidth=0.5,
             alpha=0.6)
@@ -622,12 +600,8 @@ def _draw_hero_family_foreground(ax, family: str,
         if len(agg_xs) >= 2:
             ax.plot(agg_xs, agg_ys, "-", color=fcolor, linewidth=3.6,
                     alpha=0.95, zorder=5)
-            # No endpoint markers on the aggregated line: circle markers
-            # are reserved for CF = LLM crossings (open = extrapolated)
-            # in this figure's visual vocabulary. The curve's direct label
-            # ("Interactions (CF)") is drawn later by
-            # `_draw_hero_curve_label` — its slope-following rotation needs
-            # the final axis limits, which aren't set yet at this point.
+            # No endpoint markers: markers are reserved for crossings. The
+            # direct label comes later (`_draw_hero_curve_label`).
 
     mean_llm: float | None = None
     if family_llms:
@@ -697,13 +671,9 @@ _HERO_CURVE_LABEL_FRAC = {"amazon": 0.64, "goodreads": 0.5}
 
 def _draw_hero_curve_label(ax, agg_xs: np.ndarray, agg_ys: np.ndarray,
                            family: str) -> None:
-    """Direct label for the bold aggregated CF curve: tilted to follow the
-    curve's local slope and nestled just above the line at the mid-rise.
-
-    MUST be called after the axes' final x/y limits are set — the rotation
-    angle and the perpendicular offset are computed in display space (log
-    x-scale + panel aspect ratio), so calling earlier would bake in wrong
-    limits."""
+    """Direct label of the bold mean CF curve, along its local slope just
+    above the line. Call it after the final axis limits: the angle and
+    offset are computed in display space."""
     if len(agg_xs) < 2:
         return
     fcolor = FAMILY_COLORS[family]
@@ -792,28 +762,14 @@ def _aligned_hero_ylims(
     per_panel_llms: list[list[float]],
     metric: str,
 ) -> list[tuple[float, float]]:
-    """Pick (ymin, ymax) per panel so every panel shares the same ymin
-    while each panel's mean-LLM dashed line sits at *exactly* the same
-    vertical fraction within its axes box. Alignment is exact by
-    construction, not approximate.
+    """(ymin, ymax) per panel with a shared ymin and each panel's mean-LLM
+    line at the same height fraction f of its axes, so the dashed lines align.
 
-    Mathematics: with natural data extent [d_lo_i, d_hi_i] (from
-    `_ylim_from`) and family-mean LLM L_i per panel, set the shared
-    `y0 = min_i d_lo_i` and pick a fraction `f` so that for every panel
-        ymax_i = y0 + (L_i - y0) / f
-    Constraints:
-        ymax_i >= d_hi_i  ⇔  f <= (L_i - y0)/(d_hi_i - y0)        [data fit]
-        ymax_i <= 1       ⇔  f >= (L_i - y0)/(1 - y0)             [matplotlib cap]
-    So feasibility requires
-        f_cap := max_i (L_i - y0)/(1 - y0)
-              <= min_i (L_i - y0)/(d_hi_i - y0) =: f_top
-    We pick `f = f_top` — minimum total stretch: one panel sits tight
-    at the top (ymax_i == d_hi_i), the other has extra headroom. By
-    construction (L_i - y0)/(ymax_i - y0) == f for every i, so the
-    LLM dashed lines align across panels to floating-point precision.
-
-    Falls back to per-panel `_ylim_from` if any panel lacks an LLM mean
-    or if `y0 == d_hi_i` for some panel (degenerate)."""
+    With natural limits [d_lo_i, d_hi_i] (`_ylim_from`), mean LLM L_i and
+    y0 = min_i d_lo_i: ymax_i = y0 + (L_i - y0) / f, feasible when
+    max_i (L_i - y0)/(1 - y0) <= f <= min_i (L_i - y0)/(d_hi_i - y0); f is the
+    upper bound (least stretch). Otherwise, or without an LLM mean, the
+    natural limits."""
     natural = [_ylim_from(ys, metric) for ys in per_panel_ys]
     means: list[float | None] = [
         float(np.mean(L)) if L else None for L in per_panel_llms
@@ -848,19 +804,12 @@ def _aligned_hero_ylims(
 
 
 def _embolden_1m_tick(ax) -> None:
-    """Bold the "1.0M" x-tick label — the headline number behind the paper
-    title ("a description is worth a million clicks"). Weight alone carries
-    the emphasis; the tick keeps the normal label color. Needs a canvas
-    draw first so the auto LogLocator tick-label artists exist; the styling
-    persists through savefig's redraw because xlim is already fixed (tick
-    positions don't change).
+    """Bold the "1.0M" x-tick label, the headline number of the paper's title.
 
-    Resets every label to normal weight before bolding 1M so the call is
-    idempotent: matplotlib reuses tick-label Text artists positionally
-    across a relayout (e.g. a later ``subplots_adjust`` resizing the axes),
-    which can otherwise leave a stale bold on whichever value now occupies
-    the previously-bolded slot. Callers that resize axes after first
-    drawing must therefore call this *after* the final layout."""
+    Draws the canvas first so the tick labels exist, and resets every label
+    to normal weight first: matplotlib reuses tick-label artists positionally
+    across a relayout, which would leave a stale bold. Call it after the
+    final layout (e.g. after ``subplots_adjust``)."""
     ax.figure.canvas.draw()
     for tick_val, lbl in zip(ax.get_xticks(), ax.get_xticklabels()):
         is_1m = tick_val > 0 and abs(np.log10(tick_val) - 6.0) < 1e-6
@@ -888,23 +837,11 @@ def plot_paper_hero(datasets: list[tuple[str, str]], metric: str, split: str,
                     cache: dict[tuple[str, str],
                                 dict[int, tuple[float, bool]]],
                     ) -> None:
-    """Hero figure for the paper's first page. Two bold aggregated CF
-    curves (Amazon, Goodreads) sit in the foreground, with the six
-    per-dataset curves and per-dataset GPT-5 zero-shot lines faded into
-    the background. Each family also gets its mean zero-shot LLM line in
-    its foreground color. A prominent star marks the CF↔LLM crossing on
-    each family's aggregated curve. Per-dataset extrapolated CF↔LLM
-    crossings are drawn as dashed faded extensions ending in an open
-    marker.
-
-    `x_axis_mode`: "users" reads CF runs from the `n_train_users`-cap
-    ablation; "interactions" reads CF runs from the
-    `n_train_interactions`-cap ablation. Datasets with no runs for the
-    requested axis are silently skipped.
-
-    Layout: when both Amazon and Goodreads families are present, render
-    two side-by-side panels (sharey=True). Single-family hero calls keep
-    the original one-panel layout."""
+    """Fig. 1: per family, the bold mean CF curve and mean zero-shot LLM line
+    with a star at their crossing, over the faded per-dataset curves, LLM
+    lines and extrapolated crossings. Both families: two panels with aligned
+    LLM lines; one family: one panel. Datasets without runs on the axis are
+    skipped."""
     families = _families(datasets)
     active_families = [f for f in ("amazon", "goodreads") if families[f]]
     # Hero y-axis carries the split prefix ("Test …" / "Validation …") since
@@ -969,21 +906,8 @@ def plot_paper_hero(datasets: list[tuple[str, str]], metric: str, split: str,
 def run_paper_hero(split: str, metric: str,
                    datasets: list[tuple[str, str]],
                    x_axis_modes: list[str]) -> None:
-    """Render every (family × x_axis_mode) combination for this split.
-    Output paths mirror the existing combined-plot convention (split in
-    dir, descriptive choices in the filename basename):
-      imgs/amazon_all/<split>/cf_scaling_hero_x-<mode>.{png,pdf}
-      imgs/goodreads_all/<split>/cf_scaling_hero_x-<mode>.{png,pdf}
-      imgs/amazon_and_goodreads_all/<split>/cf_scaling_hero_x-<mode>.{png,pdf}
-
-    Family variants follow the same gating rule as `plot_combined`: a
-    family-only plot requires ≥2 datasets in that family, and the
-    combined plot requires ≥1 in each family.
-
-    Filename uses an underscore (not dot) to separate `cf_scaling_hero`
-    from `x-<mode>` so `Path.with_suffix(".png")` doesn't strip the mode
-    suffix — same gotcha that's why the existing `cf_scaling_curve.<split>`
-    base loses its `.<split>` segment on save."""
+    """One hero per `_output_groups` group and axis mode. The file name joins
+    `x-<mode>` with an underscore: `with_suffix` would strip a dotted one."""
     cache: dict[tuple[str, str], dict[int, tuple[float, bool]]] = {}
     print(f"\n=== paper-hero  split={split}  metric={metric} ===")
 
@@ -1160,20 +1084,10 @@ def _winrate_pairwise(cf_csv: Path, llm_csv: Path, metric: str) -> float:
 def _draw_winrate_panel(ax, datasets: list[tuple[str, str]], metric: str,
                         split: str, x_axis_mode: str, cache: dict,
                         ) -> tuple[bool, str | None, str | None, set[str]]:
-    """Draw one CF-vs-LLM pairwise win-rate panel onto *ax*.
-
-    Multi-dataset mode: one thin faded line per dataset + one bold
-    aggregated line per family. Single-dataset mode (`len(datasets)==1`):
-    one bold dataset-colored line, no aggregation. Reference line at
-    y=0.5 (majority of users prefer CF) in both modes.
-
-    Sets the panel's x-axis, y-label, and y-limits but NOT the title,
-    legend, or figure save — those differ between the standalone plot
-    (`plot_winrate_pairwise`) and the side-by-side metric grid
-    (`plot_winrate_pairwise_grid`). Returns
-    `(is_single, single_label, single_color, families_present)` so the
-    caller can build the title and legend; `families_present` is the set of
-    families (⊆ {"amazon", "goodreads"}) that actually drew a curve."""
+    """One CF-vs-LLM per-user win-rate panel: faded per-dataset lines and a
+    bold mean per family, or one bold line for a single dataset, with stars
+    at the 50% crossings. Sets the axes and y-label, not the title or legend.
+    Returns `(is_single, single_label, single_color, families_present)`."""
     is_single = len(datasets) == 1
     families = _families(datasets)
     all_xs: list[float] = []
@@ -1295,15 +1209,9 @@ def _winrate_legend_handles(is_single: bool, single_label: str | None,
                             single_color: str | None,
                             families_present: set[str], *,
                             short: bool = False) -> list:
-    """Legend handles shared by the standalone win-rate plot and the metric
-    grid. Single-dataset → one colored line handle. Multi-dataset → one
-    bold "(mean)" handle per present family + a grey "per-dataset" handle.
-    A grey "Crossover (50%)" star handle is always appended.
-
-    ``short=True`` trims the family-mean and crossover labels ("Amazon"
-    instead of "Amazon (mean)", "Crossover" instead of "Crossover (50%)")
-    so a default-font 2x2 legend fits inside a single grid panel — at
-    default font the full labels are wider than one ~3.6in column."""
+    """Win-rate legend: the single dataset's line, or each present family's
+    mean plus a grey per-dataset handle, and a crossover star. ``short``
+    trims the labels so a 2x2 legend fits in one grid panel."""
     mean_suffix = "" if short else " (mean)"
     crossover = "Crossover" if short else "Crossover (50%)"
     handles: list = []
@@ -1330,19 +1238,9 @@ def plot_winrate_pairwise_grid(datasets: list[tuple[str, str]],
                                metrics: list[str], split: str,
                                x_axis_mode: str, out_base: Path,
                                cache: dict | None = None) -> None:
-    """Side-by-side win-rate grid: one column per metric in *metrics*, each
-    column identical to a standalone `plot_winrate_pairwise` panel for that
-    metric. Total width matches the hero figure (17.0 x
-    `_PAGE_WIDTH_CANVAS_SCALE`) so the grid drops in directly under it.
-    A single shared legend is rendered BELOW the panel
-    row (outside every axes) so it can't overlap the curves in the narrower
-    panels — mirroring the hero figure's bottom-centered `fig.legend`.
-
-    The same `cache` is reused across all panels: CF config selection
-    (`_best_cf_paths_per_n`) keys on `_SELECTION_METRIC` and axis, not the
-    plotted metric, so the `(dataset, axis)`-keyed CF-path cache is shared;
-    per-metric win-rate values are memoized separately by
-    `_per_user_metric`'s sidecar JSON."""
+    """Fig. 4: one win-rate panel per metric at the hero's width, legend in
+    the first panel. One `cache` serves all panels: the CF selection does
+    not depend on the plotted metric."""
     if cache is None:
         cache = {}
     fig_h = 4.0 * _PAGE_WIDTH_CANVAS_SCALE
@@ -1355,61 +1253,39 @@ def plot_winrate_pairwise_grid(datasets: list[tuple[str, str]],
         info = _draw_winrate_panel(ax_i, datasets, m, split, x_axis_mode,
                                    cache)
         ax_i.set_title(metric_display_label(m))
-        # Keep the legend info from the first panel that drew real curves
-        # (single colored line, or ≥1 family). Panels are over the same
-        # datasets/axis, so the families present are identical across
-        # metrics; the first non-empty one is representative.
+        # Legend of the first panel with curves (all panels share datasets).
         if legend_info is None and (info[2] is not None or info[3]):
             legend_info = info
-    # A tick and minor gridlines at every decade. On panels this narrow
-    # (~3.25in) LogLocator's automatic tick count would label every other
-    # decade and drop the minor ticks; 9 is that count's upper bound.
+    # A tick at every decade: on panels this narrow LogLocator would label
+    # every other one and drop the minor ticks; 9 is its upper bound.
     for ax_i in axes:
         ax_i.xaxis.set_major_locator(LogLocator(base=10, numticks=9))
         ax_i.xaxis.set_minor_locator(
             LogLocator(base=10, subs="auto", numticks=9))
-    # sharey keeps every panel on the same y-axis; only the leftmost shows
-    # the (split-prefixed) label, the rest are cleared.
+    # Only the leftmost panel keeps the (split-prefixed) y-label, on two lines.
     for ax_i in axes[1:]:
         ax_i.set_ylabel("")
-    # Two lines: the single-line form is too tall for the panel height.
     axes[0].set_ylabel(
         f"{split.capitalize()} win-rate\n(Interactions vs. Text)")
-    # The x-axis label is long; left on every narrow panel the four copies
-    # overlap into an unreadable smear. Drop the per-panel labels and render
-    # it once, centered under the whole row. A generous bottom margin keeps
-    # the centered label clear of the tick labels (a fig-frac `fig.text` is
-    # used rather than `fig.supxlabel`, whose auto-placement lands on the
-    # tick row), with the shared legend below it.
+    # One x-label centered under the row instead of four overlapping copies
+    # (fig.text: fig.supxlabel lands on the tick row). The text margins
+    # (0.72in bottom, 0.40in top) are fixed in inches.
     for ax_i in axes:
         ax_i.set_xlabel("")
-    # No bottom legend band (it lives inside the first panel now), so the
-    # bottom margin only needs room for the tick labels + centered x-label.
-    # The margins that hold text (0.72in bottom, 0.40in top for the titles)
-    # are fixed in inches, so the text gaps don't change with fig_h.
     fig.subplots_adjust(left=0.07, right=0.995, top=1.0 - 0.40 / fig_h,
                         bottom=0.72 / fig_h, wspace=0.12)
-    # Render the shared x-axis label once, centered, at the default
-    # axis-label size (talk context) so it matches the y-label and titles.
     fig.text(0.5, 0.18 / fig_h, _x_axis_label(x_axis_mode), ha="center",
              va="center", fontsize=plt.rcParams["axes.labelsize"])
-    # Re-apply the 1M-tick emphasis *after* subplots_adjust: resizing the
-    # axes above relayouts the LogLocator ticks and would otherwise leave
-    # the bold (set inside _draw_winrate_panel) stranded on the wrong value
-    # (see _embolden_1m_tick). No further axes resize happens before save.
+    # Bold 1M again: subplots_adjust relaid out the ticks (see _embolden_1m_tick).
     if x_axis_mode == "interactions":
         for ax_i in axes:
             _embolden_1m_tick(ax_i)
 
     if legend_info is not None:
         handles = _winrate_legend_handles(*legend_info, short=True)
-        # 2x2 legend (default font, no frame) centered along the top of the
-        # first panel: win-rate curves start low at small N, leaving the top
-        # strip free, so no separate legend band below the row is needed.
-        # Frameless avoids a box edge poking past the panel; trimmed labels
-        # (short=True) + tight spacing keep the 2x2 inside the single
-        # ~3.25in panel without spilling into panel 2. At 16pt (default
-        # 16.5) it keeps the same ~0.07in clearance from both spines.
+        # Frameless 2x2 legend in the top strip of the first panel, which the
+        # win-rates (low at small n) leave free; short labels and 16pt keep it
+        # inside the ~3.25in panel.
         axes[0].legend(handles=handles, loc="upper center", ncol=2,
                        frameon=False, fontsize=16, columnspacing=0.4,
                        handlelength=0.9, handletextpad=0.3, borderpad=0.4,
@@ -1430,15 +1306,8 @@ _WINRATE_GRID_METRICS = [
 
 def run_winrate_grid(split: str, datasets: list[tuple[str, str]],
                      x_axis_modes: list[str]) -> None:
-    """Render the 1×4 win-rate metric grid (MRR, ROC AUC, Recall@10,
-    NDCG@10) for this split. Mirrors `run_winrate`'s dataset grouping —
-    single-dataset → `imgs/<dataset>/<split>/`, otherwise `amazon_all` /
-    `goodreads_all` / `amazon_and_goodreads_all` under the same per-family
-    (≥2) and both-families gates.
-
-    Output basename: `cf_winrate_grid_x-<mode>` (no per-metric slug — the
-    grid spans the fixed `_WINRATE_GRID_METRICS` set), with a `_sel-<slug>`
-    suffix for non-AUC selection to keep the metric variants separate."""
+    """The win-rate grid of a single dataset (in its folder) or of each
+    `_output_groups` group, named `cf_winrate_grid_x-<mode>[_sel-<slug>]`."""
     cache: dict = {}
     print(f"\n=== win-rate-grid  split={split} ===")
     sel = ("" if _SELECTION_METRIC == "user_wise_auc"
@@ -1462,16 +1331,11 @@ def run_winrate_grid(split: str, datasets: list[tuple[str, str]],
 
 
 # ---------------------------------------------------------------------------
-# Multi-model win-rate grid: several zero-shot LLMs on ONE dataset
-# Each entry pairs an
-# LLM test run with a CF sweep: `(cf_tree, llm_tree, llm_model, label)`,
-# where the trees are results dirs (absolute paths or names under
-# RESULTS_ROOT). The CF sweep of `cf_tree` is val-selected per actual_n
-# exactly as in `_best_cf_paths_per_n`; win-rates are per-user on the
-# intersection of user IDs (the small-model branches carry no CF sweep of
-# their own and reuse the sol tree's, whose test users are the same split).
-# One thick line + crossover star per LLM, no aggregate — the figure is a
-# per-model reproducibility check of Fig. 4, not a domain average.
+# Multi-model win-rate grid: several zero-shot LLMs on ONE dataset, one line
+# and crossover star each (a per-model check of Fig. 4, no average). An entry
+# `(cf_tree, llm_tree, llm_model, label)` pairs an LLM run with a CF sweep
+# (results dirs, absolute or under RESULTS_ROOT; models without a sweep of
+# their own reuse one with the same test users), selected as in Fig. 4.
 # ---------------------------------------------------------------------------
 
 MULTI_MODEL_COLORS = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e",
@@ -1498,11 +1362,9 @@ def _multi_model_baseline_csv(tree: str, split: str, spec: str,
 
 
 MULTI_MODEL_BASELINE_LABEL = "Text"   # y-label: "Interactions vs. <label>"
-# Curves that never reach 50% are extended by the log-linear extrapolation of
-# their last segment (dashed) up to the crossover star, but only when that
-# crossover lies at or below this training size (hard limit:
-# 10M interactions); beyond it the projection is printed, not
-# drawn (CLI --multi-model-extrap-max-x).
+# Curves that never reach 50% get a dashed log-linear extrapolation up to the
+# crossover star only up to this size (--multi-model-extrap-max-x); beyond it
+# the projection is printed, not drawn.
 MULTI_MODEL_EXTRAP_MAX_X = 1e7
 
 
@@ -1548,13 +1410,10 @@ def _draw_winrate_panel_multi_model(ax, curves, metric, x_axis_mode):
         ax.scatter(xs, ys, s=60, color=color, edgecolor="white",
                    linewidth=1.2, zorder=6)
         inter = _interpolate_intersection(xs.tolist(), ys.tolist(), 0.5)
-        # Extrapolated crossovers beyond MULTI_MODEL_EXTRAP_MAX_X are reported
-        # in the console only: the log-linear projection of a flattening
-        # last segment is not credible there, and plotting the star would
-        # stretch the panel's x-axis by orders of magnitude (categorical-MLP
-        # AUC panel: 256M for sol, 8.6B for gpt-5). A last segment that is
-        # flat or decreasing has no projection at all
-        # (`_interpolate_intersection` returns None) and is reported as such.
+        # Beyond MULTI_MODEL_EXTRAP_MAX_X the projection of a flattening last
+        # segment is not credible and its star would stretch the x-axis by
+        # orders of magnitude (categorical-MLP AUC: 256M, 8.6B); a flat or
+        # falling last segment has no projection.
         if (inter is not None and inter[1] == "extrapolated"
                 and inter[0] > MULTI_MODEL_EXTRAP_MAX_X):
             inter_note = (f"  crossover beyond {_format_n(int(MULTI_MODEL_EXTRAP_MAX_X))}: "
@@ -1670,8 +1529,7 @@ def _apply_axis_bounds(xs):
 
 
 def _prefixed_label(dataset_dir: str, label: str) -> str:
-    """`"AZ Movies & TV"` / `"GR Mystery"` etc. — short family tag for
-    legends and heatmap row labels."""
+    """`"AZ Movies & TV"` / `"GR Mystery"`: label with a family tag."""
     if dataset_dir.startswith("amazon_"):
         return f"AZ {label}"
     if dataset_dir.startswith("goodreads_"):

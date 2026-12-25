@@ -45,11 +45,8 @@ GR_DATASETS: list[tuple[str, str]] = [
 DATASET_GROUPS: list[list[tuple[str, str]]] = [AZ_DATASETS, GR_DATASETS]
 ALL_DATASETS: list[tuple[str, str]] = AZ_DATASETS + GR_DATASETS
 
-# (metric_fn_name, header_label) — short labels to fit the data columns.
-# NOTE: Precision@10 is intentionally omitted: every eval user has exactly 10
-# held-out positives in a 50-item candidate set,
-# so per-user Precision@10 == Recall@10 exactly (same denominator, k=10).
-# Reporting both would duplicate the column.
+# (metric_fn_name, header_label). No Precision@10: with exactly 10 positives
+# among each user's 50 candidates it equals Recall@10.
 METRICS: list[tuple[str, str]] = [
     ("ndcg_at_10", "NDCG"),
     ("mean_reciprocal_rank", "MRR"),
@@ -57,12 +54,8 @@ METRICS: list[tuple[str, str]] = [
     ("recall_at_10", "R@10"),
 ]
 
-# Internal row keys (must match what ``augment_bundle_with_ensembles`` and
-# the "Text (gpt-...)" -> "Text" relabel produce).
-# Rows are listed top-to-bottom as they appear in the rendered tables: the
-# order is inverted from the natural model-complexity order, so the richest
-# model (3-way ensemble / Text) sits at the top and the Popularity baseline
-# at the bottom.
+# Row keys (as ``augment_bundle_with_ensembles`` and the "Text (gpt-...)" ->
+# "Text" relabel name them), top to bottom: richest model first.
 BASE_ROWS: list[str] = [
     "Text",
     "Categorical",
@@ -80,22 +73,15 @@ COMBINED_ROWS: list[str] = [
 VARIANT = "all-selected-models-cf-train-interactions-1M"
 
 
-# ── CF (Interactions) variant expansion ──────────────────────────────────────
-# The single "Interactions" row is replaced by four CF rows: {100K, 1M} train interactions x {tuned, default HP}. The TUNED rows
-# are the val-best CF config (selected on the table's --selection-metric, i.e.
-# validation NDCG@10 by default) loaded from the dedicated
-# ``all-selected-models-cf-train-interactions-<cap>_sel-<slug>`` variant dirs.
-# The DEFAULT-HP rows (out-of-the-box ALS: factors=100, reg=0.01, alpha=1.0,
-# iters=15) have no validation side / selection dir, so they are located by
-# scanning each dataset's test/ for the CF run whose recorded
-# ``data_details.n_train_interactions`` equals the cap and whose model_kwargs
-# match the ALS defaults.
+# ── CF (Interactions) rows ───────────────────────────────────────────────────
+# The "Interactions" row becomes four: {1M, 100K} train interactions x {tuned,
+# default HP}, top to bottom. Tuned: the val-best config of the
+# ``all-selected-models-cf-train-interactions-<cap>_sel-<slug>`` folders.
+# Default HP (out-of-the-box ALS) has no selection folder: the test run at the
+# cap with those settings.
 CFVariant = namedtuple(
     "CFVariant", ["key", "label", "cap_str", "cap_int", "tuned"]
 )
-# Top-to-bottom order of the CF-variant rows: largest training size first
-# (1M above 100K), and within a size the tuned row sits above the default-HP
-# row.
 CF_VARIANTS: list[CFVariant] = [
     CFVariant("__cf_1m_tuned__", "Interactions @1M (tuned)",
               "1M", 1_000_000, True),
@@ -394,17 +380,8 @@ def _render_table(
     underline_set: set[tuple[str, str, str]] | None,
     row_break_after: int | None,
 ) -> str:
-    """Render a multi-block booktabs ``tabular`` (no surrounding ``table*``).
-
-    Layout: for each dataset group, emit a dataset-label header row +
-    ``\\cmidrule`` + metric sub-header + ``\\midrule`` + one body row per
-    ``rows`` entry. Groups are separated by ``\\midrule``; the table
-    closes with ``\\bottomrule``.
-
-    If ``row_break_after`` is given (1-indexed count of rows), a
-    ``\\midrule`` is inserted after that many body rows in *each* block
-    (used by the combined table to split base vs. ensemble rows).
-    """
+    """A booktabs ``tabular`` with one block per dataset group (dataset and metric headers, one row per entry
+    of `rows`); `row_break_after` adds a ``\\midrule`` after that many rows of each block."""
     n_metrics = len(metrics)
     sizes = {len(grp) for grp in dataset_groups}
     if len(sizes) != 1:

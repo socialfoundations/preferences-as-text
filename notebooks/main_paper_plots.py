@@ -1,4 +1,4 @@
-"""Plotting entrypoints that reuse llms_for_md.figures.plotting helpers."""
+"""The paper's plots of all six datasets: Fig. 5 and the appendix cold/warm barplots and profile-length plot."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -31,12 +31,8 @@ TEXT_LABEL_OVERRIDES: dict[str, str] = {"Text (gpt-5)": "Text"}
 
 
 def register_text_llm_names(model_names: Iterable[str] | None) -> None:
-    """Relabel ``Text (<model>)`` as ``Text`` for each LLM ``model_name``.
-
-    Accepts full model names (``bifrost/gpt-6.1-sol``) or the short form
-    shown in labels (``gpt-6.1-sol``); the provider prefix is stripped the
-    same way ``plotting.infer_llm_model_details`` does.
-    """
+    """Relabel ``Text (<model>)`` as ``Text`` for each LLM ``model_name`` (with or without the provider prefix,
+    which the labels drop as ``plotting.infer_llm_model_details`` does)."""
     for name in model_names or ():
         short = name.split("/", maxsplit=1)[1] if "/" in name else name
         TEXT_LABEL_OVERRIDES[f"Text ({short})"] = "Text"
@@ -49,9 +45,7 @@ SELECTION_METRIC_OVERRIDE: str = "user_wise_auc"
 # Display labels for the per-user metric columns rendered on y-axes.
 _METRIC_YLABELS: dict[str, str] = {
     "roc_auc": "ROC AUC",
-    "balanced_accuracy": "Balanced Accuracy",
     "ndcg_at_10": "NDCG@10",
-    "precision_at_10": "Precision@10",
     "mean_reciprocal_rank": "MRR",
     "recall_at_10": "Recall@10",
 }
@@ -72,15 +66,8 @@ def _load_bundle(dataset: str, variant: str | None) -> plotting.ResultsBundle:
 
 
 def _apply_variant(dataset: str, variant: str | None) -> str | Path:
-    """Rewrite a dataset shorthand to point at a specific results variant
-    (e.g. ``all-selected-models_sel-mrr`` or
-    ``all-selected-models-cf-train-interactions-1M_sel-auc``).
-
-    Returns the dataset key unchanged when ``variant`` is falsy (lets
-    ``resolve_results_dir`` use the dict's default suffix). Otherwise
-    constructs an absolute Path under the dataset's ``<split>/<variant>/``
-    subfolder, bypassing the dict's default variant component.
-    """
+    """The ``<results>/<dataset dir>/<split>/<variant>`` folder of a dataset key (``_test`` suffix: test split);
+    the key itself without a variant or for an unknown key."""
     if not variant:
         return dataset
     dataset_key = dataset
@@ -98,17 +85,8 @@ def _apply_variant(dataset: str, variant: str | None) -> str | Path:
 
 def _auto_suffix_variants(variants: Sequence[str],
                           selection_metric: str) -> list[str]:
-    """Stamp ``_sel-<slug>`` onto each variant name based on selection metric.
-
-    Idempotent: variants that already end with the matching ``_sel-<slug>``
-    pass through unchanged, so users may pass either the bare base name
-    (``all-selected-models-cf-train-interactions-1M``) or the already-stamped
-    form (``all-selected-models-cf-train-interactions-1M_sel-mrr``).
-
-    The same convention drives ``scripts/results/summarize_best_results.py``
-    (auto-suffixes ``--symlinks-dir`` by ``--metric``) so the symlink dirs
-    on disk and the variant names this script asks for stay in sync.
-    """
+    """Add ``_sel-<slug>`` of the selection metric to each variant name, unless it is there already: the
+    folder names summarize_best_results.py writes."""
     from llms_for_md.utils.user_wise_metrics import selected_models_dirname
     return [selected_models_dirname(v, selection_metric) for v in variants]
 
@@ -116,13 +94,8 @@ def _auto_suffix_variants(variants: Sequence[str],
 def _multi_dataset_images_dir(
     bundle: plotting.ResultsBundle, combined_name: str
 ) -> Path:
-    """Return an images dir shared by multi-dataset plots.
-
-    Replaces the per-dataset segment of ``bundle.images_dir`` with
-    ``combined_name`` so that plots spanning several datasets land in a
-    common parent folder (e.g. ``imgs/amazon_and_goodreads_all/validation/
-    all-selected-models/``) instead of the first dataset's folder.
-    """
+    """``bundle.images_dir`` with the dataset part replaced by ``combined_name`` (created), so that plots of
+    several datasets do not land in the first dataset's folder."""
     imgs_dir = Path(bundle.images_dir)
     parts = imgs_dir.parts
     # Normal layout: <imgs_base>/<dataset>/<split>/<variant>
@@ -138,19 +111,8 @@ def _select_model_preds(
     model_preds: Mapping[str, pd.DataFrame],
     model_names: Iterable[str] | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """Select a subset of models from the predictions mapping.
-
-    Parameters
-    ----------
-    model_preds : mapping
-        Mapping from model name to predictions DataFrame.
-    model_names : iterable of str or None, default=None
-        Model names to include. If None, all models are used.
-    Returns
-    -------
-    dict[str, pandas.DataFrame]
-        Filtered model predictions mapping.
-    """
+    """The predictions of `model_names` (all if None) in that order; a name ending with the LLM classifier name
+    matches the bundle's only LLM key, and missing models are skipped with a warning."""
     if model_names is None:
         return dict(model_preds)
 
@@ -187,22 +149,7 @@ def _resolve_plot_order(
     model_names: Iterable[str] | None,
     label_overrides: Mapping[str, str],
 ) -> list[str]:
-    """Resolve the plotting order for pretty labels.
-
-    Parameters
-    ----------
-    bundle : ResultsBundle
-        Results bundle containing pretty label mappings.
-    model_names : iterable of str or None
-        Model keys to plot. If None, falls back to default ordering.
-    label_overrides : mapping of str to str
-        Label overrides applied after resolving pretty labels.
-
-    Returns
-    -------
-    list[str]
-        Ordered list of pretty labels to plot.
-    """
+    """Display labels in the order of `model_names` (DEFAULT_MODEL_PLOT_ORDER if None), after `label_overrides`."""
     if model_names is None:
         return list(DEFAULT_MODEL_PLOT_ORDER)
 
@@ -356,71 +303,11 @@ def plot_barplots_all_users_multiple_datasets(
     profile_windows: Sequence[tuple[str, float, float]] | None = None,
     variant: str | None = None,
 ) -> tuple[plt.Figure, np.ndarray]:
-    """Plot barplots comparing multiple datasets using all users (no profile split).
-
-    Each dataset contributes one panel. For ``n`` datasets, the figure
-    contains ``n`` panels laid out in a single row, or — when
-    ``stacked_groups`` is set — one row per entry in
-    ``dataset_group_sizes`` (e.g. ``[3, 3]`` gives a 2x3 grid with the
-    first 3 datasets on the top row).
-
-    Parameters
-    ----------
-    datasets : sequence of str
-        Dataset keys to plot, in the order they should appear.
-    dataset_labels : sequence of str or None, default=None
-        Display labels for the datasets. If None, uses the dataset keys.
-    metric_name : str, default="roc_auc"
-        Metric name to compute.
-    model_names : iterable of str or None, default=None
-        Optional subset of models to plot.
-    include_ensembles : bool, default=False
-        If True, augment bundles with ensemble models.
-    ci : int, default=90
-        Confidence interval percentage for error bars.
-    ylim : tuple of float or None, default=None
-        Y-axis limits. If None, uses dataset/metric-specific defaults.
-    fixed_ylim : tuple of float or None, default=None
-        Hard-coded y-axis limits to apply across all subplots. Overrides
-        ``ylim`` and dataset-specific defaults when provided.
-    sharey : bool, default=False
-        If True, use a shared y-axis across all datasets.
-    figsize : tuple of float or None, default=None
-        Figure size.
-    savefig : bool, default=True
-        Whether to save the figure.
-    images_dir : pathlib.Path or None, default=None
-        Optional override for output directory.
-    plot_name_suffix : str or None, default=None
-        Optional suffix appended to the saved plot filename.
-    legend_exclude_labels : iterable of str or None, default=None
-        Legend labels to omit from the figure legend.
-    dataset_group_sizes : sequence of int or None, default=None
-        Optional grouping of datasets for visual spacing. For example,
-        ``[3, 3]`` places a larger gap between the 3rd and 4th panels.
-        Must sum to ``len(datasets)``.
-    stacked_groups : bool, default=False
-        If True, lay out each dataset group on its own row instead of a
-        single row of panels (requires ``dataset_group_sizes``). The
-        shared legend is centered below the bottom row.
-    legend_label_replacements : mapping of str to str or None, default=None
-        Optional substring replacements applied to legend labels only
-        (e.g. ``{"Categorical": "Categ."}`` to shrink a wide legend).
-        Bar ordering/colors still key off the unabbreviated labels.
-    profile_windows : sequence of (label, min_k, max_k) or None, default=None
-        Optional per-user profile-interaction windows. When set, each
-        dataset contributes one panel per window (filtered to users with
-        ``min_k <= num_profile_interactions <= max_k``) instead of a
-        single all-users panel. Window labels become small per-panel
-        titles and the dataset label is centered above each window pair.
-        Not supported together with ``stacked_groups``.
-
-    Returns
-    -------
-    tuple
-        (fig, axes) where axes is a 1D array of length
-        ``len(datasets) * max(1, len(profile_windows))``.
-    """
+    """Barplots of the mean per-user metric (bootstrap CIs), one panel per dataset in one row with wider gaps
+    between the `dataset_group_sizes` groups, or with `stacked_groups` one row per group. With `profile_windows`
+    ((label, min_k, max_k), not with `stacked_groups`) each dataset gets one panel per profile-length window, under
+    a dataset label. `legend_label_replacements` shortens legend labels only; bar order and colors keep the full
+    ones. Returns (fig, axes)."""
     import matplotlib.patches as mpatches
 
     if not datasets:
@@ -809,14 +696,8 @@ def _resolve_main_keys(
 ) -> tuple[
     plotting.ResultsBundle, str, str, str | None, str, list[str], list[str],
 ]:
-    """Resolve standard model keys from a starter dataset bundle.
-
-    Returns
-    -------
-    tuple
-        ``(bundle, popularity_key, cf_key, llm_key, tabular_key,
-        model_names, model_names_with_all_ensembles)``.
-    """
+    """``(bundle, popularity_key, cf_key, llm_key, tabular_key, model_names, model_names_with_all_ensembles)`` of
+    the first dataset's bundle (with ensembles)."""
     bundle = _load_bundle(initial_dataset, variant)
     available_models = list(bundle.model_predictions.keys())
     if not available_models:
@@ -1112,9 +993,7 @@ if __name__ == "__main__":
         results_root=_args.results_root, imgs_root=_args.images_base_dir, model_suffix=_args.model_suffix)
     register_text_llm_names(_args.llm_model_names)
     SELECTION_METRIC_OVERRIDE = _args.selection_metric
-    # Stamp the selection metric onto each variant name so the variant dir
-    # matches the on-disk symlink dir written by summarize_best_results.py.
-    # Idempotent — already-stamped variants pass through unchanged.
+    # Variant folders carry the selection metric (_sel-<slug>), as summarize_best_results.py names them.
     _args.variants = _auto_suffix_variants(_args.variants, _args.selection_metric)
 
     for _variant in _args.variants:
