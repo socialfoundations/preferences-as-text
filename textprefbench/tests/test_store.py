@@ -233,6 +233,18 @@ def test_two_jobs_with_other_settings_cannot_start_together(tmp_path, changes):
     assert len(list(tmp_path.glob("*/test/part-*/run.json"))) <= 1
 
 
+@pytest.mark.parametrize("session, changes", [({}, {"request": {"stop": ("END",)}}),
+                                              ({"engine": {"hf_overrides": {"a": float("nan")}}}, {}),
+                                              ({"gpus": object()}, {})])
+def test_a_run_that_run_json_cannot_store_claims_nothing(tmp_path, session, changes):
+    """A description or session made outside `runner` with a value run.json would not read back as it is (a tuple,
+    nan, an object) is refused before any claim or run.json is written."""
+    folder, full = planned_run(tmp_path, session, **changes)
+    with pytest.raises(InputError, match="run.json cannot store"):
+        folder.add_session(full)
+    assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
+
+
 def test_one_of_many_jobs_claims_a_file(tmp_path):
     for n in range(20):
         with ThreadPoolExecutor(8) as pool:

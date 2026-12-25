@@ -379,7 +379,18 @@ class RunFolder:
 
     def add_session(self, session: dict) -> None:
         """Save the session. Jobs may start together: the first one claims the settings of the whole run, then of its
-        dataset, and the others compare theirs before they ask for anything."""
+        dataset, and the others compare theirs before they ask for anything. InputError, before any file is written,
+        if run.json would not read back as the description and the session are (a tuple, nan, an object), since the
+        run would then differ from its own run.json."""
+        record = {**self.description, "sessions": [session]}
+        try:
+            stored = json.loads(json.dumps(record, allow_nan=False)) == record
+        except (TypeError, ValueError):
+            stored = False
+        if not stored:
+            raise InputError("the description or the session of this run holds a value run.json cannot store as it "
+                             "is (such as a tuple, nan or an object): make them with runner.description and "
+                             "runner.planned_session from settings of llm.settings.load")
         for file in self.claims:
             claim_json(file, {**self.description, "sessions": [session]})
             saved = self.check(session)

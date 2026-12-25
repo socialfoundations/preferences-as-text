@@ -43,7 +43,7 @@ def description(bench: Benchmark, dataset: str, split: str, *, model: str, backe
 
     Keys that have their default (task score, backend vllm, published profiles, empty request sections, no prompt
     limit) are left out, so that a run of prefs-bench and a run of this package with the same settings have the same
-    identity.
+    identity. The settings pass the checks of `llm.settings.checked` first.
     `users`: how a profile task chose its users (`llm.profiles.profile_task`); recorded through the inputs.
     """
     attempts = check_int(attempts, "attempts", minimum=1)  # Python numbers: run.json is JSON
@@ -63,7 +63,8 @@ def description(bench: Benchmark, dataset: str, split: str, *, model: str, backe
         found["profiles"] = "own"
     if settings.max_prompt_tokens and backend != "vllm":  # the vllm backend counts with the model's tokenizer
         found["token_estimate"] = TOKEN_ESTIMATE
-    return {**found, **llm_settings.describe(settings), "inputs": inputs, "inputs_sha256": inputs_sha256(inputs),
+    return {**found, **llm_settings.describe(llm_settings.checked(settings, backend)), "inputs": inputs,
+            "inputs_sha256": inputs_sha256(inputs),
             "benchmark_revision": bench.revision, "benchmark_manifest_sha256": bench.manifest_sha256()}
 
 

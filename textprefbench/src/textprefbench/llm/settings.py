@@ -173,13 +173,13 @@ def load(model: str, backend: str, file: str | Path | None = None, overrides: Se
 
 
 def checked(settings: Settings, backend: str) -> Settings:
-    """A copy of `settings`, with the checks of `load` for `backend`. The backends send the requests of such a copy
-    and the runner records it, so that a later `Settings.update` of the original changes neither, and passes no
-    check by."""
+    """A copy of `settings` as run.json stores it (`_plain`: tuples become lists), with the checks of `load` for
+    `backend`. The backends send the requests of such a copy and the runner records it, so that a later
+    `Settings.update` of the original changes neither, and passes no check by."""
     if not isinstance(settings, Settings):
         raise InputError(f"the settings must be a Settings (llm.settings.load), not {type(settings).__name__}")
-    settings = copy.deepcopy(settings)
-    _refuse_unstorable(asdict(settings), "the settings")
+    values, settings = _plain(asdict(settings), "the settings"), Settings()
+    settings.update(values)
     _refuse_other_backend(settings, backend)
     for section in ("request", "retry_request"):
         _check_request(section, getattr(settings, section))
@@ -214,22 +214,36 @@ def _split(values: dict, where: str) -> tuple[dict, dict]:
         raise InputError(f"{where}: {PROFILE} must be a table of settings, such as {PROFILE}.engine.max_model_len")
     if PROFILE in profile:
         raise InputError(f"{where}: {PROFILE} tables do not nest")
-    _refuse_unstorable(values, where)
-    _refuse_unstorable(profile, where, PROFILE)
+    values, profile = _plain(values, where), _plain(profile, where, PROFILE)
     Settings().update(profile)
     return values, profile
 
 
-def _refuse_unstorable(values, where: str, name: str = "") -> None:
-    """Refuse TOML dates and times, and nan and inf, which run.json cannot store (nan would also never equal itself
-    when a run is compared with its run.json), naming the key only: a value next to it may be a credential."""
+def _plain(values, where: str, name: str = ""):
+    """A copy of `values` as JSON stores it (run.json): tables with text keys, lists (also of a tuple), text, finite
+    numbers, true, false and null; so that a run compares equal to its run.json. Anything else is refused: TOML dates
+    and times, nan and inf (which would never equal itself), other objects; naming the key only, since a value next
+    to it may be a credential."""
+    def inner(key) -> str:
+        return f"{name}.{key}" if name else str(key)
+
+    if isinstance(values, dict):
+        if any(not isinstance(key, str) for key in values):
+            raise InputError(f"{where}: {name or 'the settings'} has a key that is not text, which run.json cannot "
+                             "store")
+        return {key: _plain(value, where, inner(key)) for key, value in values.items()}
+    if isinstance(values, (list, tuple)):
+        return [_plain(value, where, inner(index)) for index, value in enumerate(values)]
     if isinstance(values, _DATES):
         raise InputError(f"{where}: {name} is a TOML date or time, which run.json cannot store: quote it")
     if isinstance(values, float) and not math.isfinite(values):
         raise InputError(f"{where}: {name} is nan or infinite, which run.json cannot store: use a finite number")
-    items = values.items() if isinstance(values, dict) else enumerate(values) if isinstance(values, list) else ()
-    for key, value in items:
-        _refuse_unstorable(value, where, f"{name}.{key}" if name else str(key))
+    for kind in (bool, int, float, str):  # a subclass (an enum, a NumPy float) as the plain value
+        if isinstance(values, kind):
+            return kind(values)
+    if values is None:
+        return None
+    raise InputError(f"{where}: {name} is a {type(values).__name__}, which run.json cannot store")
 
 
 def _names(values, prefix: str) -> list[str]:
@@ -286,8 +300,8 @@ def _check_vllm(settings: Settings) -> None:
 def describe(settings: Settings) -> dict:
     """The settings that define a run; engine options may differ between sessions, so they are kept with those.
     Empty request sections and no prompt limit are left out, so that runs of prefs-bench and earlier profile runs
-    keep their identity."""
-    values = asdict(settings)
+    keep their identity. Values as run.json stores them (`_plain`)."""
+    values = _plain(asdict(settings), "the settings")
     del values["engine"]
     for name in ("request", "retry_request", "max_prompt_tokens"):
         if not values[name]:

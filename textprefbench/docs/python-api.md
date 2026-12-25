@@ -77,9 +77,10 @@ found = results.evaluate(bench, "runs/stub", "test", ["amazon_movies_tv"])
 
 `textprefbench.llm.vllm.VLLMBackend(model, settings, gpus=, seed=, trust_remote_code=)` and
 `textprefbench.llm.api.ChatAPIBackend(model, settings, base_url=, api_key_env=, ca_bundle=, ...)` are the other
-backends; `ca_bundle` names the CA certificates that verify the endpoint. A backend checks the settings as
-`settings.load` does and keeps a copy (`backend.settings` gives a copy of it, so changing that changes nothing):
-change them (`Settings.update`) before making the run folders and the backend, or `runner.run` refuses the run. Own profiles:
+backends; `ca_bundle` names the CA certificates that verify the endpoint. A backend, and `runner.description`, check
+the settings as `settings.load` does and keep a copy as `run.json` stores it (a tuple becomes a list; `backend.settings`
+gives a copy of it, so changing that changes nothing): change them (`Settings.update`) before making the run folders
+and the backend, or `runner.run` refuses the run. Own profiles:
 `textprefbench.llm.profiles.profile_task`, `export` and `ProfileSet`, with the settings of
 `settings.load(model, backend, task="profile")`: give the task their `max_prompt_tokens` and the `prompt_tokens` of
 the backend that runs it (`count=backend.prompt_tokens`, then `runner.run(work, lambda: backend, options)`).

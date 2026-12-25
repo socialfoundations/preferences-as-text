@@ -20,7 +20,7 @@ from api_fakes import CLIENT, KEY, URL, install_api, run_task, user_text
 from textprefbench import fileio, testing
 from textprefbench.data import Benchmark
 from textprefbench.errors import InputError, MissingExtra, RunStopped
-from textprefbench.llm import api, profiles, redaction, results, settings, store, tasks
+from textprefbench.llm import api, profiles, redaction, results, runner, settings, store, tasks
 from textprefbench.llm.api import ChatAPIBackend
 from textprefbench.llm.backends import Request
 
@@ -237,6 +237,27 @@ def test_settings_are_checked_and_copied_where_the_backend_sends_them(monkeypatc
     drain(backend)
     backend.close()
     assert record.clients[0].requests[0].keys() == {"model", "messages", "temperature"}
+
+
+def test_python_sequences_are_checked_and_saved_as_lists(monkeypatch, bench, tmp_path):
+    """Settings changed in Python may hold tuples: a credential in one is refused before any file is written, and a
+    run with a tuple of stop strings is saved with a list, and resumes."""
+    secret = options()
+    secret.update({"request": {"extra_body": {"routes": ({"api_key": "MARKER"},)}}})
+    task = tasks.score_task(bench, DS, "test", max_users=1, shard=(0, 1), linked=False, own_profiles=None)
+    with pytest.raises(InputError, match=re.escape("request.extra_body.routes[0].api_key: settings are saved")):
+        runner.description(bench, DS, "test", model=MODEL, backend="api", settings=secret, max_users=1,
+                           shard=(0, 1), attempts=1)
+    with pytest.raises(InputError, match="settings are saved in run.json"):
+        ChatAPIBackend(MODEL, secret, base_url=URL)
+    stops = options()
+    stops.update({"request": {"stop": ("END", "STOP")}})
+    install_api(monkeypatch, ok())
+    for _ in range(2):  # the second run finds the shard complete
+        folder = run_task(bench, tmp_path, DS, "test", task, lambda: ChatAPIBackend(MODEL, stops, base_url=URL),
+                          backend="api", model=MODEL, options=stops, max_users=1)
+    assert json.loads((folder.folder / "run.json").read_text())["request"]["stop"] == ["END", "STOP"]
+    assert not any("MARKER" in path.read_text() for path in tmp_path.rglob("*.json"))
 
 
 @pytest.mark.parametrize("url", ["https://api.example.org/v1", "http://localhost:8000/v1", "http://127.0.0.1/v1",
