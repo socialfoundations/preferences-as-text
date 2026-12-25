@@ -1411,7 +1411,7 @@ def test_a_call_through_another_http_client_is_not_sent(sends, monkeypatch):
 def test_another_http_client_does_not_send_within_a_call(monkeypatch):
     """A request of another HTTP client than the backend's, on the thread of a call, is not sent: the run stops,
     naming it."""
-    import httpx
+    httpx = pytest.importorskip("httpx")
 
     sent = []
     monkeypatch.setattr(httpx.Client, "_send_single_request", lambda client, request, *args, **kwargs: (
