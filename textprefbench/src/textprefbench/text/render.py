@@ -1,11 +1,7 @@
-"""One renderer of items, reviews and profiler inputs for the benchmark, linking and the paper.
-
-Ports of the benchmark's linking/{items,reviews,profiles}.py, which reproduce the release text byte for byte (the full
-benchmark's `text_full`, `text_concise`, `profiler_input`). Records use the field names and value types of the
-upstream JSON Lines files (Goodreads books and reviews, Amazon Reviews 2023 metadata and reviews); a missing value
-(None, NaN, `pd.NA`) counts as absent, and integral floats (pandas columns with nulls) are written as integers.
-Amazon list and dict fields may also be JSON strings (DuckDB rows): they are parsed strictly (`text.amazon`), never
-split into characters. Other list fields given as a string are refused.
+"""One renderer of items, reviews and profiler inputs: ports of the benchmark's linking/{items,reviews,profiles}.py,
+byte for byte, on records with the upstream JSON Lines field names (a missing value counts as absent; integral
+floats are written as integers). Amazon list and dict fields given as JSON strings are parsed strictly, never split
+into characters; other list fields given as a string are refused.
 """
 from __future__ import annotations
 
@@ -393,11 +389,9 @@ def _summary(ratings: Mapping[str, list], singular: str, plural: str, action: st
 
 
 def profiler_input(source: str, entries: Sequence[tuple[Mapping, Mapping]]) -> str:
-    """The profiler input of one user: a stats header, then one line per reviewed item, oldest first.
-
-    `entries`: (item fields {text_concise, categories, creators, main_category} as in item_metadata, review record),
-    in profile order. Amazon categories may be JSON strings (`text.amazon.parse_list`); other list fields must be
-    lists."""
+    """The profiler input of one user: a stats header, then one line per reviewed item, oldest first. `entries`:
+    (item fields {text_concise, categories, creators, main_category} as in item_metadata, review record), in profile
+    order."""
     _check_source(source)
     if not entries:
         raise InputError("a profiler input needs at least one reviewed item")

@@ -1,8 +1,6 @@
-"""The tag MLP of the benchmark (`categorical_mlp`) and the paper: scikit-learn's MLPClassifier on the pair features
-[u * v, |u - v|], Adam with early stopping on a 10% validation subset, both classes weighted the same in total
-([baselines] extra).
-
-Fits reproduce only with one thread and the same BLAS (the reduction order changes the floating-point results).
+"""The tag MLP of the benchmark (`categorical_mlp`) and the paper ([baselines] extra): scikit-learn's MLPClassifier
+on the pair features [u * v, |u - v|], early stopping, balanced classes. Fits reproduce only with one thread and the
+same BLAS (the reduction order changes the floating-point results).
 """
 from __future__ import annotations
 
@@ -72,15 +70,10 @@ def benchmark_mlp(bench: Benchmark, dataset: str, split: str = "test", *, alpha:
                   negatives_per_positive: float | None = None, hidden: tuple[int, ...] = (128,),
                   seed: int = 0, sampling: Sampling = "popularity", profiles: ProfileSet | None = None,
                   tags: TagSet | None = None, allow_missing: bool = False) -> tuple[pd.DataFrame, np.ndarray, dict]:
-    """Fit on the benchmark's training pairs and score the split's candidates (HF categorical_mlp.fit_and_score):
-    (candidates in file order, float64 scores aligned with them, fit settings). `alpha` and
-    `negatives_per_positive` default to PAPER_SETTINGS (needed for other datasets); `sampling` of the negatives
-    (`sampling.benchmark_training_pairs`; the settings name it only when it is "random"). One thread. Features from
-    the published profiles and item tags, or own `profiles` and `tags` (`tag_features.benchmark_features`).
-
-    Training pairs: `sampling.benchmark_training_pairs` (test labels are never read). Predictions are made in
-    `user_order` batch order (as the reference run), then returned in file order.
-    """
+    """(candidates in file order, float64 scores aligned with them, fit settings) of the MLP fitted on
+    `sampling.benchmark_training_pairs` (HF categorical_mlp.fit_and_score), one thread. `alpha` and
+    `negatives_per_positive` default to PAPER_SETTINGS; the settings name `sampling` only when it is "random".
+    Features: `tag_features.benchmark_features`. Predictions run in `user_order` batches, as the reference run."""
     datasets.check_split(split)
     paper = PAPER_SETTINGS.get(dataset)
     if paper is None and (alpha is None or negatives_per_positive is None):

@@ -1,8 +1,5 @@
-"""The training-negatives sampler of the tag MLP: popularity-weighted draws without replacement.
-
-One sampler for the benchmark and the paper: weights `(count + eps) ** (1 / temperature)` over the catalogue, the
-user's excluded items set to 0, `min(n, nonzero weights)` items drawn by `rng.choice(..., replace=False, p=...)`.
-(The candidate draw of the paper's protocol keeps its own sampler: it defines the candidate sets.)
+"""The training-negatives sampler of the tag MLP, for the benchmark and the paper: popularity-weighted draws without
+replacement. (The candidate draw of the paper's protocol keeps its own sampler: it defines the candidate sets.)
 """
 from __future__ import annotations
 
@@ -58,14 +55,10 @@ def sample_negatives(rng: np.random.RandomState, weights: np.ndarray, n: int, ex
 def training_pairs(positives: pd.DataFrame, excluded: pd.DataFrame, items: pd.Index, weights: np.ndarray, *,
                    negatives_per_positive: float, users: Sequence[str], rng: np.random.RandomState,
                    shuffle: bool = False) -> pd.DataFrame:
-    """user_id, item_id, label (int8): per user in `users` order, its positives (in `positives` order) labelled 1,
-    then `ceil(negatives_per_positive * n_positives)` negatives labelled 0, drawn by `sample_negatives` from `items`
-    (`weights` aligned with it) without the user's positives and `excluded` items. With `shuffle`, each user's pairs
-    are then shuffled by `rng.shuffle`, as the paper's sampler did (which also keeps `rng` in step with its draws).
-
-    Every user of `users` needs a positive, and every user of `positives` must be in `users`; `excluded` rows of
-    other users are ignored. An unknown item is an InputError.
-    """
+    """user_id, item_id, label (int8): per user of `users`, its positives labelled 1, then `ceil(negatives_per_positive
+    * n_positives)` negatives labelled 0 from `sample_negatives` (`weights` aligned with `items`; the user's positives
+    and `excluded` items left out). `shuffle`: each user's pairs shuffled by `rng`, as the paper's sampler did (it
+    keeps `rng` in step). Every user needs a positive and must be in `users`; an unknown item is an InputError."""
     check_columns(positives, ("user_id", "item_id"), "positives")
     check_columns(excluded, ("user_id", "item_id"), "excluded")
     ratio = check_number(negatives_per_positive, "negatives_per_positive")
@@ -103,14 +96,10 @@ def training_pairs(positives: pd.DataFrame, excluded: pd.DataFrame, items: pd.In
 
 def benchmark_training_pairs(bench: Benchmark, dataset: str, split: str, negatives_per_positive: float,
                              seed: int = 0, *, sampling: Sampling = "popularity") -> pd.DataFrame:
-    """The benchmark MLP's training pairs for evaluating `split` (HF categorical_mlp.training_pairs).
-
-    One RandomState(seed); users of `datasets.training_splits(split)`, each split in `user_order`. Positives: the
-    user's history, plus the train candidates labelled 1 when evaluating test. Never drawn as negatives: the user's
-    history and candidates. Test labels are never read. Negatives by popularity (`popularity_weights` of
-    items.rating_count, TEMPERATURE) or uniformly (`sampling="random"`, the paper's other strategy), with the same
-    generator and order. The paper's test-split pairs differ (docs/study.md, "Differences from the paper").
-    """
+    """The benchmark MLP's training pairs for evaluating `split` (HF categorical_mlp.training_pairs): one
+    RandomState(seed) over the users of `datasets.training_splits(split)` in `user_order`; positives the history (and
+    the positive train candidates when evaluating test; test labels are never read); history and candidates never
+    negatives, drawn by popularity or uniformly (`sampling="random"`). The paper's test pairs differ (docs/study.md)."""
     datasets.check_split(split)
     if sampling not in SAMPLINGS:
         raise InputError(f"unknown sampling {sampling!r}: use {' or '.join(SAMPLINGS)}")

@@ -1,19 +1,12 @@
-"""Hyperparameter tuning as the paper did it: fit every point of a grid on split train (the paper's validation
-users), select the best by mean NDCG@10, fit that point on split test and report it ([baselines] extra for cf and
-mlp).
-
-A grid splits into independent configs: `fit` scores one config on split train and writes one result file, so a
-cluster can run the configs in parallel; `select` reads them all, picks the best (ties: the first in grid order) and
-fits it on split test, once; `collect` gathers the selected test rows into the study file (`baselines.save`).
-Grids are the paper's (scripts/jobs: `3-*CF_grid-search_*`, `4-*CF_default-hyperparams_*`,
+"""Hyperparameter tuning as the paper did it (docs/study.md; [baselines] extra for cf and mlp): `fit` scores one
+config of a grid on split train (configs run in parallel), `select` picks the best by mean NDCG@10 (ties: the first
+in grid order) and fits it on split test, `collect` gathers the selected test rows (`baselines.save`). Grids are the
+paper's (scripts/jobs: `3-*CF_grid-search_*`, `4-*CF_default-hyperparams_*`,
 `3-*SupervisedTabular_v2_unclustered-mlp_*`). Files under `out`:
 
     <out>/<grid>/<dataset>/train/<config id>.json   one per config (+ .parquet with predictions)
     <out>/<grid>/<dataset>/selected.json            the ranking and the chosen config
     <out>/<grid>/<dataset>/test/<config id>.json    the chosen config on split test (+ .parquet)
-
-Each result names its grid point (config, config id), its inputs (digests of what the method reads, own
-profiles and item tags included, with their writer model and embedder) and the tie mode.
 """
 from __future__ import annotations
 
@@ -171,12 +164,9 @@ def grids(methods: Sequence[str] = METHODS, *, caps: Sequence[int | None] = TABL
 def score(bench: Benchmark, config: Config, dataset: str, split: str, *, profiles: ProfileSet | None = None,
           tags: TagSet | None = None, threads: int = 0, allow_missing: bool = False
           ) -> tuple[pd.DataFrame, np.ndarray, dict]:
-    """(the split's candidates in file order, float64 scores aligned with them, fit settings) of one config.
-
-    cf, cf_default: ALS on the pool (`als.pool_model`: whole pool users up to the cap, a link output's
-    interactions/pool), the split's history folded in (`als.fold_in_scores`), the benchmark's clicks_1m path. mlp:
-    `mlp.benchmark_mlp`. popularity: the item's rating_count. tag_overlap: the tags a user's profile and the item's
-    tags of the split's vocabulary share. Own `profiles` need own `tags` for mlp and tag_overlap."""
+    """(the split's candidates in file order, float64 scores aligned with them, fit settings) of one config. cf and
+    cf_default take the clicks_1m path (`als.pool_model`, `als.fold_in_scores`); own `profiles` need own `tags` for
+    mlp and tag_overlap."""
     datasets.check_split(split)
     values: dict[str, Any] = dict(config.values)
     if config.method == "mlp":  # it reads the candidates itself
@@ -264,12 +254,9 @@ def result_path(out: Path, grid: Grid, dataset: str, split: str, config: Config)
 
 def check_out(bench: Benchmark, out: Path, results: Iterable[Path] = (), *, save_predictions: bool,
               flag: str = "out") -> None:
-    """InputError unless the result files `results` (`result_path`) that `fit` writes (all but those it keeps,
-    `_kept`) and, with `save_predictions`, their predictions may be written under `out`
-    (`link.tables.check_locations`): outside the benchmark and the protected folders, also through links, each in a
-    folder this user can write, and with `save_predictions` (they name users) outside a clone of the repository or
-    ignored by git, with no link out of `out`. `fit` checks its result before the scores, `tune fit` and `tune grid`
-    all of theirs before anything else."""
+    """InputError unless `link.tables.check_locations` lets `fit` write the result files `results` it does not keep
+    (`_kept`) and, with `save_predictions` (they name users, so private), their predictions under `out`. `fit` checks
+    its result before the scores, `tune fit` and `tune grid` all of theirs before anything else."""
     check_locations(bench, out, flag=flag, private=save_predictions,  # predictions name users
                     files=[file for path in results if not _kept(path, save_predictions)
                            for file in (path, *([path.with_suffix(".parquet")] if save_predictions else []))])
@@ -278,10 +265,9 @@ def check_out(bench: Benchmark, out: Path, results: Iterable[Path] = (), *, save
 def fit(bench: Benchmark, grid: Grid, config: Config, dataset: str, out: Path, *, profiles: ProfileSet | None = None,
         tags: TagSet | None = None, threads: int = 0, ties: metrics.TieMode = "average",
         save_predictions: bool = False, allow_missing: bool = False) -> Path:
-    """Score one config on split train and write `<out>/<grid>/<dataset>/train/<config id>.json` (and the
-    predictions, `.parquet`, with `save_predictions`); returns the JSON path. A result with the same config, grid,
-    inputs and tie mode is kept (a rerun resumes); one with other values is an InputError ("use another --out").
-    `out` is checked with `check_out` before the scores."""
+    """Score one config on split train and write its result (and predictions with `save_predictions`); returns the
+    JSON path. A result of the same config, grid, inputs and tie mode is kept (a rerun resumes); one with other
+    values is an InputError ("use another --out")."""
     return _fit_split(bench, grid, config, dataset, "train", out, profiles=profiles, tags=tags, threads=threads,
                       ties=ties, save_predictions=save_predictions, allow_missing=allow_missing)
 
@@ -289,15 +275,10 @@ def fit(bench: Benchmark, grid: Grid, config: Config, dataset: str, out: Path, *
 def select(bench: Benchmark, grid: Grid, dataset: str, out: Path, *, profiles: ProfileSet | None = None,
            tags: TagSet | None = None, metric: str = SELECTION_METRIC, partial: bool = False, threads: int = 0,
            allow_missing: bool = False) -> dict:
-    """Pick the config of `grid` with the highest mean `metric` on split train (unrounded; ties: the lowest grid
-    index), fit it on split test, and write the test result with its predictions and `selected.json`; returns the
-    selected.json content.
-
-    Every config needs its train result (`fit`), unless `partial` (the missing ones are listed). Results of another
-    grid, tie mode or inputs than the current ones are an InputError. The test fit uses the train results' tie mode;
-    an existing test result with the same identity is kept. The same files give the same choice. selected.json holds
-    the last selection of the grid and dataset: a select with another metric or other train results replaces it.
-    `out` is checked as `fit` checks it with `save_predictions`."""
+    """Pick the config with the highest unrounded mean `metric` on split train (ties: the lowest grid index), fit it
+    on split test with the train results' tie mode, and write the test result, its predictions and `selected.json`
+    (the last selection; returned). Every config needs its train result unless `partial`; results of another grid,
+    tie mode or inputs are an InputError; a test result of the same identity is kept."""
     if metric not in REPORT_METRICS:
         raise InputError(f"unknown selection metric {metric!r}: use one of {', '.join(REPORT_METRICS)}")
     configs = grid.configs()
@@ -369,14 +350,10 @@ def describe_selection(found: Mapping[str, Any]) -> str:
 
 
 def collect(bench: Benchmark, out: Path, *, runs: Mapping[str, Path] | None = None) -> list[Scored]:
-    """The selected test rows of every `<out>/<grid>/<dataset>/selected.json` (method key = grid name), each
-    checked against its predictions file and the current candidates (IntegrityError if the file or the summary
-    differs), plus the runs of `runs` (text_<name> -> run folder, scored by `baselines.score`) on the datasets they
-    hold (InputError for a folder that holds none), with the tie mode of the selections (InputError if they use
-    several); every summary has REPORT_METRICS.
-    Settings per row: grid, config, config id, inputs, profiles, tags, ties, the train summary and the selection
-    (`selection`: metric, n_configs, missing, partial, train inputs_sha256); a run's settings get its tie mode.
-    Every row is a study row (`rows="study"`)."""
+    """The study rows (`rows="study"`, REPORT_METRICS) of every `<out>/<grid>/<dataset>/selected.json` (method key =
+    grid name), each checked against its predictions and the current candidates (IntegrityError), plus the runs of
+    `runs` (text_<name> -> folder, `baselines.score`) with the selections' one tie mode. Settings: grid, config,
+    inputs, profiles, tags, ties, the train summary and `selection` (`describe_selection`)."""
     from textprefbench import baselines
 
     rows = [_study_row(bench, path) for path in _selections(Path(out))]

@@ -1,9 +1,5 @@
-"""Clean the original item and review fields for the benchmark: the rules of the release text.
-
-A verbatim port of the benchmark's linking/clean.py, so the released bytes stay reachable. The order matters: rules
-1-6 normalise encodings and control characters and resolve missing fields, and only then do rules 7-15 decode markup,
-HTML entities and escapes and fix white space. One-line fields and multiline descriptions have different whitespace
-rules.
+"""Clean the original item and review fields with the rules of the release text: a verbatim port of the benchmark's
+linking/clean.py; the order of the rules matters.
 """
 from __future__ import annotations
 

@@ -1,7 +1,5 @@
-"""Implicit-feedback ALS (the `implicit` library, CPU): fit, fold-in of new users, scores, the shipped weights.
-
-The paper's collaborative-filtering model and the benchmark's `als` rows. A cell of the user-item matrix is 1 where
-the user has the item ([baselines] extra).
+"""Implicit-feedback ALS (the `implicit` library, CPU; [baselines] extra) on a 0/1 user-item matrix: fit, fold-in
+of new users, scores, the shipped weights. The paper's collaborative-filtering model and the benchmark's `als` rows.
 """
 from __future__ import annotations
 
@@ -45,17 +43,11 @@ class ALSModel:
 def fit(pairs: pd.DataFrame, *, users: pd.Index | None = None, items: pd.Index | None = None, factors: int = 100,
         regularization: float = 0.01, alpha: float = 1.0, iterations: int = 15, seed: int = 0,
         threads: int = 0) -> ALSModel:
-    """Fit ALS on the (user_id, item_id) rows of `pairs` (`threads` 0: all cores; BLAS runs on one thread).
-
-    The factors do not depend on `threads` or on the caller's BLAS threads (OpenBLAS's results depend on its thread
-    count: Y^T Y with its AVX2 kernels, and from about 200 factors the conjugate-gradient step with any kernels;
-    hence the one BLAS thread here and in `fold_in`). They do depend on the CPU through OpenBLAS's kernels: AVX2
-    and AVX-512 machines give slightly different factors.
-
-    The row and column order changes the random initialisation, so it is explicit: by default users and items in
-    order of first appearance in `pairs` (the benchmark's clicks_1m); the paper passes `matrix.index` (sorted).
-    A pair outside given `users` or `items` is an InputError.
-    """
+    """Fit ALS on the (user_id, item_id) rows of `pairs` (`threads` 0: all cores). BLAS runs on one thread here and
+    in `fold_in`, since OpenBLAS's results depend on its thread count (Y^T Y with AVX2 kernels; the CG step from about
+    200 factors), so the factors depend on the CPU's kernels (AVX2 or AVX-512) only. The row and column order sets
+    the random initialisation: `users` and `items` default to the order of first appearance in `pairs` (the
+    benchmark's clicks_1m); the paper passes sorted ones. A pair outside them is an InputError."""
     check_columns(pairs, ("user_id", "item_id"), "pairs")
     if not len(pairs):
         raise InputError("pairs is empty: ALS needs interactions to fit")
@@ -79,13 +71,9 @@ def fit(pairs: pd.DataFrame, *, users: pd.Index | None = None, items: pd.Index |
 
 
 def fold_in(model: ALSModel, history: pd.DataFrame, *, threads: int = 0) -> ALSModel:
-    """A copy of `model` with factors for the users of `history` (user_id, item_id), the item factors fixed.
-
-    The same least-squares solve per user as implicit's `partial_fit_users`, in one batch, on `threads` of
-    implicit's threads (0: all cores; the count never changes the factors). Items the model has no
-    factors for are left out; a user without a known item gets zero factors. A user the model knows is replaced in
-    place; new users are appended in order of first appearance in `history`.
-    """
+    """A copy of `model` with factors for the users of `history` (user_id, item_id), the item factors fixed: the
+    solve of implicit's `partial_fit_users` in one batch (`threads` 0: all cores). Unknown items are left out (a user
+    without a known item gets zero factors); known users are replaced in place, new ones appended in order."""
     check_columns(history, ("user_id", "item_id"), "history")
     missing = [key for key in ("factors", "regularization", "alpha") if key not in model.settings]
     if missing:

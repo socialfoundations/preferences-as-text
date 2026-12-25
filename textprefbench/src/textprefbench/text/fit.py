@@ -1,21 +1,9 @@
-"""Fit an over-long profiler input to a token limit, without cutting its end.
+"""Fit an over-long profiler input to a token limit, without cutting its end (docs/profiles.md, "Long profiler inputs").
 
-A profiler input (`render.profiler_input`) is split into its head (the summary statistics and the section title) and
-one entry per reviewed item. Its longest parts are shortened, in this order, until the prompt fits:
-
-- (a) "reviews": the review texts, down to FLOOR characters;
-- (b) "details": the item details (genres, summary; categories, price, features, description), down to nothing;
-- (c) "short_reviews": the review texts, down to nothing;
-- (d) "ratings_only": the reviews' short fields (likes, comments; helpful votes, verified purchase).
-
-Each stage cuts every text of its kind to one common length (only the longest are shortened), the largest that fits,
-found by binary search on token counts. Cuts end at a word boundary (none within the cap: a hard cut) with CUT. The
-details keep their " | "-separated parts whole, in order; then the next part is cut within its text after the label
-(its CUT also stands for the parts after it; a price is not cut), or GAP follows the last part kept (the main part if
-no detail is left). Each item line marks the parts left out once: the GAP of an item with no detail left also covers
-its review parts left out (the text, the short fields); otherwise these are marked by one CUT part before the fields
-that stay ("User's ... | User rating: 4 (out of 5)"). The head, and every item line with its title, author or brand
-(an item with neither keeps its first part, such as its categories) and the user's rating, stay in order.
+The longest parts are shortened in stages until the prompt fits: (a) "reviews" down to FLOOR characters, (b)
+"details" down to nothing, (c) "short_reviews" down to nothing, (d) "ratings_only" (the reviews' short fields). Cuts
+end at a word boundary with CUT; GAP marks parts left out after an item part. The head, and every item line with its
+title, author or brand and the user's rating, stay in order.
 """
 from __future__ import annotations
 

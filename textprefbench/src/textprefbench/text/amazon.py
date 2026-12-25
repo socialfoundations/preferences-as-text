@@ -1,8 +1,5 @@
-"""Strict parsers of the Amazon list and dict fields, and the check against lists split into characters.
-
-DuckDB returns the JSON columns `categories`, `features`, `description` and `details` as strings. A string is parsed
-as JSON and never split into characters: iterating over it was the metadata garbling of the paper's first Amazon runs.
-A list of single characters in a record means a column was not parsed; `check_records` refuses it.
+"""Strict parsers of the Amazon list and dict fields (JSON strings in DuckDB rows) and `check_records`: a string is
+never split into characters, which garbled the metadata of the paper's first Amazon runs.
 """
 from __future__ import annotations
 
@@ -70,13 +67,9 @@ def _json_list(value: str, field: str | None) -> list[str]:
 
 
 def parse_list(value, *, field: str | None = None) -> list[str]:
-    """A metadata value as `list[str]`; a string is never split into characters.
-
-    - missing (None, NaN, `pd.NA`) or JSON `null` -> `[]`; `bytes` are decoded as UTF-8 first
-    - a JSON array, list, tuple or array -> its elements as `str` (missing ones dropped; nested lists raise)
-    - a JSON scalar -> `[str(scalar)]`
-    - a JSON object, invalid JSON or another type -> AmazonMetadataError
-    """
+    """A metadata value as `list[str]`, a string never split into characters: missing or JSON `null` -> `[]`; a
+    JSON array, list, tuple or array -> its elements as `str` (missing ones dropped, nested lists raise); a JSON
+    scalar -> `[str(scalar)]`; a JSON object, invalid JSON or another type -> AmazonMetadataError. Bytes are UTF-8."""
     if is_missing(value):
         return []
     if isinstance(value, (bytes, bytearray)):

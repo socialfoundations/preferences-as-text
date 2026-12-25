@@ -24,11 +24,8 @@ def index(ids: Iterable[str]) -> pd.Index:
 
 
 def unary_matrix(pairs: pd.DataFrame, users: pd.Index, items: pd.Index, *, drop_unknown: bool = False) -> csr_matrix:
-    """Users x items float32 CSR matrix with a 1 for every (user_id, item_id) row of `pairs` (repeated pairs count
-    once), rows and columns in the order of `users` and `items`, column indices sorted.
-
-    An id outside `users` or `items` is an InputError; with `drop_unknown` its row is left out.
-    """
+    """Users x items float32 CSR matrix with a 1 for every (user_id, item_id) row of `pairs` (repeats once), in the
+    order of `users` and `items`, column indices sorted. An unknown id is an InputError (`drop_unknown`: left out)."""
     sparse = require("scipy.sparse", "baselines")
     check_columns(pairs, ("user_id", "item_id"), "pairs")
     rows = positions(users, pairs.user_id, "user", allow_unknown=drop_unknown)

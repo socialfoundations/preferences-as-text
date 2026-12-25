@@ -1,9 +1,6 @@
-"""Item-based implicit ALS on pooled item co-occurrences and profile edges ([baselines] extra).
-
-The first block of rows represents items, one column per benchmark item: for each item pair shared by at least
-MIN_SUPPORT pool users, its off-diagonal entries are the number of those users. The second block holds the train and
-test profile rows, one entry per profile item. Both blocks are learned jointly; a score is the dot product of the
-profile's and the item's factors. It has no reference row: the benchmark reports it only.
+"""Item-based implicit ALS ([baselines] extra; reported only): rows of item co-occurrence counts (pairs of at least
+MIN_SUPPORT pool users) and of the train and test profiles, learned jointly; a score is the dot product of the
+profile's and the item's factors.
 """
 from __future__ import annotations
 
@@ -34,10 +31,7 @@ MIN_SUPPORT = 5  # pool users per co-occurring pair
 def build_matrix(items: pd.Index, cooccurrences: pd.DataFrame,
                  history: pd.DataFrame) -> tuple[csr_matrix, pd.Index]:
     """[C + C^T ; binary history] as float32 CSR, and the profile users of the second block (sorted).
-
-    `cooccurrences`: item_id < other_item_id (in `items` order), n_users >= MIN_SUPPORT, each pair once; `history`:
-    user_id, item_id, each pair once.
-    """
+    `cooccurrences`: item_id < other_item_id (in `items` order), n_users >= MIN_SUPPORT; pairs once in both."""
     sparse = require("scipy.sparse", "baselines")
     check_columns(cooccurrences, ("item_id", "other_item_id", "n_users"), "cooccurrences")
     check_columns(history, ("user_id", "item_id"), "history")

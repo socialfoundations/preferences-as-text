@@ -1,17 +1,10 @@
 """Reference methods of the leaderboard: their scores, summaries, and checks against the published rows.
 
-Scores read from files (random, popularity, tag overlap, the shipped ALS factors, the published prediction files)
-reproduce `reference_results.json` and `matched_results.json` exactly. Refits (`clicks_1m`, and `categorical_mlp`
-with `Options.refit`) are equal on the reference platform and within TOLERANCE elsewhere; item ALS has no reference
-row and is reported only. The reference platform is software and hardware: Python 3.11, numpy 2.3.5, scikit-learn
-1.8.0, implicit 0.7.2 with OpenBLAS, on an AMD EPYC 7662 CPU, where the reference rows were made. The same software
-on another CPU (e.g. an Intel Xeon Platinum 8468V) gives clicks_1m means that differ in the third to sixth decimal
-(at most 0.0011) and the same MLP means.
-A `text_<name>` method of `Options.runs` evaluates a saved run folder (`llm.results.evaluate`).
-
-Fitting methods need the [baselines] extra; without it, `check` skips them. Fits are memoised in the process, so
-that scoring both splits, or the full and the matched users, fits once: the MLP refit and item ALS keep their last two
-fits, clicks_1m (and `tune`'s CF) its last pool model (`als.benchmark_scores`).
+File methods reproduce `reference_results.json` and `matched_results.json` exactly; refits (`clicks_1m`,
+`categorical_mlp` with `Options.refit`) are equal on the reference platform (docs/baselines.md) and within TOLERANCE
+elsewhere; item ALS is reported only. A `text_<name>` method of `Options.runs` evaluates a saved run folder. Fits are
+memoised in the process, so that both splits, or the full and the matched users, fit once: the MLP refit and item ALS
+keep their last two fits, clicks_1m (and `tune`'s CF) its last pool model (`als.benchmark_scores`).
 """
 from __future__ import annotations
 
@@ -232,21 +225,10 @@ def score(bench: Benchmark, key: str, dataset: str, split: str, *, matched: bool
 def check(bench: Benchmark, keys: Sequence[str] | None = None, datasets: Sequence[str] | None = None, *,
           matched: bool = False, options: Options = Options()) -> list[Check]:
     """Compare methods with reference_results.json (matched_results.json with `matched`), in the order dataset,
-    method, split.
-
-    `keys` default: every method (with `matched`, those with a matched row), the runs of `options.runs`, and the
-    reference's other `text_*` rows (skipped without a run folder). Splits: those of the reference row; without a
-    row, both (test only for the published files of the test split, and the run's splits for a run). Statuses:
-
-    - exact: the summary equals the reference row;
-    - within: a refit whose means are all within TOLERANCE;
-    - differs: neither, a refit with other settings (pairs, interactions, tags), or inputs that contradict each
-      other or the benchmark (e.g. a prediction file without some users' pairs, a run of another benchmark version);
-    - reported: no reference row (every method of a dataset directory without reference files);
-    - skipped: an optional input is missing (a link output, a run folder, an unfinished run, the [baselines] extra).
-
-    The detail says which.
-    """
+    method, split; the statuses are those of docs/baselines.md, the detail says why. `keys` default: every method
+    (with `matched`, those with a matched row), the runs of `options.runs` and the reference's other `text_*` rows.
+    Splits: those of the reference row; without one, both (test only for the published test files, the run's for a
+    run)."""
     name = "matched_results.json" if matched else "reference_results.json"
     reference = bench.reference_results(matched=matched) if name in bench.manifest["files"] else {}
     full = (bench.reference_results() if matched and "reference_results.json" in bench.manifest["files"]
@@ -292,14 +274,10 @@ def save(path: Path, scored: Sequence[Scored], *, bench: Benchmark | None = None
 
 def merged(path: Path, scored: Sequence[Scored], *, bench: Benchmark | None = None) -> dict:
     """The results file `path` with the summaries of `scored` added, after every check, so that a refused save
-    writes nothing, prediction files included: {method: {"settings": {dataset: settings}, "results": {dataset:
-    {split: summary}}}}. This is the shape of the benchmark's baseline_results.json, except that the settings of a fit
-    or run are kept per dataset (as reference_results.json does for clicks_1m and the MLP); file methods have none. A
-    method's rows of the matched users or of a tune study are marked (`"rows": "matched"` or `"study"`), and rows of
-    one kind never replace or join those of another under one method (InputError), nor rows of one split those of
-    another split with other settings (the settings are per dataset); the study rows of a file, those saved before
-    included, use one tie mode. Refuses a path inside a `link.tables.protected` folder of `bench`. One writer at a
-    time: two concurrent saves to one file may lose one's rows."""
+    writes nothing: {method: {"settings": {dataset: settings}, "results": {dataset: {split: summary}}}}, settings per
+    dataset as in reference_results.json. Rows of the matched users or of a study are marked (`"rows"`); InputError
+    for rows of two kinds under one method, splits of one dataset with other settings, study rows of two tie modes,
+    or a path inside a `link.tables.protected` folder of `bench`. One writer at a time: concurrent saves lose rows."""
     path = Path(path)
     if bench is not None:
         from textprefbench.link.tables import check_outside

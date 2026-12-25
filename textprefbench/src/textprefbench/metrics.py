@@ -1,24 +1,9 @@
 """Per-user AUC, NDCG@k, MRR, precision@k and recall@k; evaluate a predictions table; summarise with 95% intervals.
 
-Each metric is computed per user over that user's candidates (a higher score ranks earlier) and averaged over users
-with equal weight. Every user needs at least one positive and one negative candidate.
-
-Tied scores are handled in one of three modes (`ties`):
-
-- `average` (default): every metric is its expected value over all orderings of the tied items, each equally likely,
-  so the result does not depend on the row order. AUC, NDCG@k and MRR are bit-identical to the benchmark's
-  `evaluate.py`. Precision@k and recall@k use the expected number of positives in the top k (a tie group that
-  straddles rank k contributes its share), divided by k (also when a user has fewer than k candidates) or by the
-  number of positives.
-- `numpy-2.3.5`: the paper's tables. Items are ranked with `paper_argsort`, which replays the tie order of NumPy 2.3.5
-  (AVX2) with any NumPy on any CPU: NDCG on `paper_argsort(-s)`, precision@k and recall@k on `paper_argsort(s)[-k:]`
-  (precision divides by the number of items taken, min(k, n)), MRR on `paper_argsort(s)[::-1]`.
-- `numpy-2.3.5-negated`: the paper's per-user metric files: `paper_argsort(-s)` for NDCG, precision@k (divided by k),
-  recall@k and MRR.
-
-AUC is the Mann-Whitney value with average ranks for ties in every mode (the paper's notebook used scikit-learn's
-`roc_auc_score`, which can differ in the last bit for users with ties). The `numpy-2.3.5` modes depend on the
-candidates' row order; scores are cast to float64 first.
+Each metric is computed per user (a higher score ranks earlier) and averaged over users with equal weight; every user
+needs a positive and a negative candidate. Tie modes: docs/metrics.md, and `_average` and `_replayed` below. AUC is
+the Mann-Whitney value with average ranks in every mode (the paper's notebook used scikit-learn's `roc_auc_score`,
+which can differ in the last bit for users with ties).
 """
 from __future__ import annotations
 
@@ -52,11 +37,9 @@ _PAPER_DTYPES = frozenset(np.dtype(name) for name in ("float32", "float64", "int
 
 @functools.lru_cache(maxsize=None)
 def _paper_comparisons(n: int) -> tuple[tuple[int, int], ...]:
-    """The compare-exchange pairs (i, j), i < j, with which NumPy 2.3.5 (AVX2) sorts an n-item list (n <= 256).
-
-    Its argsort sorts such a list with a bitonic network over the next power of two of lanes; missing lanes act as
-    +infinity, so they never move and their pairs are left out. Each merge of adjacent sorted blocks compares
-    mirrored elements first, then pairs at decreasing distances."""
+    """The compare-exchange pairs (i, j), i < j, of NumPy 2.3.5's (AVX2) bitonic argsort of an n-item list (n <=
+    256): over the next power of two of lanes, the missing ones +infinity (never moved, so left out); each merge
+    compares mirrored elements first, then pairs at decreasing distances."""
     pairs = []
     width = 2
     while width // 2 < n:
@@ -70,15 +53,10 @@ def _paper_comparisons(n: int) -> tuple[tuple[int, int], ...]:
 
 
 def paper_argsort(scores: np.ndarray) -> np.ndarray:
-    """Ascending argsort in the tie order of NumPy 2.3.5 (AVX2), with any NumPy on any CPU, for finite lists of up to
-    256 32- or 64-bit numbers (float32, float64, int32, int64, uint32 or uint64).
-
-    The paper's metrics depend on the input order when scores tie. Tied lists replay the same compare-exchange
-    sequence, swapping only strict inversions; lists without ties have one order. Other inputs (longer lists, a list
-    with an infinite or NaN score, or another dtype such as bool, int8, int16 or float16, which NumPy 2.3.5 sorts
-    without that network) return `np.argsort(scores)`, whose tie order depends on the NumPy version and the CPU.
-    Cast such scores to float64 first for the paper's order, as the paper did.
-    """
+    """Ascending argsort in the tie order of NumPy 2.3.5 (AVX2), with any NumPy on any CPU, for finite lists of 2 to
+    256 numbers of `_PAPER_DTYPES`: tied lists replay its compare-exchange sequence. Other inputs (longer, not
+    finite, or a dtype NumPy 2.3.5 sorts without that network, such as bool or float16) get `np.argsort`, whose tie
+    order depends on the NumPy version and the CPU: cast to float64 first, as the paper did."""
     scores = np.asarray(scores)
     if (scores.ndim != 1 or not 1 < len(scores) <= PAPER_MAX_ITEMS or scores.dtype not in _PAPER_DTYPES
             or not np.isfinite(scores).all()):
@@ -177,12 +155,11 @@ def _hits(groups: list[Group], k: int) -> float:
 
 
 def _average(labels: np.ndarray, scores: np.ndarray, specs: tuple[Spec, ...]) -> list[float]:
-    """Tie-averaged metrics of one user; float labels and scores in canonical order, `lexsort((labels, -scores))`.
+    """Metrics of one user in mode `average` (expected values over the orders of tied items); float labels and
+    scores in canonical order, `lexsort((labels, -scores))`. Precision@k divides by k, also for fewer than k items.
 
-    AUC, NDCG and MRR repeat the arithmetic of `evaluate.py:user_metrics`, so the values are bit-identical: AUC sums
-    multiples of 0.5 (exact in any order), NDCG adds the same terms in the same order (it skips terms that are 0.0),
-    MRR runs the same loop.
-    """
+    AUC, NDCG and MRR repeat the arithmetic of `evaluate.py:user_metrics`, so they are bit-identical: AUC sums
+    multiples of 0.5, NDCG adds the same terms in the same order (skipping 0.0 terms), MRR runs the same loop."""
     n, n_pos = len(labels), int(labels.sum())
     n_neg = n - n_pos
     bounds = _tie_groups(scores)
@@ -216,7 +193,10 @@ def _ndcg_paper(ranked: np.ndarray, labels: np.ndarray, k: int) -> float:
 
 
 def _replayed(labels: np.ndarray, scores: np.ndarray, specs: tuple[Spec, ...], negated: bool) -> list[float]:
-    """Metrics of one user in a `numpy-2.3.5` mode; float labels and scores in row order."""
+    """Metrics of one user in a `numpy-2.3.5` mode; float labels and scores in row order. `numpy-2.3.5` (the paper's
+    tables): NDCG on `paper_argsort(-s)`, precision@k and recall@k on `paper_argsort(s)[-k:]` (precision divided by
+    min(k, n)), MRR on `paper_argsort(s)[::-1]`. `negated` (`numpy-2.3.5-negated`, the paper's per-user files): all
+    on `paper_argsort(-s)`, precision divided by k."""
     descending = labels[paper_argsort(-scores)]
     top_first = descending if negated else labels[paper_argsort(scores)[::-1]]
     values = []
@@ -331,13 +311,10 @@ def _scored(candidates: pd.DataFrame, scores: pd.DataFrame | np.ndarray) -> tupl
 
 def per_user(candidates: pd.DataFrame, scores: pd.DataFrame | np.ndarray, *, metrics: Sequence[str] = DEFAULT_METRICS,
              ties: TieMode = "average", order: Literal["sorted", "input"] = "sorted") -> pd.DataFrame:
-    """Per-user metrics: a DataFrame indexed by `user_id`, one column per metric in the order of `metrics`.
-
-    `candidates` has user_id, item_id, label (0/1). `scores` is a DataFrame (user_id, item_id, score) joined on the
-    pair, with exactly one row per candidate, or an array aligned with the candidates' rows. Users are sorted by id
-    (`order="sorted"`) or come in order of first appearance in `candidates` (`order="input"`). The `numpy-2.3.5`
-    modes take ties in the candidates' row order.
-    """
+    """Per-user metrics: indexed by `user_id` (sorted, or in order of first appearance with `order="input"`), one
+    column per metric. `candidates`: user_id, item_id, label (0/1). `scores`: a DataFrame (user_id, item_id, score)
+    with one row per candidate, or an array aligned with the candidate rows. The `numpy-2.3.5` modes take ties in
+    the candidates' row order."""
     specs = _specs(metrics)
     check_ties(ties)
     if order not in ("sorted", "input"):
@@ -361,11 +338,8 @@ def per_user(candidates: pd.DataFrame, scores: pd.DataFrame | np.ndarray, *, met
 
 def evaluate(candidates: pd.DataFrame, predictions: pd.DataFrame, *, metrics: Sequence[str] = DEFAULT_METRICS,
              ties: TieMode = "average", order: Literal["sorted", "input"] = "sorted") -> tuple[pd.DataFrame, dict]:
-    """(per-user metrics, means), as the benchmark's `evaluate.evaluate`.
-
-    Every candidate row needs exactly one row of `predictions` (user_id, item_id, score). The means are
-    `np.sum(values) / n_users` per metric, plus "n_users". Ties as in `per_user`.
-    """
+    """(per-user metrics, means), as the benchmark's `evaluate.evaluate`: one row of `predictions` (user_id,
+    item_id, score) per candidate; means `np.sum(values) / n_users` per metric, plus "n_users"."""
     if not isinstance(predictions, pd.DataFrame):
         raise InputError("predictions must be a DataFrame with the columns user_id, item_id, score")
     table = per_user(candidates, predictions, metrics=metrics, ties=ties, order=order)
@@ -386,11 +360,8 @@ def confidence_interval(values: np.ndarray) -> tuple[float, float]:
 
 def summarise(candidates: pd.DataFrame, scores: pd.DataFrame | np.ndarray, *, metrics: Sequence[str] = DEFAULT_METRICS,
               ties: TieMode = "average", interval: bool = True) -> dict:
-    """{"n_users": n, metric: {"mean": m, "ci95": [low, high]}} rounded to 6 digits, as in `reference_results.json`.
-
-    `scores` as in `per_user`. There is no interval with `interval=False` or for a single user (no sample variance).
-    Ties as in `per_user`.
-    """
+    """{"n_users": n, metric: {"mean": m, "ci95": [low, high]}} rounded to 6 digits, as in `reference_results.json`;
+    `scores` as in `per_user`; no interval with `interval=False` or for a single user."""
     table = per_user(candidates, scores, metrics=metrics, ties=ties)
     out: dict = {"n_users": len(table)}
     for name in table.columns:

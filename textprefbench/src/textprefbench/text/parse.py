@@ -99,13 +99,9 @@ def profile_tags(text: str | None) -> list[str] | None:
 
 
 def clean_profile_text(text: str, tags: Sequence[str]) -> str:
-    """The released profile text: the writer's answer with three changes and nothing else.
-
-    Invisible characters are removed (zero-width space, word joiner, byte order mark, soft hyphen, object
-    replacement, private use; direction marks unless the text holds Hebrew or Arabic letters); a no-break space
-    becomes a space; a final tag list written as a JSON array (`["a", "b"]`) becomes the plain list `[a, b]`, but only
-    when its unquoted entries are exactly `tags`.
-    """
+    """The released profile text: the writer's answer with invisible characters removed (`INVISIBLE`; direction
+    marks only without Hebrew or Arabic letters), no-break spaces as spaces, and a final tag list written as a JSON
+    array (`["a", "b"]`) as the plain list `[a, b]` when its unquoted entries are exactly `tags`."""
     new = INVISIBLE.sub("", text)
     if not RTL.search(new):
         new = BIDI.sub("", new)

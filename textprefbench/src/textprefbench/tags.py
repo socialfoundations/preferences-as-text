@@ -1,12 +1,7 @@
-"""Item tags by embedding similarity to a profile-tag vocabulary ([tags] extra: sentence-transformers).
-
-The paper's item tagging: item texts (queries, with an instruction prompt) and the split's profile tags
-(documents, no prompt) are embedded with Qwen3-Embedding-8B; each item gets the k tags most similar by cosine.
-
-`derive` makes the categorical representation from own profiles (or the published ones): per split, the vocabulary
-of the split's profile tags and the K tags of each catalogue item, written as `<out>/<ds>/item_tags-<split>.parquet`
-(the benchmark's item_tags columns) with its provenance `item_tags-<split>.json`. `TagSet` reads such a folder.
-Reading needs pyarrow only.
+"""Item tags by embedding similarity to a profile-tag vocabulary ([tags] extra), as the paper tagged items: item
+texts (queries, with a prompt) and a split's profile tags (no prompt) embedded with Qwen3-Embedding-8B, each item
+getting the k tags most similar by cosine. `derive` writes them for own (or the published) profiles as
+`<out>/<ds>/item_tags-<split>.parquet` with its provenance; `TagSet` reads such a folder (pyarrow only).
 """
 from __future__ import annotations
 
@@ -79,12 +74,9 @@ class Embedder:
 
 
 def load_embedder(name: str = EMBEDDER, *, revision: str | None = None, device: str | None = None):
-    """A SentenceTransformer (`device` None: the library's choice, a GPU when there is one).
-
-    Turns off torch's cuDNN attention backend first: with cuDNN 9 on B200 GPUs it fails on long embedding batches
-    of Qwen3-Embedding-8B ("No valid execution plans built"); the flash and memory-efficient kernels give the same
-    results.
-    """
+    """A SentenceTransformer (`device` None: the library's choice). Turns off torch's cuDNN attention first: with
+    cuDNN 9 on B200 GPUs it fails on long batches of Qwen3-Embedding-8B ("No valid execution plans built"); the
+    flash and memory-efficient kernels give the same results."""
     sentence_transformers = require("sentence_transformers", "tags")
     torch = require("torch", "tags")
     try:
@@ -227,13 +219,10 @@ def tag_texts(bench: Benchmark, dataset: str, items: Sequence[str] | None = None
 
 def embed_items(embedder: Embedder, texts: Sequence[str], *, prompt: str, batch_size: int = BATCH_SIZE,
                 work: Path | None = None) -> np.ndarray:
-    """Item embeddings (float32 rows, unit norm), in consecutive blocks of `batch_size` texts, one `encode` call
-    per block with ENCODE_BATCH texts per pass, as in the paper (which embedded its items in database order, so its
-    blocks and vectors differ from these).
-
-    With `work`, blocks are saved in chunk files of whole blocks (`emb-<key>-<n>.npy`), so a job stopped half-way
-    resumes from the last chunk. A chunk's key covers the embedder, its commit, device and dtype, the prompt, the
-    block sizes and the chunk's texts; chunk files of other keys are removed, and no other file (`_CHECKPOINT`)."""
+    """Item embeddings (float32 rows, unit norm): one `encode` call per block of `batch_size` texts, ENCODE_BATCH
+    per pass, as in the paper (whose database order gave other blocks). With `work`, whole blocks are checkpointed
+    in `emb-<key>-<n>.npy` files (key: embedder, commit, device, dtype, prompt, sizes, texts), so a stopped job
+    resumes; chunk files of other keys are removed, no other file (`_CHECKPOINT`)."""
     texts = list(texts)
     batch_size = check_int(batch_size, "batch_size", minimum=1)
     per_chunk = max(1, CHUNK // batch_size) * batch_size
@@ -267,9 +256,8 @@ def item_tag_table(bench: Benchmark, dataset: str, embedder: Embedder, *, profil
                    work: Path | None = None, allow_missing: bool = False,
                    items: Sequence[str] | None = None) -> dict[str, pd.DataFrame]:
     """split -> item_id, vocabulary, tags: every item of the items table (or of `items`), sorted by item_id, with its
-    k tags of the split's vocabulary (`vocabulary` of the split's profiles: own `profiles`, else the published ones),
-    most similar first. Items are embedded once (`embed_items`), each vocabulary in one call of `batch_size` texts
-    per batch. Own profiles must cover every user of a split (`check_users`) unless `allow_missing`."""
+    k most similar tags of the split's vocabulary (of own `profiles`, which must cover every user unless
+    `allow_missing`, else the published ones). Items are embedded once (`embed_items`)."""
     texts = tag_texts(bench, dataset, items).sort_index()
     words = {split: split_vocabulary(bench, dataset, split, profiles, allow_missing)[0] for split in _splits(splits)}
     k = check_int(k, "k", minimum=1)  # before the (long) embedding pass
@@ -291,17 +279,12 @@ def _match(dataset: str, embedder: Embedder, texts: pd.Series, words: dict[str, 
 def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, profiles: ProfileSet | None = None,
            splits: Sequence[str] = datasets.SPLITS, k: int = K, batch_size: int = BATCH_SIZE,
            allow_missing: bool = False, steal: bool = False) -> list[Path]:
-    """Write the item tags of `splits` under `out`: `<out>/<ds>/item_tags-<split>.parquet` (item_id, vocabulary,
-    tags) and `item_tags-<split>.json` (provenance, with the Parquet's `table` digest); returns the Parquet paths.
-
-    A split whose files exist with the same identity (inputs, embedder, k, batch size) is kept; with another identity
-    it is an InputError ("use another --out"), as is a split of the folder not written now whose settings
-    (SHARED_SETTINGS) differ. Item embeddings are checkpointed in `<out>/<ds>/.work` (a folder, not a link); these
-    files (and the folder, if nothing else is in it) are removed by the derive that completes both vocabularies, so
-    a stopped job, or the other split's derive later, reuses them. One writer per dataset folder (a lock; `steal`
-    takes over the lock of a job that is gone). Tags matched to own profiles may quote private text: `out` must be
-    outside the benchmark and a clone of the repository or ignored by git (`link.tables.check_locations`, with no
-    link out of it), its new folders are created 0700 and its tag tables 0600."""
+    """Write `<out>/<ds>/item_tags-<split>.parquet` (item_id, vocabulary, tags) and its provenance `.json` (with the
+    table digest) for `splits`; returns the Parquet paths. A split of the same identity is kept; another identity,
+    or a split not written now with other SHARED_SETTINGS, is an InputError ("use another --out"). Embeddings are
+    checkpointed in `<out>/<ds>/.work`, removed once both vocabularies are written. One writer per dataset folder (a
+    lock; `steal`: of a job that is gone). Tags of own profiles may quote private text: `out` is checked with
+    `link.tables.check_locations`, its new folders made 0700 and its tables 0600."""
     from textprefbench.llm.store import ShardLock
 
     folder = _check_destination(bench, dataset, out, splits)
