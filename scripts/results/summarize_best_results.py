@@ -1405,8 +1405,9 @@ class NameClash(ValueError):
 def _collect_desired_symlinks(rows, result_key, stale_key, asm_dir,
                               split_name, summary, verbose):
     """Build ``{link_name: (link_target, model_type_key)}`` for one split; NameClash if two selected run folders
-    would get one link name (one model would be dropped)."""
+    would get one link name, also one that differs only in case (one model would be dropped)."""
     desired = {}
+    targets = {}  # casefolded link name -> its target: a case-insensitive file system (macOS) has one link for both
     for row in rows:
         result = row.get(result_key)
         if not result:
@@ -1424,9 +1425,10 @@ def _collect_desired_symlinks(rows, result_key, stale_key, asm_dir,
         if stale_hash:
             link_name += f"_STALE-DB-{stale_hash}"
         link_target = os.path.relpath(run_dir, asm_dir)
-        if link_name in desired and desired[link_name][0] != link_target:
-            raise NameClash(f"the selected {split_name} run folders {desired[link_name][0]} and {link_target} have "
-                            f"the same name {link_name}, which a selection gives their links: rename one")
+        other = targets.setdefault(link_name.casefold(), link_target)
+        if other != link_target:
+            raise NameClash(f"the selected {split_name} run folders {other} and {link_target} have the same name "
+                            f"{link_name} (case aside), which a selection gives their links: rename one")
         desired[link_name] = (link_target, row["model_type_key"])
     return desired
 

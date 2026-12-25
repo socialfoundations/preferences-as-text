@@ -560,7 +560,8 @@ def test_a_selection_refuses_a_folder_of_several_runs(built, tmp_path, monkeypat
 def test_a_selection_reads_the_run_each_of_its_folders_holds(built, tmp_path, monkeypatch, capsys):
     """A selected run folder holds its run directly: the figures never read a fit in a folder below it (cf/current/
     later) in its place. Two selected run folders of one name (cf/current, popularity/current) would share one link:
-    the selection refuses them before it changes a link of either split."""
+    the selection refuses them before it changes a link of either split, also when their names differ only in case
+    (one link on a case-insensitive file system)."""
     import summarize_best_results
 
     from llms_for_md.figures import plotting
@@ -580,10 +581,15 @@ def test_a_selection_reads_the_run_each_of_its_folders_holds(built, tmp_path, mo
         "summarize_best_results.py", "--results-dir", str(root), "--selection-metric", "user_wise_ndcg_at_10",
         "--update-symlinks", "--symlinks-dir", "cap-60",
         "--config-filter", "CollaborativeFilteringClassifier:n_train_interactions=60"])
-    with pytest.raises(SystemExit) as raised:
-        summarize_best_results.main()
-    assert raised.value.code == 1 and "have the same name current" in capsys.readouterr().err
-    assert not list(root.glob("*/cap-60*"))
+    for clash in ("current", "Current"):
+        for folder in ("validation", "test"):
+            (root / folder / "popularity" / "current").rename(root / folder / "popularity" / clash)
+        with pytest.raises(SystemExit) as raised:
+            summarize_best_results.main()
+        assert raised.value.code == 1 and "have the same name current" in capsys.readouterr().err.lower()
+        assert not list(root.glob("*/cap-60*"))
+        for folder in ("validation", "test"):
+            (root / folder / "popularity" / clash).rename(root / folder / "popularity" / "current")
     for folder in ("validation", "test"):
         (root / folder / "popularity" / "current").rename(root / folder / "popularity" / "other")
     summarize_best_results.main()
