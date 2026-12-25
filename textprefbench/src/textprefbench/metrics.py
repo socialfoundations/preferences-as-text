@@ -117,7 +117,7 @@ def _specs(metrics: Sequence[str] | str) -> tuple[Spec, ...]:
     return tuple(specs)
 
 
-def _check_ties(ties: str) -> None:
+def check_ties(ties: str) -> None:
     if ties not in TIE_MODES:
         raise InputError(f"unknown ties {ties!r}: use {', '.join(TIE_MODES)}")
 
@@ -251,7 +251,7 @@ def user_metrics(labels: np.ndarray, scores: np.ndarray, *, metrics: Sequence[st
     """{metric: value} of one user's candidates, in the order of `metrics`. Labels are 0/1; a higher score ranks
     earlier. The `numpy-2.3.5` modes take ties in the given row order."""
     specs = _specs(metrics)
-    _check_ties(ties)
+    check_ties(ties)
     labels, scores = np.asarray(labels), _floats(scores, "scores")
     if labels.ndim != 1 or labels.shape != scores.shape:
         raise InputError(f"labels and scores must be 1-D arrays of one length, not shapes {labels.shape} and "
@@ -339,7 +339,7 @@ def per_user(candidates: pd.DataFrame, scores: pd.DataFrame | np.ndarray, *, met
     modes take ties in the candidates' row order.
     """
     specs = _specs(metrics)
-    _check_ties(ties)
+    check_ties(ties)
     if order not in ("sorted", "input"):
         raise InputError(f"unknown order {order!r}: use sorted or input")
     users, labels, values = _scored(candidates, scores)

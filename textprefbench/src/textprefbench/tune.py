@@ -146,8 +146,6 @@ def grid(method: str, *, max_interactions: int | None = 1_000_000, seed: int = 0
     """The paper's grid of `method`: cf (154 points), cf_default (1), mlp (160), popularity and tag_overlap (1,
     no settings). `max_interactions`: the training cap of the CF grids (None: the whole pool); ignored otherwise.
     `seed`: of the fits (the benchmark's 0; the paper used 123)."""
-    if method not in METHODS:
-        raise InputError(f"unknown method {method!r}: use one of {', '.join(METHODS)}")
     seed = check_seed(seed)
     if method in CF_METHODS:
         if max_interactions is not None:
@@ -445,8 +443,7 @@ def _study_row(bench: Benchmark, path: Path) -> Scored:
 def _fit_split(bench: Benchmark, grid: Grid, config: Config, dataset: str, split: str, out: Path, *,
                profiles: ProfileSet | None, tags: TagSet | None, threads: int, ties: metrics.TieMode,
                save_predictions: bool, allow_missing: bool) -> Path:
-    if ties not in metrics.TIE_MODES:
-        raise InputError(f"unknown tie mode {ties!r}: use one of {', '.join(metrics.TIE_MODES)}")
+    metrics.check_ties(ties)
     threads = check_int(threads, "threads")
     points = {found.id: found for found in grid.configs()}
     if config.method != grid.method or config.id not in points:
