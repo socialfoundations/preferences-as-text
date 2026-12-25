@@ -328,6 +328,23 @@ def test_an_unusable_table_destination_is_refused_before_the_requests_and_the_mo
     assert err.count("through a symbolic link") == 2 and err.count("profiles/test.parquet is a folder") == 1
 
 
+def test_a_file_that_cannot_be_the_table_is_refused_before_the_requests(built, monkeypatch, tmp_path, capsys):
+    """A file where the profiles table goes that the directory does not list: one that is no Parquet file costs no
+    request; the table of an earlier run that stopped before its MANIFEST entry is compared at the write and kept."""
+    out = tmp_path / "dataset"
+    assert build(built["db"], out) == 0
+    table = out / datasets.table_path(DATASET, "profiles", "test")
+    table.parent.mkdir(parents=True)
+    table.write_bytes(b"old unfinished data")
+    requests = fake_api(monkeypatch, profile_replies())
+    assert profile(out, tmp_path / "run") == 2 and requests == []
+    assert "test.parquet exists and is not a Parquet file" in capsys.readouterr().err
+    shutil.copyfile(built["out"] / datasets.table_path(DATASET, "profiles", "test"), table)
+    assert profile(out, tmp_path / "run") == 0 and requests
+    assert Benchmark(out).table(DATASET, "profiles", "test").equals(Benchmark(built["out"]).table(
+        DATASET, "profiles", "test"))
+
+
 def test_profiles_from_rebuilds_for_the_profiled_users(built, tmp_path, capsys):
     """A user with candidates and no profile: the script names the rebuild; --profiles-from draws candidates only
     for the profiled users (the paper's filter) and copies the profiles over."""
