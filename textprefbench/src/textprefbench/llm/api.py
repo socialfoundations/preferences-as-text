@@ -258,7 +258,8 @@ def odd_fields(body: bytes) -> list[str] | None:
     fields of an unexpected type, as "path (JSON type)", where they are known (perhaps none). The client keeps a field
     of another type than its model declares (text content as a list of parts, an object as tool arguments), and
     LiteLLM serializes the response within the call, which pydantic warns about, quoting the value: the reply. The
-    values are never shown. A body that is not a JSON object is left to the client."""
+    fields are those that strict validation refuses, which also names a value that lax validation converts (a number
+    as a string). The values are never shown. A body that is not a JSON object is left to the client."""
     import pydantic
     from openai._models import construct_type
     from openai.types.chat import ChatCompletion
@@ -275,13 +276,14 @@ def odd_fields(body: bytes) -> list[str] | None:
     except Exception:  # its message quotes the values
         pass
     try:
-        ChatCompletion.model_validate(data)
+        ChatCompletion.model_validate(data, strict=True)
         return []
     except pydantic.ValidationError as error:
         found = [issue for issue in error.errors() if issue["type"] != "missing"]
     # a union (tool calls) fails on each of its kinds: show the wrong types before the other kind's literals
     found = [issue for issue in found if issue["type"] != "literal_error"] or found
-    return list(dict.fromkeys(f"{_path(issue['loc'])} ({_JSON_TYPES.get(type(issue['input']), 'value')})"
+    names = _field_names(ChatCompletion)
+    return list(dict.fromkeys(f"{_path(issue['loc'], names)} ({_JSON_TYPES.get(type(issue['input']), 'value')})"
                               for issue in found))
 
 
@@ -289,17 +291,39 @@ _JSON_TYPES = {dict: "object", list: "array", str: "string", int: "number", floa
                type(None): "null"}
 
 
-def _path(loc) -> str:
+@functools.cache
+def _field_names(model) -> frozenset[str]:
+    """The field names and aliases of a pydantic model and of the models its fields hold, at any depth."""
+    import typing
+
+    import pydantic
+
+    names: set[str] = set()
+    seen, kinds = set(), [model]
+    while kinds:
+        kind = kinds.pop()
+        if not (isinstance(kind, type) and issubclass(kind, pydantic.BaseModel)):
+            kinds += typing.get_args(kind)  # the kinds of a union, list, dict or annotation
+        elif kind not in seen:
+            seen.add(kind)
+            for name, field in kind.model_fields.items():
+                names |= {name, field.alias} - {None}
+                kinds.append(field.annotation)
+    return frozenset(names)
+
+
+def _path(loc, names: frozenset[str]) -> str:
     """A pydantic error location as a JSON path, choices[0].message.content; class names of a union are left out,
-    and keys that are not field names show as ?, since a key of the body may be part of the reply."""
+    and parts that are not among the field `names` (keys of a dict field) show as ?, since a key of the body may be
+    part of the reply."""
     path = ""
     for part in loc:
         if isinstance(part, int):
             path += f"[{part}]"
-        elif re.fullmatch(r"[a-z_][a-z0-9_]{0,63}", part):
+        elif part in names:
             path += f".{part}" if path else part
         elif not re.fullmatch(r"[A-Z][A-Za-z0-9]*", part):
-            path += ".?"
+            path += ".?" if path else "?"
     return path
 
 

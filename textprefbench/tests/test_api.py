@@ -1013,24 +1013,38 @@ def test_real_client_is_quiet_after_close(tmp_path):
 
 def test_odd_fields_are_named_by_path_and_type():
     """A response body field of another type than the OpenAI client declares is named with its JSON type, never its
-    value; missing fields, other finish reasons and extra fields are not odd."""
+    value, also where lax validation would convert it; missing fields, other finish reasons and extra fields are not
+    odd. A key of a dict field, which comes from the body, shows as ?."""
     pytest.importorskip("openai")
+    from openai.types.chat import ChatCompletion
 
-    def body(**message):
+    def body(fields=(), **message):
         return json.dumps({"choices": [{"index": 0, "finish_reason": "eos",
-                                        "message": {"role": "assistant", **message}}]}).encode()
+                                        "message": {"role": "assistant", **message}}], **dict(fields)}).encode()
 
     assert api.odd_fields(body(content="[[6]]", reasoning_content=[{"text": "b"}])) is None
     assert api.odd_fields(b"not JSON") is None
     assert api.odd_fields(body(content=[{"type": "text", "text": "Q7R2"}])) == ["choices[0].message.content (array)"]
+    assert api.odd_fields(body({"created": "1700000000"}, content="a")) == ["created (string)"]
+    assert api.odd_fields(body({"created": 1700000000.0}, content="a")) == ["created (number)"]
+    names = api._field_names(ChatCompletion)
+    assert api._path(("choices", 0, "message", "qzsecretword", 1), names) == "choices[0].message.?[1]"
+    assert api._path(("qzsecretword", "content"), names) == "?.content"
+    if "metadata" in ChatCompletion.model_fields:  # Dict[str, str] in newer versions of the OpenAI client
+        assert api.odd_fields(body({"metadata": {"qzsecretword": {}}}, content="a")) == ["metadata.? (object)"]
 
 
-# The assistant message of a reply (MARK: where the reply's text is), and the field the backend refuses (None: it
-# takes the reply). An OpenAI-compatible server may send fields of other types than the OpenAI client declares, which
-# it keeps, and LiteLLM serializes the response within the call.
+# The assistant message of a reply (MARK: where the reply's text is), and the field the backend refuses or how the
+# run stops (None: it takes the reply). An OpenAI-compatible server may send fields of other types than the OpenAI
+# client declares, which it keeps, and LiteLLM serializes the response within the call.
 SHAPES = {
     "text": ({"content": "MARK [[6]]"}, None),
     "parts": ({"content": [{"type": "text", "text": "MARK [[6]]"}]}, "choices[0].message.content (array)"),
+    "segments": ({"content": ["MARK [[6]]"]}, "choices[0].message.content (array)"),
+    "object": ({"content": {"text": "MARK [[6]]"}}, "choices[0].message.content (object)"),
+    # LiteLLM's conversion fails on reasoning given as parts (an error it reports as HTTP 500): sent once more
+    "reasoning": ({"content": "[[6]]", "reasoning_content": [{"type": "text", "text": "MARK"}]},
+                  "1 request failed (InternalServerError, HTTP 500)"),
     "refusal": ({"content": "[[6]]", "refusal": {"text": "MARK"}}, "choices[0].message.refusal (object)"),
     "tool": ({"content": None, "tool_calls": [{"id": "t", "type": "function", "function": {
         "name": "f", "arguments": {"text": "MARK"}}}]}, "choices[0].message.tool_calls[0].function.arguments (object)"),
@@ -1038,14 +1052,15 @@ SHAPES = {
 
 
 @pytest.mark.parametrize("filters, shape", [("default", "text"), ("restored", "text"), ("reset", "text"),
-                                            ("default", "parts"), ("default", "refusal"), ("default", "tool")])
+                                            *(("default", shape) for shape in SHAPES if shape != "text")])
 def test_real_client_prints_no_reply_in_a_warning(tmp_path, real_litellm, loopback_only, filters, shape):
     """With the real llm_api_client and LiteLLM: the pydantic warnings that serializing a response would give, which
     quote the start of the reply (with some versions of pydantic), are not shown, whatever the warning filters are
     when LiteLLM's logging thread runs: the default ones, the ones a `catch_warnings` block around the backend
     restores when it exits, or none at all (`resetwarnings` after the close). LiteLLM's logging thread is kept busy
     until then. A reply with a field of another type than the OpenAI client declares (SHAPES), which LiteLLM's
-    conversion within the call would quote in a warning, stops the run with a message naming the field."""
+    conversion within the call would quote in a warning, stops the run with a message naming the field, or naming
+    the failed call where LiteLLM's conversion fails."""
     message, refused = SHAPES[shape]
     marker = "Q7R2 " + "x" * 400
     reply = json.loads(json.dumps(message).replace("MARK", marker))
@@ -1054,7 +1069,7 @@ def test_real_client_prints_no_reply_in_a_warning(tmp_path, real_litellm, loopba
         import contextlib, json, sys, threading, warnings
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         from textprefbench.errors import RunStopped
-        from textprefbench.llm import settings
+        from textprefbench.llm import api, settings
         from textprefbench.llm.api import ChatAPIBackend
         from textprefbench.llm.backends import Request
 
@@ -1075,6 +1090,7 @@ def test_real_client_prints_no_reply_in_a_warning(tmp_path, real_litellm, loopba
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        api.RETRY_DELAY_S = 0.0
         backend = ChatAPIBackend("openai/m", settings.load("openai/m", "api"), workers=1, timeout_s=30,
                                  base_url=f"http://127.0.0.1:{server.server_address[1]}/v1")
         gate = threading.Event()
