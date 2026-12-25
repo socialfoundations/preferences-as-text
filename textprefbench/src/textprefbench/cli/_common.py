@@ -1,13 +1,20 @@
-"""Option groups and argument types shared by the commands."""
+"""Option groups, argument types and result tables shared by the commands."""
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from textprefbench.datasets import SPLITS
 from textprefbench.errors import InputError
 from textprefbench.llm import settings as llm_settings
 from textprefbench.llm.api import API_KEY_ENV
+
+if TYPE_CHECKING:
+    from textprefbench.baselines import Scored
+
+LABELS = {"auc": "AUC", "ndcg@10": "NDCG@10", "mrr": "MRR", "recall@10": "Recall@10"}
 
 
 def shard(text: str) -> tuple[int, int]:
@@ -39,6 +46,30 @@ def runs(pairs: list[tuple[str, Path]]) -> dict[str, Path]:
     if len(found) < len(pairs):
         raise InputError("--runs names a key twice: give each run its own key")
     return found
+
+
+def metric_tables(rows: Sequence[Scored], names: Sequence[str], metrics: Sequence[str], title: Callable[[str], str],
+                  label: Callable[[str], str], cell: Callable[[Scored, str], str]) -> tuple[list[str], bool]:
+    """(one Markdown table per metric: methods by the datasets of `names` that have rows, cells `cell(row, metric)`;
+    whether a mean is over fewer users than the most of its column, which its cell then says as "(N users)")."""
+    columns = [name for name in names if any(row.dataset == name for row in rows)]
+    found = {(row.method, row.dataset): row for row in rows}
+    most = {name: max(row.result["n_users"] for row in found.values() if row.dataset == name) for name in columns}
+
+    def text(row: Scored | None, metric: str) -> str:
+        if row is None:
+            return ""
+        users = f" ({row.result['n_users']} users)" if row.result["n_users"] < most[row.dataset] else ""
+        return cell(row, metric) + users
+
+    blocks = []
+    for metric in metrics:
+        lines = [title(metric), "| Method | " + " | ".join(columns) + " |", "|---|" + "---:|" * len(columns)]
+        for key in dict.fromkeys(row.method for row in rows):
+            lines.append(f"| {label(key)} | " + " | ".join(text(found.get((key, name)), metric) for name in columns)
+                         + " |")
+        blocks.append("\n".join(lines))
+    return blocks, any(row.result["n_users"] < most[row.dataset] for row in found.values())
 
 
 def key_value(text: str) -> str:

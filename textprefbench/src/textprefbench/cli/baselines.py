@@ -20,7 +20,6 @@ if TYPE_CHECKING:
 
 PAIR = ["user_id", "item_id"]
 METRICS = ("ndcg@10", "auc", "mrr")  # the summaries of the reference rows, in leaderboard order
-LABELS = {"ndcg@10": "NDCG@10", "auc": "AUC", "mrr": "MRR"}
 
 
 def configure(command: str, parser: argparse.ArgumentParser) -> None:
@@ -204,26 +203,10 @@ def _table(scored: list[Scored], names: list[str], options: Options) -> str:
     users, and a note says so."""
     from textprefbench import baselines as methods
 
-    means = {(row.method, row.dataset): row.result for row in scored}
-    keys = list(dict.fromkeys(row.method for row in scored))
-    columns = [name for name in names if any((key, name) in means for key in keys)]
-    most = {name: max(means[key, name]["n_users"] for key in keys if (key, name) in means) for name in columns}
-
-    def cell(key: str, name: str, metric: str) -> str:
-        if (key, name) not in means:
-            return ""
-        found = means[key, name]
-        users = f" ({found['n_users']} users)" if found["n_users"] < most[name] else ""
-        return f"{found[metric]['mean']:.4f}{users}"
-
-    blocks = []
-    for metric in METRICS:
-        lines = [LABELS[metric], "| Method | " + " | ".join(columns) + " |", "|---|" + "---:|" * len(columns)]
-        for key in keys:
-            values = [cell(key, name, metric) for name in columns]
-            lines.append(f"| {methods.method(key, options).label} | " + " | ".join(values) + " |")
-        blocks.append("\n".join(lines))
-    if any(row.result["n_users"] < most[row.dataset] for row in scored):
+    blocks, fewer = _common.metric_tables(scored, names, METRICS, _common.LABELS.__getitem__,
+                                          lambda key: methods.method(key, options).label,
+                                          lambda row, metric: f"{row.result[metric]['mean']:.4f}")
+    if fewer:
         blocks.append("(N users): a mean over fewer users than the other rows of its column, so not comparable with "
                       "them; --matched scores every method on the first 100 sampled test users (the leaderboard's "
                       "GPT-6 rows).")

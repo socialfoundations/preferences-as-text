@@ -23,8 +23,6 @@ if TYPE_CHECKING:
     from textprefbench.tags import TagSet
     from textprefbench.tune import Config, Grid
 
-LABELS = {"auc": "AUC", "ndcg@10": "NDCG@10", "mrr": "MRR", "recall@10": "Recall@10"}
-
 
 def configure(command: str, parser: argparse.ArgumentParser) -> None:
     """Add the arguments of `tags` or `tune` and set the handler."""
@@ -234,20 +232,17 @@ def grid_command(args: argparse.Namespace) -> None:
         _check_method_inputs(bench, names, found.method, profiles, tags, args.allow_missing_profiles, ("train",))
     for found in grids:
         configs = found.configs()
+        n_parts = min(args.parts or 0, len(configs))
+        items = ([(["--part", f"{part}/{n_parts}"], {"part": f"{part}/{n_parts}"}) for part in range(n_parts)]
+                 if args.parts else
+                 [(["--config", config.id], {"config_id": config.id, "grid_index": config.index,
+                                             "config": dict(config.values)}) for config in configs])
         for dataset in names:
             base = _fit_argv(args, bench, dataset, found)
-            if args.parts:
-                n_parts = min(args.parts, len(configs))
-                for part in range(n_parts):
-                    argv = [*base, "--part", f"{part}/{n_parts}"]
-                    _emit(args, {"dataset": dataset, "grid": found.name, "part": argv[-1], "argv": argv})
-                    counts[found.name] += 1
-            else:
-                for config in configs:
-                    argv = [*base, "--config", config.id]
-                    _emit(args, {"dataset": dataset, "grid": found.name, "config_id": config.id,
-                                 "grid_index": config.index, "config": dict(config.values), "argv": argv})
-                    counts[found.name] += 1
+            for extra, fields in items:
+                argv = [*base, *extra]
+                _emit(args, {"dataset": dataset, "grid": found.name, **fields, "argv": argv})
+                counts[found.name] += 1
     for name, count in counts.items():
         print(f"{name}: {count} commands", file=sys.stderr)
 
@@ -379,34 +374,20 @@ def _table(rows: list[Scored], names: list[str]) -> str:
     number of users."""
     from textprefbench import tune
 
-    columns = [name for name in names if any(row.dataset == name for row in rows)]
-    keys = list(dict.fromkeys(row.method for row in rows))
-    found = {(row.method, row.dataset): row for row in rows}
-    most = {name: max(row.result["n_users"] for row in rows if row.dataset == name) for name in columns}
-    fewer = any(row.result["n_users"] < most[row.dataset] for row in rows)
-    blocks, noted = [], False
-    for metric in tune.REPORT_METRICS:
-        lines = [f"{LABELS[metric]} (test; train in brackets)", "| Method | " + " | ".join(columns) + " |",
-                 "|---|" + "---:|" * len(columns)]
-        for key in keys:
-            cells = []
-            for name in columns:
-                row = found.get((key, name))
-                if row is None:
-                    cells.append("")
-                    continue
-                train = row.settings.get("train")
-                extra = f" ({train[metric]['mean']:.4f})" if isinstance(train, dict) and metric in train else ""
-                chosen = row.settings.get("selection")
-                if isinstance(chosen, dict) and (note := tune.describe_selection(chosen)):
-                    extra += f" [{note}]"
-                    noted = True
-                if row.result["n_users"] < most[name]:
-                    extra += f" ({row.result['n_users']} users)"
-                cells.append(f"{row.result[metric]['mean']:.4f}{extra}")
-            lines.append(f"| {key} | " + " | ".join(cells) + " |")
-        blocks.append("\n".join(lines))
-    if noted:
+    def note(row: Scored) -> str:
+        chosen = row.settings.get("selection")
+        return tune.describe_selection(chosen) if isinstance(chosen, dict) else ""
+
+    def cell(row: Scored, metric: str) -> str:
+        train = row.settings.get("train")
+        text = f"{row.result[metric]['mean']:.4f}"
+        text += f" ({train[metric]['mean']:.4f})" if isinstance(train, dict) and metric in train else ""
+        return text + (f" [{found}]" if (found := note(row)) else "")
+
+    blocks, fewer = _common.metric_tables(rows, names, tune.REPORT_METRICS,
+                                          lambda metric: f"{_common.LABELS[metric]} (test; train in brackets)",
+                                          str, cell)
+    if any(note(row) for row in rows):
         blocks.append(f"[...]: the config was selected by another metric than {tune.SELECTION_METRIC}, or among the "
                       "configs fitted so far (`tune select --partial`; fitted/all).")
     if fewer:
