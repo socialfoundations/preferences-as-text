@@ -36,7 +36,7 @@ dependencies = [
 
 [project.optional-dependencies]
 vllm = ["vllm>=0.22"]
-api = ["llm_api_client>=0.1.8"]
+api = ["llm_api_client>=0.1.8", "pydantic>=2.7"]  # 2.7: model_dump(warnings="error"), for llm.api.odd_fields
 baselines = ["scipy>=1.11", "scikit-learn>=1.7", "implicit>=0.7.2", "threadpoolctl>=3.1"]
 link = ["duckdb>=1.1"]
 tags = ["sentence-transformers>=3.0", "transformers>=4.51.1"]  # 4.51.1: the first that loads Qwen3 embedders

@@ -25,8 +25,9 @@ Three outcomes of a call:
   (a parameter the endpoint refuses, or an endpoint that refuses everything from some point on) and write nothing;
 - a transport failure (no response, a response that cannot be read, a 5xx, the key, the model or the rate limit): no
   row and no attempt; the request is sent once more after RETRY_DELAY_S. A second failure of one request, or
-  `max_consecutive_failures` failures in a row, stops sending, as does a request the HTTP client refuses (a redirect, a
-  second request within a call, another endpoint, another client) or a call that sent none.
+  `max_consecutive_failures` failures in a row, stops sending, as does a request or response the HTTP client refuses
+  (a redirect, a second request within a call, another endpoint, another client, a reply with fields of unexpected
+  types: `odd_fields`) or a call that sent none.
 After a stop, once the requests in flight are back and returned, `poll` raises RunStopped naming the last error
 (class and HTTP status, never its message, which may quote the key), and a rerun resumes.
 """
@@ -248,6 +249,56 @@ def _native_finish(body):
     return first.get("finish_reason") if isinstance(first, dict) else None
 
 
+def odd_fields(body: bytes) -> list[str] | None:
+    """None if serializing a Chat Completions response body as the OpenAI client reads it gives no warning; else the
+    fields of an unexpected type, as "path (JSON type)", where they are known (perhaps none). The client keeps a field
+    of another type than its model declares (text content as a list of parts, an object as tool arguments), and
+    LiteLLM serializes the response within the call, which pydantic warns about, quoting the value: the reply. The
+    values are never shown. A body that is not a JSON object is left to the client."""
+    import pydantic
+    from openai._models import construct_type
+    from openai.types.chat import ChatCompletion
+
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    try:
+        construct_type(type_=ChatCompletion, value=data).model_dump(warnings="error")
+        return None
+    except Exception:  # its message quotes the values
+        pass
+    try:
+        ChatCompletion.model_validate(data)
+        return []
+    except pydantic.ValidationError as error:
+        found = [issue for issue in error.errors() if issue["type"] != "missing"]
+    # a union (tool calls) fails on each of its kinds: show the wrong types before the other kind's literals
+    found = [issue for issue in found if issue["type"] != "literal_error"] or found
+    return list(dict.fromkeys(f"{_path(issue['loc'])} ({_JSON_TYPES.get(type(issue['input']), 'value')})"
+                              for issue in found))
+
+
+_JSON_TYPES = {dict: "object", list: "array", str: "string", int: "number", float: "number", bool: "boolean",
+               type(None): "null"}
+
+
+def _path(loc) -> str:
+    """A pydantic error location as a JSON path, choices[0].message.content; class names of a union are left out,
+    and keys that are not field names show as ?, since a key of the body may be part of the reply."""
+    path = ""
+    for part in loc:
+        if isinstance(part, int):
+            path += f"[{part}]"
+        elif re.fullmatch(r"[a-z_][a-z0-9_]{0,63}", part):
+            path += f".{part}" if path else part
+        elif not re.fullmatch(r"[A-Z][A-Za-z0-9]*", part):
+            path += ".?"
+    return path
+
+
 def _text(value) -> str | None:
     return value if isinstance(value, str) else None
 
@@ -420,8 +471,10 @@ class ChatAPIBackend:
         the client's logger (it logs failed calls with the endpoint's error, which may quote the prompt; the backend
         reports each failure itself) and gives the client its token counts (`_count_tokens`). It also sets
         `litellm.suppress_debug_info`, for the rest of the process: LiteLLM would print a help banner to stdout for
-        every failed call. Nothing serializes a response, which pydantic may warn about, quoting the reply: the
-        client keeps no history, and LiteLLM's logging thread skips the backend's calls (`_after_call`).
+        every failed call. Pydantic may warn about serializing a response, quoting the reply: the client keeps no
+        history, LiteLLM's logging thread skips the backend's calls (`_after_call`), and LiteLLM's conversion of the
+        response within the call gets no reply with a field of another type than the OpenAI client declares (the HTTP
+        client refuses it: `odd_fields`).
         """
         if self._client is not None:
             raise RuntimeError("ChatAPIBackend.start() was called twice")
@@ -618,11 +671,16 @@ class ChatAPIBackend:
         _CALL.sent = True
 
     def _response_hook(self, response) -> None:
-        """After each response of the backend's HTTP client: refuse a redirect, whose request would go out again."""
+        """After each response of the backend's HTTP client: refuse a redirect, whose request would go out again, and
+        a reply with fields of other types than the OpenAI client declares (`odd_fields`)."""
         _CALL.status = response.status_code
         if response.has_redirect_location:
             _refuse(f"the backend's HTTP client refused a redirect of the endpoint, HTTP {response.status_code}: "
                     f"check {self._hint()}; rerun to resume")
+        if response.is_success and (odd := odd_fields(response.read())) is not None:
+            _refuse(f"the endpoint's reply has fields of another type than the Chat Completions format gives them"
+                    f"{': ' + ', '.join(odd) if odd else ''}, which the OpenAI client would quote in a warning, so the "
+                    f"reply was not used: check that {self._hint()} name an endpoint that answers in that format")
 
     def _recording(self, call):
         """`call`, keeping by the id of the call's messages that it was made, the class and status of what it raises

@@ -978,17 +978,49 @@ def test_real_client_is_quiet_after_close(tmp_path):
     assert "Give Feedback" not in done.stdout and "LiteLLM.Info" not in done.stdout, done.stdout  # LiteLLM's print()
 
 
-@pytest.mark.parametrize("filters", ["default", "restored", "reset"])
-def test_real_client_prints_no_reply_in_a_warning(tmp_path, real_litellm, loopback_only, filters):
+def test_odd_fields_are_named_by_path_and_type():
+    """A response body field of another type than the OpenAI client declares is named with its JSON type, never its
+    value; missing fields, other finish reasons and extra fields are not odd."""
+    pytest.importorskip("openai")
+
+    def body(**message):
+        return json.dumps({"choices": [{"index": 0, "finish_reason": "eos",
+                                        "message": {"role": "assistant", **message}}]}).encode()
+
+    assert api.odd_fields(body(content="[[6]]", reasoning_content=[{"text": "b"}])) is None
+    assert api.odd_fields(b"not JSON") is None
+    assert api.odd_fields(body(content=[{"type": "text", "text": "Q7R2"}])) == ["choices[0].message.content (array)"]
+
+
+# The assistant message of a reply (MARK: where the reply's text is), and the field the backend refuses (None: it
+# takes the reply). An OpenAI-compatible server may send fields of other types than the OpenAI client declares, which
+# it keeps, and LiteLLM serializes the response within the call.
+SHAPES = {
+    "text": ({"content": "MARK [[6]]"}, None),
+    "parts": ({"content": [{"type": "text", "text": "MARK [[6]]"}]}, "choices[0].message.content (array)"),
+    "refusal": ({"content": "[[6]]", "refusal": {"text": "MARK"}}, "choices[0].message.refusal (object)"),
+    "tool": ({"content": None, "tool_calls": [{"id": "t", "type": "function", "function": {
+        "name": "f", "arguments": {"text": "MARK"}}}]}, "choices[0].message.tool_calls[0].function.arguments (object)"),
+}
+
+
+@pytest.mark.parametrize("filters, shape", [("default", "text"), ("restored", "text"), ("reset", "text"),
+                                            ("default", "parts"), ("default", "refusal"), ("default", "tool")])
+def test_real_client_prints_no_reply_in_a_warning(tmp_path, real_litellm, loopback_only, filters, shape):
     """With the real llm_api_client and LiteLLM: the pydantic warnings that serializing a response would give, which
     quote the start of the reply (with some versions of pydantic), are not shown, whatever the warning filters are
     when LiteLLM's logging thread runs: the default ones, the ones a `catch_warnings` block around the backend
     restores when it exits, or none at all (`resetwarnings` after the close). LiteLLM's logging thread is kept busy
-    until then."""
+    until then. A reply with a field of another type than the OpenAI client declares (SHAPES), which LiteLLM's
+    conversion within the call would quote in a warning, stops the run with a message naming the field."""
+    message, refused = SHAPES[shape]
+    marker = "Q7R2 " + "x" * 400
+    reply = json.loads(json.dumps(message).replace("MARK", marker))
     script = tmp_path / "one_reply.py"
-    script.write_text(f"FILTERS = {filters!r}\n" + textwrap.dedent('''
+    script.write_text(f"FILTERS, MESSAGE = {filters!r}, {reply!r}\n" + textwrap.dedent('''
         import contextlib, json, sys, threading, warnings
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from textprefbench.errors import RunStopped
         from textprefbench.llm import settings
         from textprefbench.llm.api import ChatAPIBackend
         from textprefbench.llm.backends import Request
@@ -1000,9 +1032,8 @@ def test_real_client_prints_no_reply_in_a_warning(tmp_path, real_litellm, loopba
             def do_POST(self):
                 self.rfile.read(int(self.headers["Content-Length"]))
                 data = json.dumps({"id": "x", "object": "chat.completion", "created": 1, "model": "m", "choices": [
-                    {"index": 0, "message": {"role": "assistant", "content": "Q7R2 " + "x" * 400 + " [[6]]"},
-                     "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 2,
-                                                          "total_tokens": 5}}).encode()
+                    {"index": 0, "message": {"role": "assistant", **MESSAGE}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
@@ -1020,19 +1051,25 @@ def test_real_client_prints_no_reply_in_a_warning(tmp_path, real_litellm, loopba
             for _ in range(executor._max_workers):
                 executor.submit(gate.wait)  # LiteLLM's logging of the call waits behind these
             backend.submit([Request(("u", "i"), [{"role": "user", "content": "hi"}], 1)])
-            replies = backend.poll()
+            try:
+                replies = backend.poll()
+                print(len(replies), replies[0].text.startswith("Q7R2"))
+            except RunStopped as stop:
+                print("stopped:", stop)
             backend.close()
         if FILTERS == "reset":
             warnings.resetwarnings()
         gate.set()
         executor.shutdown(wait=True)  # LiteLLM's logging of the call is done
-        print(len(replies), replies[0].text.startswith("Q7R2"))
     '''))
     env = {key: value for key, value in os.environ.items() if key != "PYTHONWARNINGS"}
     env.update(LITELLM_LOCAL_MODEL_COST_MAP="True", PYTHONPATH=os.pathsep.join(sys.path))
     done = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True, timeout=120)
-    assert done.returncode == 0 and done.stdout.split() == ["1", "True"], done.stderr[-2000:]
-    assert "Q7R2" not in done.stderr and "Pydantic serializer warnings" not in done.stderr
+    assert done.returncode == 0, done.stderr[-2000:].replace("Q7R2", "<reply>")
+    assert done.stdout.startswith("stopped:" if refused else "1 True"), done.stdout.replace("Q7R2", "<reply>")
+    assert refused is None or refused in done.stdout
+    for output in (done.stdout, done.stderr):
+        assert "Q7R2" not in output and "Pydantic serializer warnings" not in output
 
 
 def test_run_stopped_with_calls_out_exits_at_once(tmp_path, real_litellm, loopback_only):
