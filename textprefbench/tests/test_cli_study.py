@@ -455,7 +455,8 @@ def test_tune_refusals(root, tmp_path, capsys, small_grids):
 def test_collect_stops_on_a_folder_it_cannot_read(root, tmp_path, capsys, mode, hide):
     """A selection or a --runs folder that cannot be read stops the collection (exit 74) before --save is
     written: a study without its rows would look complete, and a run not started. So does `evaluate` of the run,
-    also of one found by its shard folders only (no run-<split>.json), which is no folder of predictions."""
+    also of one found by its shard folders only (no run-<split>.json), which is no folder of predictions, also with
+    a CSV file not named after a dataset at its top."""
     from textprefbench import cli
 
     study, path = tmp_path / "study", tmp_path / "study.json"
@@ -467,6 +468,7 @@ def test_collect_stops_on_a_folder_it_cannot_read(root, tmp_path, capsys, mode, 
                      "--dataset", "amazon_x"]) == 0
     if run.name == "shards":
         (run / "run-test.json").unlink()
+        (run / "notes.csv").write_text("a,b\n")
     hidden = tmp_path / hide
     hidden.chmod(mode)
     try:

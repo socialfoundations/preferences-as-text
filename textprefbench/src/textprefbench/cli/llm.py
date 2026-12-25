@@ -351,9 +351,10 @@ def evaluate(args: argparse.Namespace) -> int | None:
     for flag, value in (("--save", args.save), ("--per-user", args.per_user), ("--export", args.export)):
         if value is not None:
             data.outside(bench, value, flag)
-    # A folder without run-<split>.json: one of predictions if it holds such files, else a run if a split folder of
-    # one of its datasets holds shards; one that cannot be read is an OSError, not predictions
-    predictions = fileio.is_dir(path) and any(file.name.endswith(PREDICTION_SUFFIXES) for file in fileio.entries(path))
+    # A folder without run-<split>.json: one of predictions if it holds such files (`_prediction_files`), else a run
+    # if a split folder of one of its datasets holds shards; one that cannot be read is an OSError, not predictions
+    named = {f"{dataset}{suffix}" for dataset in bench.datasets for suffix in PREDICTION_SUFFIXES}
+    predictions = fileio.is_dir(path) and any(file.name in named and file.is_file() for file in fileio.entries(path))
     if run or (fileio.is_dir(path) and not predictions and store.part_folders(path, datasets=bench.datasets)):
         return _evaluate_run(args, bench)
     if args.export is not None:
