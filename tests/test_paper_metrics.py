@@ -9,6 +9,8 @@ import pytest
 from sklearn.metrics import roc_auc_score
 from textprefbench.metrics import paper_argsort
 
+import multi_llm_metrics
+import multi_llm_winrate_figures as winrate_figures
 from _fakes import write_selection
 from llms_for_md.figures.metrics import expected_calibration_error, get_metric_fn
 from llms_for_md.metrics import compute_metrics
@@ -145,6 +147,16 @@ def test_pooled_metrics_precision_at_k_is_the_ascending_tail():
     assert res == pytest.approx({"accuracy": 0.5, "auc": 0.5, "avg_confidence": 0.5,
                                  "cross_entropy": -(np.log(0.6) + np.log(0.4)) / 2})
     assert np.isnan(compute_metrics(np.array([[0, 1]]), np.array([[0.5, 0.5]]))["auc"])
+    y_true = np.array([[0, 1], [0, 1], [0, 1]], dtype=np.float32)   # one class: NaN AUC, precision_at_2 still
+    y_pred = np.array([[0.9, 0.1], [0.2, 0.8], [0.1, 0.9]], dtype=np.float32)
+    res = compute_metrics(y_true, y_pred, precision_at_k=2)
+    assert np.isnan(res["auc"]) and res["accuracy"] == pytest.approx(2 / 3)
+    assert res["precision_at_2"] == np.mean(y_true[np.argsort(y_pred[:, -1])[-2:], -1])
+    certain = np.eye(2, dtype=np.float32)   # probabilities 0 and 1 are clipped to 1e-15 for the cross-entropy
+    res = compute_metrics(certain, certain)
+    clipped = np.clip(certain, 1e-15, 1 - 1e-15)
+    assert res["cross_entropy"] == pytest.approx(-np.mean(np.sum(certain * np.log(clipped), axis=1)))
+    assert res["avg_confidence"] == pytest.approx(1.0)
 
 
 def test_degenerate_users():
@@ -208,11 +220,8 @@ def test_per_user_comparisons_refuse_other_candidates(tmp_path):
 
 
 def test_multi_llm_metrics_take_cf_from_the_tree_of_the_figures():
-    import multi_llm_metrics
-    import multi_llm_winrate_figures as figures
-
-    assert multi_llm_metrics.cf_tree_of("amazon_Movies_TV_gpt-6-luna") == figures.SOL_TREE
-    assert multi_llm_metrics.cf_tree_of(figures.PAPER_TREE) == figures.PAPER_TREE
+    assert multi_llm_metrics.cf_tree_of("amazon_Movies_TV_gpt-6-luna") == winrate_figures.SOL_TREE
+    assert multi_llm_metrics.cf_tree_of(winrate_figures.PAPER_TREE) == winrate_figures.PAPER_TREE
 
 
 def _selected_tree(root, runs):
@@ -229,16 +238,14 @@ def _selected_tree(root, runs):
 def test_multi_llm_metrics_refuse_runs_on_other_candidates(tmp_path, monkeypatch, reverse):
     """Every component, the model's own and the shared CF and popularity runs, is checked against the others, in any
     order of the components, also on a user the first component does not have."""
-    import multi_llm_metrics as metrics
-
     if reverse:
-        monkeypatch.setattr(metrics, "COMPONENTS", metrics.COMPONENTS[::-1])
+        monkeypatch.setattr(multi_llm_metrics, "COMPONENTS", multi_llm_metrics.COMPONENTS[::-1])
     rows = [(u, f"i{u}{k}", int(k < 2)) for u in ("a", "b") for k in range(6)]
     other = rows[:5] + [("a", "i-new", 0)] + rows[6:]
     text, mlp, cf = "LLM (x)", "Supervised Tabular (interaction_mlp)", ["Collaborative Filtering", "Popularity"]
     own = _selected_tree(tmp_path / "own", {text: rows, mlp: rows})
     same = _selected_tree(tmp_path / "same", dict.fromkeys(cf, rows))
-    runs = metrics.selected_runs("m", own, same, "test", "sel", "sel")
+    runs = multi_llm_metrics.selected_runs("m", own, same, "test", "sel", "sel")
     assert [shared for *_, shared in runs].count(True) == 3
     other_cf = _selected_tree(tmp_path / "other", dict.fromkeys(cf, other))
     other_mlp = _selected_tree(tmp_path / "own-other", {text: rows, mlp: other})
@@ -246,7 +253,7 @@ def test_multi_llm_metrics_refuse_runs_on_other_candidates(tmp_path, monkeypatch
     other_b = _selected_tree(tmp_path / "other-b", dict.fromkeys(cf, rows[:11] + [("b", "i-new", 0)]))
     for mine, theirs in ((own, other_cf), (other_mlp, same), (text_of_a, other_b)):
         with pytest.raises(ValueError, match="1 of 2 common users have other candidates"):
-            metrics.selected_runs("m", mine, theirs, "test", "sel", "sel")
+            multi_llm_metrics.selected_runs("m", mine, theirs, "test", "sel", "sel")
 
 
 def test_text_model_scores_in_float32_and_float64():
