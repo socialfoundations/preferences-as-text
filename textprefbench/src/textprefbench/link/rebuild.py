@@ -8,13 +8,12 @@ stderr; no review text, profile text or source id is printed.
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from textprefbench import datasets, identity
 from textprefbench._version import __version__
-from textprefbench.errors import Incomplete, InputError, IntegrityError, require
+from textprefbench.errors import Incomplete, InputError, IntegrityError, require, say
 from textprefbench.link import items as item_tables
 from textprefbench.link import keys, pools, profiles
 from textprefbench.link import reviews as review_tables
@@ -38,7 +37,7 @@ def items(bench: Benchmark, dataset: str, raw: Path, out: Path, *, strict: bool 
     """item_metadata and item_text (original item text with up to five community reviews)."""
     reference = _start(bench, dataset, raw, out, "items", None, strict=strict)
     _items(bench, dataset, raw, out, reference, strict)
-    _say(f"Verified the catalogue and community reviews for {dataset}.")
+    say(f"Verified the catalogue and community reviews for {dataset}.")
 
 
 def reviews(bench: Benchmark, dataset: str, raw: Path, out: Path, *, split: str | None = None,
@@ -63,7 +62,7 @@ def reviews(bench: Benchmark, dataset: str, raw: Path, out: Path, *, split: str 
     if not written and (existing or _reviews_digest(path)[1]) != digest:
         raise IntegrityError(f"{path} holds other reviews: delete it, or choose a new --out")
     tables.record(out, reference)
-    _say(f"{table.num_rows:,} reviews in {path}")
+    say(f"{table.num_rows:,} reviews in {path}")
     return path
 
 
@@ -81,7 +80,7 @@ def profiler_inputs(bench: Benchmark, dataset: str, raw: Path, out: Path, *, spl
     else:
         metadata = _items(bench, dataset, raw, out, reference, strict)[0]
     _profiles(bench, dataset, raw, out, reference, strict, metadata, split)
-    _say(f"Verified the profiler inputs for {dataset} ({split or 'train and test'}).")
+    say(f"Verified the profiler inputs for {dataset} ({split or 'train and test'}).")
 
 
 def rebuild(bench: Benchmark, dataset: str, raw: Path, out: Path, *, strict: bool = False) -> None:
@@ -91,16 +90,16 @@ def rebuild(bench: Benchmark, dataset: str, raw: Path, out: Path, *, strict: boo
     metadata, source_ids = _items(bench, dataset, raw, out, reference, strict)
     _save(out, dataset, "item_tags", "items", datasets.read_parquet(_public(bench, dataset, "item_tags", "items")),
           reference, strict)
-    _say(f"{dataset}: profiles and candidates")
+    say(f"{dataset}: profiles and candidates")
     users = _profiles(bench, dataset, raw, out, reference, strict, metadata, None)
     del metadata
     for split in datasets.SPLITS:
         _v2_profiles_and_candidates(bench, dataset, out, reference, strict, split, users[split])
-    _say(f"{dataset}: interactions")
+    say(f"{dataset}: interactions")
     _pool(bench, dataset, raw, out, reference, strict, source_ids)
     counts = verify(bench, out, dataset, strict=strict)
-    _say(f"Verified {counts['tables']} tables of {dataset} ({counts['rows']:,} rows) by content digest"
-         f"{' and SHA-256' if strict else ''}.")
+    say(f"Verified {counts['tables']} tables of {dataset} ({counts['rows']:,} rows) by content digest"
+        f"{' and SHA-256' if strict else ''}.")
 
 
 def outputs(task: str, split: str | None = None) -> tuple[tuple[str, str], ...]:
@@ -212,7 +211,7 @@ def _start(bench: Benchmark, dataset: str, raw: Path, out: Path, task: str, spli
     tables.open_out(bench, out, reference, raw=raw)
     global _said_private
     if not _said_private:
-        _say(PRIVATE)
+        say(PRIVATE)
         _said_private = True
     return reference
 
@@ -220,7 +219,7 @@ def _start(bench: Benchmark, dataset: str, raw: Path, out: Path, task: str, spli
 def _items(bench: Benchmark, dataset: str, raw: Path, out: Path, reference: tables.Reference, strict: bool
            ) -> tuple[pa.Table, pa.Table]:
     """Writes item_metadata and item_text; returns (item_metadata, item_source_ids)."""
-    _say(f"{dataset}: items and reviews")
+    say(f"{dataset}: items and reviews")
     metadata, text, source_ids = item_tables.restore(bench, dataset, raw)
     _save(out, dataset, "item_metadata", "items", metadata, reference, strict)
     _save(out, dataset, "item_text", "items", text, reference, strict)
@@ -315,7 +314,3 @@ def _save(out: Path, dataset: str, table: str, split: str, data: pa.Table, refer
 def _public(bench: Benchmark, dataset: str, table: str, split: str) -> Path:
     """A public table file of the download, checked against MANIFEST.json."""
     return bench.file(datasets.table_path(dataset, table, split))
-
-
-def _say(message: str) -> None:
-    print(message, file=sys.stderr, flush=True)

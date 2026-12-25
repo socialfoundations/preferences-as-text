@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 import re
-import sys
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -21,7 +20,7 @@ import pandas as pd
 
 from textprefbench import datasets, fileio, identity
 from textprefbench._version import __version__
-from textprefbench.errors import InputError, check_int, names, require
+from textprefbench.errors import InputError, check_int, names, require, say
 from textprefbench.text import prompts
 
 if TYPE_CHECKING:
@@ -294,7 +293,7 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
         _check_other_splits(folder, dataset, wanted)
         if todo := [split for split in wanted if not _kept(folder, dataset, split, wanted[split])]:
             started = time.monotonic()
-            _say(f"{dataset}: embedding {len(texts):,} item texts, matching the tags of {', '.join(todo)}")
+            say(f"{dataset}: embedding {len(texts):,} item texts, matching the tags of {', '.join(todo)}")
             tables = _match(dataset, embedder, texts, {split: words[split] for split in todo}, k, batch_size,
                             folder / _WORK)
             for split, frame in tables.items():
@@ -578,14 +577,14 @@ def _kept(folder: Path, dataset: str, split: str, wanted: dict, *, unknown: Sequ
     saved = fileio.read_json(meta)
     if not path.is_file() or not isinstance(saved, dict):
         if (path.is_file() or meta.is_file()) and not quiet:
-            _say(f"{dataset} ({split}): {path} or its .json is incomplete (a job stopped while writing): deriving "
-                 "it again")
+            say(f"{dataset} ({split}): {path} or its .json is incomplete (a job stopped while writing): deriving "
+                "it again")
         return False
     found = {key: value for key, value in saved.items() if key not in (*_PROVENANCE_ONLY, "table")}
     if found == wanted:
         if saved.get("table") != _file_digest(path, split):
             if not quiet:
-                _say(f"{dataset} ({split}): {path} is not the table its .json describes: deriving it again")
+                say(f"{dataset} ({split}): {path} is not the table its .json describes: deriving it again")
             return False
         if not quiet:
             _say_kept(dataset, split, path)
@@ -598,7 +597,7 @@ def _kept(folder: Path, dataset: str, split: str, wanted: dict, *, unknown: Sequ
 
 
 def _say_kept(dataset: str, split: str, path: Path) -> None:
-    _say(f"{dataset} ({split}): item tags already in {path}")
+    say(f"{dataset} ({split}): item tags already in {path}")
 
 
 def _file_digest(path: Path, split: str) -> str | None:
@@ -657,10 +656,6 @@ def _key(base: dict, texts: Sequence[str]) -> str:
 
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
-
-
-def _say(text: str) -> None:
-    print(text, file=sys.stderr, flush=True)
 
 
 def _check_vocabulary(vocabulary: Sequence[str], k: object) -> tuple[list[str], int]:

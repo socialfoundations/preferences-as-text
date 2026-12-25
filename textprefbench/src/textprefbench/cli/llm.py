@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-import functools
+
 import importlib.util
 import json
 import os
@@ -26,11 +26,6 @@ from textprefbench.llm import settings as llm_settings
 if TYPE_CHECKING:
     from textprefbench.data import Benchmark
 
-# backend: (flag, dest) of the options that only it reads
-BACKEND_OPTIONS = {"vllm": (("--gpus", "gpus"), ("--seed", "seed"), ("--trust-remote-code", "trust_remote_code")),
-                   "api": (("--base-url", "base_url"), ("--api-key-env", "api_key_env"), ("--max-rpm", "max_rpm"),
-                           ("--max-tpm", "max_tpm"), ("--workers", "workers"), ("--timeout", "timeout"),
-                           ("--max-requests", "max_requests"), ("--yes", "yes"))}
 EXTRAS = {"vllm": ("vllm", "vllm"), "api": ("llm_api_client", "api")}  # backend: (module it needs, extra)
 PREDICTION_SUFFIXES = (".parquet", ".csv", ".csv.gz")  # files `evaluate` reads as predictions
 STUB_MODEL = "stub"  # the model name of a stub run without --model
@@ -139,11 +134,10 @@ def _check_backend_options(args: argparse.Namespace) -> None:
     """Refuse options of another backend than --backend: those given a value other than their default."""
     from textprefbench.llm.api import check_api_key_env
 
-    defaults = _backend_defaults()
-    for backend, options in BACKEND_OPTIONS.items():
+    for backend, actions in args.backend_options.items():
         if args.backend == backend:
             continue
-        flags = [flag for flag, dest in options if getattr(args, dest) != defaults[dest]]
+        flags = [action.option_strings[0] for action in actions if getattr(args, action.dest) != action.default]
         if flags:
             hint = ("; the API's seed is a request field: --set request.seed=N"
                     if backend == "vllm" and "--seed" in flags and args.backend == "api" else "")
@@ -151,14 +145,6 @@ def _check_backend_options(args: argparse.Namespace) -> None:
                              f"{backend}{hint}")
     if args.backend == "api":
         check_api_key_env(args.base_url, args.api_key_env)
-
-
-@functools.cache
-def _backend_defaults() -> dict:
-    """The default value of every backend option."""
-    parser = argparse.ArgumentParser()
-    _common.add_backend(parser)
-    return vars(parser.parse_args([]))
 
 
 def _execute(args: argparse.Namespace, bench: Benchmark, settings: llm_settings.Settings,

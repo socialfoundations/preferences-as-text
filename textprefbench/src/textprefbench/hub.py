@@ -22,7 +22,17 @@ from pathlib import Path
 from typing import TypeVar
 
 from textprefbench import datasets, fileio
-from textprefbench.errors import NO_SPACE, NOT_WRITABLE, InputError, IntegrityError, RunStopped, unwritable, writing
+from textprefbench.errors import (
+    NOT_WRITABLE,
+    NO_SPACE,
+    InputError,
+    IntegrityError,
+    RunStopped,
+    say,
+    unwritable,
+    warn,
+    writing,
+)
 
 REPO_ID = "acruz/TextPrefBench"
 TESTED_REVISION = "c7834caeed7829b1aca2813b76ed84260c4294b0"  # bumped per release with known_manifests.json
@@ -87,8 +97,7 @@ def _download(revision: str | None, local: Path | None, parts: list[str], patter
                if _selected(rel, patterns) and not (manifest_path.parent / rel).is_file()]
     if missing and not offline:
         size = f"{sum(missing) / 1e6:.0f} MB" if sum(missing) >= 1e6 else f"{sum(missing) / 1e3:.0f} kB"
-        print(f"Downloading TextPrefBench {target[:7]} ({size}) to {local or constants.HF_HUB_CACHE}",
-              file=sys.stderr, flush=True)
+        say(f"Downloading TextPrefBench {target[:7]} ({size}) to {local or constants.HF_HUB_CACHE}")
     root = Path(_hub_call(lambda: snapshot_download(REPO_ID, repo_type="dataset", revision=target,
                                                     allow_patterns=patterns, local_dir=local,
                                                     local_files_only=offline), target, offline))
@@ -309,7 +318,7 @@ def fetch(root: Path, rel: str, revision: str) -> Path | None:
     if resolved_revision(root) is None:
         return None
     snapshot = _snapshot(root)
-    print(f"Downloading {rel} of TextPrefBench {revision[:7]}", file=sys.stderr, flush=True)
+    say(f"Downloading {rel} of TextPrefBench {revision[:7]}")
     return Path(_hub_call(lambda: hf_hub_download(REPO_ID, rel, repo_type="dataset", revision=revision,
                                                   cache_dir=root.parents[2] if snapshot else None,
                                                   local_dir=None if snapshot else root), revision))
@@ -402,9 +411,8 @@ def _manifest_sha256(root: Path) -> str | None:
 def _warn_untested(revision: str) -> None:
     from textprefbench._version import __version__
 
-    print(f"textprefbench: warning: revision {revision[:7]} is untested with textprefbench {__version__} (tested: "
-          f"{TESTED_REVISION[:7]}); it works if its MANIFEST.json lists the files and columns this version reads",
-          file=sys.stderr, flush=True)
+    warn(f"revision {revision[:7]} is untested with textprefbench {__version__} (tested: {TESTED_REVISION[:7]}); it "
+         "works if its MANIFEST.json lists the files and columns this version reads")
 
 
 def _hub_call(call: Callable[[], T], revision: str, offline: bool = False) -> T:

@@ -8,6 +8,7 @@ import contextlib
 import errno
 import importlib
 import math
+import sys
 from collections.abc import Iterable, Iterator
 from types import ModuleType
 
@@ -30,6 +31,16 @@ class Incomplete(TextPrefBenchError):
 
 class RunStopped(TextPrefBenchError, RuntimeError):
     """The backend, endpoint, network or disk failed; saved work is kept and a rerun resumes (exit 3)."""
+
+
+def say(text: str) -> None:
+    """Print a line of progress or a notice on stderr at once (stdout holds the results)."""
+    print(text, file=sys.stderr, flush=True)
+
+
+def warn(text: str) -> None:
+    """`say` a warning."""
+    say(f"textprefbench: warning: {text}")
 
 
 NO_SPACE = frozenset({errno.ENOSPC, errno.EDQUOT})  # a full disk or quota: a rerun resumes once there is room

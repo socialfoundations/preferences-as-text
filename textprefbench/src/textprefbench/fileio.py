@@ -17,7 +17,6 @@ import os
 import re
 import socket
 import subprocess
-import sys
 import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -25,7 +24,7 @@ from pathlib import Path
 from stat import S_ISDIR, S_ISLNK, S_ISREG
 from typing import TYPE_CHECKING, BinaryIO, TextIO
 
-from textprefbench.errors import InputError, unwritable
+from textprefbench.errors import InputError, say, unwritable, warn
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -419,13 +418,13 @@ def remove_orphans(paths: Iterable[Path], suffix: str, what: str) -> None:
         if host == host_tag() and int(pid) > 0 and process_gone(int(pid)):
             try:
                 path.unlink(missing_ok=True)
-                print(f"Removed {path}, left by {what} that no longer runs", file=sys.stderr, flush=True)
+                say(f"Removed {path}, left by {what} that no longer runs")
             except OSError:
                 pass
         elif host != host_tag() and path not in _named:
             _named.add(path)
-            print(f"textprefbench: warning: {path} is left by {what} of another host, container or an earlier "
-                  "version: delete it if no such process runs", file=sys.stderr, flush=True)
+            warn(f"{path} is left by {what} of another host, container or an earlier version: delete it if no such "
+                 "process runs")
 
 
 def holder_gone(holder: dict) -> bool:
@@ -460,7 +459,7 @@ def lock(path: Path, *, timeout: float, fix: str, busy: Callable[[dict | None], 
             if holder_gone(holder) and take_over(path, holder, me):
                 break
             if waiting is not None:
-                print(f"{waiting}: {busy(holder)}", file=sys.stderr, flush=True)
+                say(f"{waiting}: {busy(holder)}")
                 waiting = None
         if attempt and time.monotonic() > deadline:
             raise InputError(busy(holder))

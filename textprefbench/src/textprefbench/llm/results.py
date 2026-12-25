@@ -6,7 +6,6 @@ counts as UNSCORED (0.5); a pair with attempts left makes its dataset incomplete
 from __future__ import annotations
 
 import re
-import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -15,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from textprefbench import identity
-from textprefbench.errors import Incomplete, InputError, counted
+from textprefbench.errors import Incomplete, InputError, counted, warn
 from textprefbench.fileio import iter_jsonl, write_private
 from textprefbench.llm.settings import HUB_ID
 from textprefbench.llm.store import ANSWERS, REASONING, Attempts, load_runs
@@ -270,8 +269,7 @@ def _sampling_values(effective: str) -> dict:
         elif _NUMBER.fullmatch(value):
             found[name] = float(value)
         elif value != "None":
-            print(f"textprefbench: warning: sampling {name}={value} is not a number: the row leaves it out",
-                  file=sys.stderr, flush=True)
+            warn(f"sampling {name}={value} is not a number: the row leaves it out")
     return found
 
 
@@ -330,8 +328,8 @@ def leaderboard_entry(bench: Benchmark, out: Path, split: str = "test", *, revis
     if commit := _revision(out, sessions, revision):
         settings["revision"] = commit
     elif not api:
-        print(f"textprefbench: warning: {out} records no revision of the model (model_commit): the row has none; "
-              "give the commit of the weights as revision", file=sys.stderr, flush=True)
+        warn(f"{out} records no revision of the model (model_commit): the row has none; give the commit of the "
+             "weights as revision")
     settings |= _optional(bench, runs, first, names, api)
     return {"results": {name: {split: {key: row[key] for key in LEADERBOARD_METRICS}} for name, row in rows.items()},
             "settings": dict(sorted(settings.items()))}

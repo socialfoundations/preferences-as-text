@@ -14,7 +14,6 @@ import json
 import os
 import re
 import socket
-import sys
 import threading
 import time
 from collections import Counter
@@ -25,7 +24,7 @@ from typing import TYPE_CHECKING
 from textprefbench import fileio
 from textprefbench import identity as inputs_identity
 from textprefbench.datasets import SPLITS
-from textprefbench.errors import InputError, counted
+from textprefbench.errors import InputError, counted, warn
 from textprefbench.fileio import (
     append_private,
     check_private,
@@ -282,8 +281,7 @@ class ShardLock:
                 raise InputError(f"{self._shard()} is written by {held.get('host', '?')} pid {held.get('pid', '?')} "
                                  f"since {held.get('started', '?')}; if that job is gone, rerun with --steal-lock")
             reason = "--steal-lock" if self.steal else "that process is gone"
-            print(f"textprefbench: warning: taking over {self._shard()} from {held.get('host', '?')} pid "
-                  f"{held.get('pid', '?')} ({reason})", file=sys.stderr, flush=True)
+            warn(f"taking over {self._shard()} from {held.get('host', '?')} pid {held.get('pid', '?')} ({reason})")
             if self.steal:
                 write_json_atomic(self.path, mine)
                 for marker in self.folder.glob(f"{LOCK}.taken-*"):  # left by jobs killed while taking over

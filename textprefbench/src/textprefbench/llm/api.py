@@ -35,7 +35,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlsplit
 
-from textprefbench.errors import InputError, RunStopped, check_int, check_number, counted, require
+from textprefbench.errors import InputError, RunStopped, check_int, check_number, counted, require, warn
 from textprefbench.llm import redaction
 from textprefbench.llm.backends import Chat, Reply, Request, estimate_tokens
 from textprefbench.llm.settings import checked
@@ -591,9 +591,8 @@ class ChatAPIBackend:
         if idle:
             self._close_http()
         if dropped:
-            print(f"textprefbench: warning: {counted(dropped, 'request')} in flight or answered "
-                  f"{'was' if dropped == 1 else 'were'} dropped unsaved (the endpoint may charge for "
-                  f"{'it' if dropped == 1 else 'them'})", file=sys.stderr, flush=True)
+            warn(f"{counted(dropped, 'request')} in flight or answered {'was' if dropped == 1 else 'were'} dropped "
+                 f"unsaved (the endpoint may charge for {'it' if dropped == 1 else 'them'})")
 
     def _close_http(self) -> None:
         """Close the backend's HTTP client (and its connections); called once no call is out on it."""
@@ -833,8 +832,7 @@ class ChatAPIBackend:
         """Send a failed request again after RETRY_DELAY_S (the caller holds the lock); the warning is left out once
         --max-requests is used up, as the run then stops instead."""
         if self.max_requests is None or self._sent + self._in_flight < self.max_requests:
-            print(f"textprefbench: warning: a request failed ({error}); sending it again in {RETRY_DELAY_S:g} s",
-                  file=sys.stderr, flush=True)
+            warn(f"a request failed ({error}); sending it again in {RETRY_DELAY_S:g} s")
         heapq.heappush(self._delayed, (time.monotonic() + RETRY_DELAY_S, next(self._order), request))
 
     def _release(self, retry: bool | None) -> None:

@@ -21,7 +21,6 @@ import http.client
 import json
 import os
 import re
-import sys
 import urllib.error
 import urllib.request
 import zlib
@@ -33,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from textprefbench import datasets, fileio
-from textprefbench.errors import InputError, IntegrityError, RunStopped, writing
+from textprefbench.errors import InputError, IntegrityError, RunStopped, say, writing
 
 if TYPE_CHECKING:
     import numpy as np
@@ -285,7 +284,7 @@ def _check(raw: Path, f: SourceFile, path: Path, key: str, *, recheck: bool = Tr
         raise IntegrityError(f"{path} differs from sources.json (SHA-256): replace it (delete it and rerun with "
                              "--download)")
     if store and first:
-        print(f"SHA-256 OK  {path}", file=sys.stderr, flush=True)
+        say(f"SHA-256 OK  {path}")
     return sha256
 
 
@@ -309,7 +308,7 @@ def _extract(raw: Path, f: SourceFile, archive: Path, dest: Path, key: str) -> N
     unless another process did first; nothing is left on failure. It stops once the output exceeds the size in
     sources.json: a wrong archive never fills the disk."""
     _remove_orphans(dest)
-    print(f"Extracting {archive}", file=sys.stderr, flush=True)
+    say(f"Extracting {archive}")
     temporary = fileio.own_temporary(dest, EXTRACTING)
     digest = hashlib.sha256()
     ours = False
@@ -353,7 +352,7 @@ def _tidy(dest: Path, archive: Path) -> None:
             try:
                 with _claim(part):
                     part.unlink(missing_ok=True)
-                print(f"Removed {part}, left by an interrupted download", file=sys.stderr, flush=True)
+                say(f"Removed {part}, left by an interrupted download")
             except (InputError, RunStopped, OSError):  # still being written, or no lock can be written: keep it
                 pass
     _remove_orphans(dest)
@@ -441,12 +440,12 @@ def _transfer(url: str, part: Path, length: int, other_size: str = "retry later"
         start = os.fstat(descriptor).st_size
         os.close(descriptor)
     if start > length:
-        print(f"Removed {part}, larger than the file it downloads", file=sys.stderr, flush=True)
+        say(f"Removed {part}, larger than the file it downloads")
         part.unlink()
         start = 0
     while start < length:
         saved = f"{start:,} of {length:,} bytes saved" if start else f"{length:,} bytes"
-        print(f"Downloading {url} ({saved})", file=sys.stderr, flush=True)
+        say(f"Downloading {url} ({saved})")
         start = _fetch(url, part, start, length, other_size, unavailable)
         received = part.stat().st_size
         if not start < received <= length:

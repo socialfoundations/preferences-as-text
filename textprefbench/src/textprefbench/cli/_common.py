@@ -134,7 +134,8 @@ def add_settings(group: argparse._ArgumentGroup) -> None:
 
 
 def add_backend(parser: argparse.ArgumentParser) -> argparse._ArgumentGroup:
-    """The backend and its options (vllm, api, stub)."""
+    """The backend and its options (vllm, api, stub). The default `backend_options`: {backend: the Actions of the
+    options that only it reads}."""
     group = parser.add_argument_group("backend")
     add_settings(group)
     group.add_argument("--attempts", type=positive, default=5, metavar="N",
@@ -143,23 +144,28 @@ def add_backend(parser: argparse.ArgumentParser) -> argparse._ArgumentGroup:
                        help="work only on every n-th user, from the i-th (default: 0/1)")
     group.add_argument("--steal-lock", action="store_true",
                        help="take over a shard whose lock names a job that is gone")
-    vllm = parser.add_argument_group("vllm backend")
-    vllm.add_argument("--gpus", type=positive, metavar="N", help="GPUs to split the model over (default: all visible)")
-    vllm.add_argument("--seed", type=int, default=0, metavar="N", help="seed of the vLLM engine (default: 0)")
-    vllm.add_argument("--trust-remote-code", action="store_true",
-                      help="let the model's repository run its own Python code on this machine")
-    api = parser.add_argument_group("api backend")
-    api.add_argument("--base-url", metavar="URL", help="OpenAI-compatible endpoint (https, or http on localhost)")
-    api.add_argument("--api-key-env", default=API_KEY_ENV, metavar="NAME",
-                     help=f"environment variable holding the API key (default: {API_KEY_ENV})")
-    api.add_argument("--max-rpm", type=positive, default=500, metavar="N", help="requests per minute (default: 500)")
-    api.add_argument("--max-tpm", type=positive, default=2_000_000, metavar="N",
-                     help="tokens per minute (default: 2,000,000)")
-    api.add_argument("--workers", type=positive, default=16, metavar="N",
-                     help="requests in flight at once (default: 16)")
-    api.add_argument("--timeout", type=positive, default=600, metavar="S",
-                     help="seconds before one request counts as failed (default: 600)")
-    api.add_argument("--max-requests", type=positive, metavar="N", help="stop after this many requests")
-    api.add_argument("--yes", action="store_true",
-                     help="send API requests without asking (needed when stdin is not a terminal)")
+    vllm, api = parser.add_argument_group("vllm backend"), parser.add_argument_group("api backend")
+    only = {  # the options that only one backend reads
+        "vllm": [vllm.add_argument("--gpus", type=positive, metavar="N",
+                                   help="GPUs to split the model over (default: all visible)"),
+                 vllm.add_argument("--seed", type=int, default=0, metavar="N",
+                                   help="seed of the vLLM engine (default: 0)"),
+                 vllm.add_argument("--trust-remote-code", action="store_true",
+                                   help="let the model's repository run its own Python code on this machine")],
+        "api": [api.add_argument("--base-url", metavar="URL",
+                                 help="OpenAI-compatible endpoint (https, or http on localhost)"),
+                api.add_argument("--api-key-env", default=API_KEY_ENV, metavar="NAME",
+                                 help=f"environment variable holding the API key (default: {API_KEY_ENV})"),
+                api.add_argument("--max-rpm", type=positive, default=500, metavar="N",
+                                 help="requests per minute (default: 500)"),
+                api.add_argument("--max-tpm", type=positive, default=2_000_000, metavar="N",
+                                 help="tokens per minute (default: 2,000,000)"),
+                api.add_argument("--workers", type=positive, default=16, metavar="N",
+                                 help="requests in flight at once (default: 16)"),
+                api.add_argument("--timeout", type=positive, default=600, metavar="S",
+                                 help="seconds before one request counts as failed (default: 600)"),
+                api.add_argument("--max-requests", type=positive, metavar="N", help="stop after this many requests"),
+                api.add_argument("--yes", action="store_true",
+                                 help="send API requests without asking (needed when stdin is not a terminal)")]}
+    parser.set_defaults(backend_options=only)
     return group

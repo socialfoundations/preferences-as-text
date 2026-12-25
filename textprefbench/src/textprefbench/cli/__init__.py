@@ -50,29 +50,19 @@ def build_parser(command: str | None = None) -> argparse.ArgumentParser:
     """The parser of all commands; only `command`'s module is imported to add its arguments."""
     from textprefbench.hub import TESTED_REVISION
 
+    # The raw formatter does not wrap the --version line, which would split the revision from its label.
     parser = argparse.ArgumentParser(prog="textprefbench", description="TextPrefBench: score and evaluate models of "
-                                     "user preferences on the benchmark.")
-    parser.add_argument("--version", action=_Version, help="show the version and the tested benchmark revision, then "
-                        "exit", version=f"textprefbench {__version__} (tested benchmark revision {TESTED_REVISION})")
+                                     "user preferences on the benchmark.",
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--version", action="version", help="show the version and the tested benchmark revision, "
+                        "then exit",
+                        version=f"textprefbench {__version__} (tested benchmark revision {TESTED_REVISION})")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     for name, (module, help_text) in COMMANDS.items():
         subparser = commands.add_parser(name, help=help_text, description=help_text[0].upper() + help_text[1:] + ".")
         if name == command:
             importlib.import_module(f"textprefbench.cli.{module}").configure(name, subparser)
     return parser
-
-
-class _Version(argparse.Action):
-    """argparse's version action, without the line wrapping that splits the revision from its label."""
-
-    def __init__(self, option_strings, version: str, dest=argparse.SUPPRESS, default=argparse.SUPPRESS,
-                 help=None):
-        super().__init__(option_strings, dest=dest, default=default, nargs=0, help=help)
-        self.version = version
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        print(self.version)
-        parser.exit()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
