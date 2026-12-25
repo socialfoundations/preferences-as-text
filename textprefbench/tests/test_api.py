@@ -239,11 +239,13 @@ def test_settings_are_checked_and_copied_where_the_backend_sends_them(monkeypatc
     assert record.clients[0].requests[0].keys() == {"model", "messages", "temperature"}
 
 
-@pytest.mark.parametrize("model, changes", [
-    ("azure/deployment", {"AZURE_API_BASE": "https://other-resource.example.org"}),
-    ("azure/deployment", {"AZURE_API_VERSION": "2025-04-01-preview"}),
-    (MODEL, {"base_url": "http://LOCALHOST:8000/other/"})])
-def test_a_run_resumes_only_on_its_endpoint(monkeypatch, bench, tmp_path, model, changes):
+@pytest.mark.parametrize("model, spellings, changes", [
+    ("azure/deployment", [None], {"AZURE_API_BASE": "https://other-resource.example.org"}),
+    ("azure/deployment", [None], {"AZURE_API_VERSION": "2025-04-01-preview"}),
+    (MODEL, [URL, "HTTP://LOCALHOST:8000/v1/"], {"base_url": "http://localhost:8000/other/"}),
+    (MODEL, ["https://api.example.org/v1", "https://API.example.org:443/v1/"],
+     {"base_url": "https://api.example.org:8443/v1"})])
+def test_a_run_resumes_only_on_its_endpoint(monkeypatch, bench, tmp_path, model, spellings, changes):
     """An Azure deployment name belongs to its resource, and the model behind an API root to that root: a run resumes
     only on the same API root and version (in any spelling of the same URL), and another one is refused before a
     request."""
@@ -256,18 +258,18 @@ def test_a_run_resumes_only_on_its_endpoint(monkeypatch, bench, tmp_path, model,
     def run(base_url, **kw):
         options = settings.load(model, "api")
         return run_task(bench, tmp_path, DS, "test", task, lambda: ChatAPIBackend(
-            model, options, base_url=base_url if model == MODEL else None, workers=1, **kw), backend="api",
-            model=model, options=options, max_users=2)
+            model, options, base_url=base_url, workers=1, **kw), backend="api", model=model, options=options,
+            max_users=2)
 
-    for base_url in [URL, "http://localhost:8000/v1/"][:2 if model == MODEL else 1]:  # the same root, spelled otherwise
+    for base_url in spellings:  # the same root, spelled otherwise
         with pytest.raises(RunStopped, match="--max-requests reached"):
             run(base_url, max_requests=1)
     for name, value in changes.items():
         if name.isupper():
             monkeypatch.setenv(name, value)
     sent = sum(len(client.requests) for client in record.clients)
-    with pytest.raises(InputError, match="holds a run with a different (endpoint, )?api_"):
-        run(changes.get("base_url", URL))
+    with pytest.raises(InputError, match="holds a run with a different api_(base|version) "):
+        run(changes.get("base_url"))
     assert sum(len(client.requests) for client in record.clients) == sent
 
 

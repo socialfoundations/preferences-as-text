@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 HARDWARE = {"max_num_seqs", "max_num_batched_tokens", "gpu_memory_utilization", "kv_cache_memory_bytes",
             "cpu_offload_gb", "pipeline_parallel_size"}
 # Known once the backend has started: a planned session lacks them, and matches any value.
-LOADED = {"effective sampling", "model_commit", "endpoint", "api_base", "api_version"}
+LOADED = {"effective sampling", "model_commit", "api_base", "api_version"}
 UNRECORDED = "(not recorded)"  # the API root of a saved API session that lacks it, which no started session matches
 PER_DATASET = {"inputs", "inputs_sha256", "benchmark_manifest_sha256", "benchmark_revision"}  # compared as inputs
 LEGACY_DEFAULTS = {"scoring": 1, "task": "score", "backend": "vllm", "profiles": "benchmark"}  # keys runs may lack
@@ -201,7 +201,7 @@ def identity(run: dict, session: dict) -> dict:
     engine.revision only selects the weights, whose commit is model_commit: a session pinned to the commit the
     earlier sessions loaded is the same run (the way to finish one after the Hub branch moved). A pinned commit
     counts as model_commit before the model is loaded, so another commit is refused without loading it. An API run
-    keeps its endpoint, API root and (Azure) version: a model or deployment name means a model at that root only.
+    keeps its API root and (Azure) version: a model or deployment name means a model at that root only.
     A saved session with an endpoint but no API root (written by an earlier textprefbench) has UNRECORDED as its
     root, so that no started session continues it."""
     engine = session.get("engine") or {}
@@ -211,7 +211,7 @@ def identity(run: dict, session: dict) -> dict:
     return {**LEGACY_DEFAULTS,
             **{key: value for key, value in run.items() if key not in {"dataset", "shard", "sessions"} | PER_DATASET},
             **{f"engine.{key}": value for key, value in engine.items() if key not in HARDWARE | {"revision"}},
-            **{key: session.get(key) for key in ("model_path", "seed", "endpoint", "api_base", "api_version")},
+            **{key: session.get(key) for key in ("model_path", "seed", "api_base", "api_version")},
             **({"api_base": UNRECORDED} if "endpoint" in session and "api_base" not in session else {}),
             "model_commit": commit, "effective sampling": session.get("sampling")}
 
