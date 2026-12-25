@@ -410,10 +410,11 @@ def _read_manifest(path: Path) -> dict:
     except (FileNotFoundError, NotADirectoryError):
         return {"files": {}}
     with file:
-        try:
-            manifest = json.loads(file.read().decode("utf-8"))
-        except (OSError, ValueError):
-            manifest = None
+        text = file.read()  # a failed read (EIO) is a system error, as a failed open is
+    try:
+        manifest = json.loads(text.decode("utf-8"))
+    except ValueError:
+        manifest = None
     if (not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict)
             or fileio.outside_paths(manifest["files"])):
         raise InputError(f"{path} is not a benchmark MANIFEST.json: write the dataset to another directory")

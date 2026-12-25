@@ -200,6 +200,31 @@ def test_check_destination_refuses_an_existing_file_of_another_kind(tmp_path):
         datasets.check_destination(root, "amazon_x", [("profiles", "test")])
 
 
+def test_a_manifest_that_cannot_be_read_now_is_a_system_error(tmp_path, monkeypatch):
+    """A failed read of MANIFEST.json (EIO) says nothing of its content: it is passed on, as a failed open is, and
+    the file is not called foreign."""
+    datasets.write_dataset(tmp_path, "amazon_x", {("candidates", "test"): candidates()})
+    open_file = fileio.open_file
+
+    class Failing:
+        def __init__(self, file):
+            self.file = file
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.file.close()
+
+        def read(self):
+            raise OSError(errno.EIO, os.strerror(errno.EIO), "MANIFEST.json")
+
+    monkeypatch.setattr(fileio, "open_file", lambda path, *args: Failing(open_file(path, *args)))
+    with pytest.raises(OSError) as raised:
+        datasets.check_destination(tmp_path, "amazon_x", [("candidates", "test")])
+    assert raised.value.errno == errno.EIO and not isinstance(raised.value, InputError)
+
+
 def test_conversion_errors_name_no_value():
     """Values may be source ids or private text: a column of mixed types is named with its types and the first row
     of another type, never with a value."""
