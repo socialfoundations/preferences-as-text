@@ -414,7 +414,8 @@ def run(model_name: str, bench: Benchmark, dataset: str, split: str, params: Map
         import difflib
 
         close = difflib.get_close_matches(str(model_name), MODELS, n=1)
-        hint = f"did you mean {close[0]}?" if close else f"use one of {', '.join(MODELS)} or a provider/model name"
+        hint = f"did you mean {close[0]}?" if close else (f"use one of {', '.join(MODELS)} or an API LLM: "
+                                                          "openai/<model>, azure/<deployment> or bifrost/<model>")
         raise InputError(f"unknown model {model_name!r}: {hint}")
     candidates = eval_candidates(bench, dataset, split, n_eval_users=n_eval_users, seed=eval_seed)
     if is_llm(model_name):
