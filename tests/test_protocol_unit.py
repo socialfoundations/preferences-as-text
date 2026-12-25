@@ -65,7 +65,7 @@ def four_users() -> SourceTables:
 
 @pytest.mark.parametrize("kwargs", [dict(test_frac=1.5), dict(test_frac=0.6, validation_frac=0.6),
                                     dict(min_profile_reviews=-1), dict(seed=1.5), dict(n_test_users=True),
-                                    dict(test_frac=True), dict(validation_frac=False)])
+                                    dict(test_frac=True), dict(validation_frac=False), dict(test_frac=float("nan"))])
 def test_split_config_refuses(kwargs):
     with pytest.raises(InputError):
         protocol.SplitConfig(**kwargs)
@@ -73,7 +73,7 @@ def test_split_config_refuses(kwargs):
 
 @pytest.mark.parametrize("kwargs", [dict(prevalence=0.0), dict(prevalence=1.5), dict(temperature=0.0),
                                     dict(n_positives=-1), dict(n_users=2.0), dict(prevalence=True),
-                                    dict(temperature=True)])
+                                    dict(temperature=True), dict(prevalence=float("nan"))])
 def test_candidate_config_refuses(kwargs):
     with pytest.raises(InputError):
         protocol.CandidateConfig(**kwargs)

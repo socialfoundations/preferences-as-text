@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import logging
 import math
-import numbers
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,7 +27,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from textprefbench import datasets
-from textprefbench.errors import InputError
+from textprefbench.errors import InputError, check_int, check_number, check_seed
 from textprefbench.text import render
 
 from llms_for_md.sources import SourceTables
@@ -57,17 +56,14 @@ class SplitConfig:
 
     def __post_init__(self) -> None:
         for name in ("test_frac", "validation_frac"):
-            value = getattr(self, name)
-            if not (_is_real(value) and 0.0 <= float(value) <= 1.0):
-                raise InputError(f"{name} must be a fraction in [0, 1], not {value!r}")
+            if check_number(getattr(self, name), name, positive=False) > 1:
+                raise InputError(f"{name} must be a fraction in [0, 1], not {getattr(self, name)!r}")
         if self.test_frac + self.validation_frac > 1.0:
             raise InputError("test_frac + validation_frac must be at most 1")
-        for name in ("n_test_users", "n_validation_users", "min_profile_reviews", "min_profile_review_len",
-                     "min_eval_nonreview_ratings", "seed"):
-            value = getattr(self, name)
-            if not (value is None and name.startswith("n_")) and not _is_count(value):
-                raise InputError(f"{name} must be a non-negative integer{' or None' * name.startswith('n_')}, "
-                                 f"not {value!r}")
+        _counts(n_test_users=self.n_test_users, n_validation_users=self.n_validation_users)
+        for name in ("min_profile_reviews", "min_profile_review_len", "min_eval_nonreview_ratings"):
+            check_int(getattr(self, name), name)
+        check_seed(self.seed)
 
 
 @dataclass(frozen=True)
@@ -83,14 +79,10 @@ class CandidateConfig:
     temperature: float = 1.2
 
     def __post_init__(self) -> None:
-        if not (self.n_users is None or _is_count(self.n_users)):
-            raise InputError(f"n_users must be a non-negative integer or None, not {self.n_users!r}")
-        if not (self.n_positives is None or _is_count(self.n_positives)):
-            raise InputError(f"n_positives must be a non-negative integer or None, not {self.n_positives!r}")
-        if not (_is_real(self.prevalence) and 0.0 < self.prevalence <= 1.0):
+        _counts(n_users=self.n_users, n_positives=self.n_positives)
+        if check_number(self.prevalence, "prevalence") > 1:
             raise InputError(f"prevalence must be in (0, 1], not {self.prevalence!r}")
-        if not (_is_real(self.temperature) and self.temperature > 0.0):
-            raise InputError(f"temperature must be positive, not {self.temperature!r}")
+        check_number(self.temperature, "temperature")
 
 
 @dataclass(frozen=True, eq=False)
@@ -113,12 +105,11 @@ class Split:
         return self.test if _which(which) == "test" else self.train
 
 
-def _is_count(value) -> bool:
-    return isinstance(value, numbers.Integral) and not isinstance(value, bool) and int(value) >= 0
-
-
-def _is_real(value) -> bool:
-    return isinstance(value, numbers.Real) and not isinstance(value, bool)
+def _counts(**values) -> None:
+    """Refuse a value that is neither None nor an integer >= 0."""
+    for name, value in values.items():
+        if value is not None:
+            check_int(value, f"{name}, if not None,")
 
 
 def _id_collection(value, name: str, ids: str = "user") -> None:
@@ -398,9 +389,7 @@ def train_cap(source: SourceTables, split: Split, config: SplitConfig, *, n_trai
     validation candidates of the paper's golden test were drawn so, after the cap of 150 interactions)."""
     if n_train_users is not None and n_train_interactions is not None:
         raise InputError("n_train_users and n_train_interactions are mutually exclusive; set at most one of them.")
-    for name, value in (("n_train_users", n_train_users), ("n_train_interactions", n_train_interactions)):
-        if value is not None and not _is_count(value):
-            raise InputError(f"{name} must be a non-negative integer or None, not {value!r}")
+    _counts(n_train_users=n_train_users, n_train_interactions=n_train_interactions)
     if rng is None:
         rng = np.random.RandomState(config.seed)
         replay = split_users(source, config, rng)
@@ -471,10 +460,8 @@ def profile_users(split: Split, which: str, n: int | None, seed: int) -> pd.Inde
     seed and n = its `n_eval_users` (1000, set only for Goodreads mystery_thriller_crime, the one split with more
     users than that). The draw is independent of the candidate draw."""
     users = split.users(which)
-    if n is not None and not _is_count(n):
-        raise InputError(f"n must be a non-negative integer or None, not {n!r}")
-    if not _is_count(seed):
-        raise InputError(f"seed must be a non-negative integer, not {seed!r}")
+    _counts(n=n)
+    check_seed(seed)
     if n is None or n >= len(users):
         return users
     return users[np.random.RandomState(seed).permutation(len(users))[:n]]
@@ -506,8 +493,7 @@ def _check_dataset_arguments(source: SourceTables, dataset: str, n_profile_users
     """Refuse the arguments of `build_dataset` / `dataset_tables` that do not fit (before any split work)."""
     if source.source != datasets.source_of(dataset):
         raise InputError(f"dataset {dataset!r} is not a {source.source} dataset: name it {source.source}_<name>")
-    if n_profile_users is not None and not _is_count(n_profile_users):
-        raise InputError(f"n_profile_users must be a non-negative integer or None, not {n_profile_users!r}")
+    _counts(n_profile_users=n_profile_users)
     for name, value in (("with_profiles", with_profiles), ("drawn_after_cap", drawn_after_cap)):
         if value is not None and not isinstance(value, Mapping):
             raise InputError(f"{name} must map split names (train, test) to values, not {type(value).__name__}")
