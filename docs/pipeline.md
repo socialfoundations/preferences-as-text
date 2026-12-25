@@ -111,13 +111,14 @@ it restarts on another node, add `--steal-lock` to `scripts/run_eval.py` or `scr
 python scripts/run_eval.py --dataset-dir data/datasets/goodreads_history_biography \
     --dataset goodreads_history_biography --split test --model collaborative_filtering_baseline \
     --param factors=100 --param alpha=40.0 --param iterations=100 --n-train-interactions 1000000 \
-    --results-dir results/goodreads_history-and-biography_gpt-5/test/cf
+    --results-dir results/goodreads_history-and-biography_gpt-5/test/cf_1M
 ```
 
 Models: `random_baseline`, `review_count_baseline` (popularity), `collaborative_filtering_baseline`,
 `supervised_tabular_baseline` (the categorical MLP, with `--param train_pairs=<file of step 1.5>`) and API models
 (`azure/gpt-5`, `bifrost/<model>`). The result folder gets `<prefix>_eval_stats.json`, `<prefix>_predictions.csv` and
-a log, as in the paper's results.
+a log, as in the paper's results. Give each configuration its own result folder, as the job launcher does: a
+selection links folders, so the selection, the figures and the pipeline statistics refuse a folder with several runs.
 
 ## Selection
 

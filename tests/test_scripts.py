@@ -490,6 +490,75 @@ def test_a_missing_gateway_variable_is_an_input_error(built, profiled, tmp_path,
     assert capsys.readouterr().err.count(f"'{missing}' environment variable") == 2 and requests == []
 
 
+def test_a_selection_refuses_a_folder_of_several_runs(built, tmp_path, monkeypatch, capsys):
+    """A selection links run folders, not files: one --results-dir reused for the CF fits of both train caps cannot
+    say which fit was selected, so summarize_best_results.py refuses to link it, and the figures and the pipeline
+    statistics refuse such a folder. With a folder per configuration all three read the selected fit."""
+    import extract_pipeline_stats
+    import summarize_best_results
+
+    from llms_for_md.figures import plotting
+
+    stamps = iter(range(10))
+    monkeypatch.setattr(eval_artifacts, "results_file_prefix", lambda model, split: f"2026-01-01_0{next(stamps)}_cf")
+    root = tmp_path / "goodreads_history-and-biography_gpt-5"
+    for split, folder in (("train", "validation"), ("test", "test")):
+        for cap in CAPS:
+            assert run_eval.main(["--dataset-dir", str(built["out"]), "--dataset", DATASET, "--split", split,
+                                  "--model", "collaborative_filtering_baseline", *CF_PARAMS, "--n-train-interactions",
+                                  str(cap), "--results-dir", str(root / folder / "cf"), "--log-level", "WARNING"]) == 0
+
+    def select(cap: int) -> Path:
+        monkeypatch.setattr(sys, "argv", [
+            "summarize_best_results.py", "--results-dir", str(root), "--selection-metric", "user_wise_ndcg_at_10",
+            "--update-symlinks", "--symlinks-dir", f"cap-{cap}",
+            "--config-filter", f"CollaborativeFilteringClassifier:n_train_interactions={cap}"])
+        summarize_best_results.main()
+        return root / "test" / f"cap-{cap}_sel-ndcg-at-10"
+
+    def figure_cap(selected: Path) -> int:
+        """The train cap of the CF fit in the figures' bundle."""
+        bundle = plotting.load_results_bundle(dataset_name=selected, results_base_dir=root, create_images_dir=False,
+                                              selection_metric="user_wise_ndcg_at_10")
+        return bundle.model_results["CollaborativeFilteringClassifier"]["data_details"]["n_train_interactions"]
+
+    def stats_total(selected: Path) -> int:
+        """The CF training interactions of the pipeline statistics."""
+        variant = selected.name.split("_sel-")[0]
+        return extract_pipeline_stats._extract_dataset(root, "user_wise_ndcg_at_10", variant)["cf_train_test"]
+
+    with pytest.raises(SystemExit) as raised:
+        select(60)
+    assert raised.value.code == 1 and "give each configuration its own --results-dir" in capsys.readouterr().err
+    assert not (root / "test" / "cap-60_sel-ndcg-at-10").exists()
+    manual = root / "test" / "manual_sel-ndcg-at-10"
+    manual.mkdir()
+    (manual / "cf").symlink_to(root / "test" / "cf", target_is_directory=True)
+    (manual / "SUMMARY.md").write_text("## Run Directories\n\n| Model | Validation | Test |\n| --- | --- | --- |\n"
+                                       "| Collaborative Filtering | - | `cf` |\n")
+    for reader in (figure_cap, stats_total):
+        with pytest.raises(ValueError, match="give each configuration its own --results-dir"):
+            reader(manual)
+    (manual / "cf").unlink()
+    for folder in (root / "validation" / "cf", root / "test" / "cf"):
+        split_by_cap(folder)
+    for cap in CAPS:
+        details = json.loads(next((root / "test" / f"cf-{cap}").glob("*_eval_stats.json")).read_text())["data_details"]
+        selected = select(cap)
+        assert figure_cap(selected) == cap
+        assert stats_total(selected) == details["n_train_interactions_actual"] + details[
+            "n_profile_interactions_actual"]
+
+
+def split_by_cap(folder: Path) -> None:
+    """Move the files of each CF run in `folder` to a folder of its train cap next to it, cf-<cap>."""
+    for stats in folder.glob("*_eval_stats.json"):
+        cap = json.loads(stats.read_text())["data_details"]["n_train_interactions"]
+        (folder.parent / f"cf-{cap}").mkdir(exist_ok=True)
+        for path in folder.glob(stats.name.removesuffix("eval_stats.json") + "*"):
+            path.rename(folder.parent / f"cf-{cap}" / path.name)
+
+
 @pytest.fixture(scope="module")
 def profiled(tmp_path_factory) -> tuple[Path, str]:
     """A dataset directory whose candidate users all have profiles (the golden test's), and its dataset name."""

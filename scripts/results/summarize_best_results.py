@@ -31,8 +31,10 @@ from tqdm import tqdm
 from llms_for_md.utils import user_wise_metrics
 from llms_for_md.utils.user_wise_metrics import (
     SUPPORTED_METRICS,
+    SeveralRuns,
     find_predictions_csv,
     load_aggregate_metric,
+    run_eval_stats,
     selected_models_dirname,
 )
 
@@ -1561,6 +1563,10 @@ def update_symlinks(rows, results_dir, dry_run=False, verbose=False,
         Summary counts: ``created``, ``removed``, ``unchanged``, ``errors``.
     """
     summary = {"created": 0, "removed": 0, "unchanged": 0, "errors": 0}
+    for row in rows:  # SeveralRuns before any change: a link to such a folder would not name the selected run
+        for result in (row.get("val_result"), row.get("test_result")):
+            if result and (run_dir := _get_run_dir(result)) is not None and run_dir.is_dir():
+                run_eval_stats(run_dir)
 
     for split_name, result_key, stale_key in [
         ("validation", "val_result", "val_stale_db_hash"),
@@ -1849,14 +1855,17 @@ def main():
 
     print(output)
 
-    # Symlink update
     if args.update_symlinks:
-        print(f"\nUpdating {args.symlinks_dir}/ symlinks ...",
-              file=sys.stderr)
-        # Build a human-readable config filter description for SUMMARY.md
-        filters_desc = None
-        if args.config_filters:
-            filters_desc = "; ".join(args.config_filters)
+        _update_symlinks_or_exit(rows, args)
+
+
+def _update_symlinks_or_exit(rows, args):
+    """`update_symlinks` for the command line: its counts on stderr; exit 1, with no link changed, for a selected
+    run folder with several runs (`run_eval_stats`)."""
+    print(f"\nUpdating {args.symlinks_dir}/ symlinks ...", file=sys.stderr)
+    # A human-readable config filter description for SUMMARY.md
+    filters_desc = "; ".join(args.config_filters) if args.config_filters else None
+    try:
         summary = update_symlinks(
             rows, args.results_dir,
             dry_run=args.dry_run,
@@ -1866,12 +1875,15 @@ def main():
             config_filters_desc=filters_desc,
             candidate_set=args.candidate_set,
         )
-        label = "Dry-run summary" if args.dry_run else "Symlink summary"
-        print(f"{label}: {summary['created']} created, "
-              f"{summary['removed']} removed, "
-              f"{summary['unchanged']} unchanged, "
-              f"{summary['errors']} errors",
-              file=sys.stderr)
+    except SeveralRuns as error:
+        print(f"error: {error}; no link was changed", file=sys.stderr)
+        sys.exit(1)
+    label = "Dry-run summary" if args.dry_run else "Symlink summary"
+    print(f"{label}: {summary['created']} created, "
+          f"{summary['removed']} removed, "
+          f"{summary['unchanged']} unchanged, "
+          f"{summary['errors']} errors",
+          file=sys.stderr)
 
 
 if __name__ == "__main__":

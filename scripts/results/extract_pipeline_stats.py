@@ -16,7 +16,8 @@ Numbers collected per dataset:
   ``data_details.n_train_interactions_actual`` (no count when the run did not record it), plus the profile
   interactions it folded in, ``data_details.n_profile_interactions_actual``. Older runs did not record the latter:
   ``splits.test.interactions_profile`` of the step-0 log stands in, marked as an estimate (it also counts the users
-  that step 1.1 filtered out for lack of a profile).
+  that step 1.1 filtered out for lack of a profile). A selected run folder with several runs is refused
+  (``run_eval_stats``).
 * **SupTab (interaction_mlp) train interactions** —
   ``classifier_details.training_stats.n_positive`` from the best SupTab test run.
 * **LLM test cost** — ``api_stats.total_cost`` from the best LLM test run; for runs of the package, which
@@ -41,7 +42,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from llms_for_md.utils.user_wise_metrics import selected_models_dirname
+from llms_for_md.utils.user_wise_metrics import SeveralRuns, run_eval_stats, selected_models_dirname
 
 DATASETS = [
     "goodreads_fantasy-and-paranormal_gpt-5",
@@ -55,15 +56,6 @@ DATASETS = [
 # Parses a markdown Run Directories table row like
 # "| Supervised Tabular (interaction_mlp) | `<val-dir>` | `<test-dir>` |"
 RUN_ROW_RE = re.compile(r"^\|\s*([^|]+?)\s*\|\s*`?([^|`]*)`?\s*\|\s*`?([^|`]*)`?\s*\|\s*$")
-
-
-def _first_json_eval_stats(run_dir: Path) -> Path | None:
-    """Return the first ``*_eval_stats.json`` (not api_request_history) in ``run_dir``."""
-    for p in sorted(run_dir.glob("*_eval_stats.json")):
-        if "api_request_history" in p.name:
-            continue
-        return p
-    return None
 
 
 def _parse_summary_md(summary_path: Path) -> dict[str, str]:
@@ -158,7 +150,7 @@ def _cf_train_total(root: Path, runs: dict[str, str], train: dict, split: dict) 
     (``n_profile_interactions_actual``). A run that did not record the latter takes ``interactions_profile`` of the
     step-0 log, an estimate: it counts the users without a profile that step 1.1 filtered out."""
     key = next((k for k in runs if k.startswith("Collaborative Filtering")), None)
-    stats = None if key is None else _first_json_eval_stats(root / runs[key])
+    stats = None if key is None else run_eval_stats(root / runs[key])
     details = {} if stats is None else _load_json(stats).get("data_details", {})
     capped = details.get("n_train_users") is not None or details.get("n_train_interactions") is not None
     pool = details.get("n_train_interactions_actual") if capped else train.get("interactions_total")
@@ -199,7 +191,7 @@ def _extract_dataset(dataset_root: Path, selection_metric: str = "user_wise_auc"
     suptab_key = next((k for k in test_runs if "interaction_mlp" in k), None)
     if suptab_key:
         rd = test_root / test_runs[suptab_key]
-        ef = _first_json_eval_stats(rd)
+        ef = run_eval_stats(rd)
         if ef is not None:
             data = _load_json(ef)
             ts = data.get("classifier_details", {}).get("training_stats", {})
@@ -213,7 +205,7 @@ def _extract_dataset(dataset_root: Path, selection_metric: str = "user_wise_auc"
     if out.get("test_n_eval_samples") is None:
         for model, rd_name in test_runs.items():
             rd = test_root / rd_name
-            ef = _first_json_eval_stats(rd)
+            ef = run_eval_stats(rd)
             if ef is None:
                 continue
             data = _load_json(ef)
@@ -225,7 +217,7 @@ def _extract_dataset(dataset_root: Path, selection_metric: str = "user_wise_auc"
     # -- val_n_eval_samples from any val eval_stats ------------------------------
     for model, rd_name in val_runs.items():
         rd = val_root / rd_name
-        ef = _first_json_eval_stats(rd)
+        ef = run_eval_stats(rd)
         if ef is None:
             continue
         data = _load_json(ef)
@@ -241,7 +233,7 @@ def _extract_dataset(dataset_root: Path, selection_metric: str = "user_wise_auc"
         llm_test.sort(key=lambda k: next((i for i, p in enumerate(priority) if p in k), 99))
         for key in llm_test:
             rd = test_root / test_runs[key]
-            ef = _first_json_eval_stats(rd)
+            ef = run_eval_stats(rd)
             if ef is None:
                 continue
             data = _load_json(ef)
@@ -259,7 +251,7 @@ def _extract_dataset(dataset_root: Path, selection_metric: str = "user_wise_auc"
         llm_val.sort(key=lambda k: next((i for i, p in enumerate(priority) if p in k), 99))
         for key in llm_val:
             rd = val_root / val_runs[key]
-            ef = _first_json_eval_stats(rd)
+            ef = run_eval_stats(rd)
             if ef is None:
                 continue
             data = _load_json(ef)
@@ -417,7 +409,10 @@ def main() -> None:
         if not d.exists():
             print(f"WARNING: dataset dir not found: {d}", file=sys.stderr)
             continue
-        stats = _extract_dataset(d, args.selection_metric, args.symlinks_dir)
+        try:
+            stats = _extract_dataset(d, args.selection_metric, args.symlinks_dir)
+        except SeveralRuns as error:
+            sys.exit(f"error: {error}")
         results.append(stats)
 
     if args.format == "json":

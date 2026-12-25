@@ -353,6 +353,22 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
         pass  # best-effort cache
 
 
+class SeveralRuns(ValueError):
+    """A selected run folder holds the results of several runs."""
+
+
+def run_eval_stats(run_dir: Path) -> Path | None:
+    """The eval stats of the run in a selected run folder (None if it has none). A selection
+    (`summarize_best_results.py`) links run folders, not files: a folder with several runs' eval stats (one
+    --results-dir reused for several configurations) is a SeveralRuns error, since nothing says which run it
+    selected."""
+    files = sorted(Path(run_dir).glob("*eval_stats.json"))
+    if len(files) > 1:
+        raise SeveralRuns(f"{run_dir} holds the results of {len(files)} runs ({files[0].name}, {files[1].name}, ...) "
+                          "and a selection links folders: give each configuration its own --results-dir")
+    return files[0] if files else None
+
+
 def find_predictions_csv(eval_stats_path: Path) -> Path | None:
     """Locate the predictions CSV that matches *eval_stats_path*.
 

@@ -18,7 +18,7 @@ from matplotlib.lines import Line2D
 
 from llms_for_md.figures.metrics import get_metric_fn
 from llms_for_md.pipeline import site_config
-from llms_for_md.utils.user_wise_metrics import find_predictions_csv
+from llms_for_md.utils.user_wise_metrics import find_predictions_csv, run_eval_stats
 
 # Results and images roots; None = the site defaults (`default_results_root`, `default_imgs_root`), resolved on use,
 # so that an installed copy of the package never defaults into site-packages. `configure_results_layout` sets them.
@@ -1788,6 +1788,9 @@ def load_results_bundle(
     results_base_dir = resolve_results_base_dir(results_base_dir)
     results_root_dir = resolve_results_dir(dataset_name, results_base_dir=results_base_dir)
     results_list = find_and_parse_result_files(results_root_dir)
+    val_results_list = _load_parallel_val_results(results_root_dir)
+    for result in [*results_list, *(val_results_list or [])]:  # SeveralRuns: a selection links run folders
+        run_eval_stats(Path(result["eval_stats_path"]).parent)
 
     # When loading a non-validation bundle (e.g. test/all-selected-models),
     # also load the parallel validation directory's eval_stats so that
@@ -1795,7 +1798,6 @@ def load_results_bundle(
     # *validation* metric is best — instead of the variant whose own
     # in-bundle (test) metric happens to be best, which would bias
     # selection on the evaluation split.
-    val_results_list = _load_parallel_val_results(results_root_dir)
     model_results = build_model_results(
         results_list,
         val_results_list=val_results_list,
