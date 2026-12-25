@@ -351,8 +351,8 @@ def evaluate(args: argparse.Namespace) -> int | None:
     for flag, value in (("--save", args.save), ("--per-user", args.per_user), ("--export", args.export)):
         if value is not None:
             data.outside(bench, value, flag)
-    if run:
-        return _evaluate_run(args, bench)
+    if run or (fileio.is_dir(path) and store.part_folders(path, datasets=bench.datasets)):
+        return _evaluate_run(args, bench)  # a dataset folder that cannot be read is an OSError, not predictions
     if args.export is not None:
         raise InputError("--export writes the scores of a run folder: prediction files hold them already")
     return _evaluate_predictions(args, bench)

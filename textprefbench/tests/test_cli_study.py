@@ -337,18 +337,23 @@ def test_tune_refusals(root, tmp_path, capsys, small_grids):
 # 0o444 lists but cannot be searched (Path.is_dir is False on 3.14), 0o111 is searched but not listed (Path.glob skips)
 @pytest.mark.parametrize("hide, mode", [
     ("study/popularity", 0), ("study/popularity", 0o444), ("study/popularity", 0o111), ("run", 0o111),
-    ("run/amazon_x", 0), ("run/amazon_x", 0o444), ("run/amazon_x/test", 0), ("run/amazon_x/test", 0o111)])
+    ("run/amazon_x", 0), ("run/amazon_x", 0o444), ("run/amazon_x/test", 0), ("run/amazon_x/test", 0o111),
+    ("shards/amazon_x", 0), ("shards/amazon_x/test", 0)])
 def test_collect_stops_on_a_folder_it_cannot_read(root, tmp_path, capsys, mode, hide):
     """A selection or a --runs folder that cannot be read stops the collection (exit 74) before --save is
-    written: a study without its rows would look complete, and a run not started. So does `evaluate` of the run."""
+    written: a study without its rows would look complete, and a run not started. So does `evaluate` of the run,
+    also of one found by its shard folders only (no run-<split>.json), which is no folder of predictions."""
     from textprefbench import cli
 
-    study, run, path = tmp_path / "study", tmp_path / "run", tmp_path / "study.json"
+    study, path = tmp_path / "study", tmp_path / "study.json"
+    run = tmp_path / ("shards" if hide.startswith("shards") else "run")
     for method in ("popularity", "tag_overlap"):
         for step in (["fit", "--all"], ["select"]):
             assert textprefbench(capsys, "tune", *step, "--data", root, "--method", method, "--out", study)[0] == 0
     assert cli.main(["run", "--data", str(root), "--backend", "stub", "--out", str(run), "--max-users", "3",
                      "--dataset", "amazon_x"]) == 0
+    if run.name == "shards":
+        (run / "run-test.json").unlink()
     hidden = tmp_path / hide
     hidden.chmod(mode)
     try:
@@ -358,7 +363,7 @@ def test_collect_stops_on_a_folder_it_cannot_read(root, tmp_path, capsys, mode, 
     finally:
         hidden.chmod(0o700)
     assert code == 74 and f"Permission denied: '{hidden}" in err and not path.exists()
-    if hide.startswith("run"):
+    if not hide.startswith("study"):
         assert evaluated[0] == 74 and f"Permission denied: '{hidden}" in evaluated[2]
 
 
