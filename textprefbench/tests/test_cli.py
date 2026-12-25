@@ -18,12 +18,12 @@ SRC = Path(package.__file__).resolve().parents[1]
 LINK_TASKS = ("sources", "items", "reviews", "profiler-inputs", "rebuild", "verify")
 
 
-def program(*argv, env=None, cwd=None) -> subprocess.CompletedProcess:
+def program(*argv, env=None, cwd=None, timeout=300) -> subprocess.CompletedProcess:
     """`python -m textprefbench argv...` in a fresh process."""
     environment = {**os.environ, "PYTHONPATH": str(SRC), "HF_HUB_OFFLINE": "1", **(env or {})}
     environment.pop("TEXTPREFBENCH_DATA", None)
     return subprocess.run([sys.executable, "-m", "textprefbench", *map(str, argv)], capture_output=True, text=True,
-                          env=environment, cwd=cwd, timeout=300)
+                          env=environment, cwd=cwd, timeout=timeout)
 
 
 @pytest.mark.parametrize("argv", [[name] for name in cli.COMMANDS] + [["link", task] for task in LINK_TASKS])
@@ -53,6 +53,26 @@ def test_stub_run_and_evaluate_in_a_subprocess(tmp_path):
     assert lines[2].startswith("| amazon_x | 3 |") and lines[-1].startswith("| Mean of 2 |")
     nothing = program("evaluate", out, "--data", root, "--split", "train")
     assert nothing.returncode == 1 and f"No train run under {out}" in nothing.stderr
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+@pytest.mark.parametrize("name", ["run.json", "answers.jsonl", "reasoning.jsonl"])
+def test_a_named_pipe_in_a_run_folder_is_refused_without_blocking(tmp_path, capsys, name):
+    """Resuming or evaluating a run refuses a pipe in place of one of its files with exit 2 before opening it, which
+    would wait for a writer forever (bounded by the timeout)."""
+    root = fakes.make_dataset_dir(tmp_path / "bench", datasets=("amazon_x",), baselines=False, linking=False)
+    out = tmp_path / "out"
+    run = ("run", "--data", root, "--backend", "stub", "--out", out, "--max-users", 2)
+    assert textprefbench(capsys, *run)[0] == 0
+    shard = out / "amazon_x" / "test" / "part-0-of-1"
+    answers = (shard / "answers.jsonl").read_text().splitlines(keepends=True)
+    (shard / "answers.jsonl").write_text(answers[0])  # left to resume
+    pipe = shard / name
+    pipe.unlink()
+    os.mkfifo(pipe)
+    for argv in [run] + ([("evaluate", out, "--data", root)] if name != "reasoning.jsonl" else []):
+        done = program(*argv, timeout=60)
+        assert done.returncode == 2 and f"{pipe} is not a file" in done.stderr, done.stderr
 
 
 def test_a_stopped_backend_exits_3(tmp_path, capsys, monkeypatch):

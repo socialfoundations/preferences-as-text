@@ -22,7 +22,7 @@ import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from stat import S_ISDIR, S_ISLNK, S_ISREG
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, BinaryIO, TextIO
 
 from textprefbench.errors import InputError, unwritable
 
@@ -557,11 +557,25 @@ def package_versions(names) -> dict[str, str | None]:
     return found
 
 
+def open_file(path: Path, fix: str = "start again in another run folder") -> BinaryIO:
+    """`path` opened to read bytes, symbolic links followed; FileNotFoundError if it does not exist. InputError,
+    saying `fix`, for a folder, a named pipe, a device or a socket, refused before it is opened: an open may block
+    on a pipe or act on a device."""
+    if not S_ISREG(os.stat(path).st_mode):
+        raise InputError(f"{path} is not a file: remove it, or {fix}")
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)  # never blocks if replaced by a pipe
+    file = open(descriptor, "rb")
+    if not S_ISREG(os.fstat(descriptor).st_mode):
+        file.close()
+        raise InputError(f"{path} is not a file: remove it, or {fix}")
+    return file
+
+
 def iter_jsonl(path: Path) -> Iterator[dict]:
     """Rows of a JSON Lines file one at a time, in constant memory, without an incomplete last line; none if the file
-    does not exist."""
+    does not exist (`open_file`: InputError if it is no file)."""
     try:
-        file = open(path, "rb")
+        file = open_file(path)
     except FileNotFoundError:
         return
     with file:

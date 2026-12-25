@@ -75,7 +75,8 @@ def part_name(shard: str) -> str:
 
 def _read_run(file: Path) -> dict:
     try:
-        run = json.loads(file.read_text(encoding="utf-8"))
+        with fileio.open_file(file) as opened:
+            run = json.loads(opened.read().decode("utf-8"))
     except ValueError as error:
         raise InputError(f"{file} is not valid JSON ({error}): restore it, or start again in another run folder"
                          ) from None
