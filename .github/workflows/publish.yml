@@ -1,8 +1,9 @@
 # Publish textprefbench to PyPI when a tag textprefbench-v<version> is pushed, by trusted publishing (no token).
-# Inert until PyPI is configured: the project needs a trusted publisher for this repository, this workflow file
-# and the environment `pypi` (https://docs.pypi.org/trusted-publishers/). Give that environment a required
-# reviewer in the repository settings, so that no upload starts without a person's approval. The tag must name the
-# package version and a commit on main, and the package's tests must pass on it: a PyPI version cannot be reused.
+# It can publish only once PyPI is configured (until then the upload step fails): the project needs a trusted
+# publisher for this repository, this workflow file and the environment `pypi`
+# (https://docs.pypi.org/trusted-publishers/). Give that environment a required reviewer in the repository settings,
+# so that no upload starts without a person's approval. The tag must name the package version and a commit on main,
+# and the package's tests must pass on it: a PyPI version cannot be reused.
 name: Publish textprefbench
 
 on:
