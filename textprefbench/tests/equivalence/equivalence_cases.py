@@ -64,15 +64,15 @@ def old_python(environ: Mapping[str, str] = os.environ) -> str:
 
 
 def run_old(old_code: Path, script: str, *args: str, cwd: Path, paths: tuple[str, ...] = (),
-            timeout: int = 900) -> Any:
-    """Run `script` (python -c, with `old_python()`) with the old code; the JSON of its last output line. `paths`:
-    folders of the old checkout to add to the path (e.g. "scripts")."""
+            timeout: int = 900, python: str | None = None, outcome: bool = True) -> Any:
+    """Run `script` (python -c, with `python`, default `old_python()`) with the old code; the JSON of its last output
+    line (None without `outcome`). `paths`: folders of the old checkout to add to the path (e.g. "scripts")."""
     env = old_env(Path(old_code), *(Path(old_code) / p for p in paths))
-    done = subprocess.run([old_python(), "-c", script, *args], cwd=cwd, env=env, capture_output=True, text=True,
-                          timeout=timeout)
+    done = subprocess.run([python or old_python(), "-c", script, *args], cwd=cwd, env=env, capture_output=True,
+                          text=True, timeout=timeout)
     if done.returncode != 0:
         raise AssertionError(f"the old code failed:\n{done.stderr[-4000:]}")
-    return json.loads(done.stdout.strip().splitlines()[-1])
+    return json.loads(done.stdout.strip().splitlines()[-1]) if outcome else None
 
 
 # The modules of the new paper layer that the tests of this folder (test_protocol.py included) import.
@@ -408,7 +408,7 @@ def prompt_databases(workdir: Path) -> dict[str, Path]:
         import duckdb
 
         # A file both DuckDBs read (the older one's storage version): the ingest adds to it.
-        oldest = min(_minor_version(duckdb.__version__), _minor_version(old_duckdb_version()))
+        oldest = min(_minor_version(duckdb.__version__), _minor_version(_old_version("duckdb")))
         duckdb.connect(str(dbs["amazon"]),
                        config={"storage_compatibility_version": "v{}.{}.0".format(*oldest)}).close()
         with contextlib.redirect_stdout(io.StringIO()):  # the ingest prints the table schemas
@@ -417,12 +417,12 @@ def prompt_databases(workdir: Path) -> dict[str, Path]:
 
 
 @functools.cache
-def old_numpy_version() -> str:
-    """The NumPy version of old_python()."""
-    done = subprocess.run([old_python(), "-I", "-c", "import numpy; print(numpy.__version__)"],
+def _old_version(module: str) -> str:
+    """The version of `module` (numpy, duckdb) in old_python()."""
+    done = subprocess.run([old_python(), "-I", "-c", f"import {module}; print({module}.__version__)"],
                           capture_output=True, text=True, timeout=120)
     if done.returncode != 0:
-        raise AssertionError(f"the old code's Python has no NumPy:\n{done.stderr[-2000:]}")
+        raise AssertionError(f"the old code's Python has no {module}:\n{done.stderr[-2000:]}")
     return done.stdout.strip()
 
 
@@ -432,23 +432,13 @@ def live_rel() -> float:
     AVX-512 CPUs: the cross-entropy of a run)."""
     import numpy as np
 
-    return 0.0 if old_numpy_version() == np.__version__ else REL
+    return 0.0 if _old_version("numpy") == np.__version__ else REL
 
 
 def _minor_version(version: str) -> tuple[int, int]:
     """(major, minor) of a DuckDB version string such as 1.4.2 or 1.5.0.dev12."""
     major, minor = version.split(".")[:2]
     return int(major), int(minor)
-
-
-@functools.cache
-def old_duckdb_version() -> str:
-    """The DuckDB version of old_python()."""
-    done = subprocess.run([old_python(), "-I", "-c", "import duckdb; print(duckdb.__version__)"],
-                          capture_output=True, text=True, timeout=120)
-    if done.returncode != 0:
-        raise AssertionError(f"the old code's Python has no DuckDB:\n{done.stderr[-2000:]}")
-    return done.stdout.strip()
 
 
 def _undate_reviewers(db: Path, table: str, item: str) -> None:
@@ -464,7 +454,8 @@ def _undate_reviewers(db: Path, table: str, item: str) -> None:
                                "started_at_dt = NULL WHERE user_id = ?", [(user,) for user in users])
 
 
-OLD_PROMPTS = r'''
+# The start of the old-code scripts on a fixture DB: the spec (argv[1]) and `database()`, the DB it names.
+OLD_DATABASE = r'''
 import json, sys
 spec = json.loads(sys.argv[1])
 from llms_for_md.eval_data.eval_data_split import UserInteractionsEvalDataSplit
@@ -479,7 +470,8 @@ def database():
         db = AmazonDB(spec["db"], category=spec["category"])
     db.initialize()
     return db
-
+'''
+OLD_PROMPTS = OLD_DATABASE + r'''
 if spec["source"] == "goodreads":
     from llms_for_md.goodreads_data.prompts import BOOK_USER_INTERACTION_SYSTEM_PROMPT as system
 else:

@@ -21,13 +21,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import sqlite3
-import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import equivalence_cases as cases
 import numpy as np
 import pandas as pd
 import pytest
@@ -43,31 +42,13 @@ except ImportError:
 
 pytestmark = [pytest.mark.equivalence, pytest.mark.paper]
 
-GOLDEN_SPLIT = dict(test_frac=0.1, validation_frac=0.1, n_test_users=4, n_validation_users=4, min_profile_reviews=2,
-                    min_profile_review_len=20, min_eval_nonreview_ratings=3, seed=123)
-NO_REVIEWS = "\n- Community User Reviews: N/A (no reviews found).;"
 TAG_REVIEWS = " | Community User Reviews:"  # starts the reviews of a concise tag text
 TAG_NO_REVIEWS = " | Community User Reviews: N/A (no reviews found)."
 CAPS = ({"n_train_users": 7}, {"n_train_users": 10_000}, {"n_train_interactions": 60},
         {"n_train_interactions": 150}, {"n_train_interactions": 10**9})
 
 # The old code: build the paper split once per draw (it changes the users in place) and print the outcome as JSON.
-OLD = r'''
-import json, sys
-spec = json.loads(sys.argv[1])
-from llms_for_md.eval_data.eval_data_split import UserInteractionsEvalDataSplit
-
-def database():
-    if spec["source"] == "goodreads":
-        from llms_for_md.goodreads_data.db import GoodreadsDB
-        db = GoodreadsDB(spec["db"], interactions_table="reviews_and_interactions_" + spec["category"],
-                         books_table="books_" + spec["category"], authors_table="book_authors")
-    else:
-        from llms_for_md.amazon_data.db import AmazonDB
-        db = AmazonDB(spec["db"], category=spec["category"])
-    db.initialize()
-    return db
-
+OLD = cases.OLD_DATABASE + r'''
 def split(**caps):
     s = UserInteractionsEvalDataSplit(db=database(), **spec["split"], **caps)
     s.initialize_users_split()
@@ -121,19 +102,10 @@ print(json.dumps(out))
 '''
 
 
-def old_env(*paths: Path) -> dict:
-    """The environment of an old-code subprocess: only `paths` on the path, no bytecode written into them."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-    env.update(PYTHONPATH=os.pathsep.join(map(str, paths)), PYTHONHASHSEED="0", PYTHONDONTWRITEBYTECODE="1")
-    return env
-
-
 def old_outcome(old_code: Path, spec: dict, cwd: Path) -> dict:
-    env = old_env(old_code, old_code / "scripts")  # scripts: the profile scripts' utils package
-    done = subprocess.run([sys.executable, "-c", OLD, json.dumps(spec)], cwd=cwd, env=env, capture_output=True,
-                          text=True, timeout=600)
-    assert done.returncode == 0, done.stderr[-4000:]
-    return json.loads(done.stdout.splitlines()[-1])
+    """The outcome of OLD, run by this Python (scripts: the profile scripts' utils package)."""
+    return cases.run_old(old_code, OLD, json.dumps(spec), cwd=cwd, paths=("scripts",), timeout=600,
+                         python=sys.executable)
 
 
 def new_outcome(spec: dict) -> dict:
@@ -229,7 +201,7 @@ def compare(old_code: Path, spec: dict, tmp_path: Path) -> dict:
     # Texts: the community reviews shown with each item and the reviews of each profiler input are the same; the
     # rest may differ only by the clean rules and the dropped empty-reviews line (docs/paper_reproduction.md).
     assert {k: reviews_part(v) for k, v in new["item_texts"].items()} == {
-        k: reviews_part(v.replace(NO_REVIEWS, "")) for k, v in old["item_texts"].items()}
+        k: reviews_part(v.replace(cases.NO_REVIEWS, "")) for k, v in old["item_texts"].items()}
     assert {k: reviews_part(v) for k, v in new["profiler_inputs"].items()} == {
         k: reviews_part(v) for k, v in old["profiler_inputs"].items()}
     # Amazon tag texts (`describe(concise=True, max_reviews=3)`): the same three reviews, the "N/A" part dropped.
@@ -238,7 +210,7 @@ def compare(old_code: Path, spec: dict, tmp_path: Path) -> dict:
         k: v.replace(TAG_NO_REVIEWS, "").partition(TAG_REVIEWS)[2] for k, v in old["tag_texts"].items()}
     assert any(TAG_REVIEWS in v for v in new["tag_texts"].values()) or spec["source"] != "amazon"
     if spec["source"] == "goodreads":  # nothing in the Goodreads fixtures is changed by the clean rules
-        assert new["item_texts"] == {k: v.replace(NO_REVIEWS, "") for k, v in old["item_texts"].items()}
+        assert new["item_texts"] == {k: v.replace(cases.NO_REVIEWS, "") for k, v in old["item_texts"].items()}
         assert new["profiler_inputs"] == old["profiler_inputs"]
     return old
 
@@ -254,9 +226,7 @@ def reviews_part(text: str) -> list[str]:
 # ---------------------------------------------------------------------------------------------------------------
 
 def run_old(old_code: Path, code: str, cwd: Path, *paths: str) -> None:
-    env = old_env(old_code, *(old_code / p for p in paths))
-    done = subprocess.run([sys.executable, "-c", code], cwd=cwd, env=env, capture_output=True, text=True, timeout=600)
-    assert done.returncode == 0, done.stderr[-4000:]
+    cases.run_old(old_code, code, cwd=cwd, paths=paths, timeout=600, python=sys.executable, outcome=False)
 
 
 @pytest.fixture(scope="module")
@@ -382,7 +352,7 @@ def write_amazon_jsonl(directory: Path, seed: int) -> Path:
 def test_golden_split_and_candidates(old_code: Path, golden_db: Path, tmp_path: Path):
     """The fixture of the paper's golden test: everything equal to the old code, and the golden's candidate sets
     and cap sizes reproduced."""
-    spec = spec_for("goodreads", golden_db, "test_genre", GOLDEN_SPLIT)
+    spec = spec_for("goodreads", golden_db, "test_genre", cases.GOODREADS_SPLIT)
     old = compare(old_code, spec, tmp_path)
     assert len(old["profile_users"]["test"]) == 3 < len(old["users"]["test"])  # a real subsample
     golden = json.loads((old_code / "tests" / "golden" / "goodreads_eval_default_path.json").read_text())
@@ -396,7 +366,7 @@ def test_golden_split_and_candidates(old_code: Path, golden_db: Path, tmp_path: 
         return list(out.values())
 
     source = goodreads.load(golden_db, "test_genre")
-    config = protocol.SplitConfig(**GOLDEN_SPLIT)
+    config = protocol.SplitConfig(**cases.GOODREADS_SPLIT)
     draw = protocol.CandidateConfig()
     rng = np.random.RandomState(config.seed)
     split = protocol.split_users(source, config, rng)
@@ -425,8 +395,7 @@ def test_golden_split_and_candidates(old_code: Path, golden_db: Path, tmp_path: 
 def test_amazon_fixture(old_code: Path, amazon_fixture_db: Path, tmp_path: Path):
     """tests/data/amazon, with enough profile reviews required that some users lose review texts."""
     for shortfall in (2, 3):
-        split = dict(test_frac=0.2, validation_frac=0.2, n_test_users=None, n_validation_users=None,
-                     min_profile_reviews=2, min_profile_review_len=100, min_eval_nonreview_ratings=shortfall, seed=7)
+        split = {**cases.AMAZON_SPLIT, "min_eval_nonreview_ratings": shortfall}
         compare(old_code, spec_for("amazon", amazon_fixture_db, "All Beauty", split), tmp_path)
 
 
