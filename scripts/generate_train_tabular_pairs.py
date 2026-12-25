@@ -202,8 +202,14 @@ def write(pairs: pd.DataFrame, path: Path, record: dict, *, overwrite: bool) -> 
                 raise InputError(f"{path} exists without its record {record_path.name} and holds other pairs: pass "
                                  "--overwrite to replace it")
         else:  # the pairs name users
-            fileio.write_private(path, lambda temporary: (pairs.to_parquet(temporary, index=False),
-                                                          record_path.unlink(missing_ok=True)))
+            def replace_record(temporary: Path) -> None:
+                pairs.to_parquet(temporary, index=False)
+                try:
+                    record_path.unlink(missing_ok=True)
+                except OSError as error:
+                    raise unwritable(error, f"cannot remove {record_path}", "write the pairs elsewhere") from None
+
+            fileio.write_private(path, replace_record)
         fileio.write_json_private(record_path, record)
 
 

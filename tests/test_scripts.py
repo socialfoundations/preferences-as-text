@@ -1103,9 +1103,21 @@ def test_a_pairs_record_without_its_pairs_is_kept(built, tmp_path, monkeypatch, 
             raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(destination))
         return write(destination, fn)
 
+    unlink = Path.unlink
+
+    def locked(self, *a, **k):
+        if self == record:
+            raise OSError(errno.EACCES, os.strerror(errno.EACCES), str(self))
+        return unlink(self, *a, **k)
+
     with monkeypatch.context() as patch:
         patch.setattr(generate_train_tabular_pairs.fileio, "write_atomic", full)
         assert pairs(built, tmp_path, *args, "--overwrite") == 3
+    assert record.read_bytes() == b"other bytes" and not path.exists()
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", locked)
+        assert pairs(built, tmp_path, *args, "--overwrite") == 2
+    assert f"cannot remove {record} (" in capsys.readouterr().err
     assert record.read_bytes() == b"other bytes" and not path.exists()
     assert pairs(built, tmp_path, *args, "--overwrite") == 0
     assert json.loads(record.read_text())["n_positive"] == int(pd.read_parquet(path).label.sum())
