@@ -18,14 +18,6 @@ from textprefbench.llm import store
 from textprefbench.models import als, item_als, mlp
 
 
-def installed(module):
-    """Whether `module` can be imported (without importing it)."""
-    try:
-        return importlib.util.find_spec(module) is not None
-    except ModuleNotFoundError:  # a parent package is missing
-        return False
-
-
 FILE_KEYS = ("random", "popularity", "tag_overlap", "als", "als_alpha40", "categorical_mlp", "text_gpt-6-luna",
              "text_gpt-6-luna_hub", "text_gpt-6.3-astra_hub")
 CLICKS = {"factors": 6, "regularization": 0.01, "alpha": 10.0, "iterations": 5, "max_interactions": 120}
@@ -49,13 +41,6 @@ def big(tmp_path_factory):
 @pytest.fixture
 def bench(fake_benchmark):
     return Benchmark(fake_benchmark)
-
-
-def copy_download(source, target):
-    """A copy of the download `source` and of its link output (fakes.linked_dir)."""
-    shutil.copytree(source, target)
-    shutil.copytree(fakes.linked_dir(source), fakes.linked_dir(target))
-    return target
 
 
 def with_reference(root, reference, matched=None, linked=None):
@@ -328,12 +313,6 @@ def test_a_run_that_contradicts_the_benchmark_differs(bench, fake_benchmark_copy
     assert found.status == "differs" and "names benchmark manifest" in found.detail
 
 
-def without_the_extra(monkeypatch):
-    """A core-only install: the libraries of the [baselines] extra do not import."""
-    for module in ("implicit.als", "sklearn.neural_network"):
-        monkeypatch.setitem(sys.modules, module, None)
-
-
 def _unlinked(fx):
     fx("clicks_settings")
     return Benchmark(fx("fake_benchmark")), baselines.Options()
@@ -381,27 +360,16 @@ def _unlisted_cooccurrences(fx):
     return Benchmark(root), baselines.Options()
 
 
-def _runs_parent(fx):
-    """A folder that holds no <dataset>/<split> (e.g. the parent of the run folders)."""
+def _runs_parent(fx):  # a folder that holds no <dataset>/<split> (e.g. the parent of the run folders)
     (fx("tmp_path") / "runs" / "model_a").mkdir(parents=True)
     return Benchmark(fx("fake_benchmark")), baselines.Options(runs={"text_mine": fx("tmp_path") / "runs"})
-
-
-def _refit(paper_settings, extra=True):
-    def setup(fx):
-        if paper_settings:
-            fx("monkeypatch").setattr(mlp, "PAPER_SETTINGS", {"amazon_x": (1e-3, 2)})
-        if not extra:
-            without_the_extra(fx("monkeypatch"))
-        return Benchmark(fx("fake_benchmark")), baselines.Options(refit=True)
-    return setup
 
 
 def both(name, status, detail=""):
     return [(f"{name} {split}", status, detail) for split in datasets.SPLITS]
 
 
-IMPLICIT = installed("implicit")
+IMPLICIT = importlib.util.find_spec("implicit") is not None
 EXTRA = "pip install './textprefbench[baselines]'"
 POOL = datasets.table_path("amazon_x", "interactions", "pool")
 SKIPS = [  # (setup, keys, datasets, [("method dataset split", status, a part of the detail)])
@@ -438,12 +406,6 @@ SKIPS = [  # (setup, keys, datasets, [("method dataset split", status, a part of
     pytest.param(_unlisted_cooccurrences, ["item_als"], ["goodreads_x"],
                  both("item_als goodreads_x", "skipped", "item ALS reads cooccurrences (pool): the download has no"),
                  id="item_als without cooccurrences"),
-    pytest.param(_refit(False), ["categorical_mlp"], ["amazon_x"],
-                 both("categorical_mlp amazon_x", "skipped", "paper settings for amazon_movies_tv"),
-                 id="a refit without paper settings"),
-    pytest.param(_refit(True, extra=False), ["categorical_mlp"], ["amazon_x"],
-                 both("categorical_mlp amazon_x", "skipped", f"is not installed: {EXTRA}"),
-                 id="a refit without the extra"),
 ]
 
 
@@ -457,7 +419,7 @@ def test_check_skips_what_it_cannot_score(request, tmp_path, setup, keys, names,
         assert detail.format(tmp_path=tmp_path) in check.detail, check.detail
 
 
-def test_score_refuses_what_check_skips(request):
+def test_score_refuses_what_check_skips(request):  # rather than scoring without the input
     with pytest.raises(InputError, match="link rebuild"):
         baselines.score(_unlinked(request.getfixturevalue)[0], "clicks_1m", "amazon_x", "test").result
     bench, options = _incomplete_run(request.getfixturevalue)
@@ -469,8 +431,8 @@ def test_score_refuses_what_check_skips(request):
 def referenced(root, clicks_settings, tmp_path):
     """A copy with its own results as reference rows (perturbed per test) and a run of amazon_x for `text_mine`."""
     pytest.importorskip("implicit")  # the clicks_1m rows are fits
-    root = copy_download(root, tmp_path / "bench")
-    fake_linked = fakes.linked_dir(root)
+    fake_linked = shutil.copytree(fakes.linked_dir(root), fakes.linked_dir(tmp_path / "bench"))
+    root = shutil.copytree(root, tmp_path / "bench")
     bench = Benchmark(root, linked=fake_linked)
     reference, matched = {}, {}
     for key in (*FILE_KEYS, "clicks_1m"):
@@ -698,12 +660,21 @@ def test_options_and_method_lookup(tmp_path):
 
 def test_check_skips_fits_without_the_extra(fake_benchmark, fake_linked, monkeypatch, clicks_settings):
     """A core-only install: the file methods are checked, the fits are skipped and name the extra."""
-    without_the_extra(monkeypatch)
-    checks = baselines.check(Benchmark(fake_benchmark, linked=fake_linked), datasets=["amazon_x"])
+    for module in ("implicit.als", "sklearn.neural_network"):
+        monkeypatch.setitem(sys.modules, module, None)
+    bench = Benchmark(fake_benchmark, linked=fake_linked)
+    checks = baselines.check(bench, datasets=["amazon_x"])
     skipped = {c.method: c.detail for c in checks if c.status == "skipped"}
     assert set(skipped) == {"clicks_1m", "item_als", "item_als_alpha40"}
     assert all("pip install './textprefbench[baselines]'" in detail for detail in skipped.values())
     assert {c.status for c in checks if c.method in FILE_KEYS} == {"reported"}
+    refit = baselines.check(bench, ["categorical_mlp"], ["amazon_x"], options=baselines.Options(refit=True))
+    monkeypatch.setattr(mlp, "PAPER_SETTINGS", {"amazon_x": (1e-3, 2)})
+    refit += baselines.check(bench, ["categorical_mlp"], ["amazon_x"], options=baselines.Options(refit=True))
+    assert [c.status for c in refit] == ["skipped"] * 4
+    # The first library of the extra that is missing: sklearn.neural_network here, scipy.sparse in a core install.
+    assert "paper settings for amazon_movies_tv" in refit[0].detail
+    assert "is not installed: pip install './textprefbench[baselines]'" in refit[2].detail
 
 
 def test_check_keys_and_datasets(referenced):

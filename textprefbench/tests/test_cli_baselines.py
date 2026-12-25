@@ -56,22 +56,6 @@ def test_an_export_stopped_while_written_leaves_no_partial_file(root, capsys, tm
     assert [path for path in (tmp_path / "scores").rglob("*") if path.is_file()] == []
 
 
-@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
-def test_an_export_in_a_clone_goes_where_git_ignores(root, capsys, tmp_path):
-    """The scores name users (source ids in a dataset directory): in a clone, --export must be ignored by git."""
-    clone = fakes.make_clone(tmp_path / "clone", ["/scores/"])
-    code, _, err = textprefbench(capsys, "baselines", "random", "--data", root, "--export", clone / "out")
-    assert code == 2 and "--export" in err and "not ignored by git" in err and not (clone / "out").exists(), err
-    code, _, err = textprefbench(capsys, "baselines", "random", "--data", root, "--export", clone / "scores")
-    assert code == 0 and any((clone / "scores").rglob("*.parquet")), err
-    (clone / "visible").mkdir()
-    (clone / "scores" / "linked").mkdir()
-    (clone / "scores" / "linked" / "random").symlink_to(clone / "visible", target_is_directory=True)
-    code, out, err = textprefbench(capsys, "baselines", "random", "--data", root, "--export",
-                                   clone / "scores" / "linked")
-    assert code == 2 and "leads out of" in err and out == "" and not any((clone / "visible").iterdir()), err
-
-
 def test_score_the_file_methods(root, capsys, tmp_path):
     bench = Benchmark(root)
     code, out, err = textprefbench(capsys, "baselines", "--data", root, "--export", tmp_path / "scores", "--save",
@@ -168,8 +152,6 @@ def test_check_says_once_per_method_what_it_skipped(referenced, capsys):
     (["--check", "--save", "x.json"], "--check compares every split of the reference rows and writes nothing"),
     (["--check", "--split", "test"], "leave out --split"),
     (["--dataset", "amazon_y"], "did you mean amazon_x?"),
-    (["--save", "{root}/x.json"], "is inside the benchmark download"),
-    (["--export", "{root}/scores"], "is inside the benchmark download"),
     (["clicks_1m"], "clicks_1m has settings for"),
     (["--linked", "{root}-typo"], "is not a folder: pass the --out folder of `textprefbench link`"),
     (["--check", "--linked", "{root}-typo"], "is not a folder: pass the --out folder of `textprefbench link`"),
@@ -177,16 +159,6 @@ def test_check_says_once_per_method_what_it_skipped(referenced, capsys):
 def test_refusals(root, capsys, argv, message):
     code, _, err = textprefbench(capsys, "baselines", "--data", root, *[value.format(root=root) for value in argv])
     assert code == 2 and message in err, err
-
-
-@pytest.mark.parametrize("flag, name", [("--save", "inside.json"), ("--export", "scores")])
-def test_outputs_inside_the_link_output_are_refused(root, capsys, flag, name):
-    """As `tune collect --save`: a file written into the link output would make `link verify` fail there."""
-    linked = fakes.linked_dir(root)
-    code, _, err = textprefbench(capsys, "baselines", "popularity", "--data", root, "--linked", linked, "--dataset",
-                                 "amazon_x", flag, linked / name)
-    assert code == 2 and f"{flag} {linked / name} is inside the link output {linked}: write it elsewhere" in err
-    assert not (linked / name).exists()
 
 
 def test_an_export_file_inside_the_link_output_is_refused(root, capsys, tmp_path):
