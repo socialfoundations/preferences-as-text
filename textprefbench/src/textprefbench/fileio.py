@@ -73,6 +73,13 @@ def entries(folder: Path, pattern: str = "*") -> list[Path]:
     return sorted(Path(folder) / name for name in names if fnmatch.fnmatchcase(name, pattern))
 
 
+def failed_call(error: BaseException) -> bool:
+    """Whether `error` is the OSError of a failed system call (it has an errno: EACCES, EIO, ...): the file could
+    not be read now, which says nothing of its content. pyarrow and numpy raise bad content as other errors or as an
+    OSError without errno, so a reader that derives a bad file again passes such an error on instead."""
+    return isinstance(error, OSError) and error.errno is not None
+
+
 def sha256_file(path: Path) -> str:
     """Hex SHA-256 of a file, read in 1 MiB blocks."""
     digest = hashlib.sha256()

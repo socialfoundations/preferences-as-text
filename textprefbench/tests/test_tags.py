@@ -339,6 +339,31 @@ def test_a_tag_table_that_cannot_be_read_is_kept(linked_bench, tmp_path, monkeyp
     assert {file: (file.stat().st_ino, file.read_bytes()) for file in kept} == kept
 
 
+@pytest.mark.parametrize("number", [errno.EIO, errno.EACCES])
+def test_a_chunk_that_cannot_be_read_is_kept(linked_bench, tmp_path, monkeypatch, number):
+    """A saved chunk of embeddings that cannot be read now passes its OSError: it is not embedded again or
+    replaced."""
+    monkeypatch.setattr(tags, "CHUNK", 20)
+    out = tmp_path / "tags"
+    with pytest.raises(RuntimeError, match="fail_after"):
+        tags.derive(linked_bench, "amazon_x", out, embedder(fail_after=5), batch_size=10)
+    chunks = sorted((out / "amazon_x" / ".work").glob("emb-*-*.npy"))
+    kept = {file: (file.stat().st_ino, file.read_bytes()) for file in chunks}
+    load = np.load
+
+    def failing(target, *args, **kwargs):
+        if Path(target) in kept:
+            raise OSError(number, os.strerror(number), str(target))
+        return load(target, *args, **kwargs)
+
+    monkeypatch.setattr(np, "load", failing)
+    again = embedder()
+    with pytest.raises(OSError) as raised:
+        tags.derive(linked_bench, "amazon_x", out, again, batch_size=10)
+    assert raised.value.errno == number and again.model.calls == [] and len(kept) == 2
+    assert {file: (file.stat().st_ino, file.read_bytes()) for file in kept} == kept
+
+
 @pytest.mark.parametrize("folder", ["k=5", "model=small"])
 def test_tag_set_reads_the_columns_it_wrote(linked_bench, tmp_path, folder):
     """A folder named key=value adds no column (pyarrow before 27 reads it as a Hive partition), and a column added

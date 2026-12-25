@@ -456,7 +456,7 @@ def _read_tags(path: Path, vocabulary: str) -> pa.Table:
     try:
         arrow = datasets.read_parquet(path).replace_schema_metadata(None)
     except (OSError, ValueError) as error:
-        if isinstance(error, OSError) and error.errno is not None:
+        if fileio.failed_call(error):
             raise
         raise InputError(f"{path} is not a Parquet table ({error}): derive it again") from None
     arrow = datasets.without_string_view(arrow)
@@ -617,9 +617,15 @@ def _remove_checkpoints(work: Path) -> None:
 
 
 def _load_chunk(path: Path, rows: int) -> np.ndarray | None:
+    """The saved chunk `path` of `rows` vectors; None if it is missing or bad (it is embedded again). A chunk that
+    cannot be read now passes its OSError: embedding it again could take hours."""
     try:
         vectors = np.load(path, allow_pickle=False)
-    except (FileNotFoundError, ValueError, OSError, EOFError):
+    except FileNotFoundError:
+        return None
+    except (ValueError, OSError, EOFError) as error:
+        if fileio.failed_call(error):
+            raise
         return None
     if vectors.ndim != 2 or len(vectors) != rows or vectors.dtype != np.float32 or not np.isfinite(vectors).all():
         path.unlink(missing_ok=True)
