@@ -162,9 +162,14 @@ class VLLMBackend:
 
     @property
     def engine(self) -> dict:
-        """A copy of the options the engine gets (`engine_options`), which the runner compares with the run folder's
-        before the model is loaded: changing it changes nothing."""
+        """A copy of the options the engine gets (`engine_options`): changing it changes nothing."""
         return copy.deepcopy(self._options)
+
+    @property
+    def planned(self) -> dict:
+        """The session fields of `runner.planned_session` the backend starts with: the model, the engine seed and
+        options. The runner compares them with the run folder's before the model is loaded."""
+        return {"model_path": self.model, "seed": self.seed, "engine": self.engine}
 
     def start(self) -> dict:
         """Load the model; the session fields: gpus, max_model_len (the engine's context: the one set, or with -1 the

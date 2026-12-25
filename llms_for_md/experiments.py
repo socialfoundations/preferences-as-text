@@ -465,6 +465,16 @@ def api_backend(model_name: str, settings, *, max_rpm: int, max_tpm: int, worker
                           workers=workers, timeout_s=timeout_s, max_requests=max_requests)
 
 
+def api_plan(model_name: str, settings) -> dict:
+    """The planned session (`runner.planned_session`) of `api_backend(model_name, ...)`: the LiteLLM model it sends,
+    which the run folder's sessions save next to the gateway's API root."""
+    from textprefbench.llm import runner
+
+    from llms_for_md import llm_providers
+
+    return runner.planned_session("api", llm_providers.to_litellm_model_name(model_name), settings)
+
+
 def run_llm(model_name: str, bench: Benchmark, dataset: str, split: str, out: Path, params: Mapping | None = None,
             *, candidates: pd.DataFrame | None = None, backend_factory: Callable[[], Backend] | None = None,
             steal_lock: bool = False) -> Scored:
@@ -506,8 +516,7 @@ def run_llm(model_name: str, bench: Benchmark, dataset: str, split: str, out: Pa
                             pairs=keys)  # the dataset directory's own profiles and item text
     description = runner.description(bench, dataset, split, model=model_name, backend="api", settings=settings,
                                      max_users=None, shard=(0, 1), attempts=attempts, linked=True)
-    folder = store.RunFolder(Path(out), description, runner.planned_session("api", model_name, settings), keys, task,
-                             bench=bench)
+    folder = store.RunFolder(Path(out), description, api_plan(model_name, settings), keys, task, bench=bench)
     if backend_factory is None:
         client: dict[str, Any] = {
             "max_rpm": check_int(values["max_api_rpm"], "max_api_rpm", minimum=1),

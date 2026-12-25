@@ -261,6 +261,29 @@ def test_settings_changed_after_the_run_folder_was_made_are_refused(tmp_path, mo
     assert not (part(tmp_path) / "run.json").exists()  # no session claimed
 
 
+def test_a_backend_for_another_model_is_refused(tmp_path, monkeypatch):
+    """The session saves the model, engine seed and engine options the run folder plans: a vLLM backend that would
+    start with another model or seed loads nothing."""
+    record = install_vllm(monkeypatch, lambda text, n: "r</think>[[5]]")
+    folder, _ = planned_run(tmp_path)
+    with pytest.raises(InputError, match="^the model of the backend and of the run folder differ"):
+        runner.run([(pair_task(), folder)], lambda: VLLMBackend("org/other", SETTINGS), SETTINGS)
+    with pytest.raises(InputError, match="^the engine seed of the backend and of the run folder differ"):
+        runner.run([(pair_task(), folder)], lambda: VLLMBackend("org/m", SETTINGS, seed=7), SETTINGS)
+    assert record.engines == [] and not (part(tmp_path) / "run.json").exists()
+
+
+def test_a_backend_without_a_plan_is_not_compared(tmp_path):
+    """A backend with no `planned` (the stub, a backend of one's own) runs whatever its other attributes are called."""
+    folder, _ = planned_run(tmp_path, answer_after="")
+
+    class Seeded(StubBackend):
+        seed, engine = 7, {"dtype": "half"}
+
+    runner.run([(pair_task(), folder)], Seeded, settings.Settings())
+    assert json.loads((part(tmp_path) / "run.json").read_text())["sessions"][0]["seed"] == 0
+
+
 def test_sessions_saved_meanwhile_are_kept(tmp_path):
     """A job that made its folder before another job saved a session keeps that session when it adds its own."""
     first, session = planned_run(tmp_path)

@@ -402,6 +402,12 @@ class ChatAPIBackend:
         """A copy of the settings the backend sends, as `settings.load` checks them: changing it changes nothing."""
         return copy.deepcopy(self._settings)
 
+    @property
+    def planned(self) -> dict:
+        """The session field of `runner.planned_session` the backend sends with: the model. The runner compares it
+        with the run folder's before the backend starts."""
+        return {"model_path": self.model}
+
     def start(self) -> dict:
         """Make the client (one rate limit for all workers) and start the workers; the session fields: the endpoint,
         the API root and (Azure) version, which belong to the run's identity (a deployment or model name means a model

@@ -230,12 +230,16 @@ def save(results: dict, path: Path) -> None:
 
 
 def model_id(run: dict, sessions: Sequence[dict]) -> str:
-    """The model as the leaderboard names it: the Hub id it was loaded by, else the folder name with its first "--"
-    as "/" (folders of the Hugging Face cache and local copies are named org--name).
+    """The model as the leaderboard names it: for an API run, the model it was run with (`model`, which a caller
+    routing it, such as through a gateway, may have sent as another LiteLLM id); else the Hub id it was loaded by,
+    else the folder name with its first "--" as "/" (folders of the Hugging Face cache and local copies are named
+    org--name).
 
     A model_path of the form org/name is a Hub id when the engine recorded a Hub commit for it, or when no such
     folder exists here (a relative folder such as checkpoints/model is not an id).
     """
+    if run.get("backend") == "api":
+        return run["model"]
     path = sessions[0].get("model_path")
     if (isinstance(path, str) and HUB_ID.fullmatch(path) and not path.startswith(".")
             and (any(session.get("model_commit") for session in sessions) or not Path(path).exists())):

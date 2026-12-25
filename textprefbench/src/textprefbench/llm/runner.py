@@ -34,6 +34,7 @@ MARKER_CHECK = 200  # stop if none of the first replies (as many as the open key
 PROGRESS_S = 60  # seconds between progress lines
 VERSIONS = {"vllm": ("vllm", "torch", "transformers"), "api": ("llm_api_client", "litellm"), "stub": ()}
 ITEMS = {False: "public descriptions", True: "linked text and reviews"}  # run.json "items"
+PLANNED = {"model_path": "model", "engine": "engine options", "seed": "engine seed"}  # planned_session fields
 
 
 def description(bench: Benchmark, dataset: str, split: str, *, model: str, backend: str, settings: Settings,
@@ -210,16 +211,20 @@ def run(work: Sequence[tuple[Task, RunFolder]], backend_factory: Callable[[], Ba
 
 
 def _sent_settings(backend: Backend, settings: Settings, folders: Sequence[RunFolder]) -> Settings:
-    """The settings `backend` sends (its checked copy, else `settings`); InputError unless every folder records them,
-    and plans the engine options and seed of the backend (vLLM's), which its session saves."""
+    """The settings `backend` sends (its checked copy, else `settings`); InputError unless every folder records them
+    and plans what the backend starts with (`planned`, if it has one: its model, and vLLM's engine seed and options),
+    which the session saves."""
     sent = getattr(backend, "settings", settings)
     if not all(llm_settings.same(sent, folder.requested) for folder in folders):
         raise InputError("the settings of the backend are not those of the run folder: make both with the same "
                          "settings, unchanged after llm.settings.load")
-    for name, what in (("engine", "engine options"), ("seed", "engine seed")):
-        if hasattr(backend, name) and any(folder.planned.get(name) != getattr(backend, name) for folder in folders):
-            raise InputError(f"the {what} of the backend and of the run folder differ: make both with the same "
-                             "settings, seed and trust_remote_code, unchanged after llm.settings.load")
+    if (plan := getattr(backend, "planned", None)) is None:
+        return sent
+    for folder in folders:
+        if differ := sorted(name for name in {*plan, *folder.planned} if plan.get(name) != folder.planned.get(name)):
+            raise InputError(f"the {' and '.join(PLANNED.get(name, name) for name in differ)} of the backend and of "
+                             "the run folder differ: make both with the same model, settings, seed and "
+                             "trust_remote_code, unchanged after llm.settings.load")
     return sent
 
 

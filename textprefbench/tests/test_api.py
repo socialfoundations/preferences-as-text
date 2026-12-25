@@ -362,6 +362,16 @@ def test_transport_failure_writes_no_row(monkeypatch, bench, tmp_path):
     assert found[DS]["requests"] == len(task.keys()) and found[DS]["unscored_pairs"] == 0
 
 
+def test_a_backend_for_another_model_is_refused(monkeypatch, bench, tmp_path):
+    """The session saves the model the run folder plans: a backend made for another model sends nothing."""
+    task = tasks.score_task(bench, DS, "test", max_users=1, shard=(0, 1), linked=False, own_profiles=None)
+    record = install_api(monkeypatch, ok())
+    with pytest.raises(InputError, match="^the model of the backend and of the run folder differ"):
+        run_task(bench, tmp_path, DS, "test", task, lambda: ChatAPIBackend("openai/other", options(), base_url=URL),
+                 backend="api", model=MODEL, options=options(), max_users=1)
+    assert record.clients == [] and not (tmp_path / DS / "test" / "part-0-of-1" / "run.json").exists()
+
+
 def test_stop_after_second_failure(monkeypatch, bench, tmp_path):
     """A request that fails twice stops the run; the replies in hand are saved, and a rerun resumes."""
     task = tasks.score_task(bench, DS, "test", max_users=2, shard=(0, 1), linked=False, own_profiles=None)

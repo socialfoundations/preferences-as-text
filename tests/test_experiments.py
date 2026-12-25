@@ -592,6 +592,11 @@ def test_run_llm_default_backend_wires_the_gateway(fixture_bench, tmp_path, monk
     assert "secret-key-value" not in text
     assert scored.stats["api_stats"] == {"total_cost": None, "num_api_calls": n, "total_prompt_tokens": 11 * n,
                                          "total_completion_tokens": 3 * n, "total_reasoning_tokens": 2 * n}
+    run = json.loads((tmp_path / FIXTURE / "test" / "part-0-of-1" / "run.json").read_text())
+    assert (run["model"], run["sessions"][0]["model_path"]) == ("bifrost/fake-model", "openai/fake-model")
+    from textprefbench.llm import results
+
+    assert results.model_id(run, run["sessions"]) == "bifrost/fake-model"  # the leaderboard's and profiles' name
 
 
 @pytest.mark.parametrize("model, params, seed", [

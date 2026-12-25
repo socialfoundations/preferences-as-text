@@ -108,8 +108,8 @@ def run_profiles(bench, args: argparse.Namespace) -> tuple[pd.DataFrame, int]:
     description = runner.description(bench, args.dataset, args.split, model=args.model, backend="api",
                                      settings=settings, max_users=args.max_users, shard=(0, 1),
                                      attempts=args.attempts, task="profile", users="profiler_inputs")
-    folder = store.RunFolder(args.run_dir, description, runner.planned_session("api", args.model, settings),
-                             task.keys(), task, bench=bench)
+    folder = store.RunFolder(args.run_dir, description, experiments.api_plan(args.model, settings), task.keys(), task,
+                             bench=bench)
 
     def backend_factory():
         if args.max_users is None and has_profiles(bench, args.dataset, args.split):

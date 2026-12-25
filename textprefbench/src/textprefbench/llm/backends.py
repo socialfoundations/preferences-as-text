@@ -49,6 +49,9 @@ class Reply:
 class Backend(Protocol):
     name: str  # "vllm" | "api" | "stub"
     queue_limit: int  # requests kept submitted at once
+    # A backend may also have `planned`: the session fields of `runner.planned_session` it starts with (the model,
+    # and for vLLM the engine seed and options), which the runner compares with the run folder's. The stub has none:
+    # it loads no model.
 
     def start(self) -> dict:
         """Load the model or check the endpoint; return the session fields it adds to run.json."""
