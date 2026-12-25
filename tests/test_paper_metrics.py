@@ -191,7 +191,7 @@ def test_per_user_comparisons_refuse_other_candidates(tmp_path):
     assert 0 <= plot._winrate_pairwise(cf, same, "user_wise_auc") <= 1
     with pytest.raises(ValueError, match="1 of 3 common users have other candidates"):
         check_same_candidates(cf, other)
-    for compare in (plot._winrate_pairwise, plot._winrate_pairwise_split, plot._gap_series, inputs.per_user_winrate):
+    for compare in (plot._winrate_pairwise, inputs.per_user_winrate):
         with pytest.raises(ValueError, match="other candidates"):
             compare(cf, other, "user_wise_ndcg_at_10")
     flipped = [(u, i, 1 - y) if i == "ib0" else (u, i, y) for u, i, y in rows]

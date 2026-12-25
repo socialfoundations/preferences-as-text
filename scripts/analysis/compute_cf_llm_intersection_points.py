@@ -141,9 +141,8 @@ def _compute_combo(reporting_metric: str, selection_metric: str
         data = pcsc._best_by_val(
             dataset_dir, reporting_metric,
             target_split="test", axis="interactions")
-        # Same pool-filtering logic _print_intersection_report uses
-        # (lines 485-490): exclude val-fallback points when any real
-        # test points exist, else fall back to the pooled view.
+        # Exclude val-fallback points when any real test points exist,
+        # else fall back to the pooled view.
         real = [(n, v) for n, (v, is_fb) in data.items() if not is_fb]
         pool = [(n, v) for n, (v, _) in data.items()]
         items = sorted(real if real else pool)
@@ -407,8 +406,7 @@ def _render_document(grid: dict[tuple[str, str], list[dict]],
         "or decreasing).\n"
         "- `no LLM` / `no CF runs` — required input missing.\n\n"
         "Numbers use the same `_format_n` formatter as the plotting "
-        "script's stdout report, so they agree with `--show-intersection"
-        "-marker` / `--show-extrapolated-intersection-marker` output.\n"
+        "script's axis ticks.\n"
     )
     body = [preamble]
     for sm in SELECTION_METRICS:

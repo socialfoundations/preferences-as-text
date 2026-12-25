@@ -86,7 +86,6 @@ def test_repeated_cf_fits_use_latest_result_for_plot_and_predictions(monkeypatch
         return [row("b", "2", .4), row("b", "1", .8), row("a", "1", .95)]
 
     monkeypatch.setattr(plot, "_load_split", rows)
-    monkeypatch.setattr(plot, "_load_cf_runs_full", rows)
     assert plot._best_by_val("demo", "user_wise_auc", "test") == {100: (.4, False)}
     assert plot._best_cf_paths_per_n("demo", "user_wise_auc", "test") == {100: Path("b-2.csv")}
 

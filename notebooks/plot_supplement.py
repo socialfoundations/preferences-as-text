@@ -105,8 +105,7 @@ def _mark_best(ax, matrix: np.ndarray) -> None:
 def _draw_heatmap(ax, matrix: np.ndarray, xticklabels: list[str],
                   yticklabels: list[str], norm: mcolors.Normalize, cmap,
                   annot_fontsize: float = 8.0, tick_fontsize: float = 9.0):
-    """imshow heatmap following plot_cf_scaling_curve.py:plot_winrate_heatmap
-    conventions (no gridlines, grey NaN cells, length-0 ticks).
+    """imshow heatmap: no gridlines, grey NaN cells, length-0 ticks.
     ``origin="lower"`` so y-axis values ascend bottom-to-top."""
     im = ax.imshow(np.ma.masked_invalid(matrix), aspect="auto", cmap=cmap,
                    norm=norm, origin="lower")
