@@ -393,12 +393,15 @@ def _update_manifest(path: Path, manifest: dict, entries: Mapping[str, dict]) ->
 
 
 def _read_manifest(path: Path) -> dict:
-    if not path.exists():
-        return {"files": {}}
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        manifest = None
+        file = fileio.open_file(path, "write the dataset to another directory")  # a pipe would block
+    except (FileNotFoundError, NotADirectoryError):
+        return {"files": {}}
+    with file:
+        try:
+            manifest = json.loads(file.read().decode("utf-8"))
+        except (OSError, ValueError):
+            manifest = None
     if (not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict)
             or fileio.outside_paths(manifest["files"])):
         raise InputError(f"{path} is not a benchmark MANIFEST.json: write the dataset to another directory")

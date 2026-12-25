@@ -283,6 +283,32 @@ def test_the_manifest_lock_times_out_while_its_holder_keeps_vanishing(tmp_path, 
             pass
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+@pytest.mark.parametrize("kind", ["benchmark", "dataset", "json"])
+def test_a_named_pipe_in_place_of_a_json_file_is_refused_without_blocking(tmp_path, kind):
+    """A pipe at a MANIFEST.json (of a benchmark, or of a dataset directory to write) or at a JSON file of a run
+    (item tags' provenance, say) is refused at once (bounded here by an alarm)."""
+    from textprefbench import datasets
+    from textprefbench.data import Benchmark
+
+    name, read = {"benchmark": ("MANIFEST.json", lambda: Benchmark(tmp_path)),
+                  "dataset": ("MANIFEST.json", lambda: datasets.check_destination(tmp_path, "goodreads_x", [])),
+                  "json": ("item_tags-test.json", lambda: fileio.read_json(tmp_path / "item_tags-test.json"))}[kind]
+    os.mkfifo(tmp_path / name)
+
+    def expired(*_):
+        raise TimeoutError(f"blocked on {name}")
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(10)
+    try:
+        with pytest.raises(InputError, match=f"{name} is not a file"):
+            read()
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 def test_holder_gone_only_in_this_host_and_pid_namespace():
     """A dead pid means a gone holder only on this host and in this PID namespace: in a container or batch job of
     the same host name, another namespace's pids mean nothing here. A live pid that a later process took (another

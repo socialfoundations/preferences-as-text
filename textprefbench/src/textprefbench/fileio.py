@@ -561,12 +561,18 @@ def _stale_marker(marker: Path) -> bool:
     return not text.isdigit() or process_gone(int(text))
 
 
-def read_json(path: Path) -> object | None:
-    """The JSON value of `path`; None if the file is missing or not JSON."""
+def read_json(path: Path, fix: str = "write to another folder") -> object | None:
+    """The JSON value of `path`; None if the file is missing or not JSON (`open_file`: InputError, saying `fix`, if
+    it is no file)."""
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+        file = open_file(path, fix)
+    except FileNotFoundError:
         return None
+    with file:
+        try:
+            return json.loads(file.read().decode("utf-8"))
+        except ValueError:
+            return None
 
 
 def package_versions(names) -> dict[str, str | None]:

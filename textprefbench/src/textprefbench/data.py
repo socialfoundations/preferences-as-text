@@ -61,7 +61,8 @@ class Benchmark:
         self.root = Path(root).resolve()
         path = self.root / "MANIFEST.json"
         try:
-            self._manifest_bytes = path.read_bytes()
+            with fileio.open_file(path, "pass a benchmark download or a dataset directory") as file:
+                self._manifest_bytes = file.read()
         except FileNotFoundError:
             raise InputError(f"{self.root} holds no MANIFEST.json: pass a benchmark download (`textprefbench "
                              "download --local-dir DIR`) or a dataset directory") from None
