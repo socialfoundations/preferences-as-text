@@ -1,31 +1,23 @@
 #!/usr/bin/env python3
-"""Extract per-dataset pipeline statistics (interaction counts, API cost of the selected runs) from ``results/``.
+"""Extract per-dataset pipeline statistics (interaction counts, API usage of the selected runs) from ``results/``.
 
-Pure read-only helper: walks
-``results/<dataset>/{test,validation}/<symlinks-dir>_sel-<slug>/`` (the
-selection-metric-stamped symlinks dir written by summarize_best_results.py; ``--symlinks-dir``, default
-``all-selected-models``)
-and matching step-0 split-stats JSON logs, then emits per-dataset italic stat lines.
+Read only: walks ``results/<dataset>/{test,validation}/<symlinks-dir>_sel-<slug>/`` (written by
+summarize_best_results.py) and the step-0 split-stats log (``scripts/print_split_stats.py``), and prints one italic
+stat line per dataset.
 
-Numbers collected per dataset:
+| Quantity | Source |
+|---|---|
+| eval interactions (test, val) | ``data_details.n_eval_samples`` of a selected run |
+| CF train interactions | pool plus profile rows of the selected CF run (below); none without one |
+| SupTab train interactions | ``classifier_details.training_stats`` of the selected interaction_mlp test run |
+| LLM usage (test, val) | ``api_stats``: ``total_cost``, or calls and tokens for runs of the package (no cost) |
 
-* **test / val eval interactions** — ``data_details.n_eval_samples`` in any
-  ``*_eval_stats.json`` under the best-config run dirs.
-* **CF train interactions** (test split) — the selected CF run's pool, ``splits.train.interactions_total`` from
-  the step-0 log JSON (produced by ``scripts/print_split_stats.py``) or, with a train cap, its
-  ``data_details.n_train_interactions_actual`` (no count when the run did not record it), plus the split's
-  profile-interaction rows, ``data_details.n_profile_interactions_actual``: rated or not, including items the model
-  has no factors for (the fold-in uses the rest), as the pool counts every row. Older runs did not record the latter:
-  ``splits.test.interactions_profile`` of the step-0 log stands in, marked as an estimate (it also counts the users
-  that step 1.1 filtered out for lack of a profile). No count without a selected CF run. A selected run folder
-  with several runs is refused (``run_eval_stats``).
-* **SupTab (interaction_mlp) train interactions** —
-  ``classifier_details.training_stats.n_positive`` from the best SupTab test run.
-* **LLM test cost** — ``api_stats.total_cost`` from the best LLM test run; for runs of the package, which
-  record no cost (``total_cost`` null), ``num_api_calls`` and the prompt and completion token totals.
-* **LLM val cost** — same, from the best LLM val run.
+CF pool: ``splits.train.interactions_total`` of the step-0 log, or with a train cap the run's
+``n_train_interactions_actual``. Profile rows: its ``n_profile_interactions_actual``, or for older runs the log's
+``splits.test.interactions_profile``, marked as an estimate (it counts users that step 1.1 removed).
 
-Run directories with a ``_STALE-DB-<hash>`` suffix (another database hash) are skipped.
+Run folders named ``_STALE-DB-<hash>`` (another database hash) are skipped; a selected folder with several runs is
+refused (``run_eval_stats``).
 
 Usage
 -----
@@ -43,7 +35,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from llms_for_md.utils.user_wise_metrics import SeveralRuns, run_eval_stats, selected_models_dirname
+from llms_for_md.utils.user_wise_metrics import (
+    RUN_DIRECTORIES, SeveralRuns, run_eval_stats, selected_models_dirname, summary_rows)
 
 DATASETS = [
     "goodreads_fantasy-and-paranormal_gpt-5",
@@ -54,89 +47,29 @@ DATASETS = [
     "amazon_Digital_Music_gpt-5",
 ]
 
-# Parses a markdown Run Directories table row like
-# "| Supervised Tabular (interaction_mlp) | `<val-dir>` | `<test-dir>` |"
-RUN_ROW_RE = re.compile(r"^\|\s*([^|]+?)\s*\|\s*`?([^|`]*)`?\s*\|\s*`?([^|`]*)`?\s*\|\s*$")
-
 
 def _parse_summary_md(summary_path: Path) -> dict[str, str]:
-    """Parse an ``all-selected-models_sel-<slug>/SUMMARY.md`` Run Directories table.
-
-    Returns a mapping ``model_name -> run_dir_basename`` for the column matching
-    ``summary_path`` (test or validation). Models with a ``-`` entry are omitted.
-    """
-    text = summary_path.read_text()
-    lines = text.splitlines()
-    # Find the Run Directories table and its header
-    try:
-        start = next(i for i, line in enumerate(lines) if line.strip() == "## Run Directories")
-    except StopIteration:
-        return {}
-    # Header is 2 lines after section marker (blank line + header row)
-    header_idx = None
-    for i in range(start + 1, min(start + 6, len(lines))):
-        if lines[i].lstrip().startswith("| Model"):
-            header_idx = i
-            break
-    if header_idx is None:
-        return {}
-    header_cols = [c.strip() for c in lines[header_idx].strip("|").split("|")]
-    # Find which column we want ("test" or "validation" inferred from summary path)
-    want_col = "test" if "test" in summary_path.parts else "validation"
-    col_idx = next(
-        (i for i, h in enumerate(header_cols) if h.lower() == want_col),
-        None,
-    )
-    if col_idx is None:
-        return {}
-
-    out: dict[str, str] = {}
-    # Data rows start 2 lines after header (header + separator)
-    for line in lines[header_idx + 2:]:
-        if not line.startswith("|") or "---" in line:
-            continue
-        cells = [c.strip() for c in line.strip("|").split("|")]
-        if len(cells) <= col_idx:
-            continue
-        model = cells[0].rstrip(" *")
-        raw = cells[col_idx]
-        # Strip backticks and optional trailing " *" (footnote marker for selected-on-test)
-        cell = raw.strip("`").strip()
-        if cell in ("", "-"):
-            continue
-        # Skip runs evaluated on another database hash
-        if "STALE-DB" in cell:
-            continue
-        out[model] = cell
-    return out
+    """model -> run folder of a selection's SUMMARY.md Run Directories table, in its test or validation column (from
+    the path); runs of another database hash (_STALE-DB-) and '-' left out."""
+    column = "Test" if "test" in summary_path.parts else "Validation"
+    return {row["Model"]: run for row in summary_rows(summary_path, RUN_DIRECTORIES)
+            if (run := row.get(column)) and "STALE-DB" not in run}
 
 
 def _find_step0_log(dataset_root: Path) -> Path | None:
-    """Return the step-0 log file (JSON-body stdout) for a dataset, if any."""
+    """The newest step-0 log (stdout with a JSON body naming the dataset) outside the test/ and validation/ runs."""
     candidates: list[Path] = []
     for p in dataset_root.rglob("log.*.0.out"):
-        # Skip logs under test/ or validation/ (those are model runs, not step-0)
         if any(part in p.parts for part in ("test", "validation")):
             continue
         try:
             with p.open("r") as f:
-                head = f.read(32).lstrip()
+                head = f.read(1024)
         except OSError:
             continue
-        if head.startswith('{') and '"dataset"' in head + _read_ahead(p, 1024):
+        if head.lstrip().startswith("{") and '"dataset"' in head:
             candidates.append(p)
-    if not candidates:
-        return None
-    # Prefer the newest by file mtime
-    return max(candidates, key=lambda p: p.stat().st_mtime)
-
-
-def _read_ahead(path: Path, n_bytes: int) -> str:
-    try:
-        with path.open("r") as f:
-            return f.read(n_bytes)
-    except OSError:
-        return ""
+    return max(candidates, key=lambda p: p.stat().st_mtime) if candidates else None
 
 
 def _load_json(path: Path) -> dict[str, Any]:
@@ -172,6 +105,28 @@ def _model_label(model_name: str) -> str:
     return model_name
 
 
+def _first_eval_samples(root: Path, runs: dict[str, str]) -> int | None:
+    """``n_eval_samples`` of the first selected run that records it."""
+    for run in runs.values():
+        if (stats := run_eval_stats(root / run)) is not None:
+            if (n := _load_json(stats).get("data_details", {}).get("n_eval_samples")) is not None:
+                return n
+    return None
+
+
+def _llm_usage_stats(root: Path, runs: dict[str, str], priority: list[str], key: str) -> dict[str, Any]:
+    """The model and API usage of the first selected LLM run with eval stats, its models in `priority` first."""
+    llms = sorted((k for k in runs if k.startswith("LLM")),
+                  key=lambda k: next((i for i, p in enumerate(priority) if p in k), 99))
+    for model in llms:
+        if (stats := run_eval_stats(root / runs[model])) is not None:
+            api = _load_json(stats).get("api_stats", {})
+            return {f"llm_{key}_model": _model_label(model), f"llm_{key}_cost": api.get("total_cost"),
+                    f"llm_{key}_num_api_calls": api.get("num_api_calls"),
+                    f"llm_{key}_tokens": (api.get("total_prompt_tokens"), api.get("total_completion_tokens"))}
+    return {}
+
+
 def _extract_dataset(dataset_root: Path, selection_metric: str = "user_wise_auc",
                      symlinks_dir: str = "all-selected-models") -> dict[str, Any]:
     """Collect all stats for a single dataset and return a dict."""
@@ -205,66 +160,11 @@ def _extract_dataset(dataset_root: Path, selection_metric: str = "user_wise_auc"
             out["suptab_scoring_function"] = ts.get("scoring_function")
             out["test_n_eval_samples"] = data.get("data_details", {}).get("n_eval_samples")
 
-    # -- Fallback for test_n_eval_samples: any test eval_stats we can find --------
-    if out.get("test_n_eval_samples") is None:
-        for model, rd_name in test_runs.items():
-            rd = test_root / rd_name
-            ef = run_eval_stats(rd)
-            if ef is None:
-                continue
-            data = _load_json(ef)
-            n = data.get("data_details", {}).get("n_eval_samples")
-            if n is not None:
-                out["test_n_eval_samples"] = n
-                break
-
-    # -- val_n_eval_samples from any val eval_stats ------------------------------
-    for model, rd_name in val_runs.items():
-        rd = val_root / rd_name
-        ef = run_eval_stats(rd)
-        if ef is None:
-            continue
-        data = _load_json(ef)
-        n = data.get("data_details", {}).get("n_eval_samples")
-        if n is not None:
-            out["val_n_eval_samples"] = n
-            break
-
-    # -- LLM test cost -----------------------------------------------------------
-    llm_test = [k for k in test_runs if k.startswith("LLM")]
-    if llm_test:
-        priority = ["(gpt-5)", "(gpt-5-mini)"]
-        llm_test.sort(key=lambda k: next((i for i, p in enumerate(priority) if p in k), 99))
-        for key in llm_test:
-            rd = test_root / test_runs[key]
-            ef = run_eval_stats(rd)
-            if ef is None:
-                continue
-            data = _load_json(ef)
-            api = data.get("api_stats", {})
-            out["llm_test_model"] = _model_label(key)
-            out["llm_test_cost"] = api.get("total_cost")
-            out["llm_test_num_api_calls"] = api.get("num_api_calls")
-            out["llm_test_tokens"] = (api.get("total_prompt_tokens"), api.get("total_completion_tokens"))
-            break
-
-    # -- LLM val cost ------------------------------------------------------------
-    llm_val = [k for k in val_runs if k.startswith("LLM")]
-    if llm_val:
-        priority = ["(gpt-5-mini)", "(gpt-5)"]
-        llm_val.sort(key=lambda k: next((i for i, p in enumerate(priority) if p in k), 99))
-        for key in llm_val:
-            rd = val_root / val_runs[key]
-            ef = run_eval_stats(rd)
-            if ef is None:
-                continue
-            data = _load_json(ef)
-            api = data.get("api_stats", {})
-            out["llm_val_model"] = _model_label(key)
-            out["llm_val_cost"] = api.get("total_cost")
-            out["llm_val_num_api_calls"] = api.get("num_api_calls")
-            out["llm_val_tokens"] = (api.get("total_prompt_tokens"), api.get("total_completion_tokens"))
-            break
+    for key, root, runs in (("test_n_eval_samples", test_root, test_runs), ("val_n_eval_samples", val_root, val_runs)):
+        if out.get(key) is None and (n := _first_eval_samples(root, runs)) is not None:
+            out[key] = n  # test: only when the SupTab run did not record it
+    out |= _llm_usage_stats(test_root, test_runs, ["(gpt-5)", "(gpt-5-mini)"], "test")
+    out |= _llm_usage_stats(val_root, val_runs, ["(gpt-5-mini)", "(gpt-5)"], "val")
 
     # -- CF train interactions: the selected CF run's, with the step-0 log JSON for what it did not record ---------
     log = _find_step0_log(dataset_root)
