@@ -129,8 +129,7 @@ def test_check_destination_covers_every_file_of_the_write(tmp_path):
     assert os.listdir(tmp_path / "elsewhere") == []
 
 
-@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
-                    reason="needs POSIX permissions that bind the user")
+@pytest.mark.needs_file_modes
 def test_check_destination_refuses_a_file_it_cannot_write(tmp_path):
     """A folder where a file of the write goes, or a folder that cannot be written on the way to it (also the
     directory itself, which gets the lock file and MANIFEST.json), is refused by the checks before the work, not by

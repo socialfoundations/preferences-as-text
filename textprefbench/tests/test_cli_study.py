@@ -6,7 +6,6 @@ import shlex
 import shutil
 import signal
 import stat
-import sys
 
 import fakes
 import pytest
@@ -25,6 +24,7 @@ SMALL = {"cf": tune.Grid("cf", {"factors": (4, 6), "regularization": (0.01,), "a
 
 @pytest.fixture
 def root(tmp_path):
+    """A download per test (conftest's is shared by the module): these tests write into it."""
     return make_download(tmp_path / "bench")
 
 
@@ -90,8 +90,7 @@ def test_tags_writes_the_tag_sets(root, tmp_path, capsys, fake_embedder):
         assert code == 2 and "choose a folder outside it" in err
 
 
-@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
-                    reason="needs POSIX permissions that apply to this user")
+@pytest.mark.needs_file_modes
 @pytest.mark.parametrize("case", ["link out", "read-only", "damaged, read-only", "linked checkpoints",
                                   "read-only checkpoints", "folder at the lock", "lock linked to nothing",
                                   "unreadable lock", "done, read-only"])
@@ -309,8 +308,7 @@ def test_tune_predictions_go_only_to_private_folders(root, tmp_path, capsys, mon
     assert not (root / "study").exists()
 
 
-@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
-                    reason="needs POSIX permissions that apply to this user")
+@pytest.mark.needs_file_modes
 @pytest.mark.parametrize("case", ["file", "read-only", "folder"])
 def test_tune_results_that_cannot_be_written_stop_before_scoring(root, tmp_path, capsys, monkeypatch, case):
     """An --out that is a file, a folder this user cannot write, or a folder in place of a result JSON is refused by
@@ -345,8 +343,7 @@ def test_tune_results_that_cannot_be_written_stop_before_scoring(root, tmp_path,
             out.chmod(0o700)
 
 
-@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
-                    reason="needs POSIX permissions that apply to this user")
+@pytest.mark.needs_file_modes
 @pytest.mark.parametrize("case", ["intact", "damaged", "missing"])
 def test_tune_predictions_to_replace_in_a_read_only_folder_stop_before_scoring(root, tmp_path, capsys, monkeypatch,
                                                                                case):
@@ -469,8 +466,7 @@ def test_tune_refusals(root, tmp_path, capsys, small_grids):
     assert code == 2 and "inside the benchmark download" in err
 
 
-@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
-                    reason="needs POSIX permissions that apply to this user")
+@pytest.mark.needs_file_modes
 # 0o444 lists but cannot be searched (Path.is_dir is False on 3.14), 0o111 is searched but not listed (Path.glob skips)
 @pytest.mark.parametrize("hide, mode", [
     ("study/popularity", 0), ("study/popularity", 0o444), ("study/popularity", 0o111), ("run", 0o111),
@@ -506,8 +502,7 @@ def test_collect_stops_on_a_folder_it_cannot_read(root, tmp_path, capsys, mode, 
         assert evaluated[0] == 74 and f"Permission denied: '{hidden}" in evaluated[2]
 
 
-@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
-                    reason="needs POSIX permissions that apply to this user")
+@pytest.mark.needs_file_modes
 def test_a_folder_that_holds_no_dataset_is_not_read(root, tmp_path, capsys):
     """A folder of a run or of predictions files that is named after no dataset (logs, say) holds nothing they
     read: one that cannot be read does not stop `evaluate` or `tune collect`. Nor do files named like a shard folder

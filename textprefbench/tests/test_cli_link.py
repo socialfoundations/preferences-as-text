@@ -205,8 +205,7 @@ def test_folder_refusals(linking, tmp_path, capsys):
     assert not (linking.root / "out").exists()
 
 
-@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
-                    reason="needs POSIX permissions that apply to this user")
+@pytest.mark.needs_file_modes
 def test_an_unwritable_out_is_an_input_error(linking, tmp_path, capsys):
     """A file system error on the output (no permission here) is the user's to fix (exit 2)."""
     locked = tmp_path / "locked"

@@ -37,12 +37,6 @@ def online(monkeypatch):
 
 
 @pytest.fixture(scope="module")
-def root(tmp_path_factory):
-    """A fake download whose link output (`fakes.linked_dir`) has reference digests. Read only."""
-    return make_download(tmp_path_factory.mktemp("cli") / "bench")
-
-
-@pytest.fixture(scope="module")
 def stub_run(root, tmp_path_factory):
     """A stub run of the first 5 sampled test users of both datasets, in two shards. Read only."""
     out = tmp_path_factory.mktemp("runs") / "stub"

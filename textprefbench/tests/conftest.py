@@ -89,6 +89,7 @@ def required() -> set[str]:
 def pytest_configure(config: pytest.Config) -> None:
     for name, (_, needs, _) in RESOURCES.items():
         config.addinivalue_line("markers", f"{name}: needs {needs}")
+    config.addinivalue_line("markers", "needs_file_modes: needs POSIX file modes that bind this user (not root)")
     required()  # a typo in TEXTPREFBENCH_REQUIRE stops the run at once
 
 
@@ -110,6 +111,9 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
     for name in RESOURCES:
         if item.get_closest_marker(name):
             _resource(name)
+    # before the fixtures, so never with a geteuid a test patches
+    if item.get_closest_marker("needs_file_modes") and (sys.platform == "win32" or os.geteuid() == 0):
+        pytest.skip("needs POSIX file modes that bind this user (not root)")
     if item.get_closest_marker("benchmark"):  # before the fixtures: a Benchmark reads HF_HUB_OFFLINE when made
         item.stash[_PATCH] = patch = pytest.MonkeyPatch()
         patch.setenv("HF_HUB_OFFLINE", "1")
@@ -149,6 +153,15 @@ def raw_root() -> Path:
             pytest.fail(message, pytrace=False)
         pytest.skip(message)
     return Path(value)
+
+
+@pytest.fixture(scope="module")
+def root(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The download of the command-line tests: a fake one whose link output (`fakes.linked_dir`) has reference
+    digests (`cli_fakes.make_download`), one per test module. Read only: a module that writes into it overrides it."""
+    from cli_fakes import make_download
+
+    return make_download(tmp_path_factory.mktemp("cli") / "bench")
 
 
 @pytest.fixture(scope="session")

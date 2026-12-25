@@ -19,11 +19,6 @@ from textprefbench.llm.backends import estimate_tokens
 from textprefbench.text import fit, prompts
 
 
-@pytest.fixture(scope="module")
-def root(tmp_path_factory):
-    return make_download(tmp_path_factory.mktemp("cli") / "bench")
-
-
 def test_download_prints_the_parts(root, capsys, monkeypatch, tmp_path):
     calls = []
 
