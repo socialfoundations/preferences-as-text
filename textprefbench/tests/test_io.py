@@ -8,6 +8,7 @@ import stat
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import fakes
 import pytest
@@ -184,31 +185,112 @@ def test_take_over_passes_a_marker_left_by_a_killed_takeover(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["LOCK"]  # the markers left behind are removed too
 
 
-def test_manifest_lock_of_a_killed_takeover_is_taken_over(tmp_path):
-    """A writer killed while it took over a dead writer's MANIFEST lock: the next writer gets the lock at once."""
-    from textprefbench import datasets
-
-    held = {"host": socket.gethostname(), "pid": fakes.dead_pid(), "token": "dead",
-            "pid_namespace": fileio.pid_namespace()}
-    fileio.claim_json(tmp_path / datasets.LOCK, held)
-    marker = marker_of(tmp_path / datasets.LOCK, held)
-    marker.write_text(str(held["pid"]))
-    old = time.time() - 2 * fileio.MARKER_STALE_S
-    os.utime(marker, (old, old))
-    start = time.monotonic()
-    with datasets.manifest_lock(tmp_path, timeout=5):
-        assert json.loads((tmp_path / datasets.LOCK).read_text())["pid"] == os.getpid()
-    assert time.monotonic() - start < 2 and sorted(p.name for p in tmp_path.iterdir()) == []
-
-
-def _lock(kind, folder):
+def _lock(kind, folder, timeout=0.5):
     """(the file name, a context manager that takes it) of the shard, download or manifest lock in `folder`."""
     from textprefbench import datasets, sources
     from textprefbench.llm import store
 
     return {"shard": (store.LOCK, lambda: store.ShardLock(folder)),
             "download": ("x.gz.part.lock", lambda: sources._claim(folder / "x.gz.part")),
-            "manifest": (datasets.LOCK, lambda: datasets.manifest_lock(folder, timeout=0.5))}[kind]
+            "manifest": (datasets.LOCK, lambda: datasets.manifest_lock(folder, timeout=timeout))}[kind]
+
+
+def dead_holder(path):
+    """A lock at `path` of a process of this host and PID namespace that has exited; returns its content."""
+    held = {"host": socket.gethostname(), "pid": fakes.dead_pid(), "token": "dead",
+            "pid_namespace": fileio.pid_namespace()}
+    fileio.claim_json(path, held)
+    return held
+
+
+@pytest.mark.parametrize("killed_takeover", [False, True])
+@pytest.mark.parametrize("kind", ["shard", "download", "manifest"])
+def test_the_lock_of_a_dead_holder_is_taken_over_at_once(tmp_path, kind, killed_takeover):
+    """Also past the marker of a writer killed while it took the lock over: at once, not at the lock's timeout."""
+    name, lock = _lock(kind, tmp_path, timeout=5)
+    held = dead_holder(tmp_path / name)
+    if killed_takeover:
+        marker = marker_of(tmp_path / name, held)
+        marker.write_text(str(held["pid"]))
+        old = time.time() - 2 * fileio.MARKER_STALE_S
+        os.utime(marker, (old, old))
+    start = time.monotonic()
+    with lock():
+        assert json.loads((tmp_path / name).read_text())["pid"] == os.getpid()
+    assert time.monotonic() - start < 2 and os.listdir(tmp_path) == []
+
+
+@pytest.mark.parametrize("kind", ["download", "manifest"])
+def test_one_claimer_at_a_time_takes_over_a_dead_lock(tmp_path, kind):
+    """Claimers that find the same dead lock at once: one is inside at a time (no MANIFEST entry is lost to two
+    read-modify-writes at a time). The MANIFEST lock makes the others wait; the download lock refuses them."""
+    name, lock = _lock(kind, tmp_path, timeout=60)
+    dead_holder(tmp_path / name)
+    start, guard, inside, most, entered, refused = threading.Barrier(12), threading.Lock(), [0], [0], [], []
+
+    def enter(_):
+        start.wait()
+        try:
+            with lock():
+                with guard:
+                    inside[0] += 1
+                    most[0] = max(most[0], inside[0])
+                time.sleep(0.05 if kind == "manifest" else 0.5)
+                with guard:
+                    inside[0] -= 1
+                    entered.append(True)
+        except InputError as error:
+            refused.append(str(error))
+
+    with fakes.bounded(60), ThreadPoolExecutor(12) as pool:
+        list(pool.map(enter, range(12)))
+    assert most == [1] and os.listdir(tmp_path) == []
+    if kind == "manifest":
+        assert len(entered) == 12 and refused == []
+    else:
+        assert entered and refused and all("x.gz is being downloaded by process" in error for error in refused)
+
+
+@pytest.mark.parametrize("kind", ["download", "manifest"])
+def test_a_lock_released_meanwhile_is_claimed(tmp_path, monkeypatch, kind):
+    """A lock released between a failed claim and its read is claimed on a second attempt, not refused."""
+    name, lock = _lock(kind, tmp_path)
+    fileio.claim_json(tmp_path / name, {"host": "elsewhere", "pid": 1})
+    read = fileio.read_holder
+
+    def released(path, fix):
+        monkeypatch.setattr(fileio, "read_holder", read)
+        path.unlink()
+
+    monkeypatch.setattr(fileio, "read_holder", released)
+    with lock():
+        assert json.loads((tmp_path / name).read_text())["pid"] == os.getpid()
+
+
+@pytest.mark.parametrize("kind, error, match", [
+    ("download", RunStopped, "cannot write in .*free some space, then rerun"), ("manifest", OSError, "No space left")])
+def test_a_lock_on_a_full_disk_is_not_left_behind(tmp_path, monkeypatch, kind, error, match):
+    """A lock that cannot be written stops the run (a rerun resumes once there is room) and is not left behind,
+    where it would refuse every later claim. Without hard links the lock is created in place, and removed again if
+    its write fails."""
+    name, lock = _lock(kind, tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_text", fakes.full_disk)
+        with pytest.raises(error, match=match), lock():
+            pass
+    assert os.listdir(tmp_path) == []
+
+    def no_link(source, target):
+        raise OSError(errno.EPERM, "Operation not permitted", str(source), None, str(target))
+
+    monkeypatch.setattr(os, "link", no_link)
+    with lock():
+        assert json.loads((tmp_path / name).read_text())["pid"] == os.getpid()
+    assert os.listdir(tmp_path) == []
+    monkeypatch.setattr(os, "fsync", lambda descriptor: fakes.full_disk(tmp_path / name))
+    with pytest.raises(error, match=match), lock():
+        pass
+    assert os.listdir(tmp_path) == []
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
@@ -390,3 +472,41 @@ def test_atomic_write_errors_name_the_destination(tmp_path):
         fileio.write_atomic(tmp_path / "b.json", lambda temporary: open(tmp_path / "missing"))
     assert raised.value.filename == str(tmp_path / "missing")
     assert sorted(os.listdir(tmp_path)) == ["folder"]
+
+
+def other_namespace(patch):
+    with patch.context() as inner:
+        inner.setattr(fileio, "pid_namespace", lambda: "pid:[1]")
+        return f"{fileio.host_tag()}-{fakes.dead_pid()}-deadbeef"
+
+
+@pytest.mark.parametrize("name, removed, named", [
+    (lambda patch: f"{fileio.host_tag()}-{fakes.dead_pid()}-0123abcd", True, False),  # a dead process of this host
+    (lambda patch: f"{fileio.host_tag()}-{os.getpid()}-0123abcd", False, False),  # a running one
+    (lambda patch: "ffffffff-1-0123abcd", False, True),  # another host
+    (other_namespace, False, True),  # a container or batch job of this host name: its pid means nothing here
+    (lambda patch: "ede138cf3df1", False, True),  # an earlier version's name, without host and pid
+])
+def test_remove_orphans(tmp_path, monkeypatch, capsys, name, removed, named):
+    path = tmp_path / f"x.parquet.{name(monkeypatch)}.partial"
+    path.write_bytes(b"partial")
+    for _ in range(2):  # named once per process
+        fileio.remove_orphans(tmp_path.glob("*.partial"), ".partial", "a link task")
+    err = capsys.readouterr().err
+    assert path.exists() is not removed
+    assert err.count(f"Removed {path}, left by a link task that no longer runs") == removed
+    assert err.count(f"warning: {path} is left by a link task of another host, container or an earlier version: "
+                     "delete it if no such process runs") == named
+
+
+def test_source_clone_is_the_clone_that_holds_the_path(tmp_path):
+    """A folder in a clone of the repository (with textprefbench/pyproject.toml) is in that clone, at any depth; a
+    folder of another git work tree, or of none, is in no clone."""
+    clone = tmp_path / "clone"
+    (clone / "textprefbench").mkdir(parents=True)
+    (clone / "textprefbench" / "pyproject.toml").write_text("")
+    (clone / ".git").mkdir()
+    assert fileio.source_clone(clone / "runs" / "new") == fileio.source_clone(clone) == clone
+    (clone / "other" / ".git").mkdir(parents=True)
+    assert fileio.source_clone(clone / "other" / "runs") is None
+    assert fileio.source_clone(tmp_path / "elsewhere") is None

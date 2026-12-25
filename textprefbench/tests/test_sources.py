@@ -11,7 +11,6 @@ import stat
 import subprocess
 import sys
 import threading
-import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -45,7 +44,7 @@ def raw(raw_files, tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def fresh_memo(monkeypatch):
+def fresh_checks(monkeypatch):
     monkeypatch.setattr(sources, "_checked", {})
 
 
@@ -348,19 +347,6 @@ def test_leftovers_of_interrupted_transfers_are_removed(bench, raw_files, tmp_pa
     assert f"warning: {other_host} is left by an extraction of another host" in err
 
 
-def test_a_temporary_of_another_pid_namespace_is_kept(tmp_path, monkeypatch, capsys):
-    """A temporary of this host name but another PID namespace (a container or batch job) is only named: its pid
-    means nothing here, even one that is unused here."""
-    dest = tmp_path / "X.jsonl"
-    monkeypatch.setattr(fileio, "pid_namespace", lambda: "pid:[1]")
-    other = tmp_path / f"X.jsonl.{fileio.host_tag()}-{fakes.dead_pid()}-deadbeef{sources.EXTRACTING}"
-    monkeypatch.undo()
-    other.write_bytes(b"partial")
-    sources._remove_orphans(dest)
-    assert other.exists() and f"warning: {other} is left by an extraction of another host, container" in \
-        capsys.readouterr().err
-
-
 UNSHARED_SCRIPT = """
 import sys
 from pathlib import Path
@@ -452,23 +438,27 @@ class Server:
         return stream
 
 
-def test_interrupted_download_resumes(monkeypatch, tmp_path, capsys):
-    """Ported from the benchmark's tests."""
-    server = Server(b"abcdefg", 3)
+DOWNLOADING = "Downloading https://example.org/test.gz ({})"
+
+
+@pytest.mark.parametrize("part, server, headers, said", [
+    (None, Server(b"abcdefg", 3), [None, "bytes=3-", "bytes=6-"],  # ported from the benchmark's tests
+     [DOWNLOADING.format(saved) for saved in ("7 bytes", "3 of 7 bytes saved", "6 of 7 bytes saved")]),
+    (b"ab", Server(b"abcdefg", 7, ranges=False), ["bytes=2-"],  # a server without ranges: restarted
+     [DOWNLOADING.format("2 of 7 bytes saved")]),
+    (b"abcdefgh", Server(b"abcdefg", 3), [None, "bytes=3-", "bytes=6-"],
+     ["Removed {part}, larger than the file it downloads",
+      *[DOWNLOADING.format(saved) for saved in ("7 bytes", "3 of 7 bytes saved", "6 of 7 bytes saved")]]),
+])
+def test_downloads_resume(monkeypatch, tmp_path, capsys, part, server, headers, said):
+    if part is not None:
+        (tmp_path / "test.gz.part").write_bytes(part)
     monkeypatch.setattr(sources, "_open", server)
     target = tmp_path / "test.gz"
     assert sources._download("https://example.org/test.gz", target, 7) == target
-    assert target.read_bytes() == b"abcdefg"
-    assert server.headers == [None, "bytes=3-", "bytes=6-"]
-    assert capsys.readouterr().err.splitlines() == [f"Downloading https://example.org/test.gz ({saved})" for saved in
-                                                    ("7 bytes", "3 of 7 bytes saved", "6 of 7 bytes saved")]
+    assert target.read_bytes() == b"abcdefg" and server.headers == headers
+    assert capsys.readouterr().err.splitlines() == [line.format(part=tmp_path / "test.gz.part") for line in said]
     assert sorted(p.name for p in tmp_path.iterdir()) == ["test.gz"]  # no part, no lock
-
-
-def test_download_without_ranges_restarts(monkeypatch, tmp_path):
-    (tmp_path / "test.gz.part").write_bytes(b"ab")
-    monkeypatch.setattr(sources, "_open", Server(b"abcdefg", 7, ranges=False))
-    assert sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7).read_bytes() == b"abcdefg"
 
 
 @pytest.mark.parametrize("ranges", [True, False])
@@ -509,49 +499,6 @@ def test_downloads_and_redirects_are_https_only(monkeypatch, tmp_path):
     assert handler.redirect_request(request, None, 302, "Found", {}, "https://example.org/b").full_url.endswith("/b")
 
 
-def test_a_part_larger_than_the_file_is_downloaded_again(monkeypatch, tmp_path, capsys):
-    (tmp_path / "test.gz.part").write_bytes(b"abcdefgh")
-    monkeypatch.setattr(sources, "_open", Server(b"abcdefg", 3))
-    assert sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7).read_bytes() == b"abcdefg"
-    assert "test.gz.part, larger than the file it downloads" in capsys.readouterr().err
-
-
-class Unranged(Server):
-    """A server that ignores ranges and may announce the file's length (Content-Length)."""
-
-    def __init__(self, body: bytes, length: int | None = None):
-        super().__init__(body, len(body), ranges=False)
-        self.length = length
-
-    def __call__(self, request):
-        stream = super().__call__(request)
-        stream.headers = {} if self.length is None else {"Content-Length": str(self.length)}
-        return stream
-
-
-@pytest.mark.parametrize("server, part, found", [
-    (Unranged(b"abcdefgh"), b"", "has more bytes"),  # stops at the recorded length, never writes the rest
-    (Unranged(b"abcdefgh", 8), b"", "is 8 bytes"),  # announced: nothing is downloaded
-    (Server(b"abcdefgh", 3), b"abc", "is 8 bytes"),  # the total of a Content-Range
-])
-def test_a_server_file_of_another_size_is_refused_and_removed(monkeypatch, tmp_path, server, part, found):
-    if part:
-        (tmp_path / "test.gz.part").write_bytes(part)
-    monkeypatch.setattr(sources, "_open", server)
-    with pytest.raises(IntegrityError, match=f"^https://example.org/test.gz {found}, sources.json records 7: do this$"):
-        sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7, other_size="do this")
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_download_failure_is_one_line(monkeypatch, tmp_path):
-    def fail(request):
-        raise urllib.error.URLError("no route")
-
-    monkeypatch.setattr(sources, "_open", fail)
-    with pytest.raises(RunStopped, match="failed .*rerun the command to resume"):
-        sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7)
-
-
 def test_a_part_that_cannot_be_written_is_no_network_failure(tmp_path, readonly_dir):
     """A rerun would meet a failed write of the part again: the error says what to fix, unlike a network failure."""
     url = "https://example.org/test.gz"
@@ -573,34 +520,57 @@ def test_a_part_that_cannot_be_written_is_no_network_failure(tmp_path, readonly_
         sources._copy(io.BytesIO(b"abc"), FullDisk(), tmp_path / "test.gz.part", 3)
 
 
-def http_error(code: int, reason: str):
-    def fail(request):
-        raise urllib.error.HTTPError(request.full_url, code, reason, {}, None)
+class Unranged(Server):
+    """A server that ignores ranges and may announce the file's length (Content-Length)."""
 
+    def __init__(self, body: bytes, length: int | None = None):
+        super().__init__(body, len(body), ranges=False)
+        self.length = length
+
+    def __call__(self, request):
+        stream = super().__call__(request)
+        stream.headers = {} if self.length is None else {"Content-Length": str(self.length)}
+        return stream
+
+
+def failing(make):
+    """An opener whose requests raise make(request)."""
+    def fail(request):
+        raise make(request)
     return fail
 
 
-@pytest.mark.parametrize("code, reason, gone", [(404, "Not Found", True), (403, "Forbidden", True),
-                                                (410, "Gone", True), (503, "Service Unavailable", False),
-                                                (429, "Too Many Requests", False), (408, "Request Timeout", False)])
-def test_http_errors_that_a_rerun_gets_again_say_where_else(monkeypatch, tmp_path, code, reason, gone):
-    """A file the server refuses for good (moved, removed, forbidden) is not worth a rerun: the error says what
-    else to do. A server error, a timeout or a rate limit still says to rerun."""
-    monkeypatch.setattr(sources, "_open", http_error(code, reason))
-    advice = f"is not served \\(HTTP {code} {reason}\\): do that$" if gone else \
-        f"failed \\(HTTP {code} {reason}\\): rerun the command to resume$"
-    with pytest.raises(InputError if gone else RunStopped, match=f"^https://example.org/test.gz {advice}" if gone
-                       else f"^downloading https://example.org/test.gz {advice}"):
-        sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7, unavailable="do that")
-    assert sorted(p.name for p in tmp_path.iterdir()) == []
+def http_error(code: int, reason: str):
+    return failing(lambda request: urllib.error.HTTPError(request.full_url, code, reason, {}, None))
 
 
-def test_a_part_beyond_the_servers_file_is_another_size(monkeypatch, tmp_path):
-    (tmp_path / "test.gz.part").write_bytes(b"abc")
-    monkeypatch.setattr(sources, "_open", http_error(416, "Range Not Satisfiable"))
-    with pytest.raises(IntegrityError, match="^https://example.org/test.gz has fewer bytes, sources.json records 7: "
-                                             "do this$"):
-        sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7, other_size="do this")
+URL = "https://example.org/test.gz"
+OTHER_SIZE = "^https://example.org/test.gz {}, sources.json records 7: do this$"
+GONE = "^https://example.org/test.gz is not served \\(HTTP {} {}\\): do that$"
+RERUN = "^downloading https://example.org/test.gz failed \\({}\\): rerun the command to resume$"
+
+
+@pytest.mark.parametrize("server, part, error, match", [
+    (Unranged(b"abcdefgh"), None, IntegrityError, OTHER_SIZE.format("has more bytes")),  # stops at the size
+    (Unranged(b"abcdefgh", 8), None, IntegrityError, OTHER_SIZE.format("is 8 bytes")),  # announced: no bytes
+    (Server(b"abcdefgh", 3), b"abc", IntegrityError, OTHER_SIZE.format("is 8 bytes")),  # in a Content-Range
+    (http_error(416, "Range Not Satisfiable"), b"abc", IntegrityError, OTHER_SIZE.format("has fewer bytes")),
+    (failing(lambda request: urllib.error.URLError("no route")), None, RunStopped,
+     RERUN.format("URLError: <urlopen error no route>")),
+    # a file the server refuses for good (moved, removed, forbidden) is not worth a rerun: the error says what else
+    # to do; a server error, a timeout or a rate limit still says to rerun
+    *[(http_error(code, reason), None, InputError, GONE.format(code, reason))
+      for code, reason in ((404, "Not Found"), (403, "Forbidden"), (410, "Gone"))],
+    *[(http_error(code, reason), None, RunStopped, RERUN.format(f"HTTP {code} {reason}"))
+      for code, reason in ((503, "Service Unavailable"), (429, "Too Many Requests"), (408, "Request Timeout"))],
+])
+def test_download_failures(monkeypatch, tmp_path, server, part, error, match):
+    """Each leaves the folder empty: no file, part or lock."""
+    if part is not None:
+        (tmp_path / "test.gz.part").write_bytes(part)
+    monkeypatch.setattr(sources, "_open", server)
+    with pytest.raises(error, match=match):
+        sources._download(URL, tmp_path / "test.gz", 7, other_size="do this", unavailable="do that")
     assert list(tmp_path.iterdir()) == []
 
 
@@ -618,14 +588,14 @@ def test_a_file_the_mirror_no_longer_serves_names_the_other_ways(bench, monkeypa
 HERE = {"host": socket.gethostname(), "pid_namespace": fileio.pid_namespace()}
 
 
-@pytest.mark.parametrize("holder, taken_over", [
-    (HERE | {"pid": os.getpid()}, False),  # a download that runs
-    ({"host": "other-node", "pid": 1}, False),  # another host: cannot tell
-    (HERE | {"pid": "dead", "pid_namespace": "pid:[1]"}, False),  # another PID namespace (container): cannot tell
-    (HERE | {"pid": "dead"}, True),  # killed: its lock is taken over
+@pytest.mark.parametrize("holder", [
+    HERE | {"pid": os.getpid()},  # a download that runs
+    {"host": "other-node", "pid": 1},  # another host: cannot tell
+    HERE | {"pid": "dead", "pid_namespace": "pid:[1]"},  # another PID namespace (container): cannot tell
 ])
-def test_one_download_per_part_file(monkeypatch, tmp_path, holder, taken_over):
-    """A second process refuses to write a part file that another download holds."""
+def test_one_download_per_part_file(monkeypatch, tmp_path, holder):
+    """A second process refuses to write a part file that another download holds, before any request (the lock
+    cases: test_io)."""
     if holder["pid"] == "dead":
         holder = holder | {"pid": fakes.dead_pid()}
     (tmp_path / "test.gz.part").write_bytes(b"abc")
@@ -633,93 +603,18 @@ def test_one_download_per_part_file(monkeypatch, tmp_path, holder, taken_over):
     lock.write_text(json.dumps(holder))
     server = Server(b"abcdefg", 3)
     monkeypatch.setattr(sources, "_open", server)
-    if taken_over:
+    with pytest.raises(InputError, match=re.escape(f"test.gz is being downloaded by process {holder['pid']} on "
+                                                   f"{holder['host']} (") + ".*delete test.gz.part.lock if"):
         sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7)
-        assert (tmp_path / "test.gz").read_bytes() == b"abcdefg" and not lock.exists()
-        assert server.headers == ["bytes=3-", "bytes=6-"]
-    else:
-        with pytest.raises(InputError, match=re.escape(f"test.gz is being downloaded by process {holder['pid']} on "
-                                                       f"{holder['host']} (") + ".*delete test.gz.part.lock if"):
-            sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7)
-        assert server.urls == [] and lock.exists() and (tmp_path / "test.gz.part").read_bytes() == b"abc"
+    assert server.urls == [] and lock.exists() and (tmp_path / "test.gz.part").read_bytes() == b"abc"
 
 
-def test_one_download_takes_over_a_dead_lock(tmp_path):
-    """Two downloads of this host that find the same dead lock: one takes it over, the other is refused."""
-    lock = tmp_path / "test.gz.part.lock"
-    lock.write_text(json.dumps(HERE | {"pid": fakes.dead_pid()}))
-    start, results = threading.Barrier(2), []
-
-    def download():
-        start.wait()
-        try:
-            with sources._claim(tmp_path / "test.gz.part"):
-                results.append("in")
-                time.sleep(0.5)
-        except InputError as error:
-            results.append(str(error))
-
-    threads = [threading.Thread(target=download) for _ in range(2)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(60)
-    assert sorted(results, key=len)[0] == "in" and "is being downloaded by process" in sorted(results, key=len)[1]
-    assert not lock.exists() and list(tmp_path.iterdir()) == []
-
-
-def full_disk(path, *args, **kwargs):
-    """A write that fails on a full disk once the file was created."""
-    Path(path).touch()
-    raise OSError(errno.ENOSPC, "No space left on device", str(path))
-
-
-def test_lock_on_a_full_disk(monkeypatch, tmp_path):
-    """A lock that cannot be written stops the run (a rerun resumes once there is room) and is not left behind,
-    where it would refuse every later download."""
-    monkeypatch.setattr(Path, "write_text", full_disk)
-    with pytest.raises(RunStopped, match="cannot write in .*free some space, then rerun"):
-        with sources._claim(tmp_path / "test.gz.part"):
-            pass
-    assert list(tmp_path.iterdir()) == []
+def test_tidying_on_a_full_disk_never_stops_a_task_whose_file_is_in_place(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "write_text", fakes.full_disk)
     (tmp_path / "test.jsonl").write_bytes(b"{}")
     (tmp_path / "test.jsonl.part").write_bytes(b"{")
-    sources._tidy(tmp_path / "test.jsonl", tmp_path / "test.gz")  # cleanup never stops a task whose file is in place
+    sources._tidy(tmp_path / "test.jsonl", tmp_path / "test.gz")
     assert sorted(path.name for path in tmp_path.iterdir()) == ["test.jsonl", "test.jsonl.part"]
-    monkeypatch.undo()
-    with sources._claim(tmp_path / "test.gz.part"):
-        assert (tmp_path / "test.gz.part.lock").exists()
-
-
-def test_a_download_lock_released_meanwhile_is_claimed(monkeypatch, tmp_path):
-    """A lock released between a failed claim and its read is claimed on a second attempt, not refused."""
-    lock = tmp_path / "test.gz.part.lock"
-    lock.write_text(json.dumps({"host": "elsewhere", "pid": 1}))
-    read = fileio.read_holder
-
-    def released(path, fix):
-        monkeypatch.setattr(fileio, "read_holder", read)
-        path.unlink()
-
-    monkeypatch.setattr(fileio, "read_holder", released)
-    with sources._claim(tmp_path / "test.gz.part"):
-        assert json.loads(lock.read_text())["pid"] == os.getpid()
-
-
-def test_a_lock_without_hard_links(monkeypatch, tmp_path):
-    """Without hard links the lock is created in place, and removed again if its write fails on a full disk."""
-    def no_link(source, target):
-        raise OSError(errno.EPERM, "Operation not permitted", str(source), None, str(target))
-
-    monkeypatch.setattr(os, "link", no_link)
-    with sources._claim(tmp_path / "test.gz.part"):
-        assert json.loads((tmp_path / "test.gz.part.lock").read_text())["pid"] == os.getpid()
-    assert list(tmp_path.iterdir()) == []
-    monkeypatch.setattr(os, "fsync", lambda descriptor: full_disk(tmp_path / "test.gz.part.lock"))
-    with pytest.raises(RunStopped, match="cannot write in .*free some space, then rerun"):
-        with sources._claim(tmp_path / "test.gz.part"):
-            pass
-    assert list(tmp_path.iterdir()) == []
 
 
 def test_download_finished_by_another_process(monkeypatch, tmp_path):
