@@ -129,6 +129,32 @@ def test_check_destination_covers_every_file_of_the_write(tmp_path):
     assert os.listdir(tmp_path / "elsewhere") == []
 
 
+@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
+                    reason="needs POSIX permissions that bind the user")
+def test_check_destination_refuses_a_file_it_cannot_write(tmp_path):
+    """A folder where a file of the write goes, or a folder that cannot be written on the way to it (also the
+    directory itself, which gets the lock file and MANIFEST.json), is refused by the checks before the work, not by
+    the write after it."""
+    root = tmp_path / "out"
+    table = root / datasets.table_path("amazon_x", "profiles", "test")
+    table.mkdir(parents=True)
+    with pytest.raises(InputError, match="profiles/test.parquet is a folder"):
+        datasets.check_destination(root, "amazon_x", [("profiles", "test")])
+    table.rmdir()
+    for folder in (table.parent, root):
+        folder.chmod(0o500)
+        try:
+            with pytest.raises(InputError, match=f"cannot write .*: {folder} is not a folder this user can write"):
+                datasets.check_destination(root, "amazon_x", [("profiles", "test")])
+            if folder != root:
+                datasets.check_destination(root, "amazon_x", [("candidates", "test")])  # its folder is still missing
+                with pytest.raises(InputError, match="is not a folder this user can write"):
+                    fileio.write_private(table, lambda path: path.write_text("x"))
+        finally:
+            folder.chmod(0o700)
+    datasets.check_destination(root, "amazon_x", [("profiles", "test")])
+
+
 def test_conversion_errors_name_no_value():
     """Values may be source ids or private text: a column of mixed types is named with its types and the first row
     of another type, never with a value."""

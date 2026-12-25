@@ -219,19 +219,22 @@ def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.
     return root
 
 
-def check_destination(root: Path, dataset: str, tables: Iterable[tuple[str, str]]) -> None:
-    """The checks `write_dataset` makes before it writes the (table, split) keys `tables` into `root`: a known
-    dataset, the directory and each file it would write (also the user_order of a profiles table) private
-    (`fileio.check_private`, with no link out of `root`), and no foreign MANIFEST.json. A script that runs paid or
-    long work before its write calls it first, so that a destination it cannot use costs nothing."""
+def check_destination(root: Path, dataset: str, tables: Iterable[tuple[str, str]], *,
+                      flag: str = "the dataset directory") -> None:
+    """The checks `write_dataset` makes before it writes the (table, split) keys `tables` into `root` (named `flag`
+    in errors): a known dataset, the directory and each file it would write (also the user_order of a profiles
+    table and the lock file) private and writable (`fileio.check_private`, with no link out of `root`), and no
+    foreign MANIFEST.json.
+    A script that runs paid or long work before its write calls it first, so that a destination it cannot use costs
+    nothing. A file that is already there is compared with the data only at the write."""
     source_of(dataset)
     root = Path(root)
-    fileio.check_private(root, "the dataset directory", "write it elsewhere")
+    fileio.check_private(root, flag, "write it elsewhere")
     _read_manifest(root / "MANIFEST.json")
     keys = list(tables)
     rels = [table_path(dataset, *key) for key in keys]
     rels += [user_order_path(dataset, split) for table, split in keys if table == "profiles"]
-    for rel in rels:
+    for rel in [*rels, LOCK]:  # the lock file: `root` itself must be writable, for it and MANIFEST.json
         fileio.check_private(root / rel, "", "write it elsewhere", file=True, within=root)
 
 
@@ -256,7 +259,7 @@ def _existing_entry(path: Path, rel: str, entry: dict, content, old: dict | None
     if sha256 != entry["sha256"] and not _same_content(path, content):
         what = (f"the {entry['table']} table ({entry['split']}) of {entry['dataset']}" if "table" in entry
                 else f"the user_order ({Path(rel).stem.removeprefix('user_order_')}) of {Path(rel).parent.name}")
-        raise InputError(f"{path} ({what}) exists with other content: write the dataset to an empty directory")
+        raise InputError(f"{path} ({what}) exists with other content: move it away or write the dataset elsewhere")
     if old is not None and old.get("sha256") == sha256 and old.get("bytes") == path.stat().st_size:
         return old
     return entry | {"bytes": path.stat().st_size, "sha256": sha256}

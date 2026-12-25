@@ -70,7 +70,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         bench = Benchmark(args.dataset_dir)
-        datasets.check_destination(args.dataset_dir, args.dataset, [("item_tags", "items")])  # before the model
+        datasets.check_destination(args.dataset_dir, args.dataset, [("item_tags", "items")],
+                                   flag="--dataset-dir")  # before the model
         if datasets.table_path(args.dataset, "item_tags", "items") in bench.manifest["files"]:  # before the model
             raise InputError(f"{args.dataset_dir} already holds the item tags of {args.dataset}, which are written "
                              "once: build a new directory with scripts/build_dataset.py --profiles-from to tag again")

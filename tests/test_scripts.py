@@ -290,7 +290,7 @@ def test_item_tags_written_once_refused_before_the_model(built, monkeypatch, cap
 def test_an_unusable_table_destination_is_refused_before_the_requests_and_the_model(built, monkeypatch, tmp_path,
                                                                                     capsys):
     """The files a full run would write are checked first: a link out of the dataset directory where the profiles or
-    item tags go costs no request and no model load."""
+    item tags go, or a folder where the table goes, costs no request and no model load."""
     out = tmp_path / "dataset"
     assert build(built["db"], out) == 0
     (tmp_path / "elsewhere").mkdir()
@@ -304,6 +304,9 @@ def test_an_unusable_table_destination_is_refused_before_the_requests_and_the_mo
     requests = fake_api(monkeypatch, profile_replies())
     assert profile(out, tmp_path / "run") == 2 and requests == []
     profiles.unlink()
+    (out / datasets.table_path(DATASET, "profiles", "test")).mkdir(parents=True)  # a folder where the table goes
+    assert profile(out, tmp_path / "run") == 2 and requests == []
+    (out / datasets.table_path(DATASET, "profiles", "test")).rmdir()
     for split in ("train", "test"):
         fake_api(monkeypatch, profile_replies())
         assert profile(out, tmp_path / f"run_{split}", split=split) == 0
@@ -313,7 +316,8 @@ def test_an_unusable_table_destination_is_refused_before_the_requests_and_the_mo
         raise AssertionError("the model was loaded")
     monkeypatch.setattr(generate_item_tags.tags, "load_embedder", load)
     assert generate_item_tags.main(["--dataset-dir", str(out), "--dataset", DATASET, "--log-level", "WARNING"]) == 2
-    assert capsys.readouterr().err.count("through a symbolic link") == 2
+    err = capsys.readouterr().err
+    assert err.count("through a symbolic link") == 2 and err.count("profiles/test.parquet is a folder") == 1
 
 
 def test_profiles_from_rebuilds_for_the_profiled_users(built, tmp_path, capsys):
