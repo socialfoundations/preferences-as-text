@@ -2,104 +2,50 @@
 from argparse import ArgumentParser, Namespace
 from unittest.mock import Mock, patch
 
-from llms_for_md.pipeline.commons import KeyValueAction, get_results_file_prefix
+import pytest
+
+from llms_for_md.pipeline.commons import KeyValueAction, get_results_file_prefix, hash_dict
 
 
-class TestKeyValueAction:
-    """Tests for KeyValueAction class."""
-
-    def setup_method(self):
-        """Set up test environment."""
-        self.parser = ArgumentParser()
-        self.action = KeyValueAction(
-            option_strings=['--test-param'],
-            dest='test_params'
-        )
-
-    def test_init(self):
-        """Test initialization of KeyValueAction."""
-        assert self.action.option_strings == ['--test-param']
-        assert self.action.dest == 'test_params'
-        assert self.action.nargs is None
-
-    def test_call_simple_values(self):
-        """Test KeyValueAction with simple values."""
-        namespace = Namespace()
-
-        # Integer
-        self.action(self.parser, namespace, 'num=42', '--test-param')
-        assert namespace.test_params == {'num': 42}
-
-        # Float
-        self.action(self.parser, namespace, 'pi=3.14', '--test-param')
-        assert namespace.test_params == {'num': 42, 'pi': 3.14}
-
-        # String
-        self.action(self.parser, namespace, 'greeting=hello', '--test-param')
-        assert namespace.test_params == {'num': 42, 'pi': 3.14, 'greeting': 'hello'}
-
-        # Boolean
-        self.action(self.parser, namespace, 'flag=True', '--test-param')
-        assert namespace.test_params == {'num': 42, 'pi': 3.14, 'greeting': 'hello', 'flag': True}
-
-    def test_call_complex_values(self):
-        """Test KeyValueAction with complex values."""
-        namespace = Namespace()
-
-        # List
-        self.action(self.parser, namespace, 'numbers=[1, 2, 3]', '--test-param')
-        assert namespace.test_params == {'numbers': [1, 2, 3]}
-
-        # Dictionary
-        self.action(self.parser, namespace, 'config={"a": 1, "b": 2}', '--test-param')
-        assert namespace.test_params == {'numbers': [1, 2, 3], 'config': {'a': 1, 'b': 2}}
-
-    def test_call_nonliteral_values(self):
-        """Test KeyValueAction with values that can't be parsed as literals."""
-        namespace = Namespace()
-
-        # Regular string without quotes
-        self.action(self.parser, namespace, 'text=hello world', '--test-param')
-        assert namespace.test_params == {'text': 'hello world'}
-
-        # Invalid Python syntax
-        self.action(self.parser, namespace, 'invalid={1:}', '--test-param')
-        assert namespace.test_params == {'text': 'hello world', 'invalid': '{1:}'}
-
-    def test_call_no_separator(self):
-        """Test KeyValueAction with no separator."""
-        namespace = Namespace()
-        mock_parser = Mock()
-
-        # Should raise an error
-        self.action(mock_parser, namespace, 'invalid_format', '--test-param')
-        mock_parser.error.assert_called_once()
-        assert "expects KEY=VALUE" in mock_parser.error.call_args[0][0]
-
-    def test_call_create_dict(self):
-        """Test KeyValueAction when the dictionary doesn't exist yet."""
-        namespace = Namespace()
-
-        # First call creates the dict
-        self.action(self.parser, namespace, 'first=1', '--test-param')
-        assert namespace.test_params == {'first': 1}
+def _action() -> KeyValueAction:
+    return KeyValueAction(option_strings=["--test-param"], dest="test_params")
 
 
-class TestGetResultsFilePrefix:
+@pytest.mark.parametrize("text, value", [
+    pytest.param("num=42", 42, id="int"), pytest.param("pi=3.14", 3.14, id="float"),
+    pytest.param("greeting=hello", "hello", id="string"), pytest.param("flag=True", True, id="bool"),
+    pytest.param("numbers=[1, 2, 3]", [1, 2, 3], id="list"),
+    pytest.param('config={"a": 1, "b": 2}', {"a": 1, "b": 2}, id="dict"),
+    pytest.param("text=hello world", "hello world", id="unquoted_text"),
+    pytest.param("invalid={1:}", "{1:}", id="invalid_syntax_kept_as_string"),
+])
+def test_key_value_action_parses_the_value(text, value):
+    namespace = Namespace()   # the first value creates the dict
+    _action()(ArgumentParser(), namespace, text, "--test-param")
+    assert namespace.test_params == {text.split("=")[0]: value}
 
-    @patch('llms_for_md.pipeline.commons.datetime')
-    def test_get_results_file_prefix(self, mock_datetime):
-        """Test the file prefix generation."""
-        # Mock datetime to return a fixed value
-        mock_datetime.now.return_value.strftime.return_value = "2023-01-01_12-00-00"
 
-        # Test with standard model name
-        prefix = get_results_file_prefix("model1")
-        assert prefix == "2023-01-01_12-00-00_model1"
+def test_key_value_action_collects_the_values_in_one_dict():
+    parser = ArgumentParser()
+    parser.add_argument("--p", action=KeyValueAction)
+    assert parser.parse_args(["--p", "a=1", "--p", "b=[1]"]).p == {"a": 1, "b": [1]}
 
-        # Test with model name containing special characters
-        prefix = get_results_file_prefix("model@with!special#chars")
-        assert prefix == "2023-01-01_12-00-00_model_with_special_chars"
 
-        # Verify datetime was called with correct format
-        mock_datetime.now.return_value.strftime.assert_called_with("%Y-%m-%d_%H-%M-%S")
+def test_key_value_action_needs_a_separator():
+    parser = Mock()
+    _action()(parser, Namespace(), "invalid_format", "--test-param")
+    parser.error.assert_called_once()
+    assert "expects KEY=VALUE" in parser.error.call_args[0][0]
+
+
+@patch("llms_for_md.pipeline.commons.datetime")
+def test_get_results_file_prefix(mock_datetime):
+    mock_datetime.now.return_value.strftime.return_value = "2023-01-01_12-00-00"
+    assert get_results_file_prefix("model1") == "2023-01-01_12-00-00_model1"
+    assert get_results_file_prefix("model@with!special#chars") == "2023-01-01_12-00-00_model_with_special_chars"
+    mock_datetime.now.return_value.strftime.assert_called_with("%Y-%m-%d_%H-%M-%S")
+
+
+def test_hash_dict_is_deterministic_and_length_sensitive() -> None:
+    digest = hash_dict({"b": 2, "a": 1}, length=8)
+    assert digest == hash_dict({"a": 1, "b": 2}, length=8) and len(digest) == 8
