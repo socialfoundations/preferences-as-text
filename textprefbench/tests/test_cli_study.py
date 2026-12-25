@@ -215,13 +215,13 @@ def test_tags_go_only_to_private_folders(root, tmp_path, capsys, fake_embedder):
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 def test_tune_predictions_go_only_to_private_folders(root, tmp_path, capsys, monkeypatch):
     """`tune fit --save-predictions` and `tune select` write predictions (user ids): in a clone of the repository
-    only where git ignores, with no link out of --out, checked before the fit; `tune.fit` never writes into the
-    benchmark."""
+    only where git ignores, with no link out of --out, checked before the fit (and by `tune grid` before it prints
+    a command); `tune.fit` never writes into the benchmark."""
     clone = fakes.make_clone(tmp_path / "clone", ["/runs/"])
     argv = ["--data", root, "--method", "popularity", "--dataset", "amazon_x", "--out", clone / "study"]
-    for command in (["fit", "--all", "--save-predictions"], ["select"]):
-        code, _, err = textprefbench(capsys, "tune", *command, *argv)
-        assert code == 2 and "not ignored by git" in err and not (clone / "study").exists(), err
+    for command in (["grid", "--save-predictions"], ["fit", "--all", "--save-predictions"], ["select"]):
+        code, printed, err = textprefbench(capsys, "tune", *command, *argv)
+        assert code == 2 and "not ignored by git" in err and printed == "" and not (clone / "study").exists(), err
     code, _, err = textprefbench(capsys, "tune", "fit", "--all", *argv)
     assert code == 0, err  # without predictions: results only
     (clone / "visible").mkdir()

@@ -227,7 +227,10 @@ def _configure_collect(parser: argparse.ArgumentParser) -> None:
 
 def grid_command(args: argparse.Namespace) -> None:
     """Print the `tune fit` commands of every dataset and grid; counts per grid on stderr."""
+    from textprefbench import tune
+
     bench, profiles, tags = _open(args)
+    tune.check_out(bench, args.out, save_predictions=args.save_predictions)  # as each command it prints checks it
     names = data.datasets(bench, args.dataset)
     counts: Counter[str] = Counter()
     grids = _grids(args)
@@ -258,8 +261,7 @@ def fit_command(args: argparse.Namespace) -> None:
     from textprefbench import tune
 
     bench, profiles, tags = _open(args)
-    if args.save_predictions:  # they name users
-        fileio.check_private(args.out)
+    tune.check_out(bench, args.out, save_predictions=args.save_predictions)
     names = data.datasets(bench, args.dataset)
     found = tune.grid(args.method, max_interactions=args.max_interactions, seed=args.seed)
     _check_method_inputs(bench, names, found.method, profiles, tags, args.allow_missing_profiles, ("train",))

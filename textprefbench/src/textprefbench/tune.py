@@ -262,14 +262,20 @@ def result_path(out: Path, grid: Grid, dataset: str, split: str, config: Config)
     return Path(out) / grid.name / dataset / split / f"{config.id}.json"
 
 
+def check_out(bench: Benchmark, out: Path, *, save_predictions: bool) -> None:
+    """InputError unless results may be written under `out`: outside the benchmark, and with `save_predictions`
+    (they name users) also outside a clone of the repository or ignored by git (`link.tables.check_locations`).
+    `fit` checks this before the scores, `tune fit` and `tune grid` before anything else."""
+    check_locations(bench, out, flag="out", private=save_predictions)
+
+
 def fit(bench: Benchmark, grid: Grid, config: Config, dataset: str, out: Path, *, profiles: ProfileSet | None = None,
         tags: TagSet | None = None, threads: int = 0, ties: metrics.TieMode = "average",
         save_predictions: bool = False, allow_missing: bool = False) -> Path:
     """Score one config on split train and write `<out>/<grid>/<dataset>/train/<config id>.json` (and the
     predictions, `.parquet`, with `save_predictions`); returns the JSON path. A result with the same config, grid,
     inputs and tie mode is kept (a rerun resumes); one with other values is an InputError ("use another --out").
-    `out` must be outside the benchmark, and with `save_predictions`, which name users, also outside a clone of the
-    repository or ignored by git (`link.tables.check_locations`), checked before the scores."""
+    `out` is checked with `check_out` before the scores."""
     return _fit_split(bench, grid, config, dataset, "train", out, profiles=profiles, tags=tags, threads=threads,
                       ties=ties, save_predictions=save_predictions, allow_missing=allow_missing)
 
