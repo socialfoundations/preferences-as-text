@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import errno
 import json
 import logging
+import os
 import re
 import sys
 from argparse import Action
@@ -132,10 +134,13 @@ def write_appendix_statistics(source: SourceTables, split: Split, *, results_dir
 
 
 def make_results_dir(results_dir: Path) -> Path:
-    """`results_dir`, created if missing; `errors.unwritable` if it cannot be (a file there is an InputError)."""
+    """`results_dir`, created if missing; `errors.unwritable` if it cannot be, or is not a folder this user can write
+    (a file there is an InputError), so that a script refuses it before its work."""
     results_dir = Path(results_dir)
     try:
         results_dir.mkdir(parents=True, exist_ok=True)
+        if not os.access(results_dir, os.W_OK | os.X_OK):
+            raise PermissionError(errno.EACCES, "not a folder this user can write", str(results_dir))
     except OSError as error:
-        raise unwritable(error, f"cannot make --results-dir {results_dir}", "choose another --results-dir") from None
+        raise unwritable(error, f"cannot write to --results-dir {results_dir}", "choose another one") from None
     return results_dir
