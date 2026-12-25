@@ -341,7 +341,7 @@ def pending(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pr
     """The splits `derive` would still write under `out`, after checking its inputs, the identity of files already
     there and where it writes them (with its lock and checkpoint folder): the checks of `derive` before the embedder
     loads (`embedder` may be `describe_embedder`'s, without a model). Its commit is checked only when known: `derive`
-    checks it again with the loaded model."""
+    checks it again with the loaded model. With none left, it says on stderr that the tags are already there."""
     folder = _check_destination(bench, dataset, out, ())
     _, wanted = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing)
     unknown = ("embedder_commit",) if embedder.commit is None else ()
@@ -350,13 +350,15 @@ def pending(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pr
                                                    quiet=True)]
     if todo:
         _check_destination(bench, dataset, out, todo)
+    for split in () if todo else wanted:  # `derive` is not called: say why
+        _say_kept(dataset, split, tags_path(out, dataset, split))
     return todo
 
 
 def _check_destination(bench: Benchmark, dataset: str, out: Path, splits: Sequence[str]) -> Path:
     """`link.tables.check_locations` of `out` and of the files `derive` writes for `splits` (with any: also its lock,
-    and its checkpoint folder, `_check_work`), and `check_private` of the dataset folder in `out`; returns that
-    folder."""
+    which must be readable and no link to nothing, `fileio.read_holder`, and its checkpoint folder, `_check_work`),
+    and `check_private` of the dataset folder in `out`; returns that folder."""
     from textprefbench.link.tables import check_locations
     from textprefbench.llm.store import LOCK
 
@@ -366,6 +368,7 @@ def _check_destination(bench: Benchmark, dataset: str, out: Path, splits: Sequen
                                        *([folder / LOCK] if tables else [])])
     fileio.check_private(folder, within=out)
     if tables:
+        fileio.read_holder(folder / LOCK, "use another --out")
         _check_work(folder / _WORK)
     return folder
 
@@ -609,13 +612,17 @@ def _kept(folder: Path, dataset: str, split: str, wanted: dict, *, unknown: Sequ
                 _say(f"{dataset} ({split}): {path} is not the table its .json describes: deriving it again")
             return False
         if not quiet:
-            _say(f"{dataset} ({split}): item tags already in {path}")
+            _say_kept(dataset, split, path)
         return True
     differ = identity.differing(found, wanted)
     if set(differ) <= set(unknown):
         return False
     raise InputError(f"{path} holds item tags of other inputs or settings ({', '.join(differ)} differ): use another "
                      "--out")
+
+
+def _say_kept(dataset: str, split: str, path: Path) -> None:
+    _say(f"{dataset} ({split}): item tags already in {path}")
 
 
 def _file_digest(path: Path, split: str) -> str | None:

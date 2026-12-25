@@ -92,12 +92,13 @@ def test_tags_writes_the_tag_sets(root, tmp_path, capsys, fake_embedder):
 @pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
                     reason="needs POSIX permissions that apply to this user")
 @pytest.mark.parametrize("case", ["link out", "read-only", "damaged, read-only", "linked checkpoints",
-                                  "read-only checkpoints", "folder at the lock", "done, read-only"])
+                                  "read-only checkpoints", "folder at the lock", "lock linked to nothing",
+                                  "unreadable lock", "done, read-only"])
 def test_tags_checks_the_files_of_every_dataset_before_the_load(root, tmp_path, capsys, fake_embedder, case):
     """A tag file of the second dataset that a link leads out of --out, a dataset folder this user cannot write
-    (also one with a damaged table to replace), a checkpoint folder that is a link or read-only, or a folder at the
-    lock stops `tags` before the embedder loads, with nothing written for the first dataset. A dataset whose tags
-    are all written needs no lock, so a read-only folder of it is fine."""
+    (also one with a damaged table to replace), a checkpoint folder that is a link or read-only, or a lock that is a
+    folder, links to nothing or cannot be read stops `tags` before the embedder loads, with nothing written for the
+    first dataset. A dataset whose tags are all written needs no lock, so a read-only folder of it is fine."""
     out, folder = tmp_path / "tags", tmp_path / "tags" / "goodreads_x"
     argv = ["tags", "--data", root, "--linked", fakes.linked_dir(root), "--out", out]
     folder.mkdir(parents=True)
@@ -106,16 +107,13 @@ def test_tags_checks_the_files_of_every_dataset_before_the_load(root, tmp_path, 
         fake_embedder.clear()
         if case.startswith("damaged"):
             tags.tags_path(out, "goodreads_x", "test").write_bytes(b"not the table its .json names")
-    if case == "link out":
-        tags.tags_path(out, "goodreads_x", "test").symlink_to(tmp_path / "elsewhere.parquet")
-    elif case == "linked checkpoints":
-        (folder / ".work").symlink_to(tmp_path, target_is_directory=True)
-    elif case == "folder at the lock":
-        (folder / ".lock").mkdir()
-    elif case == "read-only checkpoints":
-        (folder / ".work").mkdir(mode=0o555)
-    else:
-        folder.chmod(0o555)
+    {"link out": lambda: tags.tags_path(out, "goodreads_x", "test").symlink_to(tmp_path / "elsewhere.parquet"),
+     "linked checkpoints": lambda: (folder / ".work").symlink_to(tmp_path, target_is_directory=True),
+     "folder at the lock": lambda: (folder / ".lock").mkdir(),
+     "lock linked to nothing": lambda: (folder / ".lock").symlink_to(folder / "missing"),
+     "unreadable lock": lambda: os.close(os.open(folder / ".lock", os.O_CREAT | os.O_WRONLY, 0)),
+     "read-only checkpoints": lambda: (folder / ".work").mkdir(mode=0o555),
+     }.get(case, lambda: folder.chmod(0o555))()
     try:
         code, out_text, err = textprefbench(capsys, *argv)
     finally:
@@ -124,8 +122,10 @@ def test_tags_checks_the_files_of_every_dataset_before_the_load(root, tmp_path, 
             (folder / ".work").chmod(0o700)
     if case == "done, read-only":
         assert code == 0 and len(fake_embedder) == 1 and "goodreads_x: item tags in" in out_text, err
+        assert "goodreads_x (test): item tags already in" in err
         return
-    message = {"link out": "leads out of", "linked checkpoints": ".work is a link", "folder at the lock": "is a folder"
+    message = {"link out": "leads out of", "linked checkpoints": ".work is a link", "folder at the lock": "is a folder",
+               "lock linked to nothing": "symbolic link to a missing file", "unreadable lock": "Permission denied"
                }.get(case, "is not a folder this user can write")
     assert code == 2 and message in err and out_text == "", err
     assert fake_embedder == [] and not (out / "amazon_x").exists() and not (tmp_path / "elsewhere.parquet").exists()
