@@ -1,15 +1,5 @@
-"""Tests for scripts/submit_htcondor_jobs.py.
-
-Covers the {kwarg}/{hash} placeholder substitution that powers
-ParameterGrid sweeps with templated output paths. Without these guards a
-typo in a placeholder name silently produces literal `{hidden_size}` paths
-on disk; the substitution helper itself swallows KeyError, so the test
-suite is the only place this regression would be caught.
-
-Also covers the staggered starts (``--submit-interval-seconds``), the submit
-description with and without site settings (with a fake ``htcondor``), the
-shell commands of a dry run, and the site variables of job files.
-"""
+"""scripts/submit_htcondor_jobs.py: placeholders, staggered starts, the submit description (a fake htcondor), dry
+runs and site variables. The placeholder substitution swallows KeyError, so only these tests catch a mistyped one."""
 from __future__ import annotations
 
 import itertools
@@ -22,9 +12,12 @@ from types import SimpleNamespace
 
 import pytest
 
+import submit_htcondor_jobs
+from llms_for_md.pipeline import htcondor_job as hj
+from llms_for_md.pipeline import site_config
+from llms_for_md.pipeline.htcondor_job import HtcondorJob
+
 SCRIPTS_DIR = Path(__file__).parent.parent / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
 
 
 @pytest.mark.parametrize("kwargs, job_hash, changed", [
@@ -52,19 +45,12 @@ if str(SCRIPTS_DIR) not in sys.path:
 def test_substitute_placeholders(kwargs, job_hash, changed):
     """{kwarg} and {hash} (8 characters) placeholders of string values are filled in; a template that cannot be
     (an unknown name, `{}`) stays whole. A second call, with another hash, changes nothing."""
-    import submit_htcondor_jobs as mod
-
     expected = {**kwargs, **changed}
-    mod._substitute_placeholders(kwargs, job_hash=job_hash)
+    submit_htcondor_jobs._substitute_placeholders(kwargs, job_hash=job_hash)
     assert kwargs == expected
-    mod._substitute_placeholders(kwargs, job_hash="00000000ffff1111")
+    submit_htcondor_jobs._substitute_placeholders(kwargs, job_hash="00000000ffff1111")
     assert kwargs == expected
 
-
-# ---------------------------------------------------------------------------
-# Staggered starts (--submit-interval-seconds) and the submit description.
-# htcondor is replaced by a fake module in every test below: nothing reaches a schedd.
-# ---------------------------------------------------------------------------
 
 SITE_SETTINGS = {
     "LLMS_FOR_MD_CONDOR_ENVIRONMENT": "PATH=/opt/env/bin:/usr/bin LD_LIBRARY_PATH=/opt/cuda/lib64",
@@ -77,9 +63,8 @@ EXCLUDED_NODES_REQUIREMENTS = '(TARGET.UtsnameNodename != "node07") && (TARGET.U
 
 @pytest.fixture
 def fake_condor(monkeypatch):
-    """Fake htcondor (records every submit) and time.sleep (records every pause), in one event list."""
-    import submit_htcondor_jobs as mod
-
+    """Fake htcondor (records every submit; nothing reaches a schedd) and time.sleep (records every pause), in one
+    event list."""
     events: list[tuple] = []
     cluster_ids = itertools.count(99000001)
 
@@ -90,7 +75,7 @@ def fake_condor(monkeypatch):
             return SimpleNamespace(cluster=lambda: cid, num_procs=lambda: 1)
 
     monkeypatch.setitem(sys.modules, "htcondor", SimpleNamespace(Submit=dict, Schedd=_Schedd))
-    monkeypatch.setattr(mod.time, "sleep", lambda s: events.append(("sleep", s)))
+    monkeypatch.setattr(submit_htcondor_jobs.time, "sleep", lambda s: events.append(("sleep", s)))
     for key in [k for k in os.environ if k.startswith("LLMS_FOR_MD_")]:
         monkeypatch.delenv(key)
     return events
@@ -106,11 +91,9 @@ def _job_file(tmp_path: Path, n_jobs: int = 3) -> tuple[Path, Path]:
 
 
 def _run_submitter(monkeypatch, capsys, job_file: Path, root: Path, *extra: str) -> str:
-    import submit_htcondor_jobs as mod
-
     monkeypatch.setattr(sys, "argv", ["submit_htcondor_jobs.py", "--job-file", str(job_file),
                                       "--root-results-dir", str(root), *extra])
-    mod.main()
+    submit_htcondor_jobs.main()
     return capsys.readouterr().out
 
 
@@ -234,8 +217,6 @@ def test_dry_run_prints_one_shell_command_per_job(fake_condor, tmp_path, monkeyp
 
 
 def test_shell_command_and_htcondor_arguments_agree():
-    from llms_for_md.pipeline.htcondor_job import HtcondorJob
-
     job = HtcondorJob(script_path="/x/run.py", kwargs={
         "category": "Movies & TV", "flag": True, "off": False, "none": None, "seeds": [1, 2],
         "eval_params": {"a": "b c", "n": 3}, "name": "plain"})
@@ -249,8 +230,6 @@ def test_shell_command_and_htcondor_arguments_agree():
 def test_a_none_value_omits_its_flag():
     """A JSON null (the uncapped job of a grid axis such as "n_train_interactions": [null, 1000]) renders no flag,
     never the string 'None', which the script's type=int would refuse; a value renders its flag."""
-    from llms_for_md.pipeline.htcondor_job import HtcondorJob
-
     job = HtcondorJob(script_path="/x/run.py", kwargs={"n_train_interactions": None, "seed": 123})
     assert job.get_argv() == ["/x/run.py", "--seed", "123"] and "None" not in job.get_cmd_line_args()
     capped = HtcondorJob(script_path="/x/run.py", kwargs={"n_train_interactions": 1000})
@@ -258,9 +237,6 @@ def test_a_none_value_omits_its_flag():
 
 
 def test_excluded_nodes_for_cpu_and_gpu_jobs(monkeypatch):
-    import submit_htcondor_jobs  # noqa: F401  (puts scripts/ on the path and stubs as the other tests do)
-    from llms_for_md.pipeline import htcondor_job as hj
-
     monkeypatch.delenv("LLMS_FOR_MD_CONDOR_EXCLUDED_NODES", raising=False)
     assert hj.excluded_nodes() == ()
     assert hj.HtcondorJob(script_path="/x/run.py", job_gpus=0).get_requirements() == ""
@@ -273,14 +249,7 @@ def test_excluded_nodes_for_cpu_and_gpu_jobs(monkeypatch):
         f"(TARGET.CUDAGlobalMemoryMb > 150000) && (TARGET.CUDACapability >= 10.0) && {EXCLUDED_NODES_REQUIREMENTS}")
 
 
-# ---------------------------------------------------------------------------
-# Site variables in job files
-# ---------------------------------------------------------------------------
-
 def test_job_file_site_variables_are_expanded(tmp_path, monkeypatch):
-    import submit_htcondor_jobs  # noqa: F401
-    from llms_for_md.pipeline import site_config
-
     monkeypatch.setenv("LLMS_FOR_MD_DATA_DIR", "/srv/data")
     monkeypatch.setenv("LLMS_FOR_MD_DB_DIR", "/srv/db")
     monkeypatch.delenv("LLMS_FOR_MD_REPO_ROOT", raising=False)
@@ -305,9 +274,6 @@ def test_job_file_site_variables_are_expanded(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("value", [None, "", "  "])
 def test_job_file_with_an_unset_site_variable_is_refused(tmp_path, monkeypatch, value):
-    import submit_htcondor_jobs  # noqa: F401
-    from llms_for_md.pipeline import site_config
-
     monkeypatch.setenv("LLMS_FOR_MD_DATA_DIR", "/srv/data")
     if value is None:
         monkeypatch.delenv("LLMS_FOR_MD_DB_DIR", raising=False)
@@ -317,37 +283,6 @@ def test_job_file_with_an_unset_site_variable_is_refused(tmp_path, monkeypatch, 
     job_file.write_text(json.dumps({"script_path": "x.py", "db_path": "${LLMS_FOR_MD_DB_DIR}/amazon/amazon.db"}))
     with pytest.raises(site_config.UnsetSiteVariableError, match="LLMS_FOR_MD_DB_DIR"):
         site_config.load_job_file(job_file)
-
-
-def test_every_job_file_uses_site_variables_only(monkeypatch):
-    """No job file holds an absolute path; with the three path variables set, every job file loads."""
-    import submit_htcondor_jobs  # noqa: F401
-    from llms_for_md.pipeline import site_config
-
-    job_files = sorted((SCRIPTS_DIR / "jobs").rglob("*.json"))
-    assert job_files
-    for name in ("REPO_ROOT", "DATA_DIR", "DB_DIR"):
-        monkeypatch.setenv(f"LLMS_FOR_MD_{name}", f"/site/{name.lower()}")
-    for job_file in job_files:
-        raw = json.loads(job_file.read_text())
-        entries = raw if isinstance(raw, list) else [raw]
-        for entry in entries:
-            for value in _strings(entry):
-                assert not value.startswith(("/", "~")), f"{job_file.name}: absolute path {value!r}"
-        loaded = site_config.load_job_file(job_file)
-        assert all("${" not in value for value in _strings(loaded)), job_file.name
-
-
-def _strings(obj):
-    if isinstance(obj, str):
-        yield obj
-    elif isinstance(obj, list):
-        for item in obj:
-            yield from _strings(item)
-    elif isinstance(obj, dict):
-        for key, item in obj.items():
-            if not (key.startswith("__") and key.endswith("__")):
-                yield from _strings(item)
 
 
 def test_dry_run_without_htcondor(monkeypatch, tmp_path):

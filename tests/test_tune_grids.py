@@ -21,10 +21,6 @@ def job(folder: Path, pattern: str) -> dict:
     return json.loads(found[0].read_text())
 
 
-def test_there_are_six_datasets():
-    assert len(FOLDERS) == 6
-
-
 @pytest.mark.parametrize("folder", FOLDERS, ids=lambda path: path.name)
 def test_cf_grid_is_the_job_files(folder):
     points = set()

@@ -174,6 +174,26 @@ def test_llm_runs_have_one_folder_per_model():
     assert folders and all(len(models) == 1 for models in folders.values())
 
 
-def test_job_files_are_plain_json():
-    for path in JOB_FILES:
-        json.loads(path.read_text())
+def test_every_job_file_uses_site_variables_only(monkeypatch):
+    """No job file holds an absolute path; with the three path variables set, every job file loads."""
+    assert JOB_FILES and set(JOB_FILES) == set(JOBS_DIR.rglob("*.json"))   # none in another folder depth
+    for name in ("REPO_ROOT", "DATA_DIR", "DB_DIR"):
+        monkeypatch.setenv(f"LLMS_FOR_MD_{name}", f"/site/{name.lower()}")
+    for job_file in JOB_FILES:
+        raw = json.loads(job_file.read_text())
+        for entry in raw if isinstance(raw, list) else [raw]:
+            for value in _strings(entry):
+                assert not value.startswith(("/", "~")), f"{job_file.name}: absolute path {value!r}"
+        assert all("${" not in value for value in _strings(site_config.load_job_file(job_file))), job_file.name
+
+
+def _strings(obj):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, list):
+        for item in obj:
+            yield from _strings(item)
+    elif isinstance(obj, dict):
+        for key, item in obj.items():
+            if not (key.startswith("__") and key.endswith("__")):
+                yield from _strings(item)
