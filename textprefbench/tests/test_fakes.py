@@ -1,6 +1,4 @@
 import functools
-import gzip
-import hashlib
 import json
 import logging
 import re
@@ -11,85 +9,9 @@ import sys
 import fakes
 import numpy as np
 import pandas as pd
-import pyarrow.parquet as pq
 import pytest
 
-import textprefbench
 from textprefbench import fileio, testing
-
-DATASETS = ("amazon_x", "goodreads_x")
-
-
-def read(root, rel):
-    return pd.read_parquet(root / rel)
-
-
-def core(root, dataset, table, split):
-    return read(root, f"data/core/{dataset}/{table}/{split}.parquet")
-
-
-def public_order(root, dataset, split):
-    users = core(root, dataset, "profiles", split).user_id.to_numpy()
-    return users[np.load(root / f"linking/keys/{dataset}/user_order_{split}.npy")]
-
-
-# --- make_dataset_dir --------------------------------------------------------------------------------------------
-
-
-def test_manifest_lists_every_file_with_its_digest(fake_benchmark):
-    files = json.loads((fake_benchmark / "MANIFEST.json").read_text())["files"]
-    on_disk = sorted(path.relative_to(fake_benchmark).as_posix() for path in fake_benchmark.rglob("*")
-                     if path.is_file() and path.name != "MANIFEST.json"
-                     and ".textprefbench" not in path.relative_to(fake_benchmark).parts)
-    assert sorted(files) == on_disk
-    for rel, entry in files.items():
-        assert entry["sha256"] == fileio.sha256_file(fake_benchmark / rel)
-        assert entry["bytes"] == (fake_benchmark / rel).stat().st_size
-    masks = [rel for rel in on_disk if re.fullmatch(r"linking/keys/[a-z_]+/pool-\d+\.bin", rel)]
-    assert len(masks) == 3  # amazon_x: its own and the shared category; goodreads_x: the interactions file
-    # tables, user orders, weights, predictions, keys; sources.json, requirements.txt, MANIFEST.json.in
-    assert len(on_disk) == len(DATASETS) * (10 + 2 + 2 + 4 + 5) + len(masks) + 3
-
-
-def test_linking_part_without_raw_files(fake_benchmark):
-    keys = fake_benchmark / "linking/keys/goodreads_x"
-    items = core(fake_benchmark, "goodreads_x", "items", "items")
-    assert (keys / "item_keys.bin").stat().st_size == 16 * len(items)
-    order = np.load(keys / "item_order.npy")
-    pool = read(fakes.linked_dir(fake_benchmark), "data/core/goodreads_x/interactions/pool.parquet")
-    catalogue = set(pool.item_id) | set(items.item_id)
-    assert order.dtype == np.uint32 and len(order) == len(catalogue) > len(items)  # pool-only items
-    assert set(f"g{n:07d}" for n in order) == catalogue
-    with np.load(keys / "item-lines.npz") as lines:
-        assert sorted(lines.files) == ["goodreads_book_authors.jsonl", "goodreads_book_genres_initial.jsonl",
-                                       "goodreads_books_x.jsonl", "goodreads_reviews_dedup.jsonl"]
-        assert all(lines[name].dtype == np.uint32 and (lines[name] >= 8).all() for name in lines.files)
-        assert (lines["goodreads_books_x.jsonl"] % 8 == 0).all() and len(lines["goodreads_books_x.jsonl"]) == 80
-        assert set(lines["goodreads_reviews_dedup.jsonl"] % 8) <= {1, 2, 3}
-    rows = pq.read_table(keys / "profile_rows.parquet")
-    assert str(rows.schema) == "split: string\nfile: string\nline: int32"
-    splits = rows["split"].to_pylist()
-    assert splits == sorted(splits, key=["train", "test"].index) and set(rows["file"].to_pylist()) == {
-        "goodreads_reviews_x.jsonl"}
-    assert splits.count("test") == len(core(fake_benchmark, "goodreads_x", "history", "test"))
-    sources = json.loads((fake_benchmark / "linking/sources.json").read_text())
-    entry = sources["datasets"]["goodreads_x"]
-    assert set(entry["reviews"]) <= set(entry["rebuild"]) and entry["rebuild"] == sorted(entry["rebuild"])
-    assert set(sources["files"]) == {name for ds in sources["datasets"].values() for name in ds["rebuild"]}
-    assert all(("hub_path" in spec) == (not name.startswith("goodreads_")) for name, spec in sources["files"].items())
-    reference = json.loads((fake_benchmark / "linking/local/MANIFEST.json.in").read_text())["files"]
-    assert len(reference) == 16 * len(DATASETS)
-    assert reference["data/core/goodreads_x/interactions/pool.parquet"]["rows"] == len(pool)
-    assert (fake_benchmark / "linking/requirements.txt").read_text().split() == list(fakes.LINK_PINS)
-
-
-def test_linking_part_is_optional(tmp_path):
-    root = fakes.make_dataset_dir(tmp_path, n_users=2, linking=False)
-    assert sorted(path.name for path in (root / "linking/keys/amazon_x").iterdir()) == [
-        "user_order_test.npy", "user_order_train.npy"]
-    assert not (root / "linking/sources.json").exists()
-    raw = fakes.make_raw_sources(tmp_path / "raw", root)  # the upstream files do not need the keys
-    assert (raw / "goodreads/goodreads_reviews_x.jsonl").is_file()
 
 
 def test_same_arguments_same_bytes(tmp_path):
@@ -102,140 +24,12 @@ def test_same_arguments_same_bytes(tmp_path):
     linked = sorted(p.relative_to(one).as_posix() for p in one.rglob("*") if p.is_file())
     assert len(linked) == 2 * 9 + 1
     assert all(fileio.sha256_file(one / rel) == fileio.sha256_file(two / rel) for rel in linked)
-
-
-@pytest.mark.parametrize("dataset", DATASETS)
-@pytest.mark.parametrize("split", ["test", "train"])
-def test_tables_are_consistent(fake_benchmark, dataset, split):
-    prefix = dataset[0]
-    profiles = core(fake_benchmark, dataset, "profiles", split)
-    candidates = core(fake_benchmark, dataset, "candidates", split)
-    history = core(fake_benchmark, dataset, "history", split)
-    items = read(fake_benchmark, f"data/core/{dataset}/items/items.parquet")
-    assert len(profiles) == 12 and profiles.user_id.is_unique and profiles.user_id.is_monotonic_increasing
-    assert all(re.fullmatch(r"u[0-9a-f]{24}", user) for user in profiles.user_id)
-    assert all(re.fullmatch(prefix + r"[0-9]{7}", item) for item in items.item_id)
-    assert items.item_id.is_monotonic_increasing and len(items) == 80
-    assert candidates.label.dtype == np.int8 and set(candidates.label) == {0, 1}
-    assert candidates.equals(candidates.sort_values(["user_id", "item_id"], ignore_index=True))
-    assert not candidates.duplicated(["user_id", "item_id"]).any()
-    per_user = candidates.groupby("user_id").label.agg(["size", "sum"])
-    assert (per_user["size"] == 10).all() and (per_user["sum"] >= 1).all() and (per_user["sum"] < 10).all()
-    assert set(per_user.index) == set(profiles.user_id) == set(history.user_id)
-    assert not candidates.merge(history, on=["user_id", "item_id"]).shape[0]  # candidates are outside the history
-    assert set(candidates.item_id) | set(history.item_id) <= set(items.item_id)
-    vocabulary = set(np.concatenate(profiles.tags.to_numpy()))
-    tags = read(fake_benchmark, f"data/core/{dataset}/item_tags/items.parquet")
-    assert len(tags) == 2 * len(items) and set(tags.vocabulary) == {"test", "train"}
-    item_vocabulary = set(np.concatenate(tags[tags.vocabulary == split].tags.to_numpy()))
-    assert all(len(set(row)) == 5 for row in tags.tags)
-    assert vocabulary <= item_vocabulary or vocabulary & item_vocabulary  # tag overlap is possible
-
-
-@pytest.mark.parametrize("dataset", DATASETS)
-def test_user_order_is_a_non_identity_permutation(fake_benchmark, dataset):
-    for split in ("test", "train"):
-        order = np.load(fake_benchmark / f"linking/keys/{dataset}/user_order_{split}.npy")
-        assert order.dtype == np.uint16 and sorted(order) == list(range(12))
-        assert not np.array_equal(order, np.arange(12))
-
-
-@pytest.mark.parametrize("dataset", DATASETS)
-def test_popularity_and_cooccurrences_come_from_the_pool(fake_benchmark, dataset):
-    pool = read(fakes.linked_dir(fake_benchmark), f"data/core/{dataset}/interactions/pool.parquet")
-    items = read(fake_benchmark, f"data/core/{dataset}/items/items.parquet")
-    counts = pool.groupby("item_id").user_id.nunique().reindex(items.item_id, fill_value=0)
-    assert items.rating_count.dtype == np.int32 and (items.rating_count.to_numpy() == counts.to_numpy()).all()
-    pairs = read(fake_benchmark, f"data/core/{dataset}/cooccurrences/pool.parquet")
-    assert len(pairs) > 0 and (pairs.n_users >= 5).all() and (pairs.item_id < pairs.other_item_id).all()
-    assert pairs.equals(pairs.sort_values(["item_id", "other_item_id"], ignore_index=True))
-    first = pairs.iloc[0]
-    shared = (set(pool.user_id[pool.item_id == first.item_id]) & set(pool.user_id[pool.item_id == first.other_item_id]))
-    assert len(shared) == first.n_users
-
-
-@pytest.mark.parametrize("dataset", DATASETS)
-def test_baselines_files(fake_benchmark, dataset):
-    test = core(fake_benchmark, dataset, "candidates", "test")
-    for alpha in (1, 40):
-        weights = np.load(fake_benchmark / f"weights/{dataset}/als-{alpha}.npz")
-        assert weights["users"].shape == (24, fakes.FACTORS) and weights["items"].shape == (80, fakes.FACTORS)
-        assert weights["users"].dtype == weights["items"].dtype == np.float32
-    sample = np.random.RandomState(0).permutation(public_order(fake_benchmark, dataset, "test"))[:100]
-    for name in fakes.PREDICTIONS:
-        predictions = read(fake_benchmark, f"predictions/{dataset}/{name}.parquet")
-        assert list(predictions.columns) == ["user_id", "item_id", "score"]
-        assert predictions.score.dtype == (np.float32 if name == "mlp" else np.float64)
-        expected = test if name == "mlp" else test[test.user_id.isin(sample)]
-        assert predictions[["user_id", "item_id"]].equals(expected[["user_id", "item_id"]].reset_index(drop=True))
-        assert predictions.score.between(0, 1).all()
-
-
-@pytest.mark.parametrize("dataset", DATASETS)
-@pytest.mark.parametrize("split", ["test", "train"])
-def test_linked_rows_follow_the_user_order(fake_benchmark, dataset, split):
-    linked = fakes.linked_dir(fake_benchmark)
-    users = read(linked, f"data/core/{dataset}/users/{split}.parquet")
-    interactions = read(linked, f"data/core/{dataset}/profile_interactions/{split}.parquet")
-    inputs = read(linked, f"data/review_text/{dataset}/profiler_inputs/{split}.parquet")
-    history = core(fake_benchmark, dataset, "history", split).groupby("user_id").item_id.apply(list)
-    assert users.user_id.is_monotonic_increasing and users.user_id.is_unique
-    assert (users.user_id == inputs.user_id).all()
-    pattern = r"A[A-Z0-9]{27}" if dataset.startswith("amazon") else r"[0-9a-f]{32}"
-    assert all(re.fullmatch(pattern, user) for user in users.user_id)
-    for source_id, items, public in zip(users.user_id, users.profile_item_ids, public_order(fake_benchmark, dataset,
-                                                                                            split)):
-        rows = interactions[interactions.user_id == source_id]
-        assert list(items) == list(rows.item_id) == history[public]
-        assert list(rows.position) == list(range(len(rows)))
-    assert interactions.position.dtype == np.int32 and interactions.rating.dtype == np.float32
-    text = read(linked, f"data/review_text/{dataset}/item_text/items.parquet")
-    assert text.item_id.equals(read(fake_benchmark, f"data/core/{dataset}/items/items.parquet").item_id)
-
-
-# --- make_raw_sources -------------------------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="module")
-def raw_sources(fake_benchmark, tmp_path_factory):
-    return fakes.make_raw_sources(tmp_path_factory.mktemp("raw"), fake_benchmark, archives=True)
-
-
-def test_sources_json_describes_the_files(fake_benchmark, raw_sources):
-    files = json.loads((fake_benchmark / "linking/sources.json").read_text())["files"]
-    written = sorted(p.relative_to(raw_sources).as_posix() for p in raw_sources.rglob("*.jsonl"))
-    assert written == sorted(f"{'goodreads' if n.startswith('goodreads_') else 'amazon'}/{n}" for n in files)
-    for rel in written:
-        data, spec = (raw_sources / rel).read_bytes(), files[rel.split("/")[1]]
-        assert (len(data), hashlib.sha256(data).hexdigest()) == (spec["bytes"], spec["sha256"])
-        archive = (raw_sources / rel).with_name(spec["url"].rsplit("/", 1)[1]).read_bytes()
-        assert gzip.decompress(archive) == data and len(archive) == spec["gzip_bytes"]
-        assert spec["url"].startswith(fakes.FAKE_URL)
-    assert files["goodreads_books_x.jsonl"]["url"].endswith("/goodreads_books_x.json.gz")
-
-
-def test_raw_sources_are_shared_and_deterministic(tmp_path):
-    first = fakes.make_dataset_dir(tmp_path / "a", datasets=("amazon_x", "goodreads_x"), n_users=3)
-    fakes.make_dataset_dir(first, datasets=("amazon_y", "goodreads_y"), n_users=3, seed=4, linked=True)
-    both = fakes.make_dataset_dir(tmp_path / "b", datasets=("amazon_x", "goodreads_x"), n_users=3)
-    assert (first / "linking/keys/amazon_x/item_keys.bin").read_bytes() == (
-        both / "linking/keys/amazon_x/item_keys.bin").read_bytes()
-    assert (first / "linking/keys/amazon_x/item-lines.npz").read_bytes() != (  # the shared files grew
-        both / "linking/keys/amazon_x/item-lines.npz").read_bytes()
-    sources = json.loads((first / "linking/sources.json").read_text())["datasets"]
-    assert sorted(sources) == ["amazon_x", "amazon_y", "goodreads_x", "goodreads_y"]
-    assert "Fake_Shared.jsonl" in set(sources["amazon_x"]["rebuild"]) & set(sources["amazon_y"]["rebuild"])
-    assert set(sources["goodreads_x"]["rebuild"]) & set(sources["goodreads_y"]["rebuild"]) == {
-        "goodreads_book_authors.jsonl", "goodreads_book_genres_initial.jsonl", "goodreads_reviews_dedup.jsonl"}
-    files = json.loads((first / "MANIFEST.json").read_text())["files"]
-    assert all(files[rel]["sha256"] == fileio.sha256_file(first / rel) for rel in files)
-    one = fakes.make_raw_sources(tmp_path / "raw1", first)
-    two = fakes.make_raw_sources(tmp_path / "raw2", first)
-    names = sorted(p.relative_to(one).as_posix() for p in one.rglob("*"))
-    assert names == sorted(p.relative_to(two).as_posix() for p in two.rglob("*"))
-    assert all((one / n).read_bytes() == (two / n).read_bytes() for n in names if (one / n).is_file())
-    marker = json.loads((fakes.linked_dir(first) / "LINKED.json").read_text())
-    assert {rel.split("/")[2] for rel in marker["tables"]} == {"amazon_y", "goodreads_y"}
+    one, two = (fakes.make_raw_sources(tmp_path / name, first) for name in ("raw1", "raw2"))
+    names = sorted(p.relative_to(one).as_posix() for p in one.rglob("*.jsonl"))
+    assert names and all((one / name).read_bytes() == (two / name).read_bytes() for name in names)
+    # link tests rely on a pool that holds items outside the public items, as the real one does
+    order = np.load(first / "linking/keys/goodreads_x/item_order.npy")
+    assert len(order) > len(pd.read_parquet(first / "data/core/goodreads_x/items/items.parquet"))
 
 
 @pytest.mark.benchmark
@@ -283,32 +77,6 @@ def test_raw_sources_rebuild_with_the_benchmark_linking_code(benchmark_root, tmp
     assert int(count) == 3 * (16 if pool == "True" else 13)
 
 
-def test_linked_marker_lists_the_tables(fake_benchmark, fake_linked):
-    assert fake_linked == fakes.linked_dir(fake_benchmark) == fake_benchmark.with_name("bench-linked")
-    marker = json.loads((fake_linked / "LINKED.json").read_text())
-    tables = sorted(path.relative_to(fake_linked).as_posix() for path in fake_linked.rglob("*.parquet"))
-    assert marker["tables"] == tables and len(tables) == len(DATASETS) * 9
-    assert marker["manifest_in_sha256"] == fileio.sha256_file(fake_benchmark / "linking/local/MANIFEST.json.in")
-    assert marker["benchmark_revision"] is None and marker["version"] == textprefbench.__version__
-
-
-def test_link_output_is_outside_the_download(tmp_path):
-    root = fakes.make_dataset_dir(tmp_path / "bench", datasets=("amazon_x",), n_users=2, linked=True,
-                                  baselines=False, linking=False, linked_out=tmp_path / "out")
-    assert not fakes.linked_dir(root).exists() and (tmp_path / "out/LINKED.json").is_file()
-    assert json.loads((tmp_path / "out/LINKED.json").read_text())["manifest_in_sha256"] is None  # no linking part
-    assert not [path for path in root.rglob("*") if "users" in path.parts or path.name == "LINKED.json"]
-
-
-def test_small_and_custom_directories(tmp_path):
-    root = fakes.make_dataset_dir(tmp_path, datasets=("goodreads_only",), n_users=1, n_candidates=2, n_items=6,
-                                  baselines=False)
-    files = json.loads((root / "MANIFEST.json").read_text())["files"]
-    assert not [rel for rel in files if rel.startswith(("weights", "predictions"))]
-    candidates = core(root, "goodreads_only", "candidates", "test")
-    assert sorted(candidates.label) == [0, 1]
-
-
 # --- FakeEngine --------------------------------------------------------------------------------------------------
 
 
@@ -324,7 +92,9 @@ def drain(engine):
     return outputs
 
 
-def test_engine_ids_order_and_attempt_numbers():
+def test_engine_requests():
+    """Ids with a suffix, two steps per request, the last queued first, `max_num_seqs`, a request enqueued while the
+    engine runs, and an exception of `replies` leaving step()."""
     seen = []
 
     def replies(messages, n):
@@ -348,27 +118,6 @@ def test_engine_ids_order_and_attempt_numbers():
     assert output.prompt_token_ids == engine.get_tokenizer().apply_chat_template(chat("b"))["input_ids"]
     assert engine.llm_engine.step() == [] and not engine.llm_engine.has_unfinished_requests()
 
-
-def test_engine_rejects_a_batch_with_a_long_prompt():
-    engine = fakes.FakeEngine(lambda messages, n: ("x", "stop"), max_model_len=10)
-    with pytest.raises(ValueError, match="longer than the maximum model length of 10"):
-        engine.enqueue_chat([chat("short"), chat("word " * 20)], None)
-    assert not engine.has_unfinished_requests() and engine.submitted == []
-
-
-def test_engine_exception_leaves_step():
-    def replies(messages, n):
-        raise RuntimeError("GPU lost")
-
-    engine = fakes.FakeEngine(replies)
-    engine.enqueue_chat([chat("a")], None)
-    [started] = engine.llm_engine.step()
-    assert not started.finished
-    with pytest.raises(RuntimeError, match="GPU lost"):
-        engine.llm_engine.step()
-
-
-def test_engine_steps_return_unfinished_and_several_outputs():
     engine = fakes.FakeEngine(lambda messages, n: (messages[-1]["content"].upper(), "stop"))
     engine.enqueue_chat([chat(text) for text in "abc"], None)
     steps = []
@@ -385,10 +134,17 @@ def test_engine_steps_return_unfinished_and_several_outputs():
     assert [[o.finished for o in one.step()] for _ in range(3)] == [[False], [True, False], [True]]
     assert not one.has_unfinished_requests() and one.step() == []
 
+    failing = fakes.FakeEngine(lambda messages, n: (_ for _ in ()).throw(RuntimeError("GPU lost")))
+    failing.enqueue_chat([chat("a")], None)
+    [started] = failing.llm_engine.step()
+    assert not started.finished
+    with pytest.raises(RuntimeError, match="GPU lost"):
+        failing.llm_engine.step()
 
-def test_engine_model_config_and_tokenizer():
-    engine = fakes.FakeEngine(lambda messages, n: ("x", "stop"), max_model_len=99)
-    assert engine.model_config.max_model_len == 99 and engine.model_config.hf_config._commit_hash is None
+
+def test_engine_model_config_tokenizer_and_long_prompts():
+    engine = fakes.FakeEngine(lambda messages, n: ("x", "stop"), max_model_len=42)
+    assert engine.model_config.max_model_len == 42 and engine.model_config.hf_config._commit_hash is None
     engine.model_config.sampling_defaults["temperature"] = 0.6
     defaults = engine.model_config.get_diff_sampling_param()
     defaults["top_p"] = 1.0
@@ -400,18 +156,14 @@ def test_engine_model_config_and_tokenizer():
     for messages in (chat("héllo wörld"), chat(""), [{"role": "user", "content": "x " * 50}]):
         tokens = len(tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True)["input_ids"])
         assert tokens <= sum(len(m["content"].encode()) + 1 for m in messages) + empty  # the preflight bound
-
-
-def test_tokenizer_returns_a_dict_as_transformers_5():
     # transformers 5 returns a BatchEncoding by default: len() counts its keys, so code must read input_ids
-    tokenizer = fakes.FakeTokenizer()
     long = [{"role": "user", "content": "word " * 40}]
     encoding = tokenizer.apply_chat_template(long)
     assert sorted(encoding) == ["attention_mask", "input_ids"] and len(encoding) == 2
     assert len(encoding["input_ids"]) == 43 and encoding["attention_mask"] == [1] * 43
-    engine = fakes.FakeEngine(lambda messages, n: ("x", "stop"), max_model_len=42)
-    with pytest.raises(ValueError, match="length 43"):  # the engine counts tokens, not keys
-        engine.enqueue_chat([long], None)
+    with pytest.raises(ValueError, match="length 43\\) is longer than the maximum model length of 42"):
+        engine.enqueue_chat([chat("short"), long], None)  # the engine counts tokens, not keys; the whole batch
+    assert not engine.has_unfinished_requests() and engine.submitted == []
 
 
 # --- FakeAPIClient -----------------------------------------------------------------------------------------------

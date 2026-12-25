@@ -7,6 +7,7 @@ hashes, so the same arguments give the same files on every platform.
 from __future__ import annotations
 
 import contextlib
+import errno
 import functools
 import gzip
 import hashlib
@@ -47,18 +48,17 @@ _ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 def make_dataset_dir(root: Path, *, datasets: Sequence[str] = ("amazon_x", "goodreads_x"), n_users: int = 12,
                      n_items: int = 80, n_candidates: int = 10, n_pool_users: int = 30, seed: int = 0,
-                     linked: bool = False, baselines: bool = True, linking: bool = True,
-                     linked_out: Path | None = None) -> Path:
+                     linked: bool = False, baselines: bool = True, linking: bool = True) -> Path:
     """Write a fake download to `root` and return `root`: per dataset its core tables of both splits, MANIFEST.json
     and a `user_order_<split>.npy` that is not the identity. Every user has positive and negative candidates.
 
     `baselines` adds the ALS weights and the four prediction files; `linking` the linking part (sources.json,
     requirements.txt, MANIFEST.json.in and the keys), which matches the upstream files of `make_raw_sources`;
-    `linked` a link output to `linked_out` (default `linked_dir(root)`, outside the download) whose tables equal a
-    rebuild from those files, but for placeholder profiler_inputs. Calls on the same `root` add datasets to it.
+    `linked` a link output at `linked_dir(root)` (outside the download) whose tables equal a rebuild from those
+    files, but for placeholder profiler_inputs. Calls on the same `root` add datasets to it.
     """
     root = Path(root)
-    out = Path(linked_out) if linked_out is not None else linked_dir(root)
+    out = linked_dir(root)
     spec = _read_spec(root)
     for number, dataset in enumerate(datasets):
         arguments = {"seed": seed, "number": number, "n_users": n_users, "n_items": n_items,
@@ -106,6 +106,12 @@ def dead_pid() -> int:
     return process.pid
 
 
+def full_disk(path, *args, **kwargs):
+    """A write (`Path.write_text`, say) that fails on a full disk once the file was created."""
+    Path(path).touch()
+    raise OSError(errno.ENOSPC, "No space left on device", str(path))
+
+
 @contextlib.contextmanager
 def bounded(seconds: int = 10) -> Iterator[None]:
     """TimeoutError if the block takes longer than `seconds`, where it would block or loop forever (unbounded where
@@ -143,10 +149,11 @@ def linked_dir(root: Path) -> Path:
     return root.with_name(f"{root.name}-linked")
 
 
-def reference_link_output(root: Path, *, linked: Path | None = None) -> Path:
-    """Record the table digest of every table of the link output `linked` (default `linked_dir(root)`) in the fake
-    download's `linking/local/MANIFEST.json.in`, as the package reference does for the real download, so that a
-    `Benchmark(root, linked=...)` reads them; returns the link output."""
+def reference_link_output(root: Path, *, linked: Path | None = None, sha256: bool = False) -> Path:
+    """Record the table digest (with `sha256`, the file SHA-256 only, as for a --strict build) of every table of the
+    link output `linked` (default `linked_dir(root)`) in the fake download's `linking/local/MANIFEST.json.in`, as the
+    package reference does for the real download, so that a `Benchmark(root, linked=...)` reads them; returns the
+    link output."""
     from textprefbench import identity
 
     root = Path(root)
@@ -155,8 +162,9 @@ def reference_link_output(root: Path, *, linked: Path | None = None) -> Path:
     manifest_in = json.loads(path.read_text(encoding="utf-8"))
     for rel, entry in manifest_in["files"].items():
         if (linked / rel).is_file():
-            entry.pop("sha256", None)
-            entry["digest"] = identity.table_digest(linked / rel)
+            entry.pop("digest" if sha256 else "sha256", None)
+            entry |= {"sha256": fileio.sha256_file(linked / rel)} if sha256 else {
+                "digest": identity.table_digest(linked / rel)}
     fileio.write_json_atomic(path, manifest_in)
     register_files(root, ["linking/local/MANIFEST.json.in"])
     return linked

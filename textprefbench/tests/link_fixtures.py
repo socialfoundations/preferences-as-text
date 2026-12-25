@@ -31,25 +31,10 @@ def expected_tables(bench, linked, fake):
            [("users", "test"), ("users", "train"), ("profile_interactions", "test"),
             ("profile_interactions", "train")]}
     out[rel("item_tags", "items")] = pq.read_table(bench.root / rel("item_tags", "items"))
-    # items: metadata, text with community reviews by rank
-    authors = {r["author_id"]: r["name"] for name, _, r in selected if name == items.AUTHORS}
-    genres = {r["book_id"]: r["genres"] for name, _, r in selected if name == items.GENRES}
-    public_of = {sid: item for item, sid in link.items.items()}
-    rendered, shown = {}, {}
-    for name, use, record in selected:
-        if use[0] != "items" or name in (items.AUTHORS, items.GENRES):
-            continue
-        sid = record["parent_asin" if link.amazon else "book_id"]
-        if use[1]:
-            shown.setdefault(sid, {})[use[1]] = render.render_review(fake.source, record)
-        else:
-            rendered[public_of[sid]] = (render.render_product(record) if link.amazon
-                                        else render.render_book(record, authors, genres[sid]))
-    order = sorted(rendered)
-    metadata = [rendered[i].metadata | {"item_id": i, "text_concise": rendered[i].concise} for i in order]
+    metadata, texts = fakes._item_tables(fake)  # item_metadata and item_text, rendered from the records
+    order = list(fake.item_ids)
+    assert order == sorted(order)
     out[rel("item_metadata", "items")] = pa.Table.from_pylist(metadata, schema=items.metadata_schema())
-    texts = [render.item_text(rendered[i], [v for _, v in sorted(shown.get(link.items[i], {}).items())])
-             for i in order]
     out[rel("item_text", "items")] = pa.table({"item_id": order, "text_full": texts})
     fields = {row["item_id"]: row for row in metadata}
     reviewed = {(use[1], use[2], use[3]): record for _, use, record in selected if use[0] == "profile"}
