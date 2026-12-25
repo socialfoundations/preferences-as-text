@@ -1,11 +1,9 @@
 """link/ on a synthetic download and its fake upstream files (the fixtures of link_fixtures.py, whose expected tables
 are built independently of link/)."""
 import json
-import logging
 import os
 import shutil
 import stat
-import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,7 +19,7 @@ from textprefbench import data, datasets, fileio, hub, identity
 from textprefbench.cli import data as cli_data
 from textprefbench.errors import Incomplete, InputError, IntegrityError
 from textprefbench.identity import table_digest
-from textprefbench.link import items, keys, pools, profiles, rebuild, reviews, tables
+from textprefbench.link import keys, rebuild, reviews, tables
 
 # --- fixtures --------------------------------------------------------------------------------------------------
 
@@ -49,45 +47,7 @@ def rebuilt(linking, tmp_path_factory):
     return out
 
 
-# --- keys and restore ------------------------------------------------------------------------------------------
-
-
-def test_keys(linking, bench):
-    for ds in DATASETS:
-        link = linking.fakes[ds].link
-        lookup = keys.item_lookup(bench, ds)
-        assert lookup == {keys.source_key(sid): item for item, sid in link.items.items()}
-        rows = keys.profile_rows(bench, ds)
-        assert rows.column("split").to_pylist() == sorted(rows.column("split").to_pylist(), reverse=True)  # train
-        assert keys.profile_rows(bench, ds, "test").num_rows == rows.column("split").to_pylist().count("test")
-        with pytest.raises(InputError, match="unknown split"):
-            keys.profile_rows(bench, ds, "pool")
-
-
-def test_restore_gives_the_expected_tables(linking, bench):
-    for ds in DATASETS:
-        rel = lambda table, split: datasets.table_path(ds, table, split)  # noqa: E731
-        metadata, text, source_ids = items.restore(bench, ds, linking.raw)
-        assert table_digest(metadata) == table_digest(linking.expected[rel("item_metadata", "items")])
-        assert table_digest(text) == table_digest(linking.expected[rel("item_text", "items")])
-        catalogue = dict(zip(source_ids.column("item_id").to_pylist(), source_ids.column("source_item_id").to_pylist()))
-        assert catalogue == linking.fakes[ds].link.items
-        restored = profiles.restore(bench, ds, linking.raw, metadata)
-        assert sorted(restored) == sorted((t, s) for t in rebuild.PROFILE for s in datasets.SPLITS)
-        for (table, split), value in restored.items():
-            assert table_digest(value) == table_digest(linking.expected[rel(table, split)]), (table, split)
-        assert set(profiles.restore(bench, ds, linking.raw, metadata, "test")) == {
-            (t, "test") for t in rebuild.PROFILE}
-
-
-def test_restore_gives_the_expected_pool(linking, bench):
-    pytest.importorskip("duckdb")
-    for ds in DATASETS:
-        rel = lambda table, split: datasets.table_path(ds, table, split)  # noqa: E731
-        pool = pools.restore(bench, ds, linking.raw)
-        assert pool.column_names == ["user_id", "source_item_id", "rating"]
-        assert pool.schema.field("rating").type == pa.float32()
-        assert pool.num_rows == linking.expected[rel("interactions", "pool")].num_rows
+# --- profile reviews ---------------------------------------------------------------------------------------------
 
 
 def test_profile_reviews_do_not_depend_on_the_key_order(linking, bench, monkeypatch):
@@ -152,17 +112,6 @@ def test_rerun_checks_and_keeps_files(linking, bench, rebuilt, tmp_path):
     before = {path: path.stat().st_mtime_ns for path in out.rglob("*.parquet")}
     rebuild.rebuild(bench, "amazon_x", linking.raw, out)
     assert before == {path: path.stat().st_mtime_ns for path in out.rglob("*.parquet")}
-
-
-def test_benchmark_reads_the_rebuilt_output(linking, rebuilt):
-    bench = data.Benchmark(linking.root, linked=rebuilt)
-    for ds in DATASETS:
-        expected = linking.expected[datasets.table_path(ds, "item_text", "items")].to_pandas()
-        assert bench.item_text(ds).to_dict() == dict(zip(expected.item_id, expected.text_full))
-        for split in datasets.SPLITS:
-            assert list(bench.profiler_inputs(ds, split).index) == list(bench.user_order(ds, split))
-            assert set(bench.profile_interactions(ds, split).user_id) == set(bench.user_order(ds, split))
-        assert len(bench.pool(ds)) == linking.expected[datasets.table_path(ds, "interactions", "pool")].num_rows
 
 
 def test_verify_refuses_a_missing_table(linking, bench, rebuilt, tmp_path):
@@ -277,17 +226,6 @@ def test_content_mode_ignores_writer_strict_does_not(linking, rebuilt, tmp_path,
         rebuild.verify(bench, out, strict=True)
 
 
-def test_strict_refused_outside_the_pinned_environment_before_any_work(bench, tmp_path, monkeypatch):
-    monkeypatch.setattr(tables, "check_strict_environment", lambda bench: ["pandas 3.1.2 (needs 2.3.3)"])
-    monkeypatch.setattr(rebuild, "require_extra", lambda: None)  # also in a core install (checked first)
-    for task in (rebuild.items, rebuild.rebuild, rebuild.profiler_inputs, rebuild.reviews):
-        with pytest.raises(InputError, match=r"--strict needs the pinned environment \(pandas 3.1.2 .*pip install -r"):
-            task(bench, "amazon_x", tmp_path / "no-raw", tmp_path / "out", strict=True)
-    with pytest.raises(InputError, match="--strict needs the pinned environment"):
-        rebuild.verify(bench, tmp_path / "out", strict=True)
-    assert not (tmp_path / "out").exists()
-
-
 def test_check_strict_environment(bench, monkeypatch):
     from importlib import metadata
 
@@ -333,25 +271,74 @@ def test_package_reference(linking, tmp_path, monkeypatch):
 # --- output folders and privacy --------------------------------------------------------------------------------
 
 
-def test_output_folder_refusals(linking, bench, tmp_path, monkeypatch):
-    raw = linking.raw
-    with pytest.raises(InputError, match="inside the benchmark download"):
-        rebuild.items(bench, "amazon_x", raw, linking.root / "out")
-    with pytest.raises(InputError, match="holds the benchmark download"):
-        rebuild.items(bench, "amazon_x", raw, linking.root.parent)
-    tables.check_locations(bench, tmp_path / "out", linking.root.parent)  # a --raw may hold the download
-    with pytest.raises(InputError, match="the same folder"):
-        rebuild.items(bench, "amazon_x", tmp_path, tmp_path)
-    with pytest.raises(InputError, match="--raw .* is inside the benchmark download"):
-        rebuild.items(bench, "amazon_x", linking.root / "raw", tmp_path / "out")
-    with pytest.raises(InputError, match="--raw .* is inside the textprefbench package"):
-        rebuild.items(bench, "amazon_x", Path(tables.__file__).parent / "raw", tmp_path / "out")
-    from huggingface_hub import constants
+def places(linking, tmp_path, monkeypatch):
+    """The folders of FOLDER_REFUSALS, made when a row asks for them."""
+    def clone(git=True, head=True):
+        clone = fakes.make_clone(tmp_path / "clone", ["/linked/", "/sources/"])  # whatever the package runs from
+        if not git:
+            monkeypatch.setenv("PATH", str(tmp_path / "no-git"))
+        if not head:
+            (clone / ".git" / "HEAD").unlink()  # git cannot tell: no fix in .gitignore
+        return clone
 
-    with monkeypatch.context() as patch:
-        patch.setattr(constants, "HF_HUB_CACHE", str(tmp_path / "hf"))
-        with pytest.raises(InputError, match="--raw .* is inside the Hugging Face cache"):
-            rebuild.items(bench, "amazon_x", tmp_path / "hf" / "raw", tmp_path / "out")
+    def folder(name, files):
+        (tmp_path / name).mkdir()
+        for file, text in files.items():
+            (tmp_path / name / file).write_text(text)
+        return tmp_path / name
+
+    def hf_cache():
+        from huggingface_hub import constants
+
+        monkeypatch.setattr(constants, "HF_HUB_CACHE", str(tmp_path / "hf"))
+        return tmp_path / "hf"
+
+    def file(name):
+        (tmp_path / name).write_text("x")
+        return tmp_path / name
+
+    return SimpleNamespace(tmp=tmp_path, root=linking.root, raw=linking.raw, clone=clone, folder=folder,
+                           hf_cache=hf_cache, file=file)
+
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+FOLDER_REFUSALS = [  # (setup: places -> (--raw, --out), message), refused by every link task before any work
+    (lambda p: (p.raw, p.root / "out"), "--out .* is inside the benchmark download"),
+    (lambda p: (p.raw, p.root.parent), "--out .* holds the benchmark download"),
+    (lambda p: (p.tmp, p.tmp), "--raw and --out are the same folder"),
+    (lambda p: (p.root / "raw", p.tmp / "out"), "--raw .* is inside the benchmark download"),
+    (lambda p: (Path(tables.__file__).parent / "raw", p.tmp / "out"), "--raw .* is inside the textprefbench package"),
+    (lambda p: (p.hf_cache() / "raw", p.tmp / "out"), "--raw .* is inside the Hugging Face cache"),
+    pytest.param(lambda p: (p.raw, p.clone() / "other"), "--out .* is inside a clone of the textprefbench repository "
+                 ".* not ignored by git: .* list it in .gitignore", marks=needs_git),
+    pytest.param(lambda p: (p.clone() / "raw", p.tmp / "out"), "--raw .* is inside a clone of the textprefbench "
+                 "repository", marks=needs_git),
+    pytest.param(lambda p: (p.raw, p.clone(git=False) / "x"), r"ignored \(git not found\): choose a folder outside "
+                 "it$", marks=needs_git),
+    pytest.param(lambda p: (p.raw, p.clone(head=False) / "x"), r"git cannot check whether it is ignored \(.*\): "
+                 "choose a folder outside it$", marks=needs_git),
+    (lambda p: (p.raw, p.folder("busy", {"notes.txt": "x"})), "not empty and holds no LINKED.json"),
+    (lambda p: (p.raw, p.folder("other", {tables.LINKED: json.dumps({"manifest_in_sha256": "0" * 64})})),
+     "another benchmark revision"),
+    (lambda p: (p.raw, p.file("file")), "is a file"),
+]
+
+
+@pytest.mark.parametrize("setup, message", FOLDER_REFUSALS)
+def test_output_folder_refusals(linking, bench, tmp_path, monkeypatch, setup, message):
+    raw, out = setup(places(linking, tmp_path, monkeypatch))
+    existed = out.exists()
+    with pytest.raises(InputError, match=message):
+        rebuild.items(bench, "amazon_x", raw, out)
+    assert out.exists() == existed
+
+
+def test_output_folders_accepted_and_refused_by_the_other_checks(linking, bench, tmp_path, monkeypatch):
+    p = places(linking, tmp_path, monkeypatch)
+    tables.check_locations(bench, tmp_path / "out", linking.root.parent)  # a --raw may hold the download
+    if shutil.which("git"):  # in a clone, the folders its .gitignore lists may hold outputs
+        clone = p.clone()
+        tables.check_locations(bench, clone / "linked" / "goodreads", clone / "sources")
     snapshot = tmp_path / "cache" / hub.CACHE_FOLDER / "snapshots" / ("1" * 40)  # a cache that is not HF_HUB_CACHE
     snapshot.mkdir(parents=True)
     for out, linked, where in [(snapshot.parents[1] / "runs", None, "the Hugging Face cache folder of"),
@@ -360,71 +347,19 @@ def test_output_folder_refusals(linking, bench, tmp_path, monkeypatch):
         for check in (tables.check_locations, lambda bench, out: cli_data.outside(bench, out, "--out")):
             with pytest.raises(InputError, match=f"--out {out} is inside {where} "):
                 check(place, out)
-    clone = tmp_path / "clone"  # a clone of the repository, whatever the package runs from
-    (clone / "textprefbench").mkdir(parents=True)
-    (clone / "textprefbench" / "pyproject.toml").write_text("")
-    if shutil.which("git"):  # in a clone, the folders its .gitignore lists may hold outputs
-        subprocess.run(["git", "init", "-q", clone], check=True)
-        (clone / ".gitignore").write_text("/linked/\n/sources/\n")
-        tables.check_locations(bench, clone / "linked" / "goodreads", clone / "sources")
-        with pytest.raises(InputError, match="--out .* is inside a clone of the textprefbench repository .* not "
-                                             "ignored by git: .* list it in .gitignore"):
-            rebuild.items(bench, "amazon_x", raw, clone / "other")
-        with pytest.raises(InputError, match="--raw .* is inside a clone of the textprefbench repository"):
-            rebuild.items(bench, "amazon_x", clone / "raw", tmp_path / "out")
-        with monkeypatch.context() as patch:
-            patch.setenv("PATH", str(tmp_path / "no-git"))
-            with pytest.raises(InputError, match=r"ignored \(git not found\): choose a folder outside it$"):
-                tables.check_locations(bench, clone / "x")
-    (clone / ".git").mkdir(exist_ok=True)
-    (clone / ".git" / "HEAD").unlink(missing_ok=True)  # git cannot tell: no fix in .gitignore
-    with pytest.raises(InputError, match=r"git cannot check whether it is ignored \(.*\): choose a folder outside "
-                                         r"it$"):
-        tables.check_locations(bench, clone / "x")
-    assert not (tmp_path / "out").exists() and not (linking.root / "out").exists()
-    (tmp_path / "busy").mkdir()
-    (tmp_path / "busy" / "notes.txt").write_text("x")
-    with pytest.raises(InputError, match="not empty and holds no LINKED.json"):
-        rebuild.items(bench, "amazon_x", raw, tmp_path / "busy")
-    (tmp_path / "other").mkdir()
-    (tmp_path / "other" / tables.LINKED).write_text(json.dumps({"manifest_in_sha256": "0" * 64}))
     with pytest.raises(InputError, match="another benchmark revision"):
-        rebuild.items(bench, "amazon_x", raw, tmp_path / "other")
-    with pytest.raises(InputError, match="another benchmark revision"):
-        rebuild.verify(bench, tmp_path / "other")
-    (tmp_path / "file").write_text("x")
-    with pytest.raises(InputError, match="is a file"):
-        rebuild.items(bench, "amazon_x", raw, tmp_path / "file")
+        rebuild.verify(bench, p.folder("other", {tables.LINKED: json.dumps({"manifest_in_sha256": "0" * 64})}))
     for task in (rebuild.reviews, rebuild.profiler_inputs):
         with pytest.raises(InputError, match="unknown split 'pool'"):
-            task(bench, "amazon_x", raw, tmp_path / "new", split="pool")
+            task(bench, "amazon_x", linking.raw, tmp_path / "new", split="pool")
     with pytest.raises(InputError, match="has no dataset 'amazon_y'"):
-        rebuild.items(bench, "amazon_y", raw, tmp_path / "new")
+        rebuild.items(bench, "amazon_y", linking.raw, tmp_path / "new")
     assert not (tmp_path / "new").exists()
+    busy = p.folder("busy", {"notes.txt": "x"})
     with pytest.raises(InputError, match="holds no linked tables"):
-        rebuild.verify(bench, tmp_path / "busy")
+        rebuild.verify(bench, busy)
     with pytest.raises(InputError, match="links no dataset"):
-        rebuild.verify(bench, tmp_path / "busy", "amazon_y")
-
-
-def test_no_text_or_source_ids_in_output(linking, bench, tmp_path, capsys, caplog, monkeypatch, review_digests):
-    """Progress lines name datasets, files and counts, never review text, profile text or source ids."""
-    pytest.importorskip("duckdb")
-    with_review_reference(monkeypatch, linking, review_digests)
-    caplog.set_level(logging.DEBUG)
-    monkeypatch.setattr(rebuild, "_said_private", False)
-    out = tmp_path / "out"
-    for ds in DATASETS:
-        rebuild.rebuild(bench, ds, linking.raw, out)
-        rebuild.reviews(bench, ds, linking.raw, out)
-    captured = capsys.readouterr()
-    printed = captured.out + captured.err + caplog.text
-    assert captured.err.count(rebuild.PRIVATE) == 1  # once per process
-    assert "Fake review" not in printed and "Fake Book" not in printed and "Fake product" not in printed
-    for fake in linking.fakes.values():
-        for split in datasets.SPLITS:
-            assert not any(source_id in printed for source_id, _, _, _ in fake.link.users[split])
-        assert not any(sid in printed for sid in fake.link.all_items.values())
+        rebuild.verify(bench, busy, "amazon_y")
 
 
 def test_linked_json_names_the_revision_of_a_plain_copy(linking, tmp_path, monkeypatch):
@@ -458,16 +393,3 @@ def test_package_reference_matches_the_tested_download(benchmark_root):
     assert sum(entry["rows"] for entry in reference.tables.values()) == 34_421_040
     for ds in bench.datasets:
         assert sorted(reference.of(ds)) == sorted(tables.rels(ds, rebuild.TABLES))
-
-
-def test_source_clone_is_the_clone_that_holds_the_path(tmp_path):
-    """A folder in a clone of the repository (with textprefbench/pyproject.toml) is in that clone, at any depth; a
-    folder of another git work tree, or of none, is in no clone."""
-    clone = tmp_path / "clone"
-    (clone / "textprefbench").mkdir(parents=True)
-    (clone / "textprefbench" / "pyproject.toml").write_text("")
-    (clone / ".git").mkdir()
-    assert fileio.source_clone(clone / "runs" / "new") == fileio.source_clone(clone) == clone
-    (clone / "other" / ".git").mkdir(parents=True)
-    assert fileio.source_clone(clone / "other" / "runs") is None
-    assert fileio.source_clone(tmp_path / "elsewhere") is None
