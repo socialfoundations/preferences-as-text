@@ -32,7 +32,8 @@ bench = textprefbench.load("benchmark", linked="linked", offline=True)
 | `bench.profile_interactions(ds, split)` | with `linked` from `link profiler-inputs` or a rebuild: each user's profile items |
 | `bench.pool(ds)` | with a full rebuild as `linked`: the pool users' interactions |
 
-Every table comes back as a new DataFrame, in file order, after its file is checked against `MANIFEST.json`.
+Every table comes back as a new DataFrame, in file order, after its file is checked against `MANIFEST.json`;
+list columns hold Python lists of strings.
 `textprefbench.DATASETS` and `textprefbench.SPLITS` list the benchmark's names.
 
 ## Metrics
@@ -75,19 +76,21 @@ runner.run([(task, folder)], StubBackend, options)
 found = results.evaluate(bench, "runs/stub", "test", ["amazon_movies_tv"])
 ```
 
-`textprefbench.llm.vllm.VLLMBackend(model, settings, gpus=, seed=, trust_remote_code=)` and
-`textprefbench.llm.api.ChatAPIBackend(model, settings, base_url=, api_key_env=, ca_bundle=, ...)` are the other
-backends; `ca_bundle` names the CA certificates that verify the endpoint, and `flags` the options that set its API root and
-limits, as its messages name them (default: those of the command line, such as `--base-url` and `--max-tpm`). A backend, `runner.description`
-and `runner.planned_session` check the settings as `settings.load` does and keep a copy as `run.json` stores it (a tuple
-becomes a list; `backend.settings` and the vLLM engine options `backend.engine` give copies, so changing them changes
-nothing): change the settings
-(`Settings.update`) before making the run folders and the backend, or `runner.run` refuses the run before the model is
-loaded. It also refuses a backend whose `backend.planned` (its model, and for vLLM its seed and engine options) is not
-the run folder's `runner.planned_session`. Own profiles:
-`textprefbench.llm.profiles.profile_task`, `export` and `ProfileSet`, with the settings of
-`settings.load(model, backend, task="profile")`: give the task their `max_prompt_tokens` and the `prompt_tokens` of
-the backend that runs it (`count=backend.prompt_tokens`, then `runner.run(work, lambda: backend, options)`).
+- Other backends: `textprefbench.llm.vllm.VLLMBackend(model, settings, gpus=, seed=, trust_remote_code=)` and
+  `textprefbench.llm.api.ChatAPIBackend(model, settings, base_url=, api_key_env=, ca_bundle=, flags=)`. `ca_bundle`
+  names the CA certificates that verify the endpoint, and `flags` the options that set its API root and limits, as
+  its messages name them (default: those of the command line, such as `--base-url` and `--max-tpm`).
+- A backend, `runner.description` and `runner.planned_session` check the settings as `settings.load` does and keep a
+  copy as `run.json` stores it (a tuple becomes a list). `backend.settings` and the vLLM engine options
+  `backend.engine` give copies, so changing them changes nothing.
+- Change the settings (`Settings.update`) before making the run folders and the backend, or `runner.run` refuses the
+  run before the model is loaded.
+- `runner.run` also refuses a backend whose `backend.planned` (its model, and for vLLM its seed and engine options) is
+  not the run folder's `runner.planned_session`.
+- Own profiles: `textprefbench.llm.profiles.profile_task`, `export` and `ProfileSet`, with the settings of
+  `settings.load(model, backend, task="profile")`: give the task their `max_prompt_tokens` and the `prompt_tokens` of
+  the backend that runs it (`count=backend.prompt_tokens`, then `runner.run(work, lambda: backend, options)`).
+
 `results.leaderboard_entry(bench, out)` gives a complete run's leaderboard row.
 
 ## Baselines and models
@@ -128,8 +131,4 @@ rows = tune.collect(bench, "out/study")                  # baselines.Scored rows
 `tags` command does before the load. `tune.score` scores one config on one split, `tune.inputs` names what it reads.
 `bench` needs a link output with the pool for the CF grids.
 
-The writers of user ids, profiles, replies and tags (run folders, `results.evaluate(export=...)`, `tags.derive`,
-`tune` predictions, `profiles.export`, `datasets.write_dataset`) check their folder before their work and each file
-they write, as the commands do: never inside the benchmark download, its link output, a Hugging Face cache or the
-package (all but `write_dataset`, which takes no benchmark), in a clone of the repository only where git ignores
-it, never through a link out of the folder they were given; new folders are 0700 and the files 0600.
+Every writer of user ids, profiles, replies and tags follows the [rules for private outputs](runs.md#private-outputs).

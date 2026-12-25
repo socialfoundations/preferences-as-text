@@ -4,8 +4,8 @@ The download holds keys that link benchmark records to the upstream
 [Goodreads](https://cseweb.ucsd.edu/~jmcauley/datasets/goodreads.html) and
 [Amazon Reviews 2023](https://amazon-reviews-2023.github.io/) files. `textprefbench link` uses them to rebuild what the
 benchmark does not redistribute: the items' original text with community reviews, the reviews behind each profile,
-the profiler inputs, and the full local benchmark with source ids. The outputs are for local use only; keep them
-private. Their folders are created readable by you alone.
+the profiler inputs, and the full local benchmark with source ids. The outputs are for local use only: they are
+[private outputs](runs.md#private-outputs).
 
 ## Tasks
 
@@ -29,14 +29,13 @@ textprefbench run --model M --linked linked --out runs/with-reviews --dataset go
 Outputs follow the layout of the full benchmark (`<out>/data/<layer>/<dataset>/<table>/<split>.parquet`) with a
 `LINKED.json` that records the benchmark revision. Several tasks may write into one `--out`: a task keeps the tables
 already there after checking them, and a folder from another benchmark revision is refused. `--out` must be empty
-or an earlier link output, outside the download, the Hugging Face cache, the installed package and the folders of a
-clone of the repository that git does not ignore.
+or an earlier link output.
 
-The reviews file has one row per profile review: `split`, the public `user_id`, `source_user_id`, `position` (0 is
-the first review of the profile), `item_id`, `source_item_id`, `rating`, `review_title` (Amazon), `review_text`,
-`source_file` and its one-based `source_line`. Join it to the benchmark on `split` and `user_id`. The full rebuild
-uses source user ids; join on `source_user_id` there. In `item_source_ids`, `source_item_id` is Amazon's
-`parent_asin` or Goodreads' `book_id`. Keep source ids and held-out information out of model features.
+Reviews file, one row per profile review: `split`, `user_id`, `source_user_id`, `position` (0: first), `item_id`,
+`source_item_id`, `rating`, `review_title` (Amazon), `review_text`, `source_file`, `source_line` (from 1). Join it to
+the benchmark on `split` and `user_id`, or to the full rebuild, which uses source user ids, on `source_user_id`. In
+`item_source_ids`, `source_item_id` is Amazon's `parent_asin` or Goodreads' `book_id`. Keep source ids and held-out
+information out of model features.
 
 ## Upstream files
 
@@ -47,9 +46,8 @@ files uncompressed from the [Hugging Face mirror](https://huggingface.co/dataset
 at the commit whose files match `sources.json`; Goodreads files always come from their publisher. Every file is
 checked by size and SHA-256 before use; the results are kept in `DIR/.textprefbench-verified.json` so that a later
 task does not hash the same file again, and `--recheck` hashes it anyway. The files hold reviews and source user ids:
-downloads and extractions go only where `--out` may go, never through a link out of `DIR`, and new files are readable
-by you alone. A partial download is resumed only if it is a file of yours with no other name (no link). Complete files
-already there may be links to anywhere. Categories span several files: 40,253 of the 41,091
+downloads and extractions are [private outputs](runs.md#private-outputs). A partial download is resumed only if it is
+a file of yours with no other name (no link). Complete files already there may be links to anywhere. Categories span several files: 40,253 of the 41,091
 Digital Music profile reviews come from CDs_and_Vinyl.
 
 | Output | Disk, archives included |
@@ -57,14 +55,14 @@ Digital Music profile reviews come from CDs_and_Vinyl.
 | `link items` or `link profiler-inputs` for one dataset | 22 to 29 GB; 80 GB for amazon_toys_games (Amazon Books) |
 | `link rebuild all` | about 165 GB (128.5 GB of uncompressed JSON Lines) |
 
-`textprefbench link sources DATASET --task TASK` prints the exact sizes for one task. An interrupted transfer or
-extraction leaves `<name>.part` or `<name>.<tag>.extracting` next to the file, up to the file's size (20 GB for Amazon
-Books); the next run continues or removes them once the file is in place. An extraction temporary (`.extracting`) left
-by a job on another host or container, or by an earlier version, is reported, not removed: delete it once no job is
-extracting that file. The `.part` of a download killed on another host is kept while its `<name>.part.lock` exists:
-delete the lock once that download no longer runs. A link task killed while it writes a table leaves
-`<table>.parquet.<tag>.partial` in `--out`; the next link command on that folder removes it, or reports it if it comes
-from another host or container.
+`textprefbench link sources DATASET --task TASK` prints the exact sizes for one task. A killed job leaves these
+files, each up to the size of the file it writes (20 GB for Amazon Books):
+
+| File | Left by | Next run |
+|---|---|---|
+| `<name>.part`, next to the file | a download | continues it; kept while `<name>.part.lock` exists for a download on another host: delete the lock once that download no longer runs |
+| `<name>.<tag>.extracting`, next to the file | an extraction | removes it once the file is in place; reports it if it comes from another host, container or an earlier version: delete it once no job extracts that file |
+| `<table>.parquet.<tag>.partial`, in `--out` | a link task writing a table | the next link command on that folder removes it, or reports it if it comes from another host or container |
 
 ## Verification
 

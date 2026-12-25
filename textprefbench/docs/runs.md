@@ -2,31 +2,40 @@
 
 `textprefbench run` asks a model for a score from 0 to 10 for every candidate pair of the sampled users: the user's
 text profile and the item's description go into the benchmark's scoring prompt (`textprefbench preview` prints it).
-The score is the first `[[n]]` of the answer, divided by 10; the answer is the text after the model's last
-end-of-reasoning marker ([models](models.md)), or the whole reply for a model without one. A reply cut at the token
-limit gets no score; a pair without a score is asked again, up to `--attempts` times (5), and counts as 0.5 if none
-succeeds.
+`answer_after` is the model's end-of-reasoning marker ([models](models.md)).
+
+```mermaid
+flowchart LR
+    prompt["prompt"] --> ended{"reply ended<br/>on its own?"}
+    ended -- yes --> marker{"answer_after in the reply?<br/>(always, if it is empty)"}
+    marker -- yes --> answer["answer: the text after the last marker<br/>(the whole reply if answer_after is empty)"]
+    answer --> number{"an [[n]] in the answer?"}
+    number -- yes --> score["score: the first [[n]] / 10"]
+    ended -- "no: cut at the token limit" --> left{"attempts left?<br/>(--attempts, 5)"}
+    marker -- no --> left
+    number -- no --> left
+    left -- yes --> prompt
+    left -- no --> half["the pair counts as 0.5"]
+```
 
 ## One folder per run
 
-`--out` holds one run: the same model, settings and benchmark inputs in all datasets, shards and sessions of a split. It
-must be outside the download, the link output, the Hugging Face cache and the package, as must each folder the run
-writes in it (a dataset folder of `--out` that is the link output, or a link to it, is refused), and in a clone of the repository
-a folder git ignores (as the README's are), with no link inside it that leads out of it; the Python API checks this
-too. New run folders and their files are readable by you alone: replies may quote what the model read.
-Repeat the command to resume an interrupted run; pairs that have a score or no attempts left are not asked again. A
-command whose model, revision, seed, sampling, template, request fields, inputs, `--max-users`, `--attempts` or number
-of shards differ from the saved run of its split is refused. The API root and version (`--base-url`, or
-`$AZURE_API_BASE` and `$AZURE_API_VERSION`: a model or deployment name means a model at that root only; final slashes,
-the default port and the case of the scheme and host do not count) are recorded when the backend starts, so they are
-compared when a command starts a session to ask the pairs left: a command that finds its shards complete says so without
-reaching the endpoint, and the train and test splits of one `--out` may use different roots. An API run whose sessions
-do not record their API root (an earlier version of the package wrote them) is refused: start it again in another
-folder. Only the GPUs and the engine options that fit a model to them (`max_num_seqs`, `max_num_batched_tokens`,
-`gpu_memory_utilization`, `kv_cache_memory_bytes`, `cpu_offload_gb`, `pipeline_parallel_size`) may change between
-sessions. For a model given by Hub id, the revision counts by the commit it loads: pin it from the first session with
-`--set engine.revision=<commit>`, or, if the branch moved during a run, pin the `model_commit` of its sessions to finish
-it.
+`--out` holds one run: the same model, settings and benchmark inputs in all datasets, shards and sessions of a split.
+It is a [private output](#private-outputs). Repeat the command to resume an interrupted run; pairs that have a score or
+no attempts left are not asked again. A command that differs from the saved run of its split is refused:
+
+| Between sessions of a split | Rule |
+|---|---|
+| model, seed, sampling, template, request fields, inputs, `--max-users`, `--attempts`, number of shards | must match |
+| revision | must match by the commit it loads, for a model given by Hub id: pin it from the first session with `--set engine.revision=<commit>`, or, if the branch moved during a run, pin the `model_commit` of its sessions to finish it |
+| API root and version: `--base-url`, or `$AZURE_API_BASE` and `$AZURE_API_VERSION` | must match, compared when a command starts a session for that split (below) |
+| the GPUs, and the engine options that fit a model to them: `max_num_seqs`, `max_num_batched_tokens`, `gpu_memory_utilization`, `kv_cache_memory_bytes`, `cpu_offload_gb`, `pipeline_parallel_size` | may change |
+
+A model or deployment name means a model at that API root only; final slashes, the default port and the case of the
+scheme and host do not count. The root is recorded when the backend starts and compared when a command starts a
+session to ask the pairs left: a command that finds its shards complete says so without reaching the endpoint, and the
+train and test splits of one `--out` may use different roots. An API run whose sessions do not record their API root
+(an earlier version of the package wrote them) is refused: start it again in another folder.
 
 Run datasets in parallel as separate jobs with `--dataset`, and split one further with `--shard i/n`; give all of them
 the same `--out`. A shard holds whole users: numbered from 0 in the order they first appear in the candidates, user
@@ -35,11 +44,19 @@ Each shard has one writer at a time: a second job on the same shard stops at onc
 hold it. If that job is gone, the lock is taken over automatically on the same host and PID namespace; elsewhere, pass
 `--steal-lock`. The file system of `--out` must support hard links. `run` stops cleanly on Ctrl-C and on SIGTERM
 (`condor_rm`, eviction), and when the disk or quota of `--out` fills; the saved replies are kept.
-Exit codes, for every command: 2 an error in the input, also an output (`--out`, `--save`, ...) that cannot be
-written or is not a valid path (fix the command); 3 stopped, also by a full disk or quota (rerun to resume); 74
-another operating-system error, such as disk I/O (fix its cause and rerun); 70 a bug (please report it); 1 nothing
-done: a `--check` difference, nothing complete to evaluate or selected, or API requests declined; 141 a closed output
-pipe.
+
+## Exit codes
+
+For every command:
+
+| Code | Meaning | Remedy |
+|---|---|---|
+| 1 | nothing done: a `--check` difference, nothing complete to evaluate or selected, or API requests declined | |
+| 2 | an error in the input, also an output (`--out`, `--save`, ...) that cannot be written or is not a valid path | fix the command |
+| 3 | stopped, also by a full disk or quota | rerun to resume |
+| 70 | a bug | please report it |
+| 74 | another operating-system error, such as disk I/O | fix its cause and rerun |
+| 141 | a closed output pipe | |
 
 ## Files
 
@@ -96,17 +113,38 @@ scores used (unscored pairs as 0.5), and `--per-user` writes one CSV row per dat
 see [metrics](metrics.md). `evaluate FILE --candidates CANDIDATES` reads only these two files, prints the means as the
 benchmark's former `evaluate.py` did, and saves the same summary with `--save`. Outputs are written through a
 temporary file, and one that is an input (also through a link), inside the run folder (also where a link in it
-leads) or a predictions file of the folder evaluated, or a file that `--export` writes, is refused. `--export` and `--per-user` name users: in a clone of
-the repository they go only to places git ignores (each file is checked, and a link out of `--export` is refused),
-readable by you alone. `--per-user users.csv.gz` is compressed as its name says.
+leads) or a predictions file of the folder evaluated, or a file that `--export` writes, is refused. `--export` and
+`--per-user` name users: they are [private outputs](#private-outputs). `--per-user users.csv.gz` is compressed as
+its name says.
+
+## Private outputs
+
+Replies, profiles, tags, per-user scores, reviews and source ids are private. Every writer of them, command or Python
+function, checks its place before its work (before a model loads or a request is sent) and again for each file it
+writes:
+
+- never inside the benchmark download, its link output, a Hugging Face cache or the installed package;
+- in a clone of the repository, only in a folder git ignores (as the README's are);
+- no link inside it that leads out of it;
+- new folders are readable by you alone (0700), and so are new files (0600).
+
+| Output | Holds | May go |
+|---|---|---|
+| run folder: `run --out`, `profile --out` (`store.RunFolder`), with the export `profiles-<split>.parquet` (`profiles.export`) | replies, reasoning, own profiles | by the rules above, also each folder the run writes in it: a dataset folder of `--out` that is the link output, or a link to it, is refused |
+| `evaluate --export`, `--per-user` (`results.evaluate(export=...)`) | scores and user ids | by the rules above; each file is checked, and a link out of `--export` is refused |
+| `baselines --export` | scores and user ids | by the rules above; two of its files that a link makes one are refused before scoring |
+| `tags --out` (`tags.derive`) | item tags, which may quote own profiles | by the rules above ([full study](study.md#item-tags)) |
+| `tune --out` (`tune.fit`, `tune.select`) | results; predictions with `--save-predictions` and always on the test split | outside the download, its link output, a Hugging Face cache and the package; with predictions, by all the rules above |
+| `link --out` | linked tables with reviews and source ids | by the rules above; empty or an earlier link output |
+| `link --raw` downloads and extractions | upstream reviews and source user ids | where `--out` may go, never through a link out of `DIR` ([upstream files](linking.md#upstream-files)) |
+| `datasets.write_dataset` | dataset tables with source ids and text | by the rules above but the first: it takes no benchmark |
 
 ## Runs of prefs-bench
 
 Folders written by `prefs-bench` 0.1 to 0.3, the runner this package replaces, evaluate as they are: their `run.json`
 names the SHA-256 of the `MANIFEST.json` they ran with, and the package knows every published one plus the
 unpublished one of the leaderboard's open-weight runs. Runs scored by the first scoring rule (prefs-bench 0.1 and
-0.2; no `scoring` key in `run.json`) evaluate but do not resume: start them again in another `--out`. prefs-bench 0.3
-is in `benchmark_runner/` at the tag `paper-reproduction` of this repository.
+0.2; no `scoring` key in `run.json`) evaluate but do not resume: start them again in another `--out`.
 
 ## Leaderboard rows
 
