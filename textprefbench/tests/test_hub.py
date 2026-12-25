@@ -15,7 +15,7 @@ import huggingface_hub
 import pytest
 from huggingface_hub.utils import EntryNotFoundError, LocalEntryNotFoundError, RevisionNotFoundError
 
-from textprefbench import fileio, hub
+from textprefbench import datasets, fileio, hub
 from textprefbench.errors import InputError, IntegrityError, RunStopped
 
 OTHER = "2" * 40  # an untested commit
@@ -138,7 +138,7 @@ def record(root: Path, revision: str) -> None:
     if not (Path(root) / "MANIFEST.json").exists():
         Path(root).mkdir(parents=True, exist_ok=True)
         (Path(root) / "MANIFEST.json").write_text('{"files": {}}')
-    hub._write_source(Path(root), revision, ["core"])
+    hub._write_source(Path(root), revision, ["core"], fileio.sha256_file(Path(root) / "MANIFEST.json"))
 
 
 def files_of(root: Path) -> list[str]:
@@ -531,6 +531,57 @@ def test_a_record_holds_only_for_the_manifest_it_was_written_with(fake_hub, tmp_
     fileio.write_json_atomic(root / hub.SOURCE, record)
     with pytest.raises(InputError, match="is not a textprefbench download record"):
         hub.resolved_revision(root)
+
+
+def test_downloads_into_one_folder_run_one_after_the_other(fake_hub, tmp_path, monkeypatch, capsys):
+    """A download into a --local-dir holds the folder's MANIFEST lock: another one into the same folder, of a commit
+    with another MANIFEST.json, waits for it (giving up after hub.LOCK_TIMEOUT), so it cannot replace MANIFEST.json
+    between the first one's read and its record; once the first is done, the folder holds its commit only."""
+    local = tmp_path / "local"
+    monkeypatch.setattr(hub, "LOCK_TIMEOUT", 0.2)
+    other = json.dumps({**json.loads((fake_hub.remote / "MANIFEST.json").read_text()), "note": "another"}).encode()
+    fetch, snapshot = fake_hub.hf_hub_download, fake_hub.snapshot_download
+
+    def hf_hub_download(repo_id, filename, *, revision, **options):
+        path = fetch(repo_id, filename, revision=revision, **options)
+        if filename == "MANIFEST.json" and revision == OTHER:
+            Path(path).write_bytes(other)
+        return path
+
+    def snapshot_download(repo_id, *, revision, **options):
+        if revision == hub.TESTED_REVISION:  # the second download starts while the first one fetches
+            with pytest.raises(InputError, match=r"\.MANIFEST\.lock is held by process"):
+                hub.download(local_dir=local, revision=OTHER)
+        return snapshot(repo_id, revision=revision, **options)
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", hf_hub_download)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    root = hub.download(local_dir=local)
+    assert f"Waiting for another download into {root}" in capsys.readouterr().err
+    record = json.loads((root / hub.SOURCE).read_text())
+    assert (root / "MANIFEST.json").read_bytes() == (fake_hub.remote / "MANIFEST.json").read_bytes()
+    assert record["revision"] == hub.TESTED_REVISION
+    assert record["manifest_sha256"] == fileio.sha256_file(root / "MANIFEST.json")
+    assert not (root / datasets.LOCK).exists()
+    with pytest.raises(InputError, match="holds revision c7834ca, not 2222222"):
+        hub.download(local_dir=local, revision=OTHER)
+
+
+def test_a_manifest_changed_during_the_download_is_not_recorded(fake_hub, tmp_path, monkeypatch):
+    """source.json is bound to the MANIFEST.json bytes the download read and checked: another program that rewrites
+    the file meanwhile (one that takes no lock) stops the download before the record is written."""
+    local, snapshot = tmp_path / "local", fake_hub.snapshot_download
+
+    def snapshot_download(*args, local_dir=None, **options):
+        found = snapshot(*args, local_dir=local_dir, **options)
+        manifest = Path(local_dir) / "MANIFEST.json"
+        manifest.write_bytes(manifest.read_bytes() + b"\n")
+        return found
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    with pytest.raises(RunStopped, match=f"{local}/MANIFEST.json changed during the download"):
+        hub.download(local_dir=local)
+    assert not (local / hub.SOURCE).exists() and not (local / datasets.LOCK).exists()
 
 
 def test_xet_transfer_failure_stops(fake_hub, tmp_path, monkeypatch):

@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -20,7 +21,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TypeVar
 
-from textprefbench import fileio
+from textprefbench import datasets, fileio
 from textprefbench.errors import NO_SPACE, NOT_WRITABLE, InputError, IntegrityError, RunStopped, unwritable
 
 REPO_ID = "acruz/TextPrefBench"
@@ -31,6 +32,7 @@ PARTS = {"core": ["MANIFEST.json", "reference_results.json", "matched_results.js
          "linking": ["linking/**"]}
 SOURCE = ".textprefbench/source.json"  # what `download(local_dir=…)` fetched: repo, revision, parts, version
 CACHE_FOLDER = "datasets--" + REPO_ID.replace("/", "--")  # the repo's folder in the Hugging Face cache
+LOCK_TIMEOUT = 3600.0  # seconds a download into a local_dir waits for another one into the same folder
 T = TypeVar("T")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -50,16 +52,30 @@ def download(*, revision: str | None = None, local_dir: Path | None = None,
     MANIFEST.json of a `local_dir` is always fetched from the Hub (the Hub client would return the file on disk when
     it cannot reach the Hub), so a folder is recorded as a commit only after the Hub served that commit's
     MANIFEST.json; a cache snapshot is a commit's own folder, used as it is. `local_dir` gets
-    `.textprefbench/source.json`; a folder that holds another revision is refused. `offline`: only files already
-    on disk (None means $HF_HUB_OFFLINE); a `local_dir` then holds the commit `folder_commits` finds (none for a
-    dataset directory, which gets no source.json), and a `revision` given must be that commit.
+    `.textprefbench/source.json`, bound to the MANIFEST.json bytes this call read and checked; a folder that holds
+    another revision is refused. Online, a download into a `local_dir` holds the folder's MANIFEST lock
+    (`datasets.manifest_lock`), so that downloads into one folder run one after the other. `offline`: only files
+    already on disk (None means $HF_HUB_OFFLINE); a `local_dir` then holds the commit `folder_commits` finds (none
+    for a dataset directory, which gets no source.json), and a `revision` given must be that commit.
     """
-    from huggingface_hub import hf_hub_download, snapshot_download
-
     offline = is_offline(offline)
     parts = _parts(include)
-    patterns = _patterns(parts)
     local = Path(local_dir).resolve() if local_dir is not None else None
+    with contextlib.ExitStack() as stack:
+        if local is not None and not offline:
+            try:
+                local.mkdir(parents=True, exist_ok=True)
+                stack.enter_context(datasets.manifest_lock(local, LOCK_TIMEOUT,
+                                                           waiting=f"Waiting for another download into {local}"))
+            except OSError as error:
+                raise unwritable(error, f"cannot write {local}", "download to another --local-dir") from None
+        return _download(revision, local, parts, offline)
+
+
+def _download(revision: str | None, local: Path | None, parts: list[str], offline: bool) -> Path:
+    from huggingface_hub import hf_hub_download, snapshot_download
+
+    patterns = _patterns(parts)
     previous = _read_source(local, current=False) if local is not None else None  # a download repairs it
     requested = revision or TESTED_REVISION
     commit = _requested_commit(requested, offline, local, previous)
@@ -70,7 +86,7 @@ def download(*, revision: str | None = None, local_dir: Path | None = None,
                                local_files_only=offline, force_download=local is not None and not offline)
 
     manifest_path = Path(_hub_call(get_manifest, target, offline))
-    manifest = _read_manifest(manifest_path)
+    manifest, manifest_sha256 = _read_manifest(manifest_path)
     if offline and local is not None:
         commit = _offline_commit(local, revision)
     missing = [entry["bytes"] for rel, entry in manifest["files"].items()
@@ -92,7 +108,8 @@ def download(*, revision: str | None = None, local_dir: Path | None = None,
         if _selected(rel, patterns):
             _check_or_repair(root, rel, entry, commit, local, offline)
     if local is not None and commit is not None:
-        _write_source(local, commit, sorted(set(previous["parts"] if previous is not None else []) | set(parts)))
+        _write_source(local, commit, sorted(set(previous["parts"] if previous is not None else []) | set(parts)),
+                      manifest_sha256)
     return root
 
 
@@ -112,13 +129,17 @@ def _requested_commit(requested: str, offline: bool, local: Path | None, previou
     return commit
 
 
-def _write_source(local: Path, commit: str, parts: list[str]) -> None:
+def _write_source(local: Path, commit: str, parts: list[str], manifest_sha256: str) -> None:
+    """Record `commit` for the MANIFEST.json of SHA-256 `manifest_sha256` (the bytes read and checked); RunStopped if
+    the folder's MANIFEST.json is no longer those bytes (another program wrote it during the download)."""
     from textprefbench._version import __version__
 
+    if _manifest_sha256(local) != manifest_sha256:
+        raise RunStopped(f"{local / 'MANIFEST.json'} changed during the download (another program writes to "
+                         f"{local}): download again once it is done")
     try:
         fileio.write_json_atomic(local / SOURCE, {"repo": REPO_ID, "revision": commit, "parts": parts,
-                                                  "manifest_sha256": _manifest_sha256(local),
-                                                  "version": __version__})
+                                                  "manifest_sha256": manifest_sha256, "version": __version__})
     except OSError as error:
         raise unwritable(error, f"cannot write {local / SOURCE}", "download to another --local-dir") from None
 
@@ -343,7 +364,7 @@ def _cached(revision: str, patterns: Sequence[str]) -> Path | None:
         return None
     root = Path(found).parent
     try:
-        files = _read_manifest(Path(found))["files"]
+        files = _read_manifest(Path(found))[0]["files"]
     except IntegrityError:
         return None
     return root if all((root / rel).is_file() for rel in files if _selected(rel, patterns)) else None
@@ -376,12 +397,13 @@ def parse_manifest(raw: bytes, path: Path) -> dict:
     return manifest
 
 
-def _read_manifest(path: Path) -> dict:
+def _read_manifest(path: Path) -> tuple[dict, str]:
+    """(the MANIFEST.json `path`, checked by `parse_manifest`, the SHA-256 of the bytes read)."""
     try:
         raw = path.read_bytes()
     except OSError:
         raw = b""
-    return parse_manifest(raw, path)
+    return parse_manifest(raw, path), hashlib.sha256(raw).hexdigest()
 
 
 def _read_source(root: Path, *, current: bool = True) -> dict | None:

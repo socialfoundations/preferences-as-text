@@ -201,7 +201,7 @@ def test_manifest_lock_of_a_killed_takeover_is_taken_over(tmp_path):
     old = time.time() - 2 * fileio.MARKER_STALE_S
     os.utime(marker, (old, old))
     start = time.monotonic()
-    with datasets._manifest_lock(tmp_path, timeout=5):
+    with datasets.manifest_lock(tmp_path, timeout=5):
         assert json.loads((tmp_path / datasets.LOCK).read_text())["pid"] == os.getpid()
     assert time.monotonic() - start < 2 and sorted(p.name for p in tmp_path.iterdir()) == []
 

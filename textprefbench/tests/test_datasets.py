@@ -382,7 +382,7 @@ def test_concurrent_writers_keep_every_manifest_entry(tmp_path):
 
 def test_a_writer_waits_for_the_lock(tmp_path):
     datasets.write_dataset(tmp_path, "goodreads_x", {("candidates", "test"): candidates()})
-    with datasets._manifest_lock(tmp_path):
+    with datasets.manifest_lock(tmp_path):
         process = writer(tmp_path, "amazon_w")
         time.sleep(3)  # long enough for the writer to reach the lock
         assert process.poll() is None and "data/core/amazon_w/candidates/test.parquet" not in manifest(tmp_path)
@@ -414,7 +414,7 @@ def test_one_writer_takes_over_a_dead_lock(tmp_path):
 
     def enter():
         start.wait()
-        with datasets._manifest_lock(tmp_path):
+        with datasets.manifest_lock(tmp_path):
             with guard:
                 inside[0] += 1
                 most[0] = max(most[0], inside[0])
