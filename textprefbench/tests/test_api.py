@@ -266,8 +266,39 @@ def test_a_run_resumes_only_on_its_endpoint(monkeypatch, bench, tmp_path, model,
         if name.isupper():
             monkeypatch.setenv(name, value)
     sent = sum(len(client.requests) for client in record.clients)
-    with pytest.raises(InputError, match="holds a run with a different api_"):
+    with pytest.raises(InputError, match="holds a run with a different (endpoint, )?api_"):
         run(changes.get("base_url", URL))
+    assert sum(len(client.requests) for client in record.clients) == sent
+
+
+@pytest.mark.parametrize("resource", ["https://resource.example.org", "https://other-resource.example.org"])
+def test_a_run_without_its_api_root_does_not_resume(monkeypatch, bench, tmp_path, resource):
+    """A run whose sessions record the endpoint but not the API root (as an earlier textprefbench wrote them) cannot
+    be shown to belong to an endpoint: it resumes on none, its own resource included, and is refused before a
+    request."""
+    monkeypatch.setenv("AZURE_API_KEY", KEY)
+    monkeypatch.setenv("AZURE_API_BASE", "https://resource.example.org")
+    monkeypatch.setenv("AZURE_API_VERSION", "2025-01-01-preview")
+    record = install_api(monkeypatch, ok())
+    task = tasks.score_task(bench, DS, "test", max_users=2, shard=(0, 1), linked=False, own_profiles=None)
+
+    def run(**kw):
+        options = settings.load("azure/deployment", "api")
+        return run_task(bench, tmp_path, DS, "test", task, lambda: ChatAPIBackend(
+            "azure/deployment", options, workers=1, **kw), backend="api", model="azure/deployment", options=options,
+            max_users=2)
+
+    with pytest.raises(RunStopped, match="--max-requests reached"):
+        run(max_requests=1)
+    for file in tmp_path.rglob("*.json"):
+        if "sessions" in (saved := json.loads(file.read_text())):
+            for session in saved["sessions"]:
+                del session["api_base"], session["api_version"]
+            file.write_text(json.dumps(saved))
+    monkeypatch.setenv("AZURE_API_BASE", resource)
+    sent = sum(len(client.requests) for client in record.clients)
+    with pytest.raises(InputError, match="do not record the API root.*start again in another run folder"):
+        run()
     assert sum(len(client.requests) for client in record.clients) == sent
 
 

@@ -47,7 +47,9 @@ if TYPE_CHECKING:
 # Engine options that fit a model to its GPUs. Sessions of one run may differ in these, but in no other option.
 HARDWARE = {"max_num_seqs", "max_num_batched_tokens", "gpu_memory_utilization", "kv_cache_memory_bytes",
             "cpu_offload_gb", "pipeline_parallel_size"}
-LOADED = {"effective sampling", "model_commit", "api_base", "api_version"}  # known once the backend has started
+# Known once the backend has started: a planned session lacks them, and matches any value.
+LOADED = {"effective sampling", "model_commit", "endpoint", "api_base", "api_version"}
+UNRECORDED = "(not recorded)"  # the API root of a saved API session that lacks it, which no started session matches
 PER_DATASET = {"inputs", "inputs_sha256", "benchmark_manifest_sha256", "benchmark_revision"}  # compared as inputs
 LEGACY_DEFAULTS = {"scoring": 1, "task": "score", "backend": "vllm", "profiles": "benchmark"}  # keys runs may lack
 REQUIRED = ("dataset", "split", "shard", "attempts", "sessions")  # keys of every saved run.json
@@ -154,8 +156,14 @@ def check_one_run(out: Path, runs: Iterable[dict], bench: Benchmark | None = Non
             changed = [key for key in known | this if known.get(key) != this.get(key)
                        and not (key in LOADED and None in (known.get(key), this.get(key)))]
             if changed:
-                advice = ("a run of the first scoring rule (prefs-bench 0.1 or 0.2) does not resume: start again in "
-                          "another run folder" if "scoring" in changed else "use one run folder per run")
+                if "scoring" in changed:
+                    advice = ("a run of the first scoring rule (prefs-bench 0.1 or 0.2) does not resume: start again "
+                              "in another run folder")
+                elif UNRECORDED in (known.get("api_base"), this.get("api_base")):
+                    advice = ("its sessions do not record the API root, so no endpoint can be shown to be theirs: "
+                              "start again in another run folder")
+                else:
+                    advice = "use one run folder per run"
                 raise InputError(f"{out} holds a run with a different {', '.join(changed)} ({dataset}, shard "
                                  f"{run['shard']}); {advice}")
             known |= {key: this[key] for key in LOADED if known[key] is None}
@@ -193,7 +201,9 @@ def identity(run: dict, session: dict) -> dict:
     engine.revision only selects the weights, whose commit is model_commit: a session pinned to the commit the
     earlier sessions loaded is the same run (the way to finish one after the Hub branch moved). A pinned commit
     counts as model_commit before the model is loaded, so another commit is refused without loading it. An API run
-    keeps its API root and (Azure) version: a model or deployment name means a model at that root only."""
+    keeps its endpoint, API root and (Azure) version: a model or deployment name means a model at that root only.
+    A saved session with an endpoint but no API root (written by an earlier textprefbench) has UNRECORDED as its
+    root, so that no started session continues it."""
     engine = session.get("engine") or {}
     pinned = engine.get("revision")
     commit = session.get("model_commit") or (pinned if isinstance(pinned, str) and COMMIT.fullmatch(pinned)
@@ -201,7 +211,8 @@ def identity(run: dict, session: dict) -> dict:
     return {**LEGACY_DEFAULTS,
             **{key: value for key, value in run.items() if key not in {"dataset", "shard", "sessions"} | PER_DATASET},
             **{f"engine.{key}": value for key, value in engine.items() if key not in HARDWARE | {"revision"}},
-            **{key: session.get(key) for key in ("model_path", "seed", "api_base", "api_version")},
+            **{key: session.get(key) for key in ("model_path", "seed", "endpoint", "api_base", "api_version")},
+            **({"api_base": UNRECORDED} if "endpoint" in session and "api_base" not in session else {}),
             "model_commit": commit, "effective sampling": session.get("sampling")}
 
 
