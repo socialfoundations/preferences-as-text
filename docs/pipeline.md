@@ -17,13 +17,12 @@ export LLMS_FOR_MD_DATA_DIR="$PWD/data"
 export LLMS_FOR_MD_RESULTS_DIR="$PWD/results"
 ```
 
-Build the [databases](data.md) in the first directory. The other two hold generated inputs and model outputs. For
-alternative paths and provider credentials, see [site.example.env](../site.example.env). The job launcher also reads
-`.env`. Keep credentials out of Git. Treat local results as private. They can include filesystem paths, profiles and
-model requests. Dataset directories, run folders, results and training pairs hold source user ids or text: in a clone
-of the repository the scripts write them only to folders git ignores (such as these three) and refuse others before
-loading a source or model or sending a request, also a link inside them that leads out; their new folders (also
-those the job launcher creates) and the files with ids or text are readable by you alone.
+Build the [databases](data.md) in the first directory; the other two hold generated inputs and model outputs. For
+other paths and provider credentials, see [site.example.env](../site.example.env); the job launcher also reads `.env`.
+Keep credentials out of Git.
+Dataset directories, run folders, results and training pairs hold source user ids, profiles, model requests or paths:
+the scripts write them only to folders git ignores (such as these three), refuse others and links leading out before
+loading a source or model or sending a request, and make new folders (the launcher's too) and files private to you.
 
 ## Dataset directories
 
@@ -36,7 +35,8 @@ concise text the Amazon item tags embed).
 Two tables are for the paper's models only: `catalogue` (every item of the source with its popularity: the pool of
 the MLP's training negatives) and `heldout` (every interaction held out of a user's profile: positives of the MLP's
 pairs for the test split, never drawn as negatives). The split `train` holds the paper's validation users, `test` its
-test users.
+test users. Collaborative filtering trains on the pool and uses each evaluation user's profile interactions to fit
+their user factors.
 
 The profile and tag steps add their tables (`profiles`, `item_tags`) to the directory. A table that exists is never
 overwritten: to change one, build a new directory. Both steps check this before their first request or model load,
@@ -66,6 +66,18 @@ python scripts/submit_htcondor_jobs.py --dry-run \
 
 ## Job order
 
+```mermaid
+flowchart TD
+    db[("source database")] --> s0["0: build_dataset.py<br/>data/datasets/profiling/"]
+    s0 --> s1["1: generate_profiles.py<br/>profiles and user tags (paid API calls)"]
+    s1 --> s11["1.1: build_dataset.py --profiles-from<br/>data/datasets/, --train-cap pools, --catalogue-texts"]
+    s11 --> s15["1.5: generate_train_tabular_pairs.py<br/>MLP training pairs"]
+    s11 --> s2["2: generate_item_tags.py --catalogue<br/>item tags (GPU)"]
+    s15 & s2 --> s3["3: run_eval.py on validation"] & s4["4: run_eval.py on test"]
+    s3 & s4 --> sel["selection"] --> out["tables and figures"]
+    imp["import_paper_profiles.py<br/>instead of steps 1 and 2"] -.-> s0 & s11
+```
+
 Repeat the preview with the relevant JSON filename. Use `$LLMS_FOR_MD_RESULTS_DIR/$ds/validation` for step 3 and
 `$LLMS_FOR_MD_RESULTS_DIR/$ds/test` for step 4.
 
@@ -74,8 +86,8 @@ Repeat the preview with the relevant JSON filename. Use `$LLMS_FOR_MD_RESULTS_DI
 | 0 | `0-build-dataset.json` | Dataset directory under `data/datasets/profiling/` for the profile step |
 | 0 | `0-print-eval-data-split-stats.json` | Split sizes (optional) |
 | 1 | `1-generate-user-profiles_*` | Profiles and user tags of each split (paid API calls) |
-| 1.1 | `1.1-build-dataset-profiled-users.json` | Dataset directory under `data/datasets/` for every later step, with the texts of every catalogue item (`--catalogue-texts`) |
-| 1.5 | `1.5-*` | Positive and negative MLP training pairs, without the evaluated users' candidates as negatives (`--exclude-eval-candidates`; the step-3 and step-4 MLP jobs train on these). The paper's Table 1 MLP runs trained on pairs made without the flag: to reproduce them, drop it and remove `_no-eval-candidates` from the `train_pairs` of the step-3 and step-4 MLP jobs (`sed -i 's/_no-eval-candidates//' scripts/jobs/$ds/[34]-*mlp*.json`; see [paper reproduction](paper_reproduction.md)) |
+| 1.1 | `1.1-build-dataset-profiled-users.json` | Dataset directory under `data/datasets/` for every later step, with the texts of every catalogue item (`--catalogue-texts`, for step 2's `--catalogue`) |
+| 1.5 | `1.5-*` | Positive and negative MLP training pairs, without the evaluated users' candidates as negatives (`--exclude-eval-candidates`; the step-3 and step-4 MLP jobs train on these). For the pairs of the paper's Table 1, see [MLP training pairs](paper_reproduction.md#mlp-training-pairs) |
 | 2 | `2-generate-item-tags.json` | Item tags of both splits (GPU) for every catalogue item (`--catalogue`; the MLP's training pairs draw from the catalogue): the 5 most similar profile tags per item, from the item text with five reviews (Goodreads) or the concise text with three (Amazon), as in the paper |
 | 2 | `2-cluster_*` | Tag clusters (an ablation; no reported model uses them) |
 | 3 | `3-*` | Validation predictions and metrics |
@@ -83,12 +95,12 @@ Repeat the preview with the relevant JSON filename. Use `$LLMS_FOR_MD_RESULTS_DI
 
 The paper drew candidates only for users with a profile, so step 1.1 builds the directory again for the users the
 profile step covered and copies their profiles. It refuses a first directory built with other arguments (its
-profiler inputs must equal the new build's) or without the profiles of both splits. It also writes the pool users of each training-size cap of the CF
-ablation (`--train-cap`), which the evaluation jobs read with `--n-train-interactions`. With the original profile
-and item-tag files of the paper's runs, `scripts/import_paper_profiles.py` replaces steps 1 and 2 (profiles to the
-step-0 directory, item tags to the step-1.1 directory). It needs the files keyed by the source's ids; the copies in
-`paper-inputs.tar.gz` use aliases and cannot be imported. The `representative` MLP jobs are subsets of the full
-grid. Skip them when running the full grid.
+profiler inputs must equal the new build's) or without the profiles of both splits. It also writes the pool users of
+each training-size cap of the CF ablation (`--train-cap`), which the evaluation jobs read with
+`--n-train-interactions`. `scripts/import_paper_profiles.py` adds the original profile and item-tag files of the
+paper's runs instead of steps 1 and 2 (profiles to the step-0 directory, item tags to the step-1.1 directory); it
+needs the files keyed by the source's ids ([paper reproduction](paper_reproduction.md#the-tag-paper-reproduction)).
+The `representative` MLP jobs are subsets of the full grid: skip them when running the full grid.
 
 | Model | Jobs in steps 3 and 4 | Resources per dataset |
 |---|---|---|
@@ -144,10 +156,3 @@ Each selection directory contains a `SUMMARY.md`. Keep seed replicates in separa
 selection retains the newest run per configuration. Once all six datasets are ready, build
 [Table 1](experiments/table1_base_models.md), [Figs. 1 and 4](experiments/fig1_fig4_cf_scaling.md) and
 [Fig. 5](experiments/fig5_ensembles.md).
-
-## Training and evaluation
-
-The test MLP trains on the validation users' profile items and every interaction held out of their profiles (the
-`heldout` table), and the test users' profile items. Collaborative filtering trains on the pool and uses each evaluation user's profile interactions to fit their
-user factors. Where these steps differ from the code that produced the paper, see
-[exact paper reproduction](paper_reproduction.md).

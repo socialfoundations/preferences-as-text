@@ -20,9 +20,8 @@ python -m pip install --no-deps .
 `requirements/paper.txt` at the tag pins the versions of the published runs (NumPy 2.3.5, pandas 2.3.3,
 scikit-learn 1.8.0, implicit 0.7.2). With the Zenodo archive [`paper-results.tar.gz`](https://doi.org/10.5281/zenodo.25304576)
 extracted to `paper/`, the [reproduction command](../README.md#reproduce-the-tables-and-figures-from-stored-results)
-rebuilds Table 1 (168 cells) and the full appendix table (264 cells) and compares every cell, significance mark and
-label, and the LaTeX, with the paper's; it also compares the 12 plot PDFs byte for byte after masking their creation
-times. The same command works on `main`.
+rebuilds the tables and figures and [checks them](experiments/reproduce.md#checks) against the paper's. The same
+command works on `main`.
 
 The paper's runs wrote pickles and hash-named files (eval points, serialized profiles, tag files, training pairs).
 Only the code of the tag reads the pickles (eval points, training pairs). `main` reads the runs' profile and item-tag
@@ -47,7 +46,9 @@ the version and the CPU.
 
 AUC uses average ranks for ties, so it is the same in every mode. `reproduce_paper.py --ties numpy-2.3.5` (the
 default) uses the paper's order and needs the archive's row order: extract it with `tar`, and do not sort or rewrite
-the prediction files. `--ties average` reports how many cells still match with the benchmark's convention.
+the prediction files. `--ties average` ranks tied scores as the benchmark does and prints how many of the 432 cells
+still match; it never fails on a difference, and runs whose predictions the archive does not hold keep their stored
+means, which use the paper's order. The win-rate plots sort negated scores.
 
 ## Amazon product metadata
 
@@ -75,28 +76,11 @@ were far more garbled, or Digital Music.
 
 ## Running the paper's pipeline on `main`
 
-The [pipeline](pipeline.md) lists the jobs. In short, for one dataset:
-
-1. `scripts/build_dataset.py` writes a dataset directory from the source database with the paper's split and
-   candidate draw (`llms_for_md.protocol`).
-2. `scripts/generate_profiles.py` asks the profile writer (an API model) for each user's profile and tags, and adds
-   them to the directory.
-3. `scripts/build_dataset.py --profiles-from` builds the directory again with candidates for the profiled users only,
-   as the paper did, plus the pool users of each training-size cap; add `--catalogue-texts` for step 4's
-   `--catalogue`. `scripts/import_paper_profiles.py` adds the
-   original profile and item-tag files of the paper's runs instead of new API calls; it needs the files keyed by
-   the source's ids, not the aliased copies of `paper-inputs.tar.gz`.
-4. `scripts/generate_item_tags.py --catalogue` tags every catalogue item, as the paper did, and
-   `scripts/generate_train_tabular_pairs.py` writes the MLP's training pairs.
-5. `scripts/run_eval.py` evaluates a model on the `train` split (the paper's validation users) or the `test` split,
-   and writes `eval_stats.json` and the predictions in the paper's format.
-
-On the test fixture of `tests/`, `llms_for_md.protocol.build_dataset` and `scripts/run_eval.py` give the paper's
-split, candidate sets, collaborative filtering factors and scores, popularity scores and every metric of the eval
-stats, unchanged (`tests/test_goodreads_eval_golden.py` compares them with the golden of the tag). The fixture's
-candidates were drawn by a capped job after its cap draw, so the test passes `drawn_after_cap`;
-`scripts/build_dataset.py` draws candidates without a cap, as for the six datasets, whose capped runs reused the
-uncapped candidates.
+The [pipeline](pipeline.md#job-order) lists the jobs. On the fixture of `tests/`, `llms_for_md.protocol.build_dataset`
+and `scripts/run_eval.py` give the tag's split, candidates, CF factors and scores, popularity scores and every metric
+of the eval stats (`tests/test_goodreads_eval_golden.py`). The fixture's candidates were drawn by a capped job after its
+cap draw, so the test passes `drawn_after_cap`; `scripts/build_dataset.py` draws candidates without a cap, as for the
+six datasets, whose capped runs reused the uncapped candidates.
 
 ## Differences from the tag
 
@@ -113,7 +97,7 @@ Outputs that change on `main`, by component.
 | Scores | float32 probabilities | float64: the same ranking for integer scores, other calibration bins at times (see [text-model scores](#text-model-scores)) |
 | Goodreads item text | not normalised (see [clean item text](#clean-item-text)) | the benchmark's clean text rules |
 | Amazon item text | lists parsed whole, no clean text rules (the published runs: garbled lists, see [Amazon product metadata](#amazon-product-metadata)) | the benchmark's clean text rules on every field (see [clean item text](#clean-item-text)) |
-| Amazon reviews at one timestamp | the review kept could change between builds (see below) | a fixed order: the same review in every build |
+| Amazon reviews at one timestamp | of a user's reviews of one product at the same latest timestamp, the one DuckDB's parallel sort put first, which changes from run to run | the one with the most helpful votes, then by rating, title, text, asin and images: the same in every build, and the release's profiler inputs for every profiled user of the three Amazon datasets |
 | Item tags | the whole catalogue | the whole catalogue with `--catalogue` (the job files set it), else the dataset's items; most similar tag first ([pipeline](pipeline.md)) |
 | Tag features | vocabularies in set order | sorted |
 | MLP | float32 sample weights, dense features | float64 weights, sparse features: close metrics, but pair scores up to 0.78 apart (mean within-user Spearman 0.91 and 0.96 on two datasets) |
@@ -122,12 +106,9 @@ Outputs that change on `main`, by component.
 | Collaborative filtering | unrated or repeated pool interactions stored as matrix cells | absent cells (the pools of the six datasets have neither, so nothing changes) |
 | Collaborative filtering BLAS threads | the job's CPU count (8 or 16) | one (see [threads](#collaborative-filtering-threads)) |
 
-Amazon reviews at one timestamp: of a user's reviews of one product at the same latest timestamp, the code at the
-tag kept the one that DuckDB's parallel sort put first, which changes from run to run. Such pairs that are not exact
-copies number 2 in Movies & TV (they differ in helpful votes only), 10 in Toys & Games and 1 in Digital Music, so
-the profiler input of one Movies & TV test user changed between builds. `main` keeps the review with the most
-helpful votes, then by rating, title, text, asin and images: the same in every build, and the release's profiler
-inputs for every profiled user of the three Amazon datasets.
+Amazon reviews of one product at one timestamp that are not exact copies: 2 pairs in Movies & TV (they differ in
+helpful votes only), 10 in Toys & Games and 1 in Digital Music, so the profiler input of one Movies & TV test user
+changed between builds at the tag.
 
 ### Clean item text
 
@@ -151,6 +132,10 @@ those of Table 1, are the paper's row for row (checked against the stored `val_t
 files of Goodreads History and Movies & TV). Uniform draws, and pairs made with `--exclude-eval-candidates` (which
 never draws an excluded candidate instead of drawing again), have the paper's counts but other draws.
 
+The step-1.5 jobs of the [pipeline](pipeline.md#job-order) pass `--exclude-eval-candidates`. To reproduce the pairs
+of Table 1, drop it and remove `_no-eval-candidates` from the `train_pairs` of the step-3 and step-4 MLP jobs
+(`sed -i 's/_no-eval-candidates//' scripts/jobs/$ds/[34]-*mlp*.json`).
+
 ### Text-model scores
 
 A score of n becomes the probability n / 10. The tag stored it as float32 (0.699999988079071 for 7), `main` as
@@ -164,34 +149,29 @@ with the tag's float32 scores and 0.25 with float64).
 ### Fields of `eval_stats.json`
 
 Fields that change (their values change only as described on this page):
-- `user_profiles_path` and `eval_points_path` are gone; `dataset_dir` is new.
-- `data_details` describes the dataset directory (`dataset`, `candidates_digest`, and `db_hash` and `user_ids_hash`
-  from its tables) instead of the old split object (`class`, `prompting_params`, the split settings, id hashes and
-  counts). It keeps `n_users`, `n_test_users` and `n_validation_users` (the CF scaling figures read them; pool users =
-  `n_users` minus both), counted over the directory's pool and candidates, and adds `n_pool_users`.
-- Collaborative filtering: `model_kwargs` no longer holds `calculate_training_loss`; `interactions_matrix_shape` counts
-  the training users plus the split's users with a profile, not every user of the split (Goodreads History &
-  Biography 130,592 instead of 130,606 rows at the 1M cap, Amazon Movies & TV 418,660 instead of 418,670; users
-  without a profile were never scored). `data_details.n_profile_interactions_actual` is new: the split's
-  profile-interaction rows, rated or not, including items the model has no factors for (the fold-in uses the rated
-  rows of items with factors). `scripts/results/extract_pipeline_stats.py` adds it to the training pool, which also
-  counts every row.
-- The MLP records its pairs file as `train_pairs` instead of `train_eval_points_path`
-  (`scripts/results/summarize_best_results.py` reads both).
-- The run log is `<prefix>_eval.log`.
-- API models: `api_stats.total_cost` is null (the run folder keeps no prices: price the token totals beside it);
-  `api_history_path` and `_api_request_history.json` are gone. The run folder's `answers.jsonl` holds the replies
-  (key, answer, finish reason, token counts) and `reasoning.jsonl` their reasoning, but not the requests. To rebuild
-  the messages sent for a pair, render them from the dataset directory of the run:
 
-  ```python
-  from textprefbench.data import Benchmark
-  from textprefbench.llm import tasks
+| Field | At the tag | On `main` |
+|---|---|---|
+| `user_profiles_path`, `eval_points_path` | present | gone; `dataset_dir` is new |
+| `data_details` | the old split object (`class`, `prompting_params`, the split settings, id hashes and counts) | the dataset directory (`dataset`, `candidates_digest`, and `db_hash` and `user_ids_hash` from its tables); keeps `n_users`, `n_test_users` and `n_validation_users` (the CF scaling figures read them; pool users = `n_users` minus both), counted over the directory's pool and candidates, and adds `n_pool_users` |
+| CF `model_kwargs` | holds `calculate_training_loss` | no longer holds it |
+| CF `interactions_matrix_shape` | every user of the split (Goodreads History & Biography 130,606 rows at the 1M cap, Amazon Movies & TV 418,670) | the training users plus the split's users with a profile (130,592 and 418,660; users without a profile were never scored) |
+| CF `data_details.n_profile_interactions_actual` | absent | the split's profile-interaction rows, rated or not, including items the model has no factors for (the fold-in uses the rated rows of items with factors); `scripts/results/extract_pipeline_stats.py` adds it to the training pool, which also counts every row |
+| MLP pairs file | `train_eval_points_path` | `train_pairs` (`scripts/results/summarize_best_results.py` reads both) |
+| Run log | | `<prefix>_eval.log` |
+| API `api_stats.total_cost` | | null: the run folder keeps no prices; price the token totals beside it |
+| API `api_history_path`, `_api_request_history.json` | present | gone: the run folder's `answers.jsonl` holds the replies (key, answer, finish reason, token counts) and `reasoning.jsonl` their reasoning, but not the requests |
 
-  task = tasks.score_task(Benchmark("<dataset dir>"), "<dataset>", "<split>", max_users=None, shard=(0, 1),
-                          linked=True, own_profiles=None, pairs=[("<user_id>", "<item_id>")])
-  messages = task.chat(task.keys()[0])   # [system, user]
-  ```
+To rebuild the messages sent for a pair, render them from the dataset directory of the run:
+
+```python
+from textprefbench.data import Benchmark
+from textprefbench.llm import tasks
+
+task = tasks.score_task(Benchmark("<dataset dir>"), "<dataset>", "<split>", max_users=None, shard=(0, 1),
+                        linked=True, own_profiles=None, pairs=[("<user_id>", "<item_id>")])
+messages = task.chat(task.keys()[0])   # [system, user]
+```
 
 ### Collaborative filtering threads
 

@@ -145,7 +145,7 @@ def test_mlp_trains_on_the_pairs_of_the_pair_jobs(folder: Path):
         args = pairs.build_parser().parse_args(_argv(job))
         assert args.exclude_eval_candidates
         written.add(str(args.output_path / pairs.pairs_name(args)))
-        args.exclude_eval_candidates = False   # the Table 1 pairs (docs/pipeline.md, step 1.5)
+        args.exclude_eval_candidates = False   # the Table 1 pairs (docs/paper_reproduction.md)
         table1.add(str(args.output_path / pairs.pairs_name(args)))
     used = 0
     assert sorted(folder.glob("*unclustered-mlp*.json")) == sorted(folder.glob("[34]-*mlp*.json"))
