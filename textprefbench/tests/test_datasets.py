@@ -133,10 +133,12 @@ def test_conversion_errors_name_no_value():
 
 @pytest.mark.parametrize("code, error", [(errno.ENOSPC, RunStopped), (errno.EDQUOT, RunStopped),
                                          (errno.EACCES, InputError), (errno.EIO, OSError)])
-def test_a_failed_write_leaves_no_temporary_file(tmp_path, monkeypatch, code, error):
-    """Each temporary file is removed whatever stops the write, also one written in part; the error is
-    `errors.unwritable` (a full disk or quota: a rerun resumes once there is room)."""
-    write = datasets.write_parquet
+@pytest.mark.parametrize("stage", ["write", "mode"])
+def test_a_failed_write_leaves_no_temporary_file(tmp_path, monkeypatch, code, error, stage):
+    """Each temporary file is removed whatever stops the write, also one written in part or one whose mode could
+    not be set right after it was created; the error is `errors.unwritable` (a full disk or quota: a rerun resumes
+    once there is room)."""
+    write, chmod = datasets.write_parquet, os.chmod
 
     def failing(arrow, path):
         if "profiles" in str(path):
@@ -144,7 +146,16 @@ def test_a_failed_write_leaves_no_temporary_file(tmp_path, monkeypatch, code, er
             raise OSError(code, os.strerror(code), str(path))
         write(arrow, path)
 
-    monkeypatch.setattr(datasets, "write_parquet", failing)
+    def failing_mode(path, *args, **kwargs):
+        if str(path).endswith(".partial"):
+            raise OSError(code, os.strerror(code), str(path))
+        return chmod(path, *args, **kwargs)
+
+    if stage == "write":
+        monkeypatch.setattr(datasets, "write_parquet", failing)
+    else:  # the mode of a new temporary file is set by descriptor or by name
+        monkeypatch.setattr(os, "fchmod", lambda *args: failing_mode(".partial"))
+        monkeypatch.setattr(os, "chmod", failing_mode)
     for _ in range(3):
         with pytest.raises(error):
             datasets.write_dataset(tmp_path, "amazon_x", {("candidates", "test"): candidates(),

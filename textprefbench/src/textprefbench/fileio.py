@@ -163,9 +163,16 @@ def make_private_dirs(path: Path) -> None:
 
 
 def create_private(path: Path) -> None:
-    """Create the empty file `path` with mode 0600; writers that open it again keep that mode."""
-    os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-    os.chmod(path, 0o600)
+    """Create the empty file `path` with mode 0600; writers that open it again keep that mode. A failure after the
+    file was created removes it."""
+    descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    try:
+        os.fchmod(descriptor, 0o600)  # the umask may have removed the owner's bits
+    except BaseException:
+        Path(path).unlink(missing_ok=True)
+        raise
+    finally:
+        os.close(descriptor)
 
 
 def write_private(path: Path, write: Callable[[Path], object], *, within: Path | None = None) -> None:
