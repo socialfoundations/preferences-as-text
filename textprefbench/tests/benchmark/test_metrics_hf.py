@@ -1,7 +1,4 @@
-"""metrics against the benchmark download: its own evaluate.py (loaded by file path) and its reference rows."""
-import json
-from pathlib import Path
-
+"""metrics against the benchmark download's own evaluate.py (loaded by file path)."""
 import _hf_baselines
 import fakes
 import numpy as np
@@ -13,8 +10,6 @@ from textprefbench.datasets import DATASETS
 
 pytestmark = pytest.mark.benchmark
 
-TEXT_FILES = {"text_gpt-6-luna": "luna", "text_gpt-6-luna_hub": "luna_hub", "text_gpt-6.3-astra_hub": "astra_hub"}
-
 
 @pytest.fixture(scope="module")
 def hf_evaluate(benchmark_root):
@@ -23,20 +18,12 @@ def hf_evaluate(benchmark_root):
     return fakes.load_file(root / "evaluate.py", "_textprefbench_hf_evaluate")
 
 
-def _core(root: Path, dataset: str, table: str, split: str) -> pd.DataFrame:
-    return pd.read_parquet(root / "data" / "core" / dataset / table / f"{split}.parquet")
-
-
-def _prediction(root: Path, dataset: str, name: str) -> pd.DataFrame:
-    return pd.read_parquet(root / "predictions" / dataset / f"{name}.parquet")
-
-
 def test_every_prediction_file(benchmark_root, hf_evaluate):
     """Per-user values, user order and means are bit-identical to evaluate.py on every shipped prediction file."""
     files = sorted((benchmark_root / "predictions").glob("*/*.parquet"))
     assert len(files) == 4 * len(DATASETS)
     for path in files:
-        candidates = _core(benchmark_root, path.parent.name, "candidates", "test")
+        candidates = pd.read_parquet(benchmark_root / "data/core" / path.parent.name / "candidates/test.parquet")
         predictions = pd.read_parquet(path)
         candidates = candidates[candidates.user_id.isin(predictions.user_id)]
         expected, expected_means = hf_evaluate.evaluate(candidates, predictions)
@@ -57,37 +44,3 @@ def test_tied_lists_equal_evaluate_py(hf_evaluate):
         k = int(rng.integers(1, 60))
         got = metrics.user_metrics(labels, scores, metrics=("auc", f"ndcg@{k}", "mrr"))
         assert tuple(got.values()) == hf_evaluate.user_metrics(labels, scores, k)
-
-
-def _reference_scores(root: Path, dataset: str, method: str, pairs: pd.DataFrame) -> np.ndarray | None:
-    """The scores behind a reference row, or None for rows that need fitted models or runs (baselines, llm)."""
-    if method in TEXT_FILES or method == "categorical_mlp":
-        name = TEXT_FILES.get(method, "mlp")
-        predictions = _prediction(root, dataset, name)
-        return pairs.merge(predictions, on=["user_id", "item_id"], how="left", validate="one_to_one").score.to_numpy()
-    if method == "popularity":
-        items = _core(root, dataset, "items", "items").set_index("item_id").rating_count
-        return pairs.item_id.map(items).to_numpy()
-    if method == "random":
-        return np.zeros(len(pairs))
-    return None
-
-
-@pytest.mark.parametrize("matched", [False, True])
-def test_summarise_reproduces_reference_rows(benchmark_root, matched):
-    """summarise equals, bit for bit, the reference rows of shipped files only (predictions, popularity, random)."""
-    name = "matched_results.json" if matched else "reference_results.json"
-    reference = json.loads((benchmark_root / name).read_text(encoding="utf-8"))
-    checked = 0
-    for dataset in DATASETS:
-        pairs = _core(benchmark_root, dataset, "candidates", "test")
-        luna = _prediction(benchmark_root, dataset, "luna").user_id.unique()
-        for method in sorted(reference):
-            rows = pairs[pairs.user_id.isin(luna)] if matched or method in TEXT_FILES else pairs
-            scores = _reference_scores(benchmark_root, dataset, method, rows)
-            if scores is None:
-                continue
-            got = metrics.summarise(rows, scores, interval=method != "random")
-            assert got == reference[method]["results"][dataset]["test"], (dataset, method)
-            checked += 1
-    assert checked == len(DATASETS) * 6

@@ -76,38 +76,53 @@ out.write_text(json.dumps(results))
 
 
 def hf_code(benchmark_root: Path, scripts: tuple[str, ...] = SCRIPTS) -> Path:
-    """The download's evaluate.py and baseline scripts `scripts` (of baselines/), or a skip when the download holds
-    only the parts; a failure instead when TEXTPREFBENCH_REQUIRE names the benchmark."""
+    """The download's evaluate.py and baseline scripts `scripts` (of baselines/), else _unavailable."""
     needed = [benchmark_root / "evaluate.py"] + [benchmark_root / "baselines" / f"{name}.py" for name in scripts]
     if missing := [path.relative_to(benchmark_root).as_posix() for path in needed if not path.is_file()]:
-        message = (f"{benchmark_root} has no {', '.join(missing)} to compare with: download them "
-                   "(huggingface_hub allow_patterns 'baselines/*.py', 'evaluate.py')")
-        if _benchmark_required():
-            pytest.fail(message, pytrace=False)
-        pytest.skip(message)
+        _unavailable(f"{benchmark_root} has no {', '.join(missing)} to compare with: download them "
+                     "(huggingface_hub allow_patterns 'baselines/*.py', 'evaluate.py')")
     return benchmark_root
 
 
-def hf_scripts(bench, *, fail_when_required: bool = True) -> None:
-    """Fetch and check HF_SCRIPTS of the download `bench`, or a skip when they are not available; a failure instead
-    when TEXTPREFBENCH_REQUIRE names the benchmark, unless not `fail_when_required`."""
+# The prelude of run_text_llm: loads the download's baselines/text_llm.py as `module` by file path, with its folder
+# on sys.path (its `from common import ...`, as when it runs as a script); the body fills `out` from `cases`.
+TEXT_LLM = """
+import contextlib, hashlib, importlib.util, io, json, sys
+from pathlib import Path
+import pandas as pd
+root, cases, folder = Path(sys.argv[1]), json.loads(sys.argv[2]), Path(sys.argv[3])
+sys.path.insert(0, str(root / "baselines"))
+spec = importlib.util.spec_from_file_location("_tpb_hf_text_llm", root / "baselines" / "text_llm.py")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+out = {}
+"""
+
+
+def run_text_llm(bench, tmp: Path, body: str, cases: list) -> dict:
+    """The `out` that `body` fills after TEXT_LLM, in a subprocess that writes nothing into the download (`-I -B`,
+    cwd and TMPDIR `tmp`); _unavailable without HF_SCRIPTS."""
     from textprefbench.errors import InputError
 
     try:
         for rel in HF_SCRIPTS:
             bench.file(rel)
     except InputError as error:
-        message = f"the benchmark scripts are not available: {error}"
-        if fail_when_required and _benchmark_required():
-            pytest.fail(message, pytrace=False)
-        pytest.skip(message)
+        _unavailable(f"the benchmark scripts are not available: {error}")
+    script = TEXT_LLM + body + "\nprint(json.dumps(out))\n"
+    done = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(bench.root), json.dumps(cases), str(tmp)],
+                          capture_output=True, text=True, env={**os.environ, "TMPDIR": str(tmp)}, cwd=tmp,
+                          timeout=1800)
+    assert done.returncode == 0, done.stderr[-4000:]
+    return json.loads(done.stdout.strip().splitlines()[-1])
 
 
-def _benchmark_required() -> bool:
-    """TEXTPREFBENCH_REQUIRE names the benchmark resource (directly or as `1`), as read by conftest.required. Not
-    imported from conftest: pytest may load several conftest modules under that name."""
-    names = {name.strip() for name in os.environ.get("TEXTPREFBENCH_REQUIRE", "").split(",")}
-    return bool(names & {"benchmark", "1"})
+def _unavailable(message: str) -> None:
+    """A skip, or a failure when TEXTPREFBENCH_REQUIRE names the benchmark resource (directly or as `1`), as read by
+    conftest.required (not imported: pytest may load several conftest modules under that name)."""
+    if {name.strip() for name in os.environ.get("TEXTPREFBENCH_REQUIRE", "").split(",")} & {"benchmark", "1"}:
+        pytest.fail(message, pytrace=False)
+    pytest.skip(message)
 
 
 def run(code: Path, data: Path, jobs: list[dict], tmp: Path) -> list:

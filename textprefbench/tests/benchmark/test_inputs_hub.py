@@ -22,26 +22,20 @@ def prompt_digest(monkeypatch):
     monkeypatch.setattr(prompts, "prompts_sha256", lambda source, task: f"sha256:{source}")
 
 
-@pytest.mark.parametrize("name", ["legacy-run-scoring-2.json", "legacy-run-no-scoring.json"])
-def test_legacy_runs_resolve_to_current_inputs(bench, prompt_digest, name):
+@pytest.mark.parametrize("name, linked", [("legacy-run-scoring-2.json", False), ("legacy-run-no-scoring.json", False),
+                                          ("legacy-run-linked.json", True)])
+def test_legacy_runs_resolve_to_current_inputs(bench, prompt_digest, name, linked):
+    """Through the known manifest. A leaderboard run on linked item text keeps today's pairs, labels, profiles and
+    prompt (evaluate needs nothing else); its items are the reference digest if the package has one, else unknown."""
     run = json.loads((FIXTURES / name).read_text())
-    assert run["benchmark_manifest_sha256"] != bench.manifest_sha256()  # resolved through the known manifest
+    assert run["benchmark_manifest_sha256"] != bench.manifest_sha256()
     for max_users in (None, 100):
-        run["max_users"] = max_users
-        assert identity.resolve_inputs(run, bench) == bench.inputs(run["dataset"], run["split"], max_users=max_users)
-
-
-def test_legacy_linked_run_resolves_pair_inputs(bench, prompt_digest):
-    """A leaderboard run on linked item text: its pairs and labels are today's (evaluate needs nothing else); its
-    items are the reference digest if the package has one, else unknown (no resume)."""
-    run = json.loads((FIXTURES / "legacy-run-linked.json").read_text())
-    for max_users in (None, 10):
         run["max_users"] = max_users
         resolved = identity.resolve_inputs(run, bench)
         current = bench.inputs(run["dataset"], run["split"], max_users=max_users)
         assert identity.differing(resolved, current, identity.PAIR_INPUTS) == []
-        assert resolved["profiles"] == current["profiles"] and resolved["prompt"] == current["prompt"]
-        assert resolved["items"].startswith("linked:")
+        assert resolved == {**current, "items": resolved["items"]}
+        assert (resolved["items"] == current["items"], resolved["items"].startswith("linked:")) == (not linked, linked)
 
 
 def test_run_store_resolves(bench, prompt_digest):

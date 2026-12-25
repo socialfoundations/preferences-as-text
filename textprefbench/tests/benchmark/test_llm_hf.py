@@ -2,8 +2,6 @@
 run folder, shards, and the prompts of the benchmark's own script."""
 import hashlib
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import _hf_baselines
@@ -16,31 +14,19 @@ from textprefbench.llm import results, runner, settings, store
 
 pytestmark = pytest.mark.benchmark
 USERS = 100  # the first 100 sampled test users (the leaderboard's GPT-6 rows)
-# Runs baselines/text_llm.py of the download (loaded by file path, in a subprocess so that nothing is written into
-# the download) with a recorder in place of its request, and prints the digest of the (system, user) messages it
-# would send, in order. Network-free: `chat` is replaced before any call.
-HF_SCRIPT = """
-import contextlib, hashlib, importlib.util, io, json, sys, tempfile
-from pathlib import Path
-root, cases = Path(sys.argv[1]), json.loads(sys.argv[2])
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(root / "baselines"))
-spec = importlib.util.spec_from_file_location("_tpb_hf_text_llm", root / "baselines" / "text_llm.py")
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
-out = {}
-with tempfile.TemporaryDirectory() as folder:
-    for dataset, n in cases:
-        digest = hashlib.sha256()
-        def chat(url, model, system, prompt, **_):
-            digest.update(json.dumps([system, prompt]).encode() + b"\\n")
-            return "[[5]]"
-        module.chat = chat
-        with contextlib.redirect_stdout(io.StringIO()):
-            module.main([dataset, "--run", "--base-url", "http://localhost/v1", "--model", "m", "--max-users", str(n),
-                         "--out", str(Path(folder) / f"{dataset}.csv")])
-        out[dataset] = digest.hexdigest()
-print(json.dumps(out))
+# The (system, user) messages baselines/text_llm.py would send, in order, with a recorder in place of its request
+# (network-free: `chat` is replaced before any call).
+SENT = """
+for dataset, split, n in cases:
+    digest = hashlib.sha256()
+    def chat(url, model, system, prompt, **_):
+        digest.update(json.dumps([system, prompt]).encode() + b"\\n")
+        return "[[5]]"
+    module.chat = chat
+    with contextlib.redirect_stdout(io.StringIO()):
+        module.main([dataset, "--split", split, "--run", "--base-url", "http://localhost/v1", "--model", "m",
+                     "--max-users", str(n), "--out", str(folder / f"{dataset}-{split}.csv")])
+    out[f"{dataset}/{split}"] = digest.hexdigest()
 """
 
 
@@ -79,21 +65,18 @@ def test_shards_cover_every_pair_once_without_labels(bench):
     assert sorted(sum(parts, [])) == sorted(whole.keys()) and all(len(key) == 2 for key in whole.keys())
 
 
-def test_prompts_equal_the_published_script(bench):
+def test_prompts_equal_the_published_script(bench, tmp_path):
     """baselines/text_llm.py would send exactly the chats of the score task (a repeated prompt once, as its cache
-    does), for the users of the leaderboard's GPT-6 rows of every dataset."""
-    _hf_baselines.hf_scripts(bench, fail_when_required=False)
-    cases = [(dataset, USERS) for dataset in datasets.DATASETS]
-    found = subprocess.run([sys.executable, "-c", HF_SCRIPT, str(bench.root), json.dumps(cases)], check=True,
-                           capture_output=True, text=True, timeout=1200)
-    sent = json.loads(found.stdout.strip().splitlines()[-1])
-    for dataset, n in cases:
-        task = llm_fakes.task(bench, dataset, "test", max_users=n)
+    does), for the users of the leaderboard's GPT-6 rows of every dataset and split."""
+    cases = [(dataset, split, USERS) for dataset in datasets.DATASETS for split in datasets.SPLITS]
+    sent = _hf_baselines.run_text_llm(bench, tmp_path, SENT, cases)
+    for dataset, split, n in cases:
+        task = llm_fakes.task(bench, dataset, split, max_users=n)
         digest = hashlib.sha256()
         for system, user in dict.fromkeys((chat[0]["content"], chat[1]["content"])
                                           for chat in map(task.chat, task.keys())):
             digest.update(json.dumps([system, user]).encode() + b"\n")
-        assert digest.hexdigest() == sent[dataset], dataset
+        assert digest.hexdigest() == sent[f"{dataset}/{split}"], (dataset, split)
 
 
 def test_a_prefs_bench_run_resumes(bench, tmp_path):
