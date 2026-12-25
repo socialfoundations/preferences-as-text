@@ -118,7 +118,8 @@ Models: `random_baseline`, `review_count_baseline` (popularity), `collaborative_
 `supervised_tabular_baseline` (the categorical MLP, with `--param train_pairs=<file of step 1.5>`) and API models
 (`azure/gpt-5`, `bifrost/<model>`). The result folder gets `<prefix>_eval_stats.json`, `<prefix>_predictions.csv` and
 a log, as in the paper's results. Give each configuration its own result folder, as the job launcher does: a
-selection links folders, so the selection, the figures and the pipeline statistics refuse a folder with several runs.
+selection links folders, so the selection and every reader of a selected folder (figures, analyses, pipeline
+statistics) refuse a folder with several runs.
 
 ## Selection
 

@@ -92,14 +92,18 @@ def test_repeated_cf_fits_use_latest_result_for_plot_and_predictions(monkeypatch
 
 
 def test_stats_and_predictions_use_matching_prefix(tmp_path):
-    from llms_for_md.utils.user_wise_metrics import find_predictions_csv, latest_predictions_csv
+    """The predictions of a selected run folder are those of its run; a folder with several runs is refused, as by
+    the selection (the predictions of none of them are taken)."""
+    from llms_for_md.utils.user_wise_metrics import SeveralRuns, find_predictions_csv, run_predictions_csv
 
+    (tmp_path / "001_eval_stats.json").write_text("{}")
     for name in ("001", "002"):
-        (tmp_path / f"{name}_eval_stats.json").write_text("{}")
         (tmp_path / f"{name}_predictions.csv").write_text("score,label")
-    newest = tmp_path / "002_predictions.csv"
-    assert latest_predictions_csv(tmp_path) == newest
-    assert find_predictions_csv(tmp_path / "002_eval_stats.json") == newest
+    assert run_predictions_csv(tmp_path) == tmp_path / "001_predictions.csv"
+    (tmp_path / "002_eval_stats.json").write_text("{}")
+    with pytest.raises(SeveralRuns, match="holds the results of 2 runs"):
+        run_predictions_csv(tmp_path)
+    assert find_predictions_csv(tmp_path / "002_eval_stats.json") == tmp_path / "002_predictions.csv"
     assert find_predictions_csv(tmp_path / "003_eval_stats.json") is None
 
 

@@ -20,7 +20,8 @@ import pandas as pd
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from llms_for_md.utils.user_wise_metrics import check_same_candidates, latest_predictions_csv, user_metric  # noqa: E402
+from llms_for_md.utils.user_wise_metrics import (  # noqa: E402
+    SeveralRuns, check_same_candidates, run_predictions_csv, user_metric)
 import multi_llm_winrate_figures as W  # noqa: E402
 
 V_1M = "all-selected-models-cf-train-interactions-1M_sel-ndcg-at-10"
@@ -104,7 +105,7 @@ def selected_runs(model: str, tree: str, cf_tree: str, split: str, v1: str, v2: 
             print(f"[skip] {model:16s} {comp:22s} no {split} run in {variant.name}")
             continue
         label, run = hits[0]
-        preds = latest_predictions_csv(variant / run)
+        preds = run_predictions_csv(variant / run)
         if preds is None:
             print(f"[skip] {model:16s} {comp:22s} {run}: no matching predictions")
             continue
@@ -179,7 +180,10 @@ def main():
     results_root, multi_llm_root = W.resolve_roots(args)
     out_dir = args.out_dir or multi_llm_root / "multi_llm"
     out_dir.mkdir(parents=True, exist_ok=True)
-    df = collect(args.split, np.random.default_rng(args.seed), results_root, multi_llm_root)
+    try:
+        df = collect(args.split, np.random.default_rng(args.seed), results_root, multi_llm_root)
+    except SeveralRuns as error:
+        sys.exit(f"error: {error}")
     stem = out_dir / f"multi_llm_movies_tv_{args.split}"
     df.to_csv(f"{stem}.csv", index=False)
     print(df[["model", "component", "n_users", "auc", "p10", "ndcg"]].round(4).to_string(index=False))

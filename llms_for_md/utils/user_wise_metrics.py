@@ -387,12 +387,12 @@ def find_predictions_csv(eval_stats_path: Path) -> Path | None:
     return None
 
 
-def latest_predictions_csv(directory: Path) -> Path | None:
-    """Return the predictions for the latest run in a selected model directory."""
-    files = sorted(directory.glob("*eval_stats.json"))
-    if files:
-        return find_predictions_csv(files[-1])
-    matches = list(directory.glob("*_predictions.csv"))
+def run_predictions_csv(run_dir: Path) -> Path | None:
+    """The predictions of the run in a selected run folder (`run_eval_stats`: SeveralRuns for a folder with several
+    runs), or its only predictions CSV if it has no eval stats."""
+    if (stats := run_eval_stats(run_dir)) is not None:
+        return find_predictions_csv(stats)
+    matches = list(Path(run_dir).glob("*_predictions.csv"))
     return matches[0] if len(matches) == 1 else None
 
 

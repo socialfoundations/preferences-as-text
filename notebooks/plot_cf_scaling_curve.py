@@ -34,11 +34,11 @@ from llms_for_md.utils.user_wise_metrics import (  # noqa: E402
     check_same_candidates,
     compute_per_user_metric_from_csv,
     find_predictions_csv,
-    latest_predictions_csv,
     load_aggregate_metric,
     metric_display_label,
     metric_filename_slug,
     parse_summary_metric_value,
+    run_predictions_csv,
     selected_models_dirname,
 )
 
@@ -2376,12 +2376,12 @@ def _multi_model_baseline_csv(tree: str, split: str, spec: str,
     val-selected models such as the categorical MLP, whose run must come
     from validation selection (e.g. the `all-selected-models*` symlink
     dirs written by summarize_best_results.py), never from a max over
-    test runs."""
+    test runs; a folder with several runs is refused (SeveralRuns)."""
     if spec.startswith("run:"):
         run = Path(spec[len("run:"):])
         if not run.is_absolute():
             run = RESULTS_ROOT / tree / split / run
-        return latest_predictions_csv(run)
+        return run_predictions_csv(run)
     return _baseline_predictions_csv(tree, split, model_match="model_name",
                                      model_value=spec, metric=metric)
 
