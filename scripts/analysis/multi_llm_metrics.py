@@ -21,7 +21,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from llms_for_md.utils.user_wise_metrics import (  # noqa: E402
-    SeveralRuns, check_same_candidates, run_predictions_csv, user_metric)
+    RUN_DIRECTORIES, SeveralRuns, check_same_candidates, run_predictions_csv, summary_rows, user_metric)
 import multi_llm_winrate_figures as W  # noqa: E402
 
 V_1M = "all-selected-models-cf-train-interactions-1M_sel-ndcg-at-10"
@@ -62,17 +62,8 @@ def cf_tree_of(tree_name: str) -> str:
 
 def run_dirs_from_summary(variant_dir: Path, split: str) -> dict:
     """model-row label -> run dir basename (or None) from the SUMMARY.md run-directory table."""
-    col = 1 if split == "validation" else 2
-    out = {}
-    text = (variant_dir / "SUMMARY.md").read_text()
-    table = text.split("## Run Directories", 1)[1]
-    for line in table.splitlines():
-        if not line.startswith("| ") or line.startswith("| Model") or line.startswith("| ---"):
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        run = cells[col].strip("`")
-        out[cells[0].replace(" *", "").strip()] = None if run == "-" else run
-    return out
+    column = "Validation" if split == "validation" else "Test"
+    return {row["Model"]: row.get(column) for row in summary_rows(variant_dir / "SUMMARY.md", RUN_DIRECTORIES)}
 
 
 def per_user(pred_csv: str) -> pd.DataFrame:

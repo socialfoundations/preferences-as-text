@@ -2,6 +2,9 @@
 import json
 
 import extract_pipeline_stats as stats
+import pytest
+
+from llms_for_md.utils.user_wise_metrics import RUN_DIRECTORIES, parse_summary_metric_value, summary_rows
 
 
 def test_runs_without_a_cost_show_their_calls_and_tokens():
@@ -73,3 +76,54 @@ def test_no_cf_count_without_a_selected_cf_run(tmp_path):
     (folder / "llm" / "x_eval_stats.json").write_text('{"data_details": {"n_eval_samples": 50}}')
     found = stats._extract_dataset(tmp_path, "user_wise_ndcg_at_10")
     assert "cf_train_test" not in found and "CF" not in stats._render_line(found)
+
+
+SELECTION = """# Best Model Selection: x
+
+| Model            | Config | Val AUC | Test AUC | # Configs |
+| ---------------- | ------ | ------: | -------: | --------: |
+| LLM (gpt-5) *    | -      |       - |   0.7000 |         1 |
+| Popularity (all) | -      |  0.6000 |   0.6100 |         1 |
+
+*\\* Best config selected on test (no validation results available)*
+
+## Run Directories
+
+| Model | Validation | Test |
+| ----- | ---------- | ---- |
+| LLM (gpt-5) * | - | `llm` |
+| Popularity (all) | `pv` | `pt_STALE-DB-abc` |
+"""
+MANUAL = ("## Run Directories\n\n| Model | Validation | Test |\n| --- | --- | --- |\n"
+          "| Collaborative Filtering | - | `cf` |\n")
+
+
+@pytest.mark.parametrize("text, section, expected", [
+    (SELECTION, None, [{"Model": "LLM (gpt-5)", "Config": None, "Val AUC": None, "Test AUC": "0.7000",
+                        "# Configs": "1"},
+                       {"Model": "Popularity (all)", "Config": None, "Val AUC": "0.6000", "Test AUC": "0.6100",
+                        "# Configs": "1"}]),
+    (SELECTION, RUN_DIRECTORIES, [{"Model": "LLM (gpt-5)", "Validation": None, "Test": "llm"},
+                                  {"Model": "Popularity (all)", "Validation": "pv", "Test": "pt_STALE-DB-abc"}]),
+    (MANUAL, RUN_DIRECTORIES, [{"Model": "Collaborative Filtering", "Validation": None, "Test": "cf"}]),
+    (MANUAL, None, [{"Model": "Collaborative Filtering", "Validation": None, "Test": "cf"}]),
+    ("# no table\n", RUN_DIRECTORIES, []),
+])
+def test_summary_rows(tmp_path, text, section, expected):
+    (tmp_path / "SUMMARY.md").write_text(text)
+    assert summary_rows(tmp_path / "SUMMARY.md", section) == expected
+
+
+def test_summary_readers(tmp_path):
+    """The metric reader looks columns up by name; the run readers skip '-' and runs of another database hash."""
+    (tmp_path / "test").mkdir()
+    (tmp_path / "test" / "SUMMARY.md").write_text(SELECTION)
+    path = tmp_path / "test" / "SUMMARY.md"
+    assert parse_summary_metric_value(path, "LLM", "test", "user_wise_auc") == 0.7
+    assert parse_summary_metric_value(path, "LLM", "validation", "user_wise_auc") is None
+    assert parse_summary_metric_value(path, "Popularity", "validation", "user_wise_auc") == 0.6
+    assert parse_summary_metric_value(path, "Popularity", "test", "user_wise_mrr") is None
+    assert parse_summary_metric_value(tmp_path / "missing.md", "LLM", "test", "user_wise_auc") is None
+    with pytest.raises(ValueError):
+        parse_summary_metric_value(path, "LLM", "train", "user_wise_auc")
+    assert stats._parse_summary_md(path) == {"LLM (gpt-5)": "llm"}

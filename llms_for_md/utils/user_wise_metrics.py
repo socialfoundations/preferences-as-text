@@ -23,53 +23,88 @@ from textprefbench import fileio
 from textprefbench import metrics as tb_metrics
 from textprefbench.metrics import TieMode
 
-SUPPORTED_METRICS: tuple[str, ...] = (
-    "user_wise_auc",
-    "user_wise_ndcg_at_10",
-    "user_wise_mrr",
-    "user_wise_recall_at_10",
-    "user_wise_precision_at_10",
-)
-
-# Short axis and title label per metric.
-METRIC_DISPLAY_LABEL: dict[str, str] = {
-    "user_wise_auc": "ROC AUC",
-    "user_wise_ndcg_at_10": "NDCG@10",
-    "user_wise_mrr": "MRR",
-    "user_wise_recall_at_10": "Recall@10",
-    "user_wise_precision_at_10": "Precision@10",
+# metric: (display label, file-name slug, textprefbench.metrics name, SUMMARY.md column suffix); the suffixes must match
+# METRIC_COLUMNS of scripts/results/summarize_best_results.py.
+METRICS: dict[str, tuple[str, str, str, str]] = {
+    "user_wise_auc": ("ROC AUC", "auc", "auc", "AUC"),
+    "user_wise_ndcg_at_10": ("NDCG@10", "ndcg-at-10", "ndcg@10", "NDCG@10"),
+    "user_wise_mrr": ("MRR", "mrr", "mrr", "MRR"),
+    "user_wise_recall_at_10": ("Recall@10", "recall-at-10", "recall@10", "R@10"),
+    "user_wise_precision_at_10": ("Precision@10", "precision-at-10", "precision@10", "P@10"),
 }
-
-# File-name slug per metric, part of every figure's file name.
-METRIC_FILENAME_SLUG: dict[str, str] = {
-    "user_wise_auc": "auc",
-    "user_wise_ndcg_at_10": "ndcg-at-10",
-    "user_wise_mrr": "mrr",
-    "user_wise_recall_at_10": "recall-at-10",
-    "user_wise_precision_at_10": "precision-at-10",
-}
-
-# The textprefbench.metrics name of each metric.
-PACKAGE_NAME: dict[str, str] = {
-    "user_wise_auc": "auc",
-    "user_wise_ndcg_at_10": "ndcg@10",
-    "user_wise_mrr": "mrr",
-    "user_wise_recall_at_10": "recall@10",
-    "user_wise_precision_at_10": "precision@10",
-}
+SUPPORTED_METRICS: tuple[str, ...] = tuple(METRICS)
+METRIC_DISPLAY_LABEL: dict[str, str] = {metric: row[0] for metric, row in METRICS.items()}
+METRIC_FILENAME_SLUG: dict[str, str] = {metric: row[1] for metric, row in METRICS.items()}
+PACKAGE_NAME: dict[str, str] = {metric: row[2] for metric, row in METRICS.items()}
+SUMMARY_METRIC_COLUMN_LABEL: dict[str, str] = {
+    **{metric: METRICS[metric][3] for metric in ("user_wise_auc", "user_wise_precision_at_10",
+                                                 "user_wise_recall_at_10", "user_wise_mrr", "user_wise_ndcg_at_10")},
+    "ndcg_at_10": "NDCG@10 (CSV)", "stratified_auc": "Strat. AUC (k<80)"}
 
 # Base name of the symlink directories of summarize_best_results.py (variants extend it; see selected_models_dirname).
 DEFAULT_SELECTED_MODELS_BASE = "all-selected-models"
 
 
 def metric_display_label(metric: str) -> str:
-    """Short label used on plot axes / titles (e.g. 'ROC AUC')."""
+    """Short label of plot axes and titles, e.g. 'ROC AUC'."""
     return METRIC_DISPLAY_LABEL.get(metric, metric.replace("_", " ").title())
 
 
 def metric_filename_slug(metric: str) -> str:
-    """Filename-safe slug for *metric* (e.g. 'ndcg-at-10')."""
+    """File-name slug, e.g. 'ndcg-at-10'."""
     return METRIC_FILENAME_SLUG.get(metric, metric.replace("_", "-"))
+
+
+def summary_column_label(metric: str) -> str | None:
+    """SUMMARY.md column suffix ('Val <label>', 'Test <label>'), or None for a metric no SUMMARY.md has."""
+    return SUMMARY_METRIC_COLUMN_LABEL.get(metric)
+
+
+RUN_DIRECTORIES = "## Run Directories"  # the SUMMARY.md section of the selected run folders
+
+
+def summary_rows(path: Path, section: str | None = None) -> list[dict[str, str | None]]:
+    """The rows of a SUMMARY.md table of summarize_best_results.py as {header: cell}: the first `| Model` table (after
+    the line `section`, if given), up to its first line that is no table row. Cells lose their backticks, the Model
+    cell its " *" (selected on test), and "-" reads as None. OSError for a file that cannot be read."""
+    lines = Path(path).read_text().splitlines()
+    if section is not None:
+        lines = lines[lines.index(section) + 1:] if section in lines else []
+    start = next((i for i, line in enumerate(lines) if line.startswith("| Model")), None)
+    if start is None:
+        return []
+    headers = [cell.strip() for cell in lines[start].strip().strip("|").split("|")]
+    rows = []
+    for line in lines[start + 1:]:
+        if not line.startswith("|"):
+            break
+        if "---" in line:
+            continue
+        cells = [cell.strip().strip("`").strip() for cell in line.strip().strip("|").split("|")]
+        row = {header: (None if cell == "-" else cell) for header, cell in zip(headers, cells)}
+        row["Model"] = (row.get("Model") or "").removesuffix(" *")
+        rows.append(row)
+    return rows
+
+
+def parse_summary_metric_value(summary_path: Path, model_label_prefix: str, split: str, metric: str) -> float | None:
+    """`metric` of `split` in the first metrics-table row of a SUMMARY.md whose Model starts with
+    `model_label_prefix`; columns by name. None on any miss (no file, column or row, '-' or no number)."""
+    if split not in ("validation", "test"):
+        raise ValueError(f"split must be 'validation' or 'test', got {split!r}")
+    label = summary_column_label(metric)
+    if label is None:
+        return None
+    column = f"{'Val' if split == 'validation' else 'Test'} {label}"
+    try:
+        rows = summary_rows(summary_path)
+    except OSError:
+        return None
+    cell = next((row.get(column) for row in rows if row["Model"].startswith(model_label_prefix)), None)
+    try:
+        return None if cell is None else float(cell)
+    except ValueError:
+        return None
 
 
 _SEL_SUFFIX_RE = re.compile(r"_sel-([A-Za-z0-9._-]+)$")
@@ -77,20 +112,8 @@ _SEL_SUFFIX_RE = re.compile(r"_sel-([A-Za-z0-9._-]+)$")
 
 def selected_models_dirname(base: str = DEFAULT_SELECTED_MODELS_BASE,
                             selection_metric: str = "user_wise_auc") -> str:
-    """Return the per-metric symlinks-dir name, e.g.
-    ``all-selected-models_sel-auc`` or
-    ``all-selected-models-cf-alpha1_sel-mrr``.
-
-    Idempotent for matching slug: if *base* already ends with
-    ``_sel-<slug>`` matching *selection_metric*, returns *base* unchanged
-    so pre-stamped CLI flags survive a second pass.
-
-    Raises ``ValueError`` when *base* is stamped with a *different*
-    metric's slug, to surface a likely user error (e.g. passing
-    ``--variants ..._sel-mrr --selection-metric user_wise_auc`` would
-    silently produce ``..._sel-mrr_sel-auc`` and look up a non-existent
-    directory).
-    """
+    """`<base>_sel-<slug of selection_metric>`, e.g. all-selected-models_sel-auc; `base` already stamped with that
+    slug is returned as is, and ValueError if it is stamped with another metric's (a likely mistake)."""
     if not base:
         base = DEFAULT_SELECTED_MODELS_BASE
     target_slug = metric_filename_slug(selection_metric)
@@ -153,13 +176,8 @@ def user_metric(name: str, labels: np.ndarray, scores: np.ndarray) -> float:
 
 def compute_per_user_metric_from_df(df: pd.DataFrame, metric: str
                                     ) -> pd.Series:
-    """Return a ``user_id``-indexed :class:`pd.Series` of the per-user
-    metric. The aggregate ("user_wise_*") value is the mean of this series.
-
-    Expects the predictions DataFrame to carry ``user_id``, ``label`` and
-    ``score`` columns (the canonical schema written by
-    ``llms_for_md/pipeline/eval_artifacts.py``).
-    """
+    """Per-user `metric` (user_id index; its mean is the user_wise_* value) of a predictions frame with user_id,
+    label and score columns (`llms_for_md.pipeline.eval_artifacts`)."""
     if metric not in PACKAGE_NAME:
         raise ValueError(f"unsupported metric: {metric!r}")
     name = PACKAGE_NAME[metric]
@@ -278,11 +296,8 @@ def selected_eval_stats(folder: Path) -> list[Path] | None:
 
 
 def find_predictions_csv(eval_stats_path: Path) -> Path | None:
-    """Locate the predictions CSV that matches *eval_stats_path*.
-
-    Convention: ``<prefix>_eval_stats.json`` ↔ ``<prefix>_predictions.csv``.
-    Allow a single unnamed alternative only when the directory is unambiguous.
-    """
+    """`<prefix>_predictions.csv` of `<prefix>_eval_stats.json`, else the folder's only predictions CSV when it
+    holds at most one eval stats file."""
     name = eval_stats_path.name
     if name.endswith("_eval_stats.json"):
         cand = eval_stats_path.with_name(

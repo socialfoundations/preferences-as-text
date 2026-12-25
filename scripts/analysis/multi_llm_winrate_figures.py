@@ -17,12 +17,12 @@ Usage (from the repository root):
     python scripts/analysis/multi_llm_winrate_figures.py [llm|mlp|both] [--out-dir DIR]
 """
 import argparse
-import re
 import subprocess
 import sys
 from pathlib import Path
 
 from llms_for_md.pipeline import site_config
+from llms_for_md.utils.user_wise_metrics import RUN_DIRECTORIES, summary_rows
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -65,12 +65,9 @@ def selected_mlp_run(tree: str) -> str | None:
     summary = Path(tree) / "test" / V_1M / "SUMMARY.md"
     if not summary.exists():
         return None
-    table = summary.read_text().split("## Run Directories", 1)[1]
-    for line in table.splitlines():
-        if re.match(r"\| Supervised Tabular \(interaction_mlp\)", line):
-            cells = [c.strip().strip("`") for c in line.strip().strip("|").split("|")]
-            return None if cells[2] == "-" else str(Path(tree) / "test" / V_1M / cells[2])
-    return None
+    run = next((row.get("Test") for row in summary_rows(summary, RUN_DIRECTORIES)
+                if row["Model"].startswith("Supervised Tabular (interaction_mlp)")), None)
+    return None if run is None else str(Path(tree) / "test" / V_1M / run)
 
 
 def add_root_arguments(parser: argparse.ArgumentParser) -> None:
