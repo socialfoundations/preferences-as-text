@@ -200,8 +200,7 @@ def test_reviews_task(linking, bench, tmp_path, monkeypatch, review_digests):
 
 
 def test_reviews_without_a_reference_with_strict(linking, bench, tmp_path, monkeypatch):
-    """Without the package reference of this download (refused in content mode: test_cli_link), `link reviews` runs
-    with --strict."""
+    """Without the package reference of this download (refused in content mode), `link reviews` runs with --strict."""
     monkeypatch.setattr(tables, "check_strict_environment", lambda bench: [])
     path = rebuild.reviews(bench, "amazon_x", linking.raw, tmp_path / "out", split="train", strict=True)
     assert table_digest(path) == table_digest(reviews.profile_reviews(bench, "amazon_x", linking.raw, "train"))

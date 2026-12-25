@@ -81,8 +81,7 @@ def expected_tables(bench, linked, fake):
 
 
 def remove_item_only_files(bench, raw, dataset):
-    """Delete from `raw` the upstream files that only `link items` reads (not the reviews): the profiler inputs
-    reuse the items, so they must not need them."""
+    """Delete from `raw` the upstream files only `link items` reads: the profiler inputs reuse the items."""
     listed = sources.Sources(bench)
     only_items = ({f.name for f in listed.files_for(dataset, "items")}
                   - {f.name for f in listed.files_for(dataset, "reviews")})

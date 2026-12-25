@@ -185,8 +185,7 @@ def test_take_over_passes_a_marker_left_by_a_killed_takeover(tmp_path):
 
 
 def test_manifest_lock_of_a_killed_takeover_is_taken_over(tmp_path):
-    """The case of a writer killed while it took over a dead writer's MANIFEST lock: the next writer gets the lock
-    at once."""
+    """A writer killed while it took over a dead writer's MANIFEST lock: the next writer gets the lock at once."""
     from textprefbench import datasets
 
     held = {"host": socket.gethostname(), "pid": fakes.dead_pid(), "token": "dead",
@@ -279,9 +278,8 @@ def test_a_named_pipe_in_place_of_a_json_file_is_refused_without_blocking(tmp_pa
 
 
 def test_holder_gone_only_in_this_host_and_pid_namespace():
-    """A dead pid means a gone holder only on this host and in this PID namespace: in a container or batch job of
-    the same host name, another namespace's pids mean nothing here. A live pid that a later process took (another
-    start time) is gone too."""
+    """A dead pid means a gone holder only on this host and PID namespace: in a container or batch job of the same host
+    name, another namespace's pids mean nothing here. A live pid a later process took (another start time) is gone."""
     here = {"host": socket.gethostname(), "pid_namespace": fileio.pid_namespace()}
     assert fileio.holder_gone(here | {"pid": fakes.dead_pid()})
     assert not fileio.holder_gone(here | {"pid": os.getpid()})
@@ -355,9 +353,8 @@ def test_private_files_are_0600_also_in_folders_that_exist(tmp_path):
 
 
 def test_private_write_errors_name_the_destination(tmp_path):
-    """A library that names no file (PyArrow: PermissionError 13 without a filename) still gives an input error
-    for the destination; a full disk stops (3), other system errors stay OSErrors (74). A loop of links is not a
-    valid path."""
+    """A library that names no file (PyArrow: PermissionError 13 without a filename) still gives an input error for the
+    destination; a full disk stops (3), other system errors stay OSErrors (74). A loop of links is not a valid path."""
     def failing(number):
         def write(path):
             raise OSError(number, os.strerror(number))

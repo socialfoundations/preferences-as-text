@@ -249,8 +249,7 @@ def test_integral_floats_render_as_integers():
 
 
 def test_list_fields_given_as_strings():
-    """A list field given as a string is never split into characters: JSON strings for Amazon categories, refused
-    elsewhere."""
+    """A list field given as a string is never split into characters: JSON for Amazon categories, else refused."""
     product = render.render_product(_product())
     fields = product.metadata | {"text_concise": product.concise}
     as_json = fields | {"categories": json.dumps(fields["categories"])}

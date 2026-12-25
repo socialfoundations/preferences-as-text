@@ -199,8 +199,7 @@ def fresh_memo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def readonly_dir(tmp_path: Path):
-    """(a folder of mode 0555, whether that mode keeps this user from writing in it: not for a user who may write
-    anywhere); writable again after the test."""
+    """(a folder of mode 0555, whether the mode binds this user: not root); writable again after the test."""
     folder = tmp_path / "ro"
     folder.mkdir()
     folder.chmod(0o555)
@@ -212,8 +211,7 @@ def readonly_dir(tmp_path: Path):
 
 @pytest.fixture
 def linked_bench(fake_benchmark_copy: Path):
-    """`fake_benchmark_copy` opened with its link output, whose tables have reference digests
-    (`fakes.reference_link_output`)."""
+    """`fake_benchmark_copy` with its link output, whose tables get reference digests (fakes.reference_link_output)."""
     from textprefbench import data
 
     return data.Benchmark(fake_benchmark_copy, linked=fakes.reference_link_output(fake_benchmark_copy))

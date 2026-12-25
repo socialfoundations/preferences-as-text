@@ -186,8 +186,7 @@ def write_own_profiles(bench, root: Path, *, datasets: Sequence[str] | None = No
 
 
 def own_inputs(bench, root: Path, datasets: Sequence[str]) -> tuple:
-    """(own profiles of every user, a TagSet of the item tags of `datasets` derived from them with FakeEmbedder),
-    written under `root`."""
+    """(own profiles of every user, a TagSet of the tags of `datasets` derived from them by FakeEmbedder), in `root`."""
     from textprefbench import tags
     from textprefbench.llm.profiles import ProfileSet
 
@@ -729,8 +728,7 @@ def _review_id(user: str, sid: str) -> str:
 
 
 def _source_user_id(source: str, key: str) -> str:
-    """A source-like user id derived from `key`. Goodreads: 32 hex digits; Amazon: "A" and 27 upper-case letters
-    or digits."""
+    """A source-like user id from `key`. Goodreads: 32 hex digits; Amazon: "A" and 27 upper-case letters or digits."""
     digest = hashlib.sha256(key.encode()).digest()
     if source == "goodreads":
         return digest[:16].hex()

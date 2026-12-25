@@ -50,8 +50,7 @@ def drain(backend):
 
 
 def ask(monkeypatch, replies, requests, **kw):
-    """(every reply, the record) of a backend `started` with these arguments and sent `requests`; closed in any
-    case, so that a stop reaches the caller as it is."""
+    """(every reply, the record) of a `started` backend sent `requests`; closed in any case, a stop passes as it is."""
     backend, record, _ = started(monkeypatch, replies, **kw)
     try:
         backend.submit(requests)
@@ -65,8 +64,7 @@ def score_task(bench, max_users):
 
 
 def score_run(bench, tmp_path, task, max_users, *, model=MODEL, found=None, factory=None, attempts=5, **backend_kw):
-    """Run `task` on DS, test with the api backend: by default ChatAPIBackend(model, found, base_url=URL,
-    **backend_kw), `found` being the settings (`settings.load(model, "api")` if None)."""
+    """Run `task` (DS, test) with the api backend: ChatAPIBackend(model, found or its settings, base_url=URL, **kw)."""
     found = found or settings.load(model, "api")
     factory = factory or (lambda: ChatAPIBackend(model, found, **{"base_url": URL, **backend_kw}))
     return run_task(bench, tmp_path, DS, "test", task, factory, backend="api", model=model, options=found,
@@ -177,8 +175,7 @@ def test_endpoint_and_key_are_bound_to_the_call(monkeypatch, key_env, key, sent)
     ("openai/gpt-x", "https://api.openai.com", "OPENAI_API_KEY"),
     ("azure/my-deployment", "https://resource.example.org", "AZURE_API_KEY")])
 def test_provider_endpoints(monkeypatch, model, endpoint, key_env):
-    """Without --base-url: the provider's endpoint, bound with its key variable and the provider client; the session
-    records the endpoint."""
+    """Without --base-url: the provider's endpoint, key variable and client are bound; the session records it."""
     seen = []
 
     def reply(kwargs):
@@ -258,8 +255,7 @@ def test_settings_are_checked_and_copied_where_the_backend_sends_them(monkeypatc
      {"base_url": "https://api.example.org:8443/v1"})])
 def test_a_run_resumes_only_on_its_endpoint(monkeypatch, bench, tmp_path, model, spellings, changes):
     """An Azure deployment name belongs to its resource, and the model behind an API root to that root: a run resumes
-    only on the same API root and version (in any spelling of the same URL), and another one is refused before a
-    request."""
+    only on the same API root and version (in any spelling of the URL); another is refused before a request."""
     monkeypatch.setenv("AZURE_API_KEY", KEY)
     monkeypatch.setenv("AZURE_API_BASE", "https://resource.example.org")
     monkeypatch.setenv("AZURE_API_VERSION", "2025-01-01-preview")
@@ -283,9 +279,8 @@ def test_a_run_resumes_only_on_its_endpoint(monkeypatch, bench, tmp_path, model,
 
 @pytest.mark.parametrize("resource", ["https://resource.example.org", "https://other-resource.example.org"])
 def test_a_run_without_its_api_root_does_not_resume(monkeypatch, bench, tmp_path, resource):
-    """A run whose sessions record the endpoint but not the API root (as an earlier textprefbench wrote them) cannot
-    be shown to belong to an endpoint: it resumes on none, its own resource included, and is refused before a
-    request."""
+    """A run whose sessions record the endpoint but not the API root (as an earlier textprefbench wrote them) cannot be
+    shown to belong to an endpoint: it resumes on none, its own resource included, and is refused before a request."""
     monkeypatch.setenv("AZURE_API_KEY", KEY)
     monkeypatch.setenv("AZURE_API_BASE", "https://resource.example.org")
     monkeypatch.setenv("AZURE_API_VERSION", "2025-01-01-preview")
@@ -474,8 +469,7 @@ def test_key_never_in_payload_history_logs_runjson(monkeypatch, bench, tmp_path,
     seen, histories = [], []
 
     def reply(kwargs):
-        """The first call fails, the others succeed. Each call is logged with its arguments, as older LiteLLM
-        releases do at DEBUG."""
+        """The first call fails, the others succeed; each is logged with its arguments, as older LiteLLM does."""
         seen.append(kwargs.get("api_key"))
         logging.getLogger("LiteLLM").debug("litellm.completion(%s)", kwargs)
         return testing.fake_completion("[[5]]") if len(seen) > 1 else None
@@ -714,8 +708,7 @@ def test_a_reply_releases_the_refusals_of_its_kind_only(monkeypatch):
 
 
 def test_a_response_that_cannot_be_read_stops_instead_of_hanging(monkeypatch):
-    """A response whose fields raise is a failure of the call: sent once more, then the run stops; poll never
-    blocks with a request lost."""
+    """A response whose fields raise is a failed call: sent once more, then the run stops instead of hanging."""
     class Choice:
         message = SimpleNamespace(role="assistant", content="[[7]]")
 
@@ -898,9 +891,8 @@ def test_close_during_a_slow_failing_call_keeps_the_key_out_of_logs(monkeypatch,
 
 
 def test_calls_failing_after_close_log_nothing(monkeypatch, caplog, capsys):
-    """After a stop the calls still in flight fail as the process shuts down; what is logged about them from their
-    threads is dropped until they are back (before the close it is withheld). Records of the main thread and of
-    other threads are kept."""
+    """After a stop the calls still in flight fail as the process shuts down; what their threads log about them is
+    dropped until they are back (before the close it is withheld). Records of the main and other threads are kept."""
     release, finished = threading.Event(), threading.Event()
     client_log = logging.getLogger("llm_api_client.api_client")
 
@@ -1302,8 +1294,8 @@ def test_the_recorded_api_root_is_the_one_requests_go_to(sends, model, base_url,
 
 def test_a_resend_within_a_call_is_not_sent(sends):
     """LiteLLM's OpenAI provider sends a chat again, within one call, after an HTTP 400 that says the roles must
-    alternate: the second request is not sent, and the run stops, also without --max-requests, naming the
-    endpoint's answer."""
+    alternate: the second request is not sent; the run stops, also without --max-requests, naming the endpoint's
+    answer."""
     sends.respond = lambda request: _response(request, 400, {"error": {
         "message": "Conversation roles must alternate user/assistant", "type": "invalid_request_error"}})
     backend = _start(sends, "openai/gpt-4o")
@@ -1334,8 +1326,7 @@ def test_a_call_through_another_http_client_is_not_sent(sends, monkeypatch):
 
 
 def test_another_http_client_does_not_send_within_a_call(monkeypatch):
-    """A request of another HTTP client than the backend's, on the thread of a call, is not sent: the run stops,
-    naming it."""
+    """Another HTTP client's request on the thread of a call is not sent: the run stops, naming it."""
     httpx = pytest.importorskip("httpx")
 
     sent = []
@@ -1531,9 +1522,8 @@ def test_real_client_logs_no_prompt_or_reply(monkeypatch, caplog, capsys, loopba
 
 @pytest.mark.parametrize("threads", [True, False])  # logging.logThreads: off, records have no thread
 def test_records_during_a_call_are_withheld(monkeypatch, caplog, threads):
-    """What LiteLLM and the HTTP libraries log on the thread of a call (child loggers, tracebacks and stacks too)
-    is withheld, whether or not records carry their thread; the same loggers elsewhere are not, also while a call is
-    out."""
+    """What LiteLLM and the HTTP libraries log on the thread of a call (child loggers, tracebacks and stacks too) is
+    withheld, whether or not records carry their thread; the same loggers elsewhere are not, even during a call."""
     mark = "PRIVATE-PROMPT-MARKER"
     calling, release = threading.Event(), threading.Event()
 

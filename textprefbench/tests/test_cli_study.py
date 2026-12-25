@@ -131,8 +131,7 @@ def test_tags_checks_the_files_of_every_dataset_before_the_load(root, tmp_path, 
 
 
 def test_another_embedder_gets_its_own_revision(root, tmp_path, capsys, fake_embedder):
-    """The default revision is the one of the default embedder only; another Hub model gets its latest, or the
-    revision given."""
+    """The default revision is the default embedder's only; another Hub model gets its latest, or the revision given."""
     linked = fakes.linked_dir(root)
     profiles = fakes.write_own_profiles(Benchmark(root), tmp_path / "profiles")
     argv = ["tags", "--data", root, "--linked", linked, "--profiles", profiles, "--dataset", "amazon_x", "--split",
@@ -559,9 +558,8 @@ def test_tune_step_refusals(root, tmp_path, capsys, small_grids, argv, code, mes
 
 
 def test_select_with_default_caps_after_a_fit_with_the_default_cap(root, tmp_path, capsys, baselines_extra):
-    """`tune fit` fits one cap (1000000 by default) and `tune select` defaults to both Table 1 caps: a cap without
-    any train result is skipped with a note while another cap of the method has some; with none, the error names
-    --max-interactions."""
+    """`tune fit` fits one cap (1000000 by default), `tune select` defaults to both Table 1 caps: a cap without train
+    results is skipped with a note while another cap has some; with none, the error names --max-interactions."""
     inputs = ["--data", root, "--linked", fakes.linked_dir(root), "--out", tmp_path / "study", "--dataset",
               "amazon_x", "--method", "cf_default"]
     code, _, err = textprefbench(capsys, "tune", "select", *inputs)

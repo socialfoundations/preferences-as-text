@@ -296,8 +296,8 @@ json.dump(np.asarray(scores, dtype=float).tolist(), open(sys.argv[3], "w"))
 
 @pytest.mark.private
 def test_clicks_pipeline_equals_the_v2_example(v2_root, tmp_path):
-    """cap_pool -> fit -> fold_in -> score = examples/interactions_als.py of the full rebuild (code only; the data
-    are synthetic)."""
+    """cap_pool -> fit -> fold_in -> score = examples/interactions_als.py of the full rebuild (its code, synthetic
+    data)."""
     pool = synthetic_pairs(n_users=60, n_items=40, per_user=5, seed=3, prefix="p")
     profile = synthetic_pairs(n_users=8, n_items=45, per_user=4, seed=4, prefix="e")  # some items no pool user has
     rng = np.random.RandomState(5)

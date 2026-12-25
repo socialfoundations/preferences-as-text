@@ -118,8 +118,7 @@ NOT_VLLM = frozenset({
 
 
 def attributes_read(source: str) -> set[str]:
-    """The attribute names `source` reads off objects other than `self` (`a.b`, `getattr(a, "b")`,
-    `hasattr(a, "b")`)."""
+    """The attribute names `source` reads off objects but `self` (`a.b`, `getattr(a, "b")`, `hasattr(a, "b")`)."""
     found = set()
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Attribute) and not (isinstance(node.value, ast.Name) and node.value.id == "self"):

@@ -242,8 +242,7 @@ def test_raw_sources_are_shared_and_deterministic(tmp_path):
 def test_raw_sources_rebuild_with_the_benchmark_linking_code(benchmark_root, tmp_path):
     """The linking code of the real download, run in a subprocess on a fake download and its upstream files: its own
     checks (SHA-256, line indexes, pool bitmaps and counts, history membership) pass, and every table of the fake
-    link output it also builds (item_metadata and item_text included; not the placeholder profiler_inputs) is equal
-    to its own."""
+    link output it builds (item_metadata and item_text too; not the placeholder profiler_inputs) is its own."""
     pytest.importorskip("duckdb")
     bench = fakes.make_dataset_dir(tmp_path / "bench", datasets=("amazon_x", "amazon_y", "goodreads_x"),
                                    n_users=4, n_items=40, linked=True)

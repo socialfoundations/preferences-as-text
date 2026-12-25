@@ -317,8 +317,7 @@ def test_a_tag_table_that_cannot_be_read_is_kept(linked_bench, tmp_path, monkeyp
 
 @pytest.mark.parametrize("number", [errno.EIO, errno.EACCES])
 def test_a_chunk_that_cannot_be_read_is_kept(linked_bench, tmp_path, monkeypatch, number):
-    """A saved chunk of embeddings that cannot be read now passes its OSError: it is not embedded again or
-    replaced."""
+    """A saved chunk of embeddings that cannot be read now passes its OSError: it is not embedded again or replaced."""
     monkeypatch.setattr(tags, "CHUNK", 20)
     out = tmp_path / "tags"
     with pytest.raises(RuntimeError, match="fail_after"):

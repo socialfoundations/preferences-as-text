@@ -313,8 +313,7 @@ def test_extraction_stops_at_the_listed_size(bench, raw_files, tmp_path, monkeyp
 
 
 def test_extractions_that_overlap_share_one_file(bench, raw_files, tmp_path, monkeypatch):
-    """Two processes extracting one archive never share a temporary file, and the slower one keeps the
-    file the faster one placed."""
+    """Two processes extracting one archive never share a temporary file; the slower keeps what the faster placed."""
     listed, f, archive, folder = archive_only(bench, raw_files, tmp_path / "raw", "goodreads")
     shutil.copy(raw_files / "goodreads" / archive, folder / (f.name + ".extracting"))  # another process's old name
     original = sources._check
@@ -378,8 +377,8 @@ except InputError as error:
 
 
 def test_another_pid_namespace_of_this_host_leaves_live_files_alone(tmp_path):
-    """A process with the same host name in its own PID namespace (`unshare --pid`, as in a container), where this
-    process's pid is unused: it neither takes over this process's download lock nor removes its live extraction
+    """A process of the same host name in its own PID namespace (`unshare --pid`, as in a container), where this
+    process's pid is unused, neither takes over this process's download lock nor removes its live extraction
     temporary."""
     if subprocess.run(["unshare", "-Urpf", "true"], capture_output=True).returncode != 0:
         pytest.skip("needs unshare with user namespaces")
@@ -708,8 +707,7 @@ def test_a_download_lock_released_meanwhile_is_claimed(monkeypatch, tmp_path):
 
 
 def test_a_lock_without_hard_links(monkeypatch, tmp_path):
-    """Where the file system has no hard links the lock is created in place, and removed again if its write fails
-    on a full disk."""
+    """Without hard links the lock is created in place, and removed again if its write fails on a full disk."""
     def no_link(source, target):
         raise OSError(errno.EPERM, "Operation not permitted", str(source), None, str(target))
 

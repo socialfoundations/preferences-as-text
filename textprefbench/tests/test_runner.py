@@ -312,8 +312,7 @@ def test_sessions_saved_meanwhile_are_kept(tmp_path):
 
 def test_settings_saved_meanwhile_by_another_job_are_compared(tmp_path):
     """A job that made its folder (e.g. waiting at the cost prompt) before another job saved the shard with other
-    settings is refused once it holds the lock, before its backend starts; its settings are not run under the
-    other job's description."""
+    settings is refused once it holds the lock, before its backend starts, not run under the other job's description."""
     waiting, _ = planned_run(tmp_path, attempts=5, answer_after="")
     first, _ = planned_run(tmp_path, answer_after="")
     runner.run([(pair_task(), first)], StubBackend, settings.Settings())
@@ -333,9 +332,8 @@ def test_run_locks_before_the_backend_starts(tmp_path):
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 def test_run_folders_are_private(tmp_path):
-    """In a clone of the repository, a run folder that git does not ignore is refused before the backend starts (the
-    Python API as the command line); the folders of a new shard are 0700 whatever the umask, also through a direct
-    `RunFolder.writer`."""
+    """In a clone of the repository, a run folder git does not ignore is refused before the backend starts (Python API
+    as command line); the folders of a new shard are 0700 whatever the umask, also by a direct `RunFolder.writer`."""
     clone = fakes.make_clone(tmp_path / "clone", ["/runs/"])
     folder, _ = planned_run(clone / "study")
     with pytest.raises(InputError, match="is inside a clone of the textprefbench repository .* not ignored by git"):

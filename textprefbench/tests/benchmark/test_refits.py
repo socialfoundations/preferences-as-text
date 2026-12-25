@@ -189,8 +189,7 @@ def test_observe_fits_each_refit_once_and_keeps_differences(fake_benchmark_copy:
 
 
 def test_observe_without_matched_rows(fake_benchmark_copy: Path, monkeypatch):
-    """A download without matched_results.json, or without a matched row of the method, checks the full rows
-    only."""
+    """A download without matched_results.json, or without a matched row of the method, checks the full rows only."""
     rows = {"test": baselines.score(Benchmark(fake_benchmark_copy), "popularity", "amazon_x", "test").result}
     (fake_benchmark_copy / "reference_results.json").write_text(json.dumps(
         {"popularity": {"results": {"amazon_x": rows}}}))

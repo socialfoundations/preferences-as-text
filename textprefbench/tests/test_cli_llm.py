@@ -551,9 +551,8 @@ def profile_args(bench: Benchmark, out, limit: int) -> list:
 
 
 def test_profile_shortens_the_inputs_over_the_limit(tmp_path, capsys, monkeypatch):
-    """The user whose prompt exceeds max_prompt_tokens (counted with the model's tokenizer) gets a shortened input,
-    the others their prompts as without a limit; the answer rows and the export record it, and a resume with another
-    limit is refused."""
+    """The user whose prompt exceeds max_prompt_tokens (by the model's tokenizer) gets a shortened input, the others
+    their prompts as without a limit; the answer rows and export record it; a resume with another limit is refused."""
     bench, texts, user = one_long_user(tmp_path)
     limit = (fake_tokens(texts[0]) + fake_tokens(texts[1])) // 2
     expected = fit.fit_input("goodreads", texts[0], limit, fake_tokens)

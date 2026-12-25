@@ -19,11 +19,10 @@ CLIENT = SimpleNamespace(name="the provider client")  # what a stand-in backend 
 
 
 def install_api(monkeypatch, replies) -> SimpleNamespace:
-    """Put a fake `llm_api_client` in sys.modules whose APIClient is a FakeAPIClient answering with
-    `replies(kwargs)` (a response, None or an exception = a failed call). Failed requests are sent again at once.
-    Returns a record: `clients` (each made client, with its constructor arguments in `client.options`). The
-    backend binds CLIENT as the provider client, so that no HTTP client or provider library is needed, and KEY is
-    the key of OpenAI's own endpoint."""
+    """Put a fake `llm_api_client` in sys.modules whose APIClient is a FakeAPIClient answering with `replies(kwargs)` (a
+    response, None or an exception = a failed call). Failed requests are sent again at once. Returns a record: `clients`
+    (each made client, with its constructor arguments in `client.options`). The backend binds CLIENT as the provider
+    client, so that no HTTP client or provider library is needed, and KEY is the key of OpenAI's own endpoint."""
     record = SimpleNamespace(clients=[])
 
     def make(**options):
@@ -48,8 +47,7 @@ def user_text(kwargs: dict) -> str:
 
 def run_task(bench, out, dataset, split, task, factory, *, backend, model, options, max_users, shard=(0, 1),
              attempts=5, own_profiles=None):
-    """Run one shard of a task (score or profile) through runner.run with the backend `factory()`; returns its
-    RunFolder (`shard_folder`)."""
+    """Run one shard of a task (score or profile) through runner.run with `factory()`; its RunFolder (shard_folder)."""
     folder = shard_folder(bench, out, dataset, split, task, backend=backend, model=model, options=options,
                           max_users=max_users, shard=shard, attempts=attempts, own_profiles=own_profiles)
     runner.run([(task, folder)], factory, options)

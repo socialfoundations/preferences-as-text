@@ -75,8 +75,7 @@ def _reference_scores(root: Path, dataset: str, method: str, pairs: pd.DataFrame
 
 @pytest.mark.parametrize("matched", [False, True])
 def test_summarise_reproduces_reference_rows(benchmark_root, matched):
-    """summarise equals the reference rows that need only shipped files (prediction files, popularity
-    and random), bit for bit."""
+    """summarise equals, bit for bit, the reference rows of shipped files only (predictions, popularity, random)."""
     name = "matched_results.json" if matched else "reference_results.json"
     reference = json.loads((benchmark_root / name).read_text(encoding="utf-8"))
     checked = 0

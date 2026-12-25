@@ -212,8 +212,7 @@ def rating(entry: Entry) -> str:
 
 
 def _check_kept(text: str, found: fit.Fit, source: str = "goodreads") -> tuple[list[Entry], list[Entry]]:
-    """The entries before and after; asserts what fitting keeps, and that every part shortened or left out ends with
-    CUT."""
+    """Assert what fitting keeps of the entries, and that every part shortened or left out ends with CUT."""
     head, before = fit.split_input(source, text)
     fitted_head, after = fit.split_input(source, found.text)
     assert fitted_head == head and len(after) == len(before) and found.text.endswith("(out of 5).")

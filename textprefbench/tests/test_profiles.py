@@ -418,8 +418,7 @@ def test_export_refuses_a_run_without_any_profile(bench, out, monkeypatch):
 
 
 def test_export_names_answer_after_when_no_reply_reached_it(tmp_path):
-    """Replies that stopped on their own but never reached the answer part point to answer_after, not to more
-    attempts."""
+    """Replies that ended on their own but never reached the answer part point to answer_after, not to more attempts."""
     run = {"attempts": 1, "answer_after": "</think>"}
     rows = [{"user_id": user, "attempt": 1, "answer": None, "tags": None, "finish_reason": "stop"}
             for user in ("u1", "u2")]
@@ -452,9 +451,8 @@ STRING_VIEW_FILE = Path(__file__).parent / "fixtures" / "profiles" / "string_vie
 
 
 def test_profile_set_reads_a_string_view_file(tmp_path):
-    """Profiles written with text columns as string_view (pyarrow 27, as pandas 3 or Polars may write them) read in
-    every supported pyarrow: older releases (at least up to 18.1) read such columns as string, newer ones as
-    string_view."""
+    """Profiles with text columns as string_view (pyarrow 27, as pandas 3 or Polars may write them) read in every
+    supported pyarrow: older releases (at least up to 18.1) read such columns as string, newer ones as string_view."""
     write(tmp_path / "plain" / DS / f"profiles-{SPLIT}.parquet", GOOD)
     (tmp_path / "view" / DS).mkdir(parents=True)
     shutil.copyfile(STRING_VIEW_FILE, tmp_path / "view" / DS / f"profiles-{SPLIT}.parquet")

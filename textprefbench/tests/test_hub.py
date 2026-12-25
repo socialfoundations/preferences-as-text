@@ -31,8 +31,7 @@ def _hub_error(cls, status: int | None = None):
 
 
 def run_script(script: str, *args, cwd: Path, drop=(), **env: str) -> subprocess.CompletedProcess:
-    """`script` in a fresh Python with this package and the tests' `fakes` on PYTHONPATH, os.environ without the
-    names `drop`, and `env`."""
+    """`script` in a fresh Python with the package and the tests' `fakes`, os.environ without `drop`, and `env`."""
     environment = {name: value for name, value in os.environ.items() if name not in drop}
     environment |= {"PYTHONPATH": os.pathsep.join([str(Path(hub.__file__).parents[1]), str(Path(__file__).parent)])}
     environment |= env
@@ -650,8 +649,8 @@ print(json.dumps(results + [(full / hub.SOURCE).exists()]))
 
 def test_network_failure_with_the_real_huggingface_hub(tmp_path, loopback_only):
     """The installed huggingface_hub, against an endpoint that refuses connections: RunStopped for a branch and a
-    commit, without local_dir and with an empty or a full one, which gets no record (in a subprocess: the endpoint
-    is read at import)."""
+    commit, without local_dir and with an empty or full one, which gets no record (a subprocess: the endpoint is read
+    at import)."""
     result = run_script(REAL_HUB_SCRIPT, cwd=tmp_path,
                         drop=("HF_HUB_OFFLINE", "TEXTPREFBENCH_DATA", "HF_HUB_CACHE", "HF_DATASETS_CACHE"),
                         HF_HOME=str(tmp_path / "hf"), HF_ENDPOINT=f"http://127.0.0.1:{_closed_port()}",

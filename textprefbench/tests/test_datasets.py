@@ -130,9 +130,8 @@ def test_check_destination_covers_every_file_of_the_write(tmp_path):
 
 @pytest.mark.needs_file_modes
 def test_check_destination_refuses_a_file_it_cannot_write(tmp_path):
-    """A folder where a file of the write goes, or a folder that cannot be written on the way to it (also the
-    directory itself, which gets the lock file and MANIFEST.json), is refused by the checks before the work, not by
-    the write after it."""
+    """A folder where a file of the write goes, or a folder that cannot be written on the way to it (also the directory,
+    which gets the lock file and MANIFEST.json), is refused by the checks before the work, not by the write."""
     root = tmp_path / "out"
     table = root / datasets.table_path("amazon_x", "profiles", "test")
     table.mkdir(parents=True)
@@ -154,11 +153,10 @@ def test_check_destination_refuses_a_file_it_cannot_write(tmp_path):
 
 
 def test_check_destination_refuses_an_existing_file_of_another_kind(tmp_path):
-    """A file already where the write goes is compared with the data only at the write (a rerun may find its own
-    file there), but one that cannot hold the data is refused before the work: not Parquet, a table without the
-    table's columns, a user_order that is no permutation of its row numbers of the type a write saves for its
-    length (a truncated archive too), or no regular file (a pipe, which reading would wait on for ever), also at
-    the lock."""
+    """A file already where the write goes is compared with the data only at the write (a rerun may find its own file
+    there), but one that cannot hold the data is refused before the work: not Parquet, a table without the table's
+    columns, a user_order that is no permutation of its row numbers of the type a write saves for its length (a
+    truncated archive too), or no regular file (a pipe, which reading would wait on for ever), also at the lock."""
     root = tmp_path / "out"
     datasets.write_dataset(root, "amazon_x", {("profiles", "test"): profiles(), ("candidates", "test"): candidates()})
     datasets.check_destination(root, "amazon_x", [("profiles", "test")])
@@ -243,9 +241,8 @@ def test_conversion_errors_name_no_value():
                                          (errno.EACCES, InputError), (errno.EIO, OSError)])
 @pytest.mark.parametrize("stage", ["write", "mode"])
 def test_a_failed_write_leaves_no_temporary_file(tmp_path, monkeypatch, code, error, stage):
-    """Each temporary file is removed whatever stops the write, also one written in part or one whose mode could
-    not be set right after it was created; the error is `errors.unwritable` (a full disk or quota: a rerun resumes
-    once there is room)."""
+    """Each temporary file is removed whatever stops the write, also one written in part or whose mode could not be set
+    right after it was created; the error is `errors.unwritable` (a full disk or quota: a rerun resumes)."""
     write, chmod = datasets.write_parquet, os.chmod
 
     def failing(arrow, path):

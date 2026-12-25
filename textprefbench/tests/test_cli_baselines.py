@@ -204,8 +204,7 @@ def test_outputs_inside_the_link_output_are_refused(root, capsys, flag, name):
 
 
 def test_an_export_file_inside_the_link_output_is_refused(root, capsys, tmp_path):
-    """--export outside the link output that holds it under a method's name: its files are checked, not only the
-    folder."""
+    """--export outside the link output holding it under a method's name: its files are checked, not only the folder."""
     export = tmp_path / "scores"
     linked = Path(shutil.copytree(fakes.linked_dir(root), export / "popularity"))
     before = sorted(linked.rglob("*"))

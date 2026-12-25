@@ -256,10 +256,9 @@ _BASE = datetime(2014, 3, 1, 9, 0, 0, tzinfo=_TZ)
 
 
 def write_goodreads_db(path: Path, seed: int, *, zero_popularity: bool = False) -> Path:
-    """A Goodreads DB in the paper's layout (category "synth") with the cases the golden fixture lacks: repeated
-    books (later, earlier and equal dates), users short of non-review ratings, unrated short interactions, users
-    without dates, dates only in date_updated_dt, equal dates, heavy readers (too few negatives) and tied or zero
-    popularity counts."""
+    """A Goodreads DB in the paper's layout (category "synth") with the cases the golden fixture lacks: repeated books
+    (later, earlier and equal dates), users short of non-review ratings, unrated short interactions, users without
+    dates, dates only in date_updated_dt, equal dates, heavy readers (too few negatives), tied or zero popularity."""
     rng = np.random.RandomState(seed)
     n_books = 40
     conn = sqlite3.connect(path)

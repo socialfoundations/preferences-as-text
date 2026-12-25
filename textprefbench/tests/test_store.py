@@ -69,9 +69,8 @@ def test_cut_partial_line(tmp_path):
     ("hard link", "has another name"),
 ])
 def test_unsafe_reply_files_are_refused_before_any_change(tmp_path, unsafe, kind, message):
-    """A reply file that is a symbolic link (out of the run folder or within it) or has a second name is refused
-    before either file is cut, made 0600, created or written: its target and the other file keep their bytes and
-    modes."""
+    """A reply file that is a symbolic link (out of the run folder or within it) or has a second name is refused before
+    either file is cut, made 0600, created or written: its target and the other file keep their bytes and modes."""
     folder = new_run(tmp_path / "out")
     folder.folder.mkdir(parents=True, exist_ok=True)
     target = (tmp_path / "out" if kind == "link in" else tmp_path) / "unrelated.log"

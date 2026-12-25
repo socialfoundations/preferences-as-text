@@ -55,8 +55,7 @@ def copy_download(source, target):
 
 
 def with_reference(root, reference, matched=None):
-    """Write reference_results.json and matched_results.json into the download `root` and list them in its
-    MANIFEST.json."""
+    """Write reference_results.json and matched_results.json into the download `root`, listed in its MANIFEST.json."""
     for name, rows in (("reference_results.json", reference), ("matched_results.json", matched or {})):
         (root / name).write_text(json.dumps(rows))
     fakes.register_files(root, ["reference_results.json", "matched_results.json"])

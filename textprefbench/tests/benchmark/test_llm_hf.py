@@ -45,8 +45,7 @@ print(json.dumps(out))
 
 
 def test_published_rows_are_reproduced(bench, tmp_path):
-    """The stored GPT-6 Luna Hub scores, saved as a run of the users that max_users=100 selects, evaluate to the
-    published metrics."""
+    """The stored GPT-6 Luna Hub scores, saved as a run of the max_users=100 users, give the published metrics."""
     try:
         published = bench.reference_results()["text_gpt-6-luna_hub"]["results"]
         luna = {dataset: bench.predictions(dataset, "luna_hub") for dataset in bench.datasets}
