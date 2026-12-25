@@ -436,6 +436,26 @@ def test_run_eval_refusals(built, tmp_path, capsys, args, message):
     assert not list(tmp_path.glob("*_eval_stats.json"))
 
 
+@pytest.mark.parametrize("missing", ["BIFROST_KEY", "BIFROST_API_BASE"])
+def test_a_missing_gateway_variable_is_an_input_error(built, profiled, tmp_path, monkeypatch, capsys, missing):
+    """A bifrost/ model without one of the gateway's variables: exit 2 with a message that names it, nothing sent,
+    for profiles and for scoring."""
+    requests = fake_api(monkeypatch, profile_replies())
+    for script in (generate_profiles, run_eval):
+        monkeypatch.setattr(script, "load_dotenv", lambda: None)
+    monkeypatch.setenv("BIFROST_KEY", "fake-gateway-key")
+    monkeypatch.setenv("BIFROST_API_BASE", "https://gateway.example/openai")
+    monkeypatch.delenv(missing)
+    assert build(built["db"], tmp_path / "dataset") == 0
+    assert generate_profiles.main(["--dataset-dir", str(tmp_path / "dataset"), "--dataset", DATASET, "--split",
+                                   "test", "--model", "bifrost/fake-model", "--run-dir", str(tmp_path / "profiles"),
+                                   "--log-level", "WARNING"]) == 2
+    argv = llm_argv(profiled, tmp_path / "results", tmp_path / "scores")
+    argv[argv.index("azure/fake-model")] = "bifrost/fake-model"
+    assert run_eval.main(argv) == 2
+    assert capsys.readouterr().err.count(f"'{missing}' environment variable") == 2 and requests == []
+
+
 @pytest.fixture(scope="module")
 def profiled(tmp_path_factory) -> tuple[Path, str]:
     """A dataset directory whose candidate users all have profiles (the golden test's), and its dataset name."""

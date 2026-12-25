@@ -6,6 +6,7 @@ import logging
 import sys
 
 import pytest
+from textprefbench.errors import InputError
 
 from llms_for_md import llm_providers
 
@@ -43,13 +44,13 @@ def test_backend_options_bifrost_api_base_override(bifrost_env, monkeypatch):
 
 def test_backend_options_bifrost_missing_api_base(bifrost_env, monkeypatch):
     monkeypatch.delenv("BIFROST_API_BASE", raising=False)
-    with pytest.raises(RuntimeError, match="BIFROST_API_BASE"):
+    with pytest.raises(InputError, match="BIFROST_API_BASE"):
         llm_providers.get_backend_options("bifrost/example-chat")
 
 
 def test_backend_options_bifrost_missing_key(monkeypatch):
     monkeypatch.delenv("BIFROST_KEY", raising=False)
-    with pytest.raises(RuntimeError, match="BIFROST_KEY"):
+    with pytest.raises(InputError, match="BIFROST_KEY"):
         llm_providers.get_backend_options("bifrost/example-model")
 
 
@@ -79,7 +80,6 @@ def test_backend_options_send_nothing_before_the_backend_checks_the_gateway(monk
     """Making the paper's backend for a model LiteLLM does not know sends no request (no model listing, no key) to
     the gateway, valid or not: only the backend sends, to the URL it has checked, through its own HTTP client."""
     pytest.importorskip("openai")
-    from textprefbench.errors import InputError
     from textprefbench.llm import settings
 
     from llms_for_md import experiments

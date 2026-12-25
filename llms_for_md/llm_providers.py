@@ -20,6 +20,8 @@ Environment variables:
 import logging
 import os
 
+from textprefbench.errors import InputError
+
 BIFROST_PREFIX = "bifrost/"
 BIFROST_KEY_ENV_VAR = "BIFROST_KEY"
 BIFROST_API_BASE_ENV_VAR = "BIFROST_API_BASE"
@@ -74,12 +76,12 @@ def get_backend_options(model_name: str) -> dict:
 
     api_key = os.environ.get(BIFROST_KEY_ENV_VAR)
     if not api_key:
-        raise RuntimeError(
+        raise InputError(
             f"Model '{model_name}' requires the '{BIFROST_KEY_ENV_VAR}' environment variable "
             f"(set it in the repo's .env file).")
     api_base = os.environ.get(BIFROST_API_BASE_ENV_VAR)
     if not api_base:
-        raise RuntimeError(
+        raise InputError(
             f"Model '{model_name}' requires the '{BIFROST_API_BASE_ENV_VAR}' environment variable: the URL of "
             f"the gateway's OpenAI-compatible endpoint.")
 
