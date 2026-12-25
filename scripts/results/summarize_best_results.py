@@ -388,43 +388,51 @@ def _supervised_tabular_cross_split_fp(cd, unclustered_vocabs):
 
 # ── Config description (human-readable) ──────────────────────────────────────
 
+def _set_values(cd, names):
+    """'label=value' of each (key, label) of `names` whose value in `cd` is not None."""
+    return [f"{label}={cd[key]}" for key, label in names if cd.get(key) is not None]
+
+
 def _describe_cf(cd):
     mk = cd.get("model_kwargs", {})
     names = (("factors", "factors"), ("regularization", "reg"), ("alpha", "alpha"))
-    parts = [f"{label}={mk[key]}" for key, label in names if key in mk]
-    parts += [f"{label}={cd[key]}" for key, label in zip(CAP_KEYS, ("train", "train_inter")) if cd.get(key) is not None]
-    return ", ".join(parts) or "-"
+    return [f"{label}={mk[key]}" for key, label in names if key in mk] + _set_values(
+        cd, zip(CAP_KEYS, ("train", "train_inter")))
 
 
-def _is_set(value, cd):
-    return value is not None
+def _describe_tabular(cd):
+    parts = _set_values(cd, (("vocabulary_size", "vocab"), ("top_k", "top_k")))
+    if cd.get("distance_metric"):
+        parts.append(f"dist={cd['distance_metric']}")
+    return parts
 
 
-def _is_true(value, cd):
-    return bool(value)
+def _describe_supervised_tabular(cd):
+    scoring = cd.get("scoring_function")
+    parts = [f"scoring={scoring}"] if scoring else []
+    if scoring == "bilinear" and cd.get("bilinear_rank") is not None:
+        parts.append(f"rank={cd['bilinear_rank']}")
+    parts += _set_values(cd, (("vocabulary_size", "vocab"), ("regularization_C", "C"),
+                              ("hidden_layer_sizes", "hidden")))
+    encoding = cd.get("feature_encoding")
+    if encoding and encoding != "binary":
+        parts.append(f"enc={encoding}")
+    if cd.get("use_idf_weighting"):
+        parts.append("idf")
+    return parts
 
 
-# (key, label, shown if) of the config description of a class
-_CONFIG_PARTS = {
-    "TabularClassifier": (("vocabulary_size", "vocab={}", _is_set), ("top_k", "top_k={}", _is_set),
-                          ("distance_metric", "dist={}", _is_true)),
-    "SupervisedTabularClassifier": (
-        ("scoring_function", "scoring={}", _is_true),
-        ("bilinear_rank", "rank={}", lambda value, cd: value is not None and cd.get("scoring_function") == "bilinear"),
-        ("vocabulary_size", "vocab={}", _is_set), ("regularization_C", "C={}", _is_set),
-        ("hidden_layer_sizes", "hidden={}", _is_set),
-        ("feature_encoding", "enc={}", lambda value, cd: bool(value) and value != "binary"),
-        ("use_idf_weighting", "idf", _is_true)),
+_CONFIG_DESCRIBERS = {
+    "CollaborativeFilteringClassifier": _describe_cf,
+    "TabularClassifier": _describe_tabular,
+    "SupervisedTabularClassifier": _describe_supervised_tabular,
 }
 
 
 def get_config_description(cd):
     """A short human-readable description of the config."""
-    if cd.get("class_name") == "CollaborativeFilteringClassifier":
-        return _describe_cf(cd)
-    parts = [label.format(cd.get(key)) for key, label, shown in _CONFIG_PARTS.get(cd.get("class_name", ""), ())
-             if shown(cd.get(key), cd)]
-    return ", ".join(parts) or "-"
+    describe = _CONFIG_DESCRIBERS.get(cd.get("class_name", ""))
+    return ", ".join(describe(cd) if describe else []) or "-"
 
 
 # ── Stratified AUC ─────────────────────────────────────────────────────────

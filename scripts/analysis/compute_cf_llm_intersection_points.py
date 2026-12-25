@@ -232,29 +232,32 @@ def _crossing_cells(row: dict) -> list[str]:
     return [x_str, row["kind"] or "—"]
 
 
+def _dataset_cells(row: dict) -> list[str]:
+    return [_format_val(row["llm"]), _format_val(row["cf_max"]), _format_n_or_dash(row["cf_max_n"]),
+            _format_n_or_dash(row["n_obs_max"]), *_crossing_cells(row)]
+
+
+def _family_cells(row: dict) -> list[str]:
+    n_range = (f"{pcsc._format_n(row['agg_n_lo'])}–{pcsc._format_n(row['agg_n_hi'])}"
+               if row["agg_n_lo"] and row["agg_n_hi"] else "—")
+    return [_format_val(row["llm"]), _format_val(row["cf_max"]), _format_n_or_dash(row["cf_max_n"]), n_range,
+            *_crossing_cells(row)]
+
+
 def _render_appendix(grid: dict[tuple[str, str], list[dict]]) -> str:
     """Per-dataset inputs of each crossing: LLM target, CF max (and its n), max observed n, crossing and kind."""
-    return _render_detail(
-        grid, [f"### {label} (`{dataset_dir}`)\n" for dataset_dir, label in pcsc.ALL_DATASETS],
-        ["LLM", "CF max", "CF max @ n", "Max obs. n", "Crossing n", "Kind"],
-        lambda row: [_format_val(row["llm"]), _format_val(row["cf_max"]), _format_n_or_dash(row["cf_max_n"]),
-                     _format_n_or_dash(row["n_obs_max"]), *_crossing_cells(row)])
+    titles = [f"### {label} (`{dataset_dir}`)\n" for dataset_dir, label in pcsc.ALL_DATASETS]
+    headers = ["LLM", "CF max", "CF max @ n", "Max obs. n", "Crossing n", "Kind"]
+    return _render_detail(grid, titles, headers, _dataset_cells)
 
 
 def _render_family_appendix(family_grid: dict[tuple[str, str], list[dict]]) -> str:
     """Per-family inputs of the hero-plot star markers: mean LLM, CF max of the aggregated curve (and its n), the
     aggregated n range (the common log-x window of the family's datasets), crossing and kind."""
-    def n_range(row: dict) -> str:
-        if not (row["agg_n_lo"] and row["agg_n_hi"]):
-            return "—"
-        return f"{pcsc._format_n(row['agg_n_lo'])}–{pcsc._format_n(row['agg_n_hi'])}"
-
-    return _render_detail(
-        family_grid,
-        [f"### {label} — averaged over: " + ", ".join(d[1] for d in ds_list) + "\n" for _, label, ds_list in FAMILIES],
-        ["Mean LLM", "Agg. CF max", "Agg. CF max @ n", "Agg. n range", "Crossing n", "Kind"],
-        lambda row: [_format_val(row["llm"]), _format_val(row["cf_max"]), _format_n_or_dash(row["cf_max_n"]),
-                     n_range(row), *_crossing_cells(row)])
+    titles = [f"### {label} — averaged over: " + ", ".join(d[1] for d in ds_list) + "\n"
+              for _, label, ds_list in FAMILIES]
+    headers = ["Mean LLM", "Agg. CF max", "Agg. CF max @ n", "Agg. n range", "Crossing n", "Kind"]
+    return _render_detail(family_grid, titles, headers, _family_cells)
 
 
 def _render_document(grid: dict[tuple[str, str], list[dict]],
