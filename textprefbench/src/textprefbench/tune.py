@@ -266,9 +266,9 @@ def check_out(bench: Benchmark, out: Path, results: Iterable[Path] = (), *, save
               flag: str = "out") -> None:
     """InputError unless the result files `results` (`result_path`) and, with `save_predictions`, their predictions
     may be written under `out` (`link.tables.check_locations`): outside the benchmark and the protected folders, also
-    through links, and with `save_predictions` (they name users) outside a clone of the repository or ignored by git,
-    with no link out of `out`. `fit` checks its result before the scores, `tune fit` and `tune grid` all of theirs
-    before anything else."""
+    through links, each a file there or one this user can write, and with `save_predictions` (they name users)
+    outside a clone of the repository or ignored by git, with no link out of `out`. `fit` checks its result before
+    the scores, `tune fit` and `tune grid` all of theirs before anything else."""
     check_locations(bench, out, flag=flag, private=save_predictions,  # predictions name users
                     files=[file for path in results
                            for file in (path, *([path.with_suffix(".parquet")] if save_predictions else []))])

@@ -172,30 +172,34 @@ def check_private(path: Path, flag: str = "--out", fix: str = "choose a folder o
     Every writer of such outputs checks its folders before a model loads or a request is sent, and each file as it
     writes it (`write_private`, `append_private`)."""
     path = Path(path)
-    real = resolved(path, flag)
-    places = destinations(path, flag) if file else [real]
+    places = destinations(path, flag) if file else [resolved(path, flag)]
     if within is not None and not all(place.is_relative_to(resolved(within)) for place in places):
         raise InputError(f"{_label(flag, path)} leads out of {within} through a symbolic link: remove the link")
-    if not file and real.exists() and not real.is_dir():
-        raise InputError(f"{_label(flag, path)} is a file: choose a folder")
-    for place in places if file else ():
-        _check_file_place(place, _label(flag, path), fix)
+    check_writable(path, flag, fix, file=file)
     for place in places:
         if (tree := source_clone(place)) is not None and (why := not_ignored(tree, place, folder=not file)):
             raise InputError(f"{_label(flag, path)} is inside a clone of the textprefbench repository ({tree}) and "
                              f"{why}: {fix}{' or list it in .gitignore' if why == NOT_IGNORED else ''}")
+    return places[0]
+
+
+def check_writable(path: Path, flag: str = "", fix: str = "write it elsewhere", *, file: bool = False) -> Path:
+    """`path` resolved, checked as `check_private` checks a place of any output: InputError if a folder (`file`
+    False) is a file, or if a file is a folder or, where it does not exist yet, the nearest existing folder above it
+    is not one this user can write (both where a write lands, `destinations`)."""
+    path = Path(path)
+    label = _label(flag, path)
+    real = resolved(path, flag)
+    if not file and real.exists() and not real.is_dir():
+        raise InputError(f"{label} is a file: choose a folder")
+    for place in destinations(path, flag) if file else ():
+        if place.is_dir():
+            raise InputError(f"{label} is a folder: {fix}")
+        if not place.exists():
+            folder = next(folder for folder in place.parents if folder.exists())
+            if not folder.is_dir() or not os.access(folder, os.W_OK | os.X_OK):
+                raise InputError(f"cannot write {label}: {folder} is not a folder this user can write: {fix}")
     return real
-
-
-def _check_file_place(place: Path, label: str, fix: str) -> None:
-    """InputError if a file cannot be written at `place`: a folder is there, or no file is and the nearest existing
-    folder above it is not one this user can write."""
-    if place.is_dir():
-        raise InputError(f"{label} is a folder: {fix}")
-    if not place.exists():
-        folder = next(folder for folder in place.parents if folder.exists())
-        if not folder.is_dir() or not os.access(folder, os.W_OK | os.X_OK):
-            raise InputError(f"cannot write {label}: {folder} is not a folder this user can write: {fix}")
 
 
 def make_private_dirs(path: Path) -> None:

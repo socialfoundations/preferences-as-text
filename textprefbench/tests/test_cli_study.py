@@ -238,6 +238,42 @@ def test_tune_predictions_go_only_to_private_folders(root, tmp_path, capsys, mon
     assert not (root / "study").exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
+                    reason="needs POSIX permissions that apply to this user")
+@pytest.mark.parametrize("case", ["file", "read-only", "folder"])
+def test_tune_results_that_cannot_be_written_stop_before_scoring(root, tmp_path, capsys, monkeypatch, case):
+    """An --out that is a file, a folder this user cannot write, or a folder in place of a result JSON is refused by
+    `tune grid` and `tune fit` before a command is printed or a config scored, also without --save-predictions; the
+    results already in a read-only folder are reused."""
+    out = tmp_path / "study"
+    argv = ["--data", root, "--method", "popularity", "--dataset", "amazon_x", "--out", out]
+    message = {"file": "is a file", "read-only": "is not a folder this user can write", "folder": "is a folder"}[case]
+    if case == "file":
+        out.touch()
+    elif case == "read-only":
+        out.mkdir(mode=0o555)
+    else:
+        found = tune.grid("popularity")
+        tune.result_path(out, found, "amazon_x", "train", found.configs()[0]).mkdir(parents=True)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(tune, "score", lambda *args, **kwargs: pytest.fail("scored"))
+            for command in (["grid"], ["fit", "--all"]):
+                code, printed, err = textprefbench(capsys, "tune", *command, *argv)
+                assert code == 2 and printed == "" and message in err, err
+        if case == "read-only":
+            out.chmod(0o700)
+            assert textprefbench(capsys, "tune", "fit", "--all", *argv)[0] == 0
+            out.chmod(0o555)
+            monkeypatch.setattr(tune, "score", lambda *args, **kwargs: pytest.fail("scored again"))
+            for command in (["grid"], ["fit", "--all"]):
+                code, printed, err = textprefbench(capsys, "tune", *command, *argv)
+                assert code == 0 and "popularity" in printed, err
+    finally:
+        if out.is_dir():
+            out.chmod(0o700)
+
+
 def test_grid_checks_profiles_and_tags_before_printing(root, tmp_path, capsys, fake_embedder):
     """Tags of other profiles, and own profiles that miss users, are refused by `grid` as `fit` would refuse them."""
     linked, bench = fakes.linked_dir(root), Benchmark(root)
