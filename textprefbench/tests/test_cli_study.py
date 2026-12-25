@@ -366,7 +366,8 @@ def test_collect_stops_on_a_folder_it_cannot_read(root, tmp_path, capsys, mode, 
                     reason="needs POSIX permissions that apply to this user")
 def test_a_folder_that_holds_no_dataset_is_not_read(root, tmp_path, capsys):
     """A folder of a run or of predictions files that is named after no dataset (logs, say) holds nothing they
-    read: one that cannot be read does not stop `evaluate` or `tune collect`."""
+    read: one that cannot be read does not stop `evaluate` or `tune collect`. Nor do files named like a shard folder
+    (a log of it, say), or the shard of another split, which `evaluate` without outputs never lists."""
     from textprefbench import cli
 
     study, run, preds = tmp_path / "study", tmp_path / "run", tmp_path / "preds"
@@ -376,9 +377,12 @@ def test_a_folder_that_holds_no_dataset_is_not_read(root, tmp_path, capsys):
                      "--dataset", "amazon_x"]) == 0
     preds.mkdir()
     shutil.copy(next((study / "popularity" / "amazon_x" / "train").glob("*.parquet")), preds / "amazon_x.parquet")
-    hidden = [run / "logs", run / "amazon_x" / "logs", preds / "private"]
+    for name in ("part-0-of-1.log", "part-0-of-1.tar.gz", "part-1-of-x"):
+        (run / "amazon_x" / "test" / name).write_text("not a shard")
+    hidden = [run / "logs", run / "amazon_x" / "logs", preds / "private", run / "amazon_x" / "train" / "part-0-of-1"]
+    hidden[-1].mkdir(parents=True)
     for folder in hidden:
-        folder.mkdir()
+        folder.mkdir(exist_ok=True)
         folder.chmod(0)
     try:
         found = [textprefbench(capsys, "evaluate", run, "--data", root),

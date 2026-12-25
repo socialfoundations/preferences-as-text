@@ -369,6 +369,8 @@ def _check_outputs(args: argparse.Namespace, run: bool, exported: Sequence[str] 
     if args.export is not None:
         outputs[:0] = [("--export", args.export), *((f"--export ({name})", args.export / f"{name}.parquet")
                                                     for name in exported)]
+    if not outputs:
+        return  # nothing to check: a run is read, never walked, without them
     inputs = [("the input", args.path), *([("--candidates", args.candidates)] if args.candidates is not None else [])]
     folder = args.path.resolve() if args.path.is_dir() else None
     folders, files = _read_places(args.path, run)

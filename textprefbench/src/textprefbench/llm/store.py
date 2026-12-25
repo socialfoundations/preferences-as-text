@@ -12,6 +12,7 @@ import contextlib
 import copy
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -51,6 +52,7 @@ PER_DATASET = {"inputs", "inputs_sha256", "benchmark_manifest_sha256", "benchmar
 LEGACY_DEFAULTS = {"scoring": 1, "task": "score", "backend": "vllm", "profiles": "benchmark"}  # keys runs may lack
 REQUIRED = ("dataset", "split", "shard", "attempts", "sessions")  # keys of every saved run.json
 ANSWERS, REASONING, LOCK = "answers.jsonl", "reasoning.jsonl", ".lock"
+_PART = re.compile(r"part-[0-9]+-of-[0-9]+")  # the name of a shard folder (`part_name`)
 _NOUN = {"score": "a score", "tags": "a profile"}  # what ends the requests of a key, by done field
 _held: dict[Path, list] = {}  # lock files this process holds -> [token, depth, thread]
 _registry = threading.Lock()  # guards _held, and the taking of a lock file, between the threads of this process
@@ -86,14 +88,16 @@ def _read_run(file: Path) -> dict:
 
 
 def part_folders(out: Path, split: str | None = None, datasets: Iterable[str] = ()) -> list[Path]:
-    """The shard folders <out>/<dataset>/<split>/part-i-of-n, sorted (of every split if `split` is None). `out` and
-    the folders of `datasets` that cannot be read are an OSError, not a run that looks not started (Path.glob and,
-    from Python 3.14, Path.exists skip them); another folder of `out` that cannot be read (logs, say) is left out."""
+    """The shard folders <out>/<dataset>/<split>/part-i-of-n (folders only, i and n numbers), sorted (of every split
+    if `split` is None). `out` and the folders of `datasets` that cannot be read are an OSError, not a run that looks
+    not started (Path.glob and, from Python 3.14, Path.exists skip them); another folder of `out` that cannot be read
+    (logs, say) is left out."""
     out, datasets = Path(out), set(datasets)
 
-    def listed(folder: Path, pattern: str = "*") -> list[Path]:
+    def listed(folder: Path, parts: bool = False) -> list[Path]:
         try:
-            return fileio.entries(folder, pattern)
+            found = fileio.entries(folder)
+            return [path for path in found if _PART.fullmatch(path.name) and fileio.is_dir(path)] if parts else found
         except OSError:
             if folder == out or folder.relative_to(out).parts[0] in datasets:
                 raise
@@ -101,7 +105,7 @@ def part_folders(out: Path, split: str | None = None, datasets: Iterable[str] = 
 
     folders = sorted({*listed(out), *(out / name for name in datasets)})
     places = [place for folder in folders for place in (listed(folder) if split is None else [folder / split])]
-    return [part for place in places for part in listed(place, "part-*-of-*")]
+    return [part for place in places for part in listed(place, parts=True)]
 
 
 def load_runs(out: Path, split: str, *, bench: Benchmark | None = None) -> dict[Path, dict]:
