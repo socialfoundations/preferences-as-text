@@ -107,6 +107,27 @@ def test_non_finite_numbers_are_refused(tmp_path, value):
         settings.load("m", "vllm", path)
 
 
+def test_subclasses_of_plain_values_are_sent_as_their_values():
+    """A setting given from Python as an enum of text or numbers, or a NumPy number, is sent and saved as the value
+    JSON writes for it, not as the enum's name."""
+    import enum
+
+    import numpy as np
+
+    class Effort(str, enum.Enum):
+        HIGH = "high"
+
+    class Tokens(enum.IntEnum):
+        MANY = 4096
+
+    options = settings.load("openai/m", "api")
+    options.update({"request": {"reasoning_effort": Effort.HIGH, "max_completion_tokens": Tokens.MANY,
+                                "temperature": np.float64(0.5)}})
+    sent = settings.checked(options, "api").request
+    assert {key: (value, type(value)) for key, value in sent.items()} == {
+        "reasoning_effort": ("high", str), "max_completion_tokens": (4096, int), "temperature": (0.5, float)}
+
+
 @pytest.mark.parametrize("override", ["answer_after", "sampling.max_tokens", "=3", "sampling. x=3", "sampling.=3",
                                       "answer_after=3", "template=high", "max_tokens=3"])
 def test_malformed_overrides_are_refused(override):

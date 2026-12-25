@@ -238,9 +238,9 @@ def _plain(values, where: str, name: str = ""):
         raise InputError(f"{where}: {name} is a TOML date or time, which run.json cannot store: quote it")
     if isinstance(values, float) and not math.isfinite(values):
         raise InputError(f"{where}: {name} is nan or infinite, which run.json cannot store: use a finite number")
-    for kind in (bool, int, float, str):  # a subclass (an enum, a NumPy float) as the plain value
+    for kind in (bool, int, float, str):  # a subclass (an enum, a NumPy float) as the plain value JSON writes
         if isinstance(values, kind):
-            return kind(values)
+            return str.__str__(values) if kind is str else kind(values)  # str() of an enum is its name
     if values is None:
         return None
     raise InputError(f"{where}: {name} is a {type(values).__name__}, which run.json cannot store")
