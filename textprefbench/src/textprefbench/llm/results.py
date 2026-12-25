@@ -138,11 +138,12 @@ def _dataset(bench: Benchmark, out: Path, split: str, dataset: str, run: dict, m
 
 def evaluate(bench: Benchmark, out: Path, split: str, datasets: Sequence[str], *, max_users: int | None = None,
              ties: TieMode = "average", metrics: Sequence[str] = DEFAULT_METRICS,
-             export: Path | None = None) -> dict:
+             export: Path | None = None, tables: dict | None = None) -> dict:
     """{dataset: metrics and counts} of the complete datasets under `out`, in the order of `datasets`; prints why a
     dataset is left out. `max_users` defaults to the run's; a smaller number evaluates the first users of its sample.
     The run's candidates and sampling order (`identity.PAIR_INPUTS`) must equal the download's. `export`: also write
     the scores used, `<export>/<dataset>.parquet`; they name users, so `export` is checked before anything is read.
+    `tables`: filled with {dataset: (candidates, those scores)}.
     """
     out = Path(out)
     if export is not None:
@@ -161,8 +162,10 @@ def evaluate(bench: Benchmark, out: Path, split: str, datasets: Sequence[str], *
             print(f"{dataset}: {reason}")
             continue
         results[dataset] = row
+        frame = candidates[KEYS].assign(score=scores.fillna(UNSCORED).to_numpy())
+        if tables is not None:
+            tables[dataset] = candidates, frame
         if export is not None:  # through a temporary file: a failed write keeps the file that was there
-            frame = candidates[KEYS].assign(score=scores.fillna(UNSCORED).to_numpy())
             write_private(Path(export) / f"{dataset}.parquet", lambda path: frame.to_parquet(path, index=False),
                           within=export)
     return results

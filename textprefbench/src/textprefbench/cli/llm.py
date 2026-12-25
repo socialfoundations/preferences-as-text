@@ -346,23 +346,13 @@ def _evaluate_run(args: argparse.Namespace, bench: Benchmark) -> int | None:
         print(f"No {args.split} run under {args.path}", file=sys.stderr)
         return 1
     _check_outputs(args, True, names)
-    with tempfile.TemporaryDirectory(prefix="textprefbench-scores-") as scratch:
-        export = args.export or (Path(scratch) if args.per_user is not None else None)
-        found = results.evaluate(bench, args.path, args.split, names, max_users=args.max_users, ties=args.ties,
-                                 metrics=args.metrics, export=export)
-        if not found:
-            print(f"No complete dataset under {args.path}", file=sys.stderr)
-            return 1
-        print(results.show(found, len(names)))
-        if args.per_user is not None:
-            tables = {}
-            for dataset in found:
-                scores = metrics.read_predictions(export / f"{dataset}.parquet")
-                candidates = bench.candidates(dataset, args.split).merge(scores[metrics.KEYS], on=metrics.KEYS)
-                tables[dataset] = (candidates, scores)
-            _write_per_user(args, tables)
-    if args.save is not None:
-        fileio.write_json_atomic(args.save, found)
+    tables: dict[str, tuple[pd.DataFrame, pd.DataFrame]] = {}
+    found = results.evaluate(bench, args.path, args.split, names, max_users=args.max_users, ties=args.ties,
+                             metrics=args.metrics, export=args.export, tables=tables)
+    if not found:
+        print(f"No complete dataset under {args.path}", file=sys.stderr)
+        return 1
+    _report(args, found, tables, len(names))
     return None
 
 
@@ -379,12 +369,18 @@ def _evaluate_predictions(args: argparse.Namespace, bench: Benchmark) -> int | N
         candidates, scores = _covered(full, predictions, what, partial=args.partial, hint=hint)
         tables[dataset] = candidates, scores
         found[dataset] = metrics.summarise(candidates, scores, metrics=args.metrics, ties=args.ties)
-    print(results.show(found, len(files), run_columns=False))
+    _report(args, found, tables, len(files), run_columns=False)
+    return None
+
+
+def _report(args: argparse.Namespace, found: dict, tables: dict[str, tuple[pd.DataFrame, pd.DataFrame]],
+            total: int, *, run_columns: bool = True) -> None:
+    """Print the metrics table of `found`, then write --per-user (from `tables`) and --save."""
+    print(results.show(found, total, run_columns=run_columns))
     if args.per_user is not None:
         _write_per_user(args, tables)
     if args.save is not None:
         fileio.write_json_atomic(args.save, found)
-    return None
 
 
 def _prediction_files(args: argparse.Namespace, bench: Benchmark) -> dict[str, Path]:
