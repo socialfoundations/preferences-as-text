@@ -1,3 +1,4 @@
+import contextlib
 import errno
 import hashlib
 import json
@@ -207,29 +208,79 @@ def test_manifest_lock_of_a_killed_takeover_is_taken_over(tmp_path):
     assert time.monotonic() - start < 2 and sorted(p.name for p in tmp_path.iterdir()) == []
 
 
+def _lock(kind, folder):
+    """(the file name, a context manager that takes it) of the shard, download or manifest lock in `folder`."""
+    from textprefbench import datasets, sources
+    from textprefbench.llm import store
+
+    return {"shard": (store.LOCK, lambda: store.ShardLock(folder)),
+            "download": ("x.gz.part.lock", lambda: sources._claim(folder / "x.gz.part")),
+            "manifest": (datasets.LOCK, lambda: datasets.manifest_lock(folder, timeout=0.5))}[kind]
+
+
+@contextlib.contextmanager
+def _bounded(seconds=10):
+    """TimeoutError if the block takes longer than `seconds` (it would block or loop forever)."""
+    def expired(*_):
+        raise TimeoutError("blocked")
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
 @pytest.mark.parametrize("kind", ["shard", "download", "manifest"])
 def test_a_named_pipe_in_place_of_a_lock_is_refused_without_blocking(tmp_path, kind):
     """Reading a pipe would wait for a writer forever (bounded here by an alarm): each lock refuses it at once."""
-    from textprefbench import datasets, sources
-    from textprefbench.llm import store
-
-    name, lock = {"shard": (store.LOCK, lambda: store.ShardLock(tmp_path)),
-                  "download": ("x.gz.part.lock", lambda: sources._claim(tmp_path / "x.gz.part")),
-                  "manifest": (datasets.LOCK, lambda: datasets.manifest_lock(tmp_path, timeout=5))}[kind]
+    name, lock = _lock(kind, tmp_path)
     os.mkfifo(tmp_path / name)
+    with _bounded(), pytest.raises(InputError, match=f"{name} is not a file"), lock():
+        pass
 
-    def expired(*_):
-        raise TimeoutError(f"blocked on {name}")
 
-    previous = signal.signal(signal.SIGALRM, expired)
-    signal.alarm(10)
-    try:
-        with pytest.raises(InputError, match=f"{name} is not a file"), lock():
+@pytest.mark.parametrize("kind", ["shard", "download", "manifest"])
+def test_a_link_to_nothing_in_place_of_a_lock_is_refused_at_once(tmp_path, kind):
+    """No writer can claim a lock name that a dangling symbolic link takes, nor would one remove it: each lock
+    refuses it at once (bounded here by an alarm), where reading it as just released would try again forever."""
+    name, lock = _lock(kind, tmp_path)
+    (tmp_path / name).symlink_to(tmp_path / "missing")
+    with _bounded(), pytest.raises(InputError, match="is a symbolic link to a missing file"), lock():
+        pass
+
+
+@pytest.mark.parametrize("kind", ["shard", "download", "manifest"])
+def test_a_lock_that_cannot_be_read_is_a_read_error_not_a_holder(tmp_path, monkeypatch, kind):
+    """A failed read of a lock of another writer (EIO here) names no holder: each lock passes the OSError on (exit
+    74), where reading it as a live holder would report another writer and suggest taking the lock over."""
+    name, lock = _lock(kind, tmp_path)
+    fileio.claim_json(tmp_path / name, {"host": "elsewhere", "pid": 1, "token": "other"})
+    real = os.open
+
+    def failing(path, flags, *args, **kwargs):
+        if os.fspath(path) == str(tmp_path / name) and not flags & os.O_CREAT:
+            raise OSError(errno.EIO, os.strerror(errno.EIO), os.fspath(path))
+        return real(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", failing)
+    with _bounded(), pytest.raises(OSError) as raised, lock():
+        pass
+    assert raised.value.errno == errno.EIO and not isinstance(raised.value, InputError)
+
+
+def test_the_manifest_lock_times_out_while_its_holder_keeps_vanishing(tmp_path, monkeypatch):
+    """A lock taken again by other writers each time this one finds it released still ends at the timeout."""
+    from textprefbench import datasets
+
+    monkeypatch.setattr(fileio, "claim_json", lambda *args: False)
+    monkeypatch.setattr(datasets, "_read_lock", lambda path: None)
+    with _bounded(), pytest.raises(InputError, match="was taken by other writers each time"):
+        with datasets.manifest_lock(tmp_path, timeout=0.05):
             pass
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous)
 
 
 def test_holder_gone_only_in_this_host_and_pid_namespace():

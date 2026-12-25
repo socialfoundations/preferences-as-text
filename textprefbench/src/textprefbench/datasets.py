@@ -361,17 +361,17 @@ def manifest_lock(root: Path, timeout: float | None = None, *, waiting: str | No
     me = fileio.lock_owner()
     deadline = time.monotonic() + (LOCK_TIMEOUT if timeout is None else timeout)
     delay = 0.01
+    held = f"{path} was taken by other writers each time: wait for them to finish"
     while not fileio.claim_json(path, me):
         holder = _read_lock(path)
-        if holder is None:  # released in the meantime
-            continue
-        if fileio.holder_gone(holder) and fileio.take_over(path, holder, me):
-            break
-        held = (f"{path} is held by process {holder.get('pid')} on {holder.get('host')}: wait for that writer to "
-                "finish, or delete the file if no writer is running")
-        if waiting is not None:
-            print(f"{waiting}: {held}", file=sys.stderr, flush=True)
-            waiting = None
+        if holder is not None:  # else released in the meantime: tried again, within the same timeout
+            if fileio.holder_gone(holder) and fileio.take_over(path, holder, me):
+                break
+            held = (f"{path} is held by process {holder.get('pid')} on {holder.get('host')}: wait for that writer "
+                    "to finish, or delete the file if no writer is running")
+            if waiting is not None:
+                print(f"{waiting}: {held}", file=sys.stderr, flush=True)
+                waiting = None
         if time.monotonic() > deadline:
             raise InputError(held)
         time.sleep(delay)

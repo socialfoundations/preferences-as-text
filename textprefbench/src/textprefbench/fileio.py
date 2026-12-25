@@ -528,19 +528,21 @@ def take_over(path: Path, held: dict, mine: dict) -> bool:
 
 
 def read_holder(path: Path, fix: str = "start again in another run folder") -> dict | None:
-    """The holder of the JSON lock file `path`: None if there is none; {} (a live holder of no host) if it cannot be
-    read or holds no JSON object. InputError, saying `fix`, if it is no file (`open_file`: a pipe would block)."""
+    """The holder of the JSON lock file `path`: None if there is none; {} (a live holder of no host) if it holds no
+    JSON object. InputError, saying `fix`, if it is no file (`open_file`: a pipe would block) or a symbolic link to
+    none, which no writer could claim or remove. A failed read (EACCES, EIO) is its OSError: it names no holder."""
     try:
         file = open_file(path, fix)
     except FileNotFoundError:
+        if os.path.islink(path):
+            raise InputError(f"{path} is a symbolic link to a missing file: remove it, or {fix}") from None
         return None
-    except OSError:
-        return {}
     with file:
-        try:
-            holder = json.loads(file.read().decode("utf-8"))
-        except (OSError, ValueError):
-            return {}
+        content = file.read()
+    try:
+        holder = json.loads(content.decode("utf-8"))
+    except ValueError:
+        return {}
     return holder if isinstance(holder, dict) else {}
 
 
