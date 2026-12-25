@@ -385,8 +385,11 @@ def _check_outputs(args: argparse.Namespace, run: bool, exported: Sequence[str] 
 
 def _read_places(path: Path, run: bool) -> tuple[set[Path], set[Path]]:
     """The folders that no output of `evaluate` may go into and the files it must not replace, resolved, as links
-    lead: for a run folder PATH, PATH and the folders of its datasets, splits and shards
-    (`<dataset>/<split>/part-i-of-n`), and the files in them; for a folder of predictions, its prediction files."""
+    lead: for a run folder PATH, PATH and the folders of its shards (`<dataset>/<split>/part-i-of-n`,
+    `store.part_folders`) with their split and dataset folders, and the files in them; for a folder of predictions,
+    its prediction files."""
+    from textprefbench.llm import store
+
     def real(path: Path) -> Path:
         return Path(os.path.realpath(path))  # a loop of links is no file that evaluate reads
 
@@ -394,10 +397,7 @@ def _read_places(path: Path, run: bool) -> tuple[set[Path], set[Path]]:
         return set(), set()
     if not run:
         return set(), {real(file) for file in path.iterdir() if file.name.endswith(PREDICTION_SUFFIXES)}
-    levels = [[path]]
-    for pattern in ("*", "*", "part-*-of-*"):
-        levels.append([child for folder in levels[-1] for child in folder.glob(pattern) if child.is_dir()])
-    folders = [folder for level in levels for folder in level]
+    folders = {path, *(folder for part in store.part_folders(path) for folder in (part, *part.parents[:2]))}
     return {real(folder) for folder in folders}, {real(file) for folder in folders for file in folder.iterdir()}
 
 
