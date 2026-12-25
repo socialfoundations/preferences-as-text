@@ -7,6 +7,7 @@ process ever sees a partial file, also on file systems without locks.
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -17,9 +18,9 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
-from stat import S_ISDIR
+from stat import S_ISDIR, S_ISREG
 from typing import TYPE_CHECKING, TextIO
 
 from textprefbench.errors import InputError, unwritable
@@ -141,7 +142,7 @@ def check_private(path: Path, flag: str = "--out", fix: str = "choose a folder o
     a file.
 
     Every writer of such outputs checks its folders before a model loads or a request is sent, and each file as it
-    writes it (`write_private`, `open_private`)."""
+    writes it (`write_private`, `append_private`)."""
     path = Path(path)
     real = resolved(path, flag)
     places = destinations(path, flag) if file else [real]
@@ -198,18 +199,58 @@ def write_private(path: Path, write: Callable[[Path], object], *, within: Path |
         raise unwritable(error, f"cannot write {path}", "choose a destination you can write") from None
 
 
-def open_private(path: Path, *, within: Path | None = None) -> TextIO:
-    """`path` opened to append lines (line-buffered UTF-8) after `check_private` of the file (in `within`), created
-    0600 or made 0600."""
-    path = Path(path)
-    check_private(path, "", "write it elsewhere", file=True, within=within)
-    descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+@contextlib.contextmanager
+def append_private(paths: Sequence[Path], *, within: Path | None = None) -> Iterator[list[TextIO]]:
+    """The JSON Lines files `paths` with private text opened to append lines (line-buffered UTF-8), for their single
+    writer (under its lock). Every file is checked before any is changed: `check_private` (in `within`), then opened
+    without following a final symbolic link, and refused unless it is a regular file with no other name (a hard
+    link elsewhere, perhaps where git does not ignore it, would show every line). Only then are the missing ones
+    created, each made 0600 and cut after its last complete line (a killed writer leaves a partial one), through the
+    descriptors checked. A refused file keeps its content and mode."""
+    paths = [Path(path) for path in paths]
+    for path in paths:
+        check_private(path, "", "write it elsewhere", file=True, within=within)
+    with contextlib.ExitStack() as stack:
+        def opened(path: Path, create: bool) -> TextIO | None:
+            descriptor = _open_append(path, create)
+            return None if descriptor is None else stack.enter_context(
+                open(descriptor, "a", buffering=1, encoding="utf-8"))
+
+        files = [opened(path, False) for path in paths]  # every file there is checked before one is created
+        files = [file or opened(path, True) for path, file in zip(paths, files)]
+        for file in files:
+            os.fchmod(file.fileno(), 0o600)
+            _cut_incomplete_line(file.fileno())
+        yield files
+
+
+def _open_append(path: Path, create: bool) -> int | None:
+    """A descriptor of `path` for reading and appending, None if it does not exist and not `create`; InputError for a
+    symbolic link, a folder or another special file, a file with another name (hard link), or one that is no longer
+    the file at the place `check_private` checked."""
+    flags = os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_CREAT if create else 0)
     try:
-        os.chmod(path, 0o600)
-        return os.fdopen(descriptor, "a", buffering=1, encoding="utf-8")
+        descriptor = os.open(path, flags, 0o600)
+    except FileNotFoundError:
+        if create:
+            raise
+        return None
+    except OSError as error:
+        if error.errno not in (errno.ELOOP, errno.EISDIR, errno.ENXIO):
+            raise
+        raise InputError(f"{path} is {'a symbolic link' if error.errno == errno.ELOOP else 'not a file'}: remove "
+                         "it, or write the run to another folder") from None
+    try:
+        found, named = os.fstat(descriptor), os.lstat(resolved(path.parent) / path.name)
+        if not S_ISREG(found.st_mode) or (found.st_dev, found.st_ino) != (named.st_dev, named.st_ino):
+            raise InputError(f"{path} is not a file: remove it, or write the run to another folder")
+        if found.st_nlink != 1:
+            raise InputError(f"{path} has another name (a hard link), which would show what is written: replace "
+                             "it with a copy, or write the run to another folder")
     except BaseException:
         os.close(descriptor)
         raise
+    return descriptor
 
 
 # --- atomic writes --------------------------------------------------------------------------------------------
@@ -477,21 +518,16 @@ def read_jsonl(path: Path) -> list[dict]:
     return list(iter_jsonl(path))
 
 
-def cut_incomplete_line(path: Path) -> None:
-    """Remove the partial last line a killed writer leaves behind. Only for the file's single writer."""
-    try:
-        file = open(path, "r+b")
-    except FileNotFoundError:
-        return
-    with file:
-        end = position = file.seek(0, os.SEEK_END)
-        while position > 0:  # search backwards, one block at a time: answer files can be large
-            start = max(0, position - BLOCK)
-            file.seek(start)
-            newline = file.read(position - start).rfind(b"\n")
-            if newline >= 0:
-                position = start + newline + 1
-                break
-            position = start
-        if position != end:
-            file.truncate(position)
+def _cut_incomplete_line(descriptor: int) -> None:
+    """Remove the partial last line a killed writer left in the file open as `descriptor`. Only for the file's
+    single writer."""
+    end = position = os.fstat(descriptor).st_size
+    while position > 0:  # search backwards, one block at a time: answer files can be large
+        start = max(0, position - BLOCK)
+        newline = os.pread(descriptor, position - start, start).rfind(b"\n")
+        if newline >= 0:
+            position = start + newline + 1
+            break
+        position = start
+    if position != end:
+        os.ftruncate(descriptor, position)

@@ -23,14 +23,13 @@ from typing import TYPE_CHECKING
 from textprefbench import identity as inputs_identity
 from textprefbench.errors import InputError, counted
 from textprefbench.fileio import (
+    append_private,
     check_private,
     claim_json,
-    cut_incomplete_line,
     holder_gone,
     iter_jsonl,
     lock_owner,
     make_private_dirs,
-    open_private,
     pid_namespace,
     take_over,
     write_json_atomic,
@@ -384,29 +383,27 @@ class RunFolder:
     def writer(self) -> Iterator[Callable[..., None]]:
         """Hold the shard's lock and yield `write(row, reasoning, model=None)`, which checks a reply row with
         `attempts` and appends its reasoning row, then the row itself, each as one line (`check_location` first;
-        the files are 0600).
+        the files are 0600 and checked as `fileio.append_private` checks them before either is changed).
 
         On entry, the partial last lines a killed writer left are cut and the saved rows are read again, so rows
         written before this process held the lock are counted.
         """
         self.check_location()
         make_private_dirs(self.folder)  # before the lock, which creates the folder as the umask says
-        with ShardLock(self.folder):
-            answers, reasoning = self.folder / ANSWERS, self.folder / REASONING
-            for path in (answers, reasoning):
-                cut_incomplete_line(path)
+        with (ShardLock(self.folder),
+              append_private([self.folder / ANSWERS, self.folder / REASONING], within=self.out) as files):
+            answer_file, reasoning_file = files
             self._read_answers()
             fields = self.attempts.key_fields
-            with (open_private(answers, within=self.out) as answer_file,
-                  open_private(reasoning, within=self.out) as reasoning_file):
-                def write(row: dict, reasoning_text: str | None, model: str | None = None) -> None:
-                    self._count(row)
-                    request = {**{name: row[name] for name in fields}, "attempt": row["attempt"]}
-                    extra = {"model": model} if model is not None else {}
-                    reasoning_file.write(json.dumps({**request, "reasoning": reasoning_text, **extra}) + "\n")
-                    answer_file.write(json.dumps(row) + "\n")
 
-                yield write
+            def write(row: dict, reasoning_text: str | None, model: str | None = None) -> None:
+                self._count(row)
+                request = {**{name: row[name] for name in fields}, "attempt": row["attempt"]}
+                extra = {"model": model} if model is not None else {}
+                reasoning_file.write(json.dumps({**request, "reasoning": reasoning_text, **extra}) + "\n")
+                answer_file.write(json.dumps(row) + "\n")
+
+            yield write
 
     def _read_answers(self) -> None:
         self.attempts = Attempts(self.description["attempts"], self.task.key_fields, self.task.done_field)

@@ -75,24 +75,35 @@ def test_read_jsonl_ignores_partial_last_line(tmp_path):
     (b'{"a": ', b""),
     (b"", b""),
 ])
-def test_cut_incomplete_line(tmp_path, content, expected):
+def test_appending_cuts_an_incomplete_line(tmp_path, content, expected):
     path = tmp_path / "answers.jsonl"
     path.write_bytes(content)
-    fileio.cut_incomplete_line(path)
-    assert path.read_bytes() == expected
+    with fileio.append_private([path]) as (file,):
+        assert path.read_bytes() == expected
+        file.write("{}\n")
+    assert path.read_bytes() == expected + b"{}\n"
 
 
-def test_cut_incomplete_line_spanning_blocks(tmp_path):
+def test_appending_cuts_an_incomplete_line_spanning_blocks(tmp_path):
     path = tmp_path / "answers.jsonl"
     complete = b'{"a": 1}\n' * 1000
     path.write_bytes(complete + b"x" * (2 * fileio.BLOCK + 5))
-    fileio.cut_incomplete_line(path)
+    with fileio.append_private([path]):
+        pass
     assert path.read_bytes() == complete
 
 
-def test_cut_incomplete_line_missing_file(tmp_path):
-    fileio.cut_incomplete_line(tmp_path / "none.jsonl")
-    assert not (tmp_path / "none.jsonl").exists()
+def test_appending_creates_missing_files_only_after_every_check(tmp_path):
+    """A refused second file leaves the first, missing one uncreated, and a folder in its place unchanged."""
+    first, second = tmp_path / "answers.jsonl", tmp_path / "reasoning.jsonl"
+    second.mkdir()
+    with pytest.raises(InputError, match="reasoning.jsonl is not a file"), fileio.append_private([first, second]):
+        pass
+    assert not first.exists() and second.is_dir()
+    second.rmdir()
+    with fileio.append_private([first, second]) as files:
+        assert len(files) == 2
+    assert first.read_bytes() == second.read_bytes() == b""
 
 
 def test_take_over_replaces_a_stale_lock_once(tmp_path):
@@ -223,8 +234,9 @@ def test_private_writes_check_the_file_itself(tmp_path):
     for path in (clone / "scores" / "d" / "x.csv", clone / "scores" / "d"):
         with pytest.raises(InputError, match="leads out of .* through a symbolic link"):
             fileio.check_private(path, file=path.name == "x.csv", within=clone / "scores")
-    with pytest.raises(InputError, match="leads out of"):
-        fileio.open_private(clone / "scores" / "d" / "x.jsonl", within=clone / "scores")
+    with pytest.raises(InputError, match="leads out of"), fileio.append_private([clone / "scores" / "d" / "x.jsonl"],
+                                                                                within=clone / "scores"):
+        pass
     assert sorted(os.listdir(clone / "visible")) == [] and not (clone / "scores" / "inside.csv").exists()
     fileio.write_private(clone / "scores" / "users.csv", write, within=clone / "scores")
     assert (clone / "scores" / "users.csv").read_text() == "u1,0.5\n"
@@ -236,7 +248,7 @@ def test_private_files_are_0600_also_in_folders_that_exist(tmp_path):
         (tmp_path / "shared").mkdir(mode=0o755)
         fileio.write_private(tmp_path / "shared" / "a.csv", lambda path: path.write_text("x"))
         fileio.write_private(tmp_path / "new" / "b.csv", lambda path: path.write_text("x"))
-        with fileio.open_private(tmp_path / "shared" / "c.jsonl") as file:
+        with fileio.append_private([tmp_path / "shared" / "c.jsonl"]) as (file,):
             file.write("{}\n")
     finally:
         os.umask(previous)

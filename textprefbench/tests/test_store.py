@@ -62,6 +62,34 @@ def test_cut_partial_line(tmp_path):
     assert [found["item_id"] for found in rows] == ["a", "b"]
 
 
+@pytest.mark.parametrize("unsafe", [store.ANSWERS, store.REASONING])
+@pytest.mark.parametrize("kind, message", [
+    ("link out", "leads out of .* through a symbolic link"),
+    ("link in", "is a symbolic link"),
+    ("hard link", "has another name"),
+])
+def test_unsafe_reply_files_are_refused_before_any_change(tmp_path, unsafe, kind, message):
+    """A reply file that is a symbolic link (out of the run folder or within it) or has a second name is refused
+    before either file is cut, made 0600, created or written: its target and the other file keep their bytes and
+    modes."""
+    folder = new_run(tmp_path / "out")
+    folder.folder.mkdir(parents=True, exist_ok=True)
+    target = (tmp_path / "out" if kind == "link in" else tmp_path) / "unrelated.log"
+    target.write_bytes(b"unrelated bytes")
+    target.chmod(0o644)
+    other = folder.folder / ({store.ANSWERS, store.REASONING} - {unsafe}).pop()
+    other.write_bytes(b'{"partial')
+    other.chmod(0o640)
+    if kind == "hard link":
+        (folder.folder / unsafe).hardlink_to(target)
+    else:
+        (folder.folder / unsafe).symlink_to(target)
+    with pytest.raises(InputError, match=message), folder.writer() as write:
+        write(row(), "thought")
+    for path, content, mode in ((target, b"unrelated bytes", 0o644), (other, b'{"partial', 0o640)):
+        assert (path.read_bytes(), path.stat().st_mode & 0o777) == (content, mode), path
+
+
 def test_reasoning_before_answer(tmp_path):
     """Each request's reasoning row is on disk before its answer row, with the same key and attempt."""
     folder = new_run(tmp_path)
