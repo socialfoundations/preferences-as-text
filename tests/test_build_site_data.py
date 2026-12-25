@@ -1,16 +1,13 @@
 """Tests for the leaderboard data of the website (scripts/tools/build_site_data.py)."""
 
-import importlib.util
 import json
 from datetime import date
 from pathlib import Path
 
+import build_site_data as site
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("build_site_data", ROOT / "scripts" / "tools" / "build_site_data.py")
-site = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(site)
 
 DATASETS = [
     {"key": "a", "label": "A", "source": "Amazon", "test_pairs": 600},
