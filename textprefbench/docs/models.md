@@ -73,16 +73,16 @@ A 119B model on one 180 GB GPU took 1 to 2 hours per dataset, at about 1,000 out
 ## API endpoints
 
 `--backend api` needs the extra `api` ([install](../README.md#install)) and sends each request through
-[LiteLLM](https://docs.litellm.ai/docs/providers): `--model` is a LiteLLM model id of OpenAI (`openai/<name>`, also
-for any OpenAI-compatible server), Azure (`azure/<deployment>`), Anthropic (`anthropic/<name>`) or Gemini
-(`gemini/<name>`). With `--base-url`, the key is read from `$TEXTPREFBENCH_API_KEY` (or `--api-key-env NAME`); the URL
-must be https, or http on localhost. Without it, the provider's own endpoint and key variable are used
-(`OPENAI_API_KEY`, `AZURE_API_KEY` with `AZURE_API_BASE` and `AZURE_API_VERSION`, `ANTHROPIC_API_KEY`,
-`GEMINI_API_KEY`), and `--api-key-env` is refused. Requests go to that endpoint only, through an HTTP client of the
-package: a redirect is not followed, a request LiteLLM would send again within a call (it does after some errors of
-the endpoint) is not sent, and neither is a call LiteLLM would send through an HTTP client of its own (it does through
-OpenAI's Responses API, for some models and request settings); each of these stops the run, as does a call that sent
-no request through the package's client. The endpoint is verified with the CA certificates of
+[LiteLLM](https://docs.litellm.ai/docs/providers) to an OpenAI-compatible endpoint: `--model` is `openai/<name>`
+(OpenAI, or any OpenAI-compatible server or gateway with `--base-url`) or `azure/<deployment>`. Other providers are
+refused; most offer an OpenAI-compatible endpoint, which `openai/<name> --base-url URL` reaches. With `--base-url`,
+the key is read from `$TEXTPREFBENCH_API_KEY` (or `--api-key-env NAME`); the URL must be https, or http on localhost.
+Without it, the provider's own endpoint and key variable are used (`OPENAI_API_KEY`, `AZURE_API_KEY` with
+`AZURE_API_BASE` and `AZURE_API_VERSION`), and `--api-key-env` is refused. Requests go to that endpoint only, through
+an HTTP client of the package: a redirect is not followed, a request LiteLLM would send again within a call (it does
+after some errors of the endpoint) is not sent, and neither is a call LiteLLM would send through an HTTP client of its
+own (it does through OpenAI's Responses API, for some models and request settings); each of these stops the run, as
+does a call that sent no request through the package's client. The endpoint is verified with the CA certificates of
 `$SSL_CERT_FILE`, if set. The key never enters `run.json` or the logs, and what LiteLLM and the HTTP libraries log
 during a request is withheld, since an endpoint's error may quote the prompt. Requests to a local server go through
 `http_proxy` too, unless `no_proxy` lists it (`no_proxy=localhost,127.0.0.1`).
@@ -91,18 +91,16 @@ Settings for API models live in `textprefbench/llm/models/api/`. `default.toml` 
 whole reply as the answer (providers return the reasoning apart, or not at all). The client sends each request as
 configured: it drops no parameter and cuts no prompt (`profile` shortens profiler inputs over `max_prompt_tokens`,
 100,000, before they reach it: [long profiler inputs](profiles.md#long-profiler-inputs)). `--workers` (16) requests
-run at once, within `--max-rpm` (500) and `--max-tpm` (2,000,000; prompt tokens are estimated as UTF-8 bytes / 4.4);
-a request that fails in transport is sent again once after 10 s, and two failures of one request or 20 in a row stop
-the run. A rerun resumes. `--timeout` (600 s)
-bounds one request, `--max-requests` all of them, resends included: LiteLLM and the OpenAI client make no retries or
-fallbacks of their own, and settings that would add them (`max_retries`, `num_retries`, `fallbacks`, ...) are refused,
-as are LiteLLM's `mock_*` options, which answer without sending the request, options that send it to another model
-or provider than `--model` (`deployment_id`, `custom_llm_provider`), and `stream`. Models that LiteLLM sends through
-the Responses API whatever the request (such as `o1-pro`, or `openai/responses/<name>`) are refused before the run.
-Only a reply whose finish reason, as the provider wrote it in the response (`finish_reason` of OpenAI,
-`stop_reason` of Anthropic, `finishReason` of Gemini), is a natural end (`stop`, or a provider's equivalent such as
-`end_turn`) is scored or gives tags; `length`, `error`, or a missing or null reason is not, even though LiteLLM reports
-some of these as `stop`.
+run at once, within `--max-rpm` (500) and `--max-tpm` (2,000,000; prompt tokens are estimated as UTF-8 bytes / 4.4); a
+request that fails in transport is sent again once after 10 s, and two failures of one request or 20 in a row stop the
+run. A rerun resumes. `--timeout` (600 s) bounds one request, `--max-requests` all of them, resends included: LiteLLM
+and the OpenAI client make no retries or fallbacks of their own, and settings that would add them (`max_retries`,
+`num_retries`, `fallbacks`, ...) are refused, as are LiteLLM's `mock_*` options, which answer without sending the
+request, options that send it to another model or provider than `--model` (`deployment_id`, `custom_llm_provider`),
+and `stream`. Models that LiteLLM sends through the Responses API whatever the request (such as `o1-pro`, or
+`openai/responses/<name>`) are refused before the run. Only a reply whose finish reason, as the endpoint wrote it in
+the response (`finish_reason`), is a natural end (`stop`, or an equivalent such as `end_turn`) is scored or gives
+tags; `length`, `error`, or a missing or null reason is not, even though LiteLLM reports some of these as `stop`.
 
 Before the first request, `run` and `profile` print the most requests they can send (open pairs or users times the
 attempts left, and at most twice as many calls with the resends after transport failures, or `--max-requests`) and

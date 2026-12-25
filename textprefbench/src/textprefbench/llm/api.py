@@ -1,5 +1,5 @@
-"""The Chat Completions backend: an OpenAI(-compatible), Azure, Anthropic or Gemini endpoint, through LiteLLM and
-llm_api_client ([api] extra).
+"""The Chat Completions backend: an OpenAI(-compatible) or Azure endpoint, through LiteLLM and llm_api_client ([api]
+extra).
 
 Worker threads send one request per call, so a slow reply holds up no other, and each call is bounded by the timeout.
 One call is one request, to the endpoint shown before sending, never redirected: LiteLLM sends each call through a
@@ -33,7 +33,6 @@ After a stop, once the requests in flight are back and returned, `poll` raises R
 from __future__ import annotations
 
 import collections
-import contextlib
 import copy
 import functools
 import heapq
@@ -78,21 +77,19 @@ FAILURES = ("UnsupportedParamsError", "LiteLLMUnknownProvider", "UnsupportedEndp
             "APIConnectionError")
 ERROR = "error"  # the finish_reason of a refused request
 # The providers of --model (its prefix): the API root used without --base-url (azure: $AZURE_API_BASE, None here) and
-# the variable that then holds the key, as LiteLLM reads them. LiteLLM sends their calls through the client given to
-# it (`_provider_client`): an OpenAI client (openai, azure) or LiteLLM's HTTP handler (anthropic, gemini). Another
-# provider would be sent through a client of LiteLLM's own, past the checks of the backend's HTTP client.
-PROVIDERS = {"openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"), "azure": (None, "AZURE_API_KEY"),
-             "anthropic": ("https://api.anthropic.com", "ANTHROPIC_API_KEY"),
-             "gemini": ("https://generativelanguage.googleapis.com/v1beta", "GEMINI_API_KEY")}
+# the variable that then holds the key, as LiteLLM reads them. LiteLLM sends their calls through the OpenAI client
+# given to it (`_provider_client`). Another provider would be sent through a client of LiteLLM's own, past the checks
+# of the backend's HTTP client.
+PROVIDERS = {"openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"), "azure": (None, "AZURE_API_KEY")}
 AZURE_BASE_ENV, AZURE_VERSION_ENV = "AZURE_API_BASE", "AZURE_API_VERSION"
 _PORTS = {"https": 443, "http": 80}
 # Bound to every call: LiteLLM's retries (num_retries) and the OpenAI client's (max_retries) would send a failed
 # request again within the call, past --max-requests.
 ONCE = {"max_retries": 0, "num_retries": 0}
-# Finish reasons of a reply that ended on its own, as providers write them in the response body (`_native_finish`).
-# LiteLLM maps them to "stop", but also a missing or null one, "error" and others, which give no score here.
+# Finish reasons of a reply that ended on its own, as OpenAI-compatible servers write them in the response body
+# (`_native_finish`). LiteLLM maps them to "stop", but also a missing or null one and others, which give no score here.
 NATURAL_FINISH = ("stop", "end_turn", "stop_sequence", "STOP", "STOP_SEQUENCE", "COMPLETE", "eos", "eos_token")
-_UNREAD = object()  # the finish reason of a response body not read, or of a shape `_native_finish` does not know
+_UNREAD = object()  # the finish reason of a response body not read, or without a list of choices
 _BODY = threading.local()  # .finish: the finish reason in the body of the response of this thread's call
 # The call this thread runs (`_recording`): .backend (None: no call), .sent (its request went out), .status (the HTTP
 # status of its last response), .refused (the stop message of a request of the call that was not sent, or None)
@@ -221,16 +218,12 @@ def _keep_finish(details) -> None:
 
 
 def _native_finish(body):
-    """The finish reason of a response body as the provider wrote it, None if missing: `choices[0].finish_reason`
-    (OpenAI), `stop_reason` (an Anthropic message), `candidates[0].finishReason` (Gemini); _UNREAD for another
-    shape."""
-    if not isinstance(body, dict):
+    """The finish reason of a response body as the endpoint wrote it, `choices[0].finish_reason`: None if missing,
+    _UNREAD for a body without a list of choices."""
+    if not isinstance(body, dict) or not isinstance(choices := body.get("choices"), list):
         return _UNREAD
-    for list_name, field in (("choices", "finish_reason"), ("candidates", "finishReason")):
-        if isinstance(found := body.get(list_name), list):
-            first = found[0] if found else None
-            return first.get(field) if isinstance(first, dict) else None
-    return body.get("stop_reason") if body.get("type") == "message" else _UNREAD
+    first = choices[0] if choices else None
+    return first.get("finish_reason") if isinstance(first, dict) else None
 
 
 def _text(value) -> str | None:
@@ -334,9 +327,8 @@ class ChatAPIBackend:
             raise InputError("the api backend needs --model, a LiteLLM model id such as openai/<name>")
         self.provider = model.partition("/")[0] if "/" in model else ""
         if self.provider not in PROVIDERS:
-            raise InputError(f"--model {model}: give a LiteLLM model id of "
-                             f"{', '.join(f'{name}/' for name in PROVIDERS)} (openai/<name> for an OpenAI-compatible "
-                             "--base-url)")
+            raise InputError(f"--model {model}: use an OpenAI-compatible endpoint (most providers offer one) as "
+                             "openai/<model> --base-url URL, or azure/<deployment>")
         if not isinstance(api_key_env, str) or not _ENV_NAME.fullmatch(api_key_env):
             raise InputError(f"--api-key-env must name an environment variable, not {api_key_env!r}")
         check_api_key_env(base_url, api_key_env)
@@ -390,25 +382,21 @@ class ChatAPIBackend:
         """Make the client (one rate limit for all workers) and start the workers; the session fields: the endpoint
         and the client's limits.
 
-        Sets LITELLM_LOCAL_MODEL_COST_MAP and LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS to True unless they are set, so
-        that LiteLLM fetches no cost map or header table from the network; refuses to bind a key while
-        `litellm.set_verbose` is on (it prints every call, key included, to stdout), or a key holding white space or
-        control characters (LiteLLM may log it escaped, past the redaction); takes the client's usage tracker off
-        LiteLLM's callbacks (it keeps every response and logs its text), silences the client's logger (it logs failed
-        calls with the endpoint's error, which may quote the prompt; the backend reports each failure itself) and
-        gives the client its token counts (`_count_tokens`). It also sets `litellm.suppress_debug_info`, for the rest
-        of the process: LiteLLM would print a help banner to stdout for every failed call.
+        Sets LITELLM_LOCAL_MODEL_COST_MAP to True unless it is set, so that LiteLLM fetches no cost map from the
+        network; refuses to bind a key while `litellm.set_verbose` is on (it prints every call, key included, to
+        stdout), or a key holding white space or control characters (LiteLLM may log it escaped, past the redaction);
+        takes the client's usage tracker off LiteLLM's callbacks (it keeps every response and logs its text), silences
+        the client's logger (it logs failed calls with the endpoint's error, which may quote the prompt; the backend
+        reports each failure itself) and gives the client its token counts (`_count_tokens`). It also sets
+        `litellm.suppress_debug_info`, for the rest of the process: LiteLLM would print a help banner to stdout for
+        every failed call.
         """
         if self._client is not None:
             raise RuntimeError("ChatAPIBackend.start() was called twice")
-        for name in ("LITELLM_LOCAL_MODEL_COST_MAP", "LITELLM_LOCAL_ANTHROPIC_BETA_HEADERS"):
-            os.environ.setdefault(name, "True")
+        os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
         module = require("llm_api_client", "api")
         if (litellm := sys.modules.get("litellm")) is not None:
             litellm.suppress_debug_info = True
-            # LiteLLM's own copy of its token encoding: LiteLLM 1.80 fetches it from the network on a first call
-            with contextlib.suppress(ImportError):
-                importlib.import_module("litellm.litellm_core_utils.default_encoding")
         bound = self._call_kwargs()
         if bound["api_key"] != "EMPTY":
             if not bound["api_key"].isprintable() or any(character.isspace() for character in bound["api_key"]):
@@ -547,9 +535,10 @@ class ChatAPIBackend:
         return {**bound, **ONCE}
 
     def _provider_client(self, bound: dict):
-        """The client LiteLLM sends every call through, around the backend's HTTP client: that sends the first
+        """The OpenAI client LiteLLM sends every call through, around the backend's HTTP client: that sends the first
         request of a call only, to the endpoint only (`_send_hook`), and follows no redirect (`_response_hook`)."""
         import httpx
+        import openai
 
         cafile = self.ca_bundle or os.environ.get("SSL_CERT_FILE")
         try:
@@ -558,17 +547,10 @@ class ChatAPIBackend:
             raise InputError(f"the CA bundle {cafile} cannot be read ({error.strerror or error})") from None
         http = self._http = httpx.Client(timeout=self.timeout_s, follow_redirects=False, verify=verify, event_hooks={
             "request": [self._send_hook], "response": [self._response_hook]})
-        if self.provider in ("openai", "azure"):
-            import openai
-
-            if self.provider == "azure":
-                return openai.AzureOpenAI(azure_endpoint=bound["api_base"], api_version=bound["api_version"],
-                                          api_key=bound["api_key"], http_client=http, max_retries=0)
-            return openai.OpenAI(base_url=bound["api_base"], api_key=bound["api_key"], http_client=http,
-                                 max_retries=0)
-        from litellm.llms.custom_httpx.http_handler import HTTPHandler
-
-        return HTTPHandler(client=http)
+        if self.provider == "azure":
+            return openai.AzureOpenAI(azure_endpoint=bound["api_base"], api_version=bound["api_version"],
+                                      api_key=bound["api_key"], http_client=http, max_retries=0)
+        return openai.OpenAI(base_url=bound["api_base"], api_key=bound["api_key"], http_client=http, max_retries=0)
 
     def _send_hook(self, request) -> None:
         """Before each request of the backend's HTTP client: send it only if it is the first of a call of this

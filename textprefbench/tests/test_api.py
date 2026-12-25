@@ -164,8 +164,6 @@ def test_unset_key_is_a_placeholder(monkeypatch):
 
 @pytest.mark.parametrize("model, endpoint, key_env", [
     ("openai/gpt-x", "https://api.openai.com", "OPENAI_API_KEY"),
-    ("anthropic/test-model", "https://api.anthropic.com", "ANTHROPIC_API_KEY"),
-    ("gemini/gemini-x", "https://generativelanguage.googleapis.com", "GEMINI_API_KEY"),
     ("azure/my-deployment", "https://resource.example.org", "AZURE_API_KEY")])
 def test_provider_endpoints(monkeypatch, model, endpoint, key_env):
     """Without --base-url: the provider's endpoint, bound with its key variable and the provider client; the session
@@ -209,10 +207,11 @@ def test_provider_settings_that_are_missing_are_refused(monkeypatch):
         ChatAPIBackend("azure/x", options()).start()
 
 
-@pytest.mark.parametrize("model", ["my-model", "gpt-4o", "hosted_vllm/m", "bedrock/m", "openrouter/m"])
+@pytest.mark.parametrize("model", ["my-model", "gpt-4o", "hosted_vllm/m", "bedrock/m", "openrouter/m", "cohere/m"])
 def test_other_providers_are_refused(model):
     """LiteLLM would send their calls through a client of its own."""
-    with pytest.raises(InputError, match="give a LiteLLM model id of openai/, azure/, anthropic/, gemini/"):
+    with pytest.raises(InputError, match=re.escape(f"--model {model}: use an OpenAI-compatible endpoint (most "
+                                                   "providers offer one) as openai/<model> --base-url URL")):
         ChatAPIBackend(model, options(), base_url=URL)
 
 
@@ -987,20 +986,6 @@ def test_no_cost_map_from_the_network(monkeypatch):
     backend.close()
 
 
-def test_litellm_reads_its_own_token_encoding(monkeypatch, real_litellm):
-    """LiteLLM's copy of its token encoding, which LiteLLM 1.80 would otherwise fetch on a first Anthropic call."""
-    import litellm
-
-    monkeypatch.delenv("TIKTOKEN_CACHE_DIR", raising=False)
-    monkeypatch.delitem(sys.modules, "litellm.litellm_core_utils.default_encoding", raising=False)
-    install_api(monkeypatch, ok())
-    monkeypatch.setitem(sys.modules, "litellm", litellm)
-    backend = ChatAPIBackend(MODEL, options(), base_url=URL)
-    backend.start()
-    backend.close()
-    assert api.os.environ["TIKTOKEN_CACHE_DIR"].startswith(os.path.dirname(litellm.__file__))
-
-
 def test_verbose_litellm_is_refused(monkeypatch):
     """Also with the placeholder key and on the provider's endpoint."""
     monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(set_verbose=True))
@@ -1020,7 +1005,7 @@ def test_keys_are_redacted_on_the_provider_path(monkeypatch, caplog):
     provider, other = "sk-provider-secret-123", "sk-other-secret-456"
     install_api(monkeypatch, ok())
     monkeypatch.setenv("OPENAI_API_KEY", provider)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", other)
+    monkeypatch.setenv("AZURE_API_KEY", other)
     monkeypatch.setenv("SHORT_TOKEN", "1")  # too short to redact: logs keep such values
     backend = ChatAPIBackend(MODEL, options())
     backend.start()
@@ -1113,39 +1098,28 @@ def test_real_client_resend_counts_against_max_requests(monkeypatch, loopback_on
     assert posts == ["a", "b"] and [reply.key[0] for reply in found] == ["b"]
 
 
-# Response bodies of a natural end, as each provider sends them.
-NATIVE = {"openai": completion("[[6]]"), "azure": completion("[[6]]"),
-          "anthropic": {"id": "m", "type": "message", "role": "assistant", "model": "test-model", "stop_sequence": None,
-                        "content": [{"type": "text", "text": "[[6]]"}], "stop_reason": "end_turn",
-                        "usage": {"input_tokens": 3, "output_tokens": 2}},
-          "gemini": {"candidates": [{"content": {"role": "model", "parts": [{"text": "[[6]]"}]}, "index": 0,
-                                     "finishReason": "STOP"}],
-                     "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 2, "totalTokenCount": 5}}}
-
-
 @pytest.fixture
 def sends(monkeypatch, real_litellm):
     """httpx's (and httpx2's) send of one request, patched: `sends.respond(request)` gives the response (default: a
-    natural end of the provider of the request's host); `sends.made` keeps (whether the HTTP client of
+    natural end); `sends.made` keeps (whether the HTTP client of
     `sends.backend` sent it, host, path) of each request. Nothing leaves the process."""
     import httpx
 
     record = SimpleNamespace(made=[], respond=None, backend=None)
-    hosts = {"api.anthropic.com": "anthropic", "generativelanguage.googleapis.com": "gemini"}
 
     def send(client, request, *args, **kwargs):
         owned = record.backend is not None and record.backend._send_hook in client.event_hooks["request"]
         record.made.append((owned, request.url.host, request.url.path))
         if record.respond is not None:
             return record.respond(request)
-        return _response(request, 200, NATIVE[hosts.get(request.url.host, "openai")])
+        return _response(request, 200, completion("[[6]]"))
 
     monkeypatch.setattr(httpx.Client, "_send_single_request", send)
     with contextlib.suppress(ImportError):  # the HTTP library of newer OpenAI clients
         import httpx2
 
         monkeypatch.setattr(httpx2.Client, "_send_single_request", send)
-    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "AZURE_API_KEY"):
+    for name in ("OPENAI_API_KEY", "AZURE_API_KEY"):
         monkeypatch.setenv(name, KEY)
     monkeypatch.setenv("AZURE_API_BASE", "https://resource.example.org")
     monkeypatch.setenv("AZURE_API_VERSION", "2025-01-01-preview")
@@ -1166,8 +1140,7 @@ def _start(sends, model, **kw):
     return backend
 
 
-@pytest.mark.parametrize("model", ["openai/gpt-4o", "azure/gpt-5", "anthropic/test-model",
-                                   "gemini/gemini-2.0-flash"])
+@pytest.mark.parametrize("model", ["openai/gpt-4o", "azure/gpt-5"])
 def test_every_provider_sends_through_the_backend_client(sends, model):
     """LiteLLM sends each provider's calls through the client the backend gives it, to the endpoint shown."""
     backend = _start(sends, model, max_requests=1)
@@ -1231,7 +1204,7 @@ def test_a_call_that_sent_nothing_through_the_backend_client_stops(monkeypatch, 
 
 
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
-@pytest.mark.parametrize("model", ["openai/gpt-4o", "anthropic/test-model"])
+@pytest.mark.parametrize("model", ["openai/gpt-4o", "azure/gpt-5"])
 def test_a_redirect_is_not_followed(sends, model, status):
     """A redirect, to another host or the same, is not followed: the prompt is sent once, to the endpoint shown."""
     sends.respond = lambda request: _response(request, status, headers={
@@ -1281,56 +1254,26 @@ def test_real_client_scores_only_a_natural_finish(monkeypatch, loopback_only, re
 
 
 def test_finish_reasons_of_response_bodies():
-    """The provider's own reason, from the body of OpenAI, Anthropic and Gemini responses, decides LiteLLM's "stop";
-    without a body of a known shape the reason is unknown (None), and no reply is scored."""
+    """The endpoint's own reason, from the body of the response, decides LiteLLM's "stop"; without a body of a known
+    shape the reason is unknown (None), and no reply is scored."""
     def finish(body, mapped="stop"):
         choice = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="[[6]]"),
                                                           finish_reason=mapped)])
         return api.to_reply(request("a"), choice, raw_finish=api._native_finish(body)).finish_reason
 
-    gemini = NATIVE["gemini"]["candidates"][0]
-    assert [finish({**NATIVE["anthropic"], "stop_reason": reason}) for reason in ("end_turn", "error", None)] == \
-        ["stop", "error", None]
-    assert [finish({"candidates": [{**gemini, "finishReason": reason}]}) for reason in ("STOP", "MALFORMED", None)] \
-        == ["stop", "MALFORMED", None]
-    assert finish({"candidates": [{key: value for key, value in gemini.items() if key != "finishReason"}]}) is None
-    assert [finish(body) for body in ({"choices": []}, {"choices": [{}]}, {"other": 1}, "text", None)] == [None] * 5
-    assert finish({"candidates": [{**gemini, "finishReason": "MAX_TOKENS"}]}, mapped="length") == "length"
+    assert [finish(completion(finish=reason)) for reason in ("stop", "end_turn", "error", None, "absent")] == \
+        ["stop", "stop", "error", None, None]
+    assert [finish(body) for body in ({"choices": []}, {"choices": [{}]}, {"other": 1}, {"choices": {}}, "text",
+                                      None)] == [None] * 6
+    assert finish(completion(finish="length"), mapped="length") == "length"
 
 
-def _native(model, reason):
-    """The body of a reply "[[6]]" and tags, with the finish reason `reason` ("omitted": none) of `model`'s provider."""
-    provider = model.partition("/")[0]
-    body = json.loads(json.dumps(NATIVE[provider]))
-    text = "[[6]]\n[noir, x]"
-    if provider == "anthropic":
-        owner, field = body, "stop_reason"
-        body["content"][0]["text"] = text
-    elif provider == "gemini":
-        owner, field = body["candidates"][0], "finishReason"
-        owner["content"]["parts"][0]["text"] = text
-    else:
-        owner, field = body["choices"][0], "finish_reason"
-        owner["message"]["content"] = text
-    owner.pop(field)
-    if reason != "omitted":
-        owner[field] = reason
-    return body
-
-
-@pytest.mark.parametrize("model, reason, natural", [
-    ("openai/gpt-4o", "stop", True), ("openai/gpt-4o", None, False), ("openai/gpt-4o", "omitted", False),
-    ("openai/gpt-4o", "error", False), ("openai/gpt-4o", "length", False),
-    ("anthropic/test-model", "end_turn", True), ("anthropic/test-model", None, False),
-    ("anthropic/test-model", "error", False),
-    ("anthropic/test-model", "max_tokens", False),
-    ("gemini/gemini-2.0-flash", "STOP", True), ("gemini/gemini-2.0-flash", None, False),
-    ("gemini/gemini-2.0-flash", "omitted", False), ("gemini/gemini-2.0-flash", "MALFORMED_RESPONSE", False),
-    ("gemini/gemini-2.0-flash", "MAX_TOKENS", False)])
-def test_only_a_natural_end_of_a_native_reply_is_scored(sends, model, reason, natural):
-    """Through LiteLLM's deserializers of each provider's own format: a reply gets a score and tags only if the body
-    says it ended on its own."""
-    sends.respond = lambda request: _response(request, 200, _native(model, reason))
+@pytest.mark.parametrize("model", ["openai/gpt-4o", "azure/gpt-5"])
+@pytest.mark.parametrize("reason, natural", [("stop", True), (None, False), ("absent", False), ("error", False),
+                                             ("length", False)])
+def test_only_a_natural_end_of_a_reply_is_scored(sends, model, reason, natural):
+    """Through LiteLLM's deserializer: a reply gets a score and tags only if the body says it ended on its own."""
+    sends.respond = lambda request: _response(request, 200, completion("[[6]]\n[noir, x]", reason))
     backend = _start(sends, model)
     backend.submit([request("a")])
     reply, = drain(backend)

@@ -81,8 +81,9 @@ export TEXTPREFBENCH_API_KEY=...
 textprefbench run --backend api --model openai/my-model --base-url https://host/v1 --out runs/my-model --max-users 5
 ```
 
-Model ids are [LiteLLM](https://docs.litellm.ai/docs/providers) ids. Before it sends anything, `run` says how many
-requests it may send and asks you to confirm (`--yes` without a terminal). See
+The endpoint must be OpenAI-compatible: `openai/<model>`, with `--base-url` for any server or gateway other than
+OpenAI's, or `azure/<deployment>`. Before it sends anything, `run` says how many requests it may send and asks you to
+confirm (`--yes` without a terminal). See
 [API endpoints](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/docs/models.md#api-endpoints) for keys, rate limits and retries.
 
 ## Own profiles
