@@ -11,15 +11,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import _hf_baselines
 import pytest
 
 from textprefbench import data, datasets
-from textprefbench.errors import InputError
 from textprefbench.text import prompts
 
 pytestmark = pytest.mark.benchmark
 USERS = 100
-HF_SCRIPTS = ("baselines/text_llm.py", "baselines/common.py", "evaluate.py")
 # For each (dataset, split) of the pairs file: the digest of text_llm.user_message over the pairs, in order, from
 # its own tables (common.read, load_items); and the PROMPTS table.
 HF_SCRIPT = """
@@ -43,24 +42,8 @@ print(json.dumps(out))
 """
 
 
-def required() -> bool:
-    """Whether TEXTPREFBENCH_REQUIRE names the benchmark resource (as tests/conftest.py reads it; not imported from
-    there: pytest may load several conftest modules under that name)."""
-    names = {name.strip() for name in os.environ.get("TEXTPREFBENCH_REQUIRE", "").split(",")}
-    return bool(names & {"1", "benchmark"})
-
-
-@pytest.fixture(scope="module")
-def bench(benchmark_root: Path) -> data.Benchmark:
-    return data.Benchmark(benchmark_root)
-
-
 def test_user_message_every_pair_of_100_users(bench: data.Benchmark, tmp_path: Path):
-    try:
-        for rel in HF_SCRIPTS:
-            bench.file(rel)
-    except InputError as error:
-        (pytest.fail if required() else pytest.skip)(f"the benchmark scripts are not available: {error}")
+    _hf_baselines.hf_scripts(bench)
     pairs, ours = {}, {}
     for dataset in datasets.DATASETS:
         items = bench.item_descriptions(dataset)

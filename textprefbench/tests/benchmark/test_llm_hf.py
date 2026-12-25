@@ -6,16 +6,16 @@ import subprocess
 import sys
 from pathlib import Path
 
+import _hf_baselines
 import llm_fakes
 import pytest
 
-from textprefbench import data, datasets
+from textprefbench import datasets
 from textprefbench.errors import InputError
 from textprefbench.llm import results, runner, settings, store
 
 pytestmark = pytest.mark.benchmark
 USERS = 100  # the first 100 sampled test users (the leaderboard's GPT-6 rows)
-HF_SCRIPTS = ("baselines/text_llm.py", "baselines/common.py", "evaluate.py")
 # Runs baselines/text_llm.py of the download (loaded by file path, in a subprocess so that nothing is written into
 # the download) with a recorder in place of its request, and prints the digest of the (system, user) messages it
 # would send, in order. Network-free: `chat` is replaced before any call.
@@ -42,11 +42,6 @@ with tempfile.TemporaryDirectory() as folder:
         out[dataset] = digest.hexdigest()
 print(json.dumps(out))
 """
-
-
-@pytest.fixture(scope="module")
-def bench(benchmark_root):
-    return data.Benchmark(benchmark_root)
 
 
 def test_published_rows_are_reproduced(bench, tmp_path):
@@ -88,11 +83,7 @@ def test_shards_cover_every_pair_once_without_labels(bench):
 def test_prompts_equal_the_published_script(bench):
     """baselines/text_llm.py would send exactly the chats of the score task (a repeated prompt once, as its cache
     does), for the users of the leaderboard's GPT-6 rows of every dataset."""
-    try:
-        for rel in HF_SCRIPTS:
-            bench.file(rel)
-    except InputError as error:
-        pytest.skip(f"the benchmark scripts are not available: {error}")
+    _hf_baselines.hf_scripts(bench, fail_when_required=False)
     cases = [(dataset, USERS) for dataset in datasets.DATASETS]
     found = subprocess.run([sys.executable, "-c", HF_SCRIPT, str(bench.root), json.dumps(cases)], check=True,
                            capture_output=True, text=True, timeout=1200)

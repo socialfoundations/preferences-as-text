@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 
 SCRIPTS = ("common", "als", "categorical_mlp", "item_als", "simple_baselines")  # imported by SCRIPT
+# baselines/text_llm.py of the download and the files it imports (fetched if not on disk; checked)
+HF_SCRIPTS = ("baselines/text_llm.py", "baselines/common.py", "evaluate.py")
 
 SCRIPT = r'''
 import argparse, json, sys
@@ -84,6 +86,21 @@ def hf_code(benchmark_root: Path, scripts: tuple[str, ...] = SCRIPTS) -> Path:
             pytest.fail(message, pytrace=False)
         pytest.skip(message)
     return benchmark_root
+
+
+def hf_scripts(bench, *, fail_when_required: bool = True) -> None:
+    """Fetch and check HF_SCRIPTS of the download `bench`, or a skip when they are not available; a failure instead
+    when TEXTPREFBENCH_REQUIRE names the benchmark, unless not `fail_when_required`."""
+    from textprefbench.errors import InputError
+
+    try:
+        for rel in HF_SCRIPTS:
+            bench.file(rel)
+    except InputError as error:
+        message = f"the benchmark scripts are not available: {error}"
+        if fail_when_required and _benchmark_required():
+            pytest.fail(message, pytrace=False)
+        pytest.skip(message)
 
 
 def _benchmark_required() -> bool:

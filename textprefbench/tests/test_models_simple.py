@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from textprefbench import data, metrics
+from textprefbench import baselines, data, metrics
 from textprefbench.errors import InputError
 from textprefbench.models import matrix, simple
 
@@ -84,11 +84,13 @@ def test_inputs_are_checked():
 
 @pytest.mark.benchmark
 def test_rows_equal_simple_baselines_script(benchmark_root, fake_benchmark, tmp_path):
-    """random, popularity and tag_overlap on a synthetic download = the summaries of the benchmark's own script."""
+    """random, popularity and tag_overlap on a synthetic download, from the models and metrics.summarise and from
+    baselines.score = the summaries of the benchmark's own script."""
     code = _hf_baselines.hf_code(benchmark_root)
     bench = data.Benchmark(fake_benchmark)
+    jobs = [{"kind": "simple", "dataset": dataset} for dataset in bench.datasets]
+    saved = _hf_baselines.run(code, fake_benchmark, jobs, tmp_path)[-1]  # the results file holds every job
     for dataset in bench.datasets:
-        (expected,) = _hf_baselines.run(code, fake_benchmark, [{"kind": "simple", "dataset": dataset}], tmp_path)
         counts = bench.items(dataset).set_index("item_id").rating_count
         for split in ("test", "train"):
             candidates = bench.candidates(dataset, split)
@@ -98,4 +100,6 @@ def test_rows_equal_simple_baselines_script(benchmark_root, fake_benchmark, tmp_
                     "tag_overlap": metrics.summarise(candidates, simple.tag_overlap_scores(
                         candidates, user_tags, bench.item_tags(dataset, split)))}
             for method, result in ours.items():
-                assert result == expected[method]["results"][dataset][split], (method, dataset, split)
+                expected = saved[method]["results"][dataset][split]
+                scored = baselines.score(bench, method, dataset, split).result
+                assert result == expected == scored, (method, dataset, split)

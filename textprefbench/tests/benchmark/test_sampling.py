@@ -5,17 +5,15 @@ import os
 import subprocess
 import sys
 
+import _hf_baselines
 import numpy as np
 import pandas as pd
 import pytest
 
-from textprefbench import data, datasets
-from textprefbench.errors import InputError
+from textprefbench import datasets
 
 pytestmark = pytest.mark.benchmark
 SIZES = (1, 5, 100, None)
-# baselines/text_llm.py of the download and the files it imports (fetched if not on disk; checked)
-HF_SCRIPTS = ("baselines/text_llm.py", "baselines/common.py", "evaluate.py")
 # Runs baselines/text_llm.py, loaded by file path, with canned scores (--stub, no network) for each case, and
 # prints the digest of its (user_id, item_id) rows. In a subprocess (no bytecode written into the download): its
 # `common` puts the download on sys.path.
@@ -40,11 +38,6 @@ print(json.dumps(out))
 """
 
 
-@pytest.fixture(scope="module")
-def bench(benchmark_root):
-    return data.Benchmark(benchmark_root)
-
-
 def hf_candidates(root, dataset, split, max_users):
     """baselines/text_llm.py: the candidates of the sampled users, in file order."""
     candidates = pd.read_parquet(root / datasets.table_path(dataset, "candidates", split))
@@ -63,19 +56,9 @@ def pairs_digest(frame: pd.DataFrame) -> str:
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
 
-def required() -> bool:
-    """Whether TEXTPREFBENCH_REQUIRE names the benchmark resource (as tests/conftest.py reads it)."""
-    names = {name.strip() for name in os.environ.get("TEXTPREFBENCH_REQUIRE", "").split(",")}
-    return bool(names & {"1", "benchmark"})
-
-
 def test_matches_hf_script(bench, tmp_path):
     """baselines/text_llm.py itself (--stub) picks the pairs of `candidates(max_users=n)`, in the same order."""
-    try:
-        for rel in HF_SCRIPTS:
-            bench.file(rel)
-    except InputError as error:
-        (pytest.fail if required() else pytest.skip)(f"the benchmark scripts are not available: {error}")
+    _hf_baselines.hf_scripts(bench)
     cases = [(dataset, split, n) for dataset in datasets.DATASETS for split in datasets.SPLITS
              for n in SIZES if n is not None]
     env = {**os.environ, "TMPDIR": str(tmp_path)}
