@@ -247,6 +247,8 @@ def sidecar_path_for(eval_stats_path: Path) -> Path:
     return eval_stats_path.with_name(eval_stats_path.stem + "_user_wise_extras.json")
 
 
+# scripts/analysis/compute_cf_llm_intersection_points.py wraps _load_sidecar and _atomic_write_json by name (a read
+# cache that a write clears): keep their names and signatures.
 def _load_sidecar(path: Path) -> dict:
     try:
         with open(path) as fh:
@@ -258,7 +260,7 @@ def _load_sidecar(path: Path) -> dict:
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
     def write(temporary: Path) -> None:
-        with open(temporary, "w") as fh:  # json.dump: compute_cf_llm_intersection_points.py replaces `json`
+        with open(temporary, "w") as fh:
             json.dump(payload, fh)
 
     try:
