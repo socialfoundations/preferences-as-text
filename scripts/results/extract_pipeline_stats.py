@@ -148,9 +148,9 @@ def _cf_train_total(root: Path, runs: dict[str, str], train: dict, split: dict) 
     """(the training interactions of the selected CF run, whether they are an estimate), or None (unknown): its pool
     (``train.interactions_total`` of the step-0 log for a run without a train cap, else its
     ``data_details.n_train_interactions_actual``) plus the split's profile-interaction rows it was given
-    (``n_profile_interactions_actual``: rated or not, including items the model has no factors for, which the fold-in
-    skips). A run that did not record the latter takes ``interactions_profile`` of the step-0 log, an estimate: it
-    counts the users without a profile that step 1.1 filtered out."""
+    (``n_profile_interactions_actual``: rated or not, including items the model has no factors for; the fold-in uses
+    only the rated rows of items with factors). A run that did not record the latter takes ``interactions_profile``
+    of the step-0 log, an estimate: it counts the users without a profile that step 1.1 filtered out."""
     key = next((k for k in runs if k.startswith("Collaborative Filtering")), None)
     stats = None if key is None else run_eval_stats(root / runs[key])
     if stats is None:  # no CF run selected, or none in its folder
