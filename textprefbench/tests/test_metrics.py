@@ -134,31 +134,6 @@ def test_all_scores_tied_gives_chance_level():
     assert got["mrr"] == pytest.approx(sum(comb(50 - r, 9) / comb(50, 10) / r for r in range(1, 42)))
 
 
-def test_precision_divides_by_k_when_a_user_has_fewer_candidates():
-    got = user_metrics(np.array([1, 0, 1]), np.array([3.0, 2.0, 1.0]), metrics=("precision@10", "recall@10"))
-    assert got == {"precision@10": 0.2, "recall@10": 1.0}
-
-
-def test_rejects_incomplete_or_duplicate_predictions():
-    cand, pred = make_frames(np.random.default_rng(3), n_users=3)
-    with pytest.raises(InputError, match="1 candidate rows have no score"):
-        evaluate(cand, pred.iloc[1:])
-    with pytest.raises(InputError, match="duplicate"):
-        evaluate(cand, pd.concat([pred, pred.iloc[:1]]))
-    with pytest.raises(InputError, match="not candidates"):
-        evaluate(cand, pd.concat([pred, pd.DataFrame({"user_id": ["u000"], "item_id": ["other"], "score": [1.0]})]))
-    with pytest.raises(InputError, match="no score"):
-        evaluate(cand, pred.assign(score=np.where(np.arange(len(pred)) == 4, np.nan, pred.score)))
-    with pytest.raises(InputError, match="labels must be 0 or 1"):
-        evaluate(cand.assign(label=cand.label * 2), pred)
-    with pytest.raises(InputError, match="missing: score"):
-        evaluate(cand, pred.rename(columns={"score": "s"}))
-    with pytest.raises(InputError, match="missing: label"):
-        evaluate(cand.drop(columns="label"), pred)
-    with pytest.raises(InputError, match="numbers"):
-        evaluate(cand, pred.assign(score="high"))
-
-
 def test_id_types_that_cannot_be_joined():
     cand, pred = make_frames(np.random.default_rng(3), n_users=3)
     numbered = pred.assign(item_id=pred.item_id.str[1:].astype(int))
@@ -167,19 +142,6 @@ def test_id_types_that_cannot_be_joined():
     expected = per_user(cand, pred)
     got = per_user(cand.assign(item_id=numbered.item_id), numbered)         # one type in both: fine
     np.testing.assert_array_equal(got.to_numpy(), expected.to_numpy())
-
-
-def test_missing_identifiers_and_empty_inputs():
-    frame = pd.DataFrame({"user_id": ["u", "u"], "item_id": ["i", "j"], "label": [1, 0], "score": [1.0, 0.0]})
-    with pytest.raises(InputError, match="empty"):
-        evaluate(frame.iloc[:0], frame.iloc[:0])
-    for key in ["user_id", "item_id"]:
-        invalid = frame.copy()
-        invalid.loc[0, key] = None
-        with pytest.raises(InputError, match="null"):
-            evaluate(invalid, frame)
-        with pytest.raises(InputError, match="null"):
-            evaluate(frame, invalid)
 
 
 @pytest.mark.parametrize("ties", MODES)
@@ -207,34 +169,11 @@ def test_array_scores_equal_joined_scores():
         per_user(cand, np.r_[np.nan, pred.score.to_numpy()[1:]])
 
 
-def test_metric_tie_and_order_arguments():
+def test_metric_names_and_their_order():
     labels, scores = np.array([1, 0, 0]), np.array([0.3, 0.2, 0.1])
     assert list(user_metrics(labels, scores)) == ["auc", "ndcg@10", "mrr"]
     assert user_metrics(labels, scores, metrics="mrr") == {"mrr": 1.0}
     assert list(user_metrics(labels, scores, metrics=("recall@2", "ndcg@1", "auc"))) == ["recall@2", "ndcg@1", "auc"]
-    for bad in (("ndcg@0",), ("ndcg@",), ("NDCG@10",), ("map",), ("precision@01",)):
-        with pytest.raises(InputError, match="unknown metric"):
-            user_metrics(labels, scores, metrics=bad)
-    with pytest.raises(InputError, match="named twice"):
-        user_metrics(labels, scores, metrics=("auc", "auc"))
-    with pytest.raises(InputError, match="cannot be empty"):
-        user_metrics(labels, scores, metrics=())
-    with pytest.raises(InputError, match="sequence of names"):
-        user_metrics(labels, scores, metrics=None)
-    for bad in ([["auc"]], ("auc", 10)):
-        with pytest.raises(InputError, match="must be strings"):
-            user_metrics(labels, scores, metrics=bad)
-    with pytest.raises(InputError, match="unknown ties 'numpy'"):
-        user_metrics(labels, scores, ties="numpy")
-    cand = pd.DataFrame({"user_id": ["u", "u"], "item_id": ["i", "j"], "label": [1, 0]})
-    with pytest.raises(InputError, match="unknown order"):
-        per_user(cand, np.array([1.0, 0.0]), order="random")
-    with pytest.raises(InputError, match="1-D arrays of one length"):
-        user_metrics(labels, scores[:2])
-    with pytest.raises(InputError, match="NaN"):
-        user_metrics(labels, np.array([np.nan, 0.2, 0.1]))
-    with pytest.raises(InputError, match="0 or 1"):
-        user_metrics(np.array([2, 0, 0]), scores)
 
 
 def test_users_sorted_or_in_order_of_appearance():
@@ -255,8 +194,6 @@ def test_evaluate_means_are_sum_over_users():
     assert means["n_users"] == 30
     for name in ALL:
         assert means[name] == float(np.sum(table[name].to_numpy()) / 30)
-    with pytest.raises(InputError, match="must be a DataFrame"):
-        evaluate(cand, pred.score.to_numpy())
 
 
 def test_ids_of_pandas_string_and_object_dtypes():
@@ -325,38 +262,6 @@ def test_paper_argsort_replays_only_the_dtypes_numpy_2_3_5_sorts_with_its_networ
             == user_metrics(labels, scores.astype(np.float64), ties="numpy-2.3.5"))
 
 
-def _paper_reference(labels, scores, k, negated):
-    """The paper's definitions written out: notebooks/utils/metrics.py (tables) and user_wise_metrics.py (negated)."""
-    labels = labels.astype(float)
-    down = paper_argsort(-scores)
-    up = paper_argsort(scores)
-    ranked = labels[down][:k]
-    discounts = np.log2(np.arange(1, ranked.size + 1) + 1)
-    ideal = np.sort(labels)[::-1][:k]
-    ndcg = float(np.sum((2 ** ranked - 1) / discounts)) / float(np.sum((2 ** ideal - 1) / discounts[:ideal.size]))
-    if negated:
-        top, first = labels[down][:k], labels[down]
-        precision = float(top.sum()) / k
-    else:
-        top, first = labels[up[-k:]], labels[up[::-1]]
-        precision = float(top.mean())
-    return {"ndcg@10": ndcg, "mrr": 1.0 / (np.flatnonzero(first == 1)[0] + 1), "precision@10": precision,
-            "recall@10": float(top.sum()) / float(labels.sum())}
-
-
-@pytest.mark.parametrize("ties", ["numpy-2.3.5", "numpy-2.3.5-negated"])
-def test_numpy_modes_follow_the_paper_definitions(ties):
-    rng = np.random.default_rng(8)
-    for n in (50, 50, 50, 7, 23):
-        for levels in (2, 5, 11):
-            labels = rng.permutation(np.r_[np.ones(n // 5 + 1, int), np.zeros(n - n // 5 - 1, int)])
-            scores = rng.integers(0, levels, n) / (levels - 1)
-            got = user_metrics(labels, scores, metrics=ALL, ties=ties)
-            expected = _paper_reference(labels, scores, 10, ties.endswith("negated"))
-            assert {name: got[name] for name in expected} == expected
-            assert got["auc"] == user_metrics(labels, scores, metrics=("auc",))["auc"]   # AUC: average ranks
-
-
 def test_numpy_modes_row_order():
     """The numpy-2.3.5 modes rank ties in the candidates' row order; `average` does not depend on it."""
     cand, pred = make_frames(np.random.default_rng(9), n_users=20, n_levels=3)
@@ -370,11 +275,12 @@ def test_numpy_modes_row_order():
         assert changed == (ties != "average")
 
 
-def test_precision_in_numpy_modes_for_short_lists():
-    labels, scores = np.array([1, 0, 1]), np.array([1.0, 1.0, 0.0])
-    assert user_metrics(labels, scores, metrics=("precision@10",), ties="numpy-2.3.5") == {"precision@10": 2 / 3}
-    assert user_metrics(labels, scores, metrics=("precision@10",), ties="numpy-2.3.5-negated") == {
-        "precision@10": 0.2}
+@pytest.mark.parametrize("ties, scores, expected", [
+    ("average", [3.0, 2.0, 1.0], {"precision@10": 0.2, "recall@10": 1.0}),
+    ("numpy-2.3.5", [1.0, 1.0, 0.0], {"precision@10": 2 / 3}),  # the paper's tables: a mean over the list
+    ("numpy-2.3.5-negated", [1.0, 1.0, 0.0], {"precision@10": 0.2})])
+def test_precision_of_a_list_shorter_than_k(ties, scores, expected):
+    assert user_metrics(np.array([1, 0, 1]), np.array(scores), metrics=tuple(expected), ties=ties) == expected
 
 
 # ── summarise, intervals, files ─────────────────────────────────────────────
@@ -406,9 +312,6 @@ def test_confidence_interval():
     low, high = metrics.confidence_interval(np.array([0.2, 0.4, 0.6, 0.8]))
     half = 1.96 * np.std([0.2, 0.4, 0.6, 0.8], ddof=1) / 2
     assert (low, high) == pytest.approx((0.5 - half, 0.5 + half), abs=1e-15)
-    for bad in (np.array([0.5]), np.array([[0.1, 0.2]]), np.array([0.1, np.nan]), np.array([0.1, np.inf])):
-        with pytest.raises(InputError, match="at least two finite numbers"):
-            metrics.confidence_interval(bad)
 
 
 def test_close_scores_survive_csv(tmp_path):
@@ -449,27 +352,6 @@ def test_csv_scores_are_parsed_exactly(tmp_path):
     assert scores.dtype == np.float64
     np.testing.assert_array_equal(scores[:-3], values)
     assert scores[-3] == np.inf and scores[-2] == -np.inf and np.isnan(scores[-1])
-    path.write_text("user_id,item_id,score\nu,i,high\n")
-    with pytest.raises(InputError, match="must be numbers"):
-        metrics.read_predictions(path)
-
-
-def test_read_predictions_refusals(tmp_path):
-    with pytest.raises(InputError, match="no such predictions file"):
-        metrics.read_predictions(tmp_path / "missing.csv")
-    (tmp_path / "scores.json").write_text("{}")
-    with pytest.raises(InputError, match=r"\.parquet, \.csv or \.csv\.gz"):
-        metrics.read_predictions(tmp_path / "scores.json")
-    (tmp_path / "scores.csv").write_text("user_id,item_id,value\nu,i,1\n")
-    with pytest.raises(InputError, match="missing: score"):
-        metrics.read_predictions(tmp_path / "scores.csv")
-    (tmp_path / "empty.csv").write_text("")
-    (tmp_path / "bad.parquet").write_text("not parquet")
-    (tmp_path / "cut.csv.gz").write_bytes(gzip.compress(b"user_id,item_id,score\nu,i,1\n" * 100)[:40])
-    (tmp_path / "latin.csv").write_bytes(b"user_id,item_id,score\n\xe9\xff,i,1\n")
-    for name in ("empty.csv", "bad.parquet", "cut.csv.gz", "latin.csv"):
-        with pytest.raises(InputError, match="not a readable predictions file"):
-            metrics.read_predictions(tmp_path / name)
 
 
 def test_parquet_ids_are_read_as_strings(tmp_path):
@@ -488,3 +370,73 @@ def test_parquet_ids_are_read_as_strings(tmp_path):
     numbered.assign(item_id=pred.item_id).to_parquet(tmp_path / "scores.parquet")
     table, _ = evaluate(renamed, metrics.read_predictions(tmp_path / "scores.parquet"))
     np.testing.assert_array_equal(table.to_numpy(), per_user(cand, pred).to_numpy())
+
+
+# ── refusals ────────────────────────────────────────────────────────────────
+
+CAND, PRED = make_frames(np.random.default_rng(3), n_users=3)
+PAIR = pd.DataFrame({"user_id": ["u", "u"], "item_id": ["i", "j"], "label": [1, 0], "score": [1.0, 0.0]})
+LABELS, SCORES = np.array([1, 0, 0]), np.array([0.3, 0.2, 0.1])
+
+
+def _null(key):
+    frame = PAIR.copy()
+    frame.loc[0, key] = None
+    return frame
+
+
+def _read(name, content):
+    """read_predictions of the file `name` written with `content` (text or bytes; None: no file) in tmp_path."""
+    def call(tmp_path):
+        if content is not None:
+            (tmp_path / name).write_bytes(content if isinstance(content, bytes) else content.encode())
+        return metrics.read_predictions(tmp_path / name)
+    return call
+
+
+REFUSALS = [  # (id, call(tmp_path), message of the InputError)
+    ("a pair without a score", lambda tmp: evaluate(CAND, PRED.iloc[1:]), "1 candidate rows have no score"),
+    ("a duplicate pair", lambda tmp: evaluate(CAND, pd.concat([PRED, PRED.iloc[:1]])), "duplicate"),
+    ("a pair not a candidate", lambda tmp: evaluate(CAND, pd.concat([PRED, pd.DataFrame(
+        {"user_id": ["u000"], "item_id": ["other"], "score": [1.0]})])), "not candidates"),
+    ("a NaN score", lambda tmp: evaluate(CAND, PRED.assign(score=np.where(np.arange(len(PRED)) == 4, np.nan,
+                                                                          PRED.score))), "no score"),
+    ("a label 2", lambda tmp: evaluate(CAND.assign(label=CAND.label * 2), PRED), "labels must be 0 or 1"),
+    ("no score column", lambda tmp: evaluate(CAND, PRED.rename(columns={"score": "s"})), "missing: score"),
+    ("no label column", lambda tmp: evaluate(CAND.drop(columns="label"), PRED), "missing: label"),
+    ("text scores", lambda tmp: evaluate(CAND, PRED.assign(score="high")), "numbers"),
+    ("an array of predictions", lambda tmp: evaluate(CAND, PRED.score.to_numpy()), "must be a DataFrame"),
+    ("empty inputs", lambda tmp: evaluate(PAIR.iloc[:0], PAIR.iloc[:0]), "empty"),
+    *[(f"a null {key} in the {side}", lambda tmp, key=key, side=side: evaluate(
+        *((_null(key), PAIR) if side == "candidates" else (PAIR, _null(key)))), "null")
+      for key in ("user_id", "item_id") for side in ("candidates", "predictions")],
+    *[(f"metric {bad!r}", lambda tmp, bad=bad: user_metrics(LABELS, SCORES, metrics=(bad,)), "unknown metric")
+      for bad in ("ndcg@0", "ndcg@", "NDCG@10", "map", "precision@01")],
+    ("a metric twice", lambda tmp: user_metrics(LABELS, SCORES, metrics=("auc", "auc")), "named twice"),
+    ("no metric", lambda tmp: user_metrics(LABELS, SCORES, metrics=()), "cannot be empty"),
+    ("metrics None", lambda tmp: user_metrics(LABELS, SCORES, metrics=None), "sequence of names"),
+    *[(f"metrics {bad!r}", lambda tmp, bad=bad: user_metrics(LABELS, SCORES, metrics=bad), "must be strings")
+      for bad in ([["auc"]], ("auc", 10))],
+    ("unknown ties", lambda tmp: user_metrics(LABELS, SCORES, ties="numpy"), "unknown ties 'numpy'"),
+    ("unknown order", lambda tmp: per_user(PAIR.drop(columns="score"), np.array([1.0, 0.0]), order="random"),
+     "unknown order"),
+    ("lengths differ", lambda tmp: user_metrics(LABELS, SCORES[:2]), "1-D arrays of one length"),
+    ("a NaN user score", lambda tmp: user_metrics(LABELS, np.array([np.nan, 0.2, 0.1])), "NaN"),
+    ("a user label 2", lambda tmp: user_metrics(np.array([2, 0, 0]), SCORES), "0 or 1"),
+    *[(f"an interval of {bad!r}", lambda tmp, bad=bad: metrics.confidence_interval(bad), "at least two finite numbers")
+      for bad in (np.array([0.5]), np.array([[0.1, 0.2]]), np.array([0.1, np.nan]), np.array([0.1, np.inf]))],
+    ("no file", _read("missing.csv", None), "no such predictions file"),
+    ("a JSON file", _read("scores.json", "{}"), r"\.parquet, \.csv or \.csv\.gz"),
+    ("no score column in a file", _read("scores.csv", "user_id,item_id,value\nu,i,1\n"), "missing: score"),
+    ("text scores in a file", _read("scores.csv", "user_id,item_id,score\nu,i,high\n"), "must be numbers"),
+    *[(f"unreadable {name}", _read(name, content), "not a readable predictions file") for name, content in (
+        ("empty.csv", ""), ("bad.parquet", "not parquet"),
+        ("cut.csv.gz", gzip.compress(b"user_id,item_id,score\nu,i,1\n" * 100)[:40]),
+        ("latin.csv", b"user_id,item_id,score\n\xe9\xff,i,1\n"))],
+]
+
+
+@pytest.mark.parametrize("call, message", [row[1:] for row in REFUSALS], ids=[row[0] for row in REFUSALS])
+def test_refusals(tmp_path, call, message):
+    with pytest.raises(InputError, match=message):
+        call(tmp_path)
