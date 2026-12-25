@@ -1277,6 +1277,34 @@ def test_a_request_the_client_does_not_send_is_not_counted(sends):
     assert sends.made == [] and backend._sent == 0
 
 
+def test_close_closes_the_http_client_once_no_call_is_out(sends):
+    """close() closes the backend's HTTP client, at once with no call out, or once the last call is back."""
+    backend = _start(sends, MODEL, base_url="https://api.example.org/v1")
+    backend.submit([request("a")])
+    drain(backend)
+    backend.close()
+    assert backend._http.is_closed
+    arrived, release = threading.Event(), threading.Event()
+
+    def slow(request_):
+        arrived.set()
+        release.wait(10)
+        return _response(request_, 200, completion("[[6]]"))
+
+    sends.respond = slow
+    backend = _start(sends, MODEL, base_url="https://api.example.org/v1")
+    backend.submit([request("b")])
+    assert arrived.wait(10)
+    backend.close()
+    assert not backend._http.is_closed  # a call is still out on it
+    release.set()
+    for _ in range(100):
+        if backend._http.is_closed:
+            break
+        time.sleep(0.05)
+    assert backend._http.is_closed
+
+
 def test_a_request_to_another_endpoint_is_not_sent(sends):
     """The backend's HTTP client sends a call's request to the endpoint only, and nothing outside a call."""
     import httpx

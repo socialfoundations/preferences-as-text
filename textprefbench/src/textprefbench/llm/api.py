@@ -495,10 +495,10 @@ class ChatAPIBackend:
         return estimate_tokens(chat)
 
     def close(self) -> None:
-        """Stop the workers. Replies of the requests still in flight, and replies back but not returned by `poll`,
-        are dropped (they write nothing); their number is printed, since the endpoint may charge for them. What the
-        client and LiteLLM log from the backend's own threads while those calls are still out is dropped too
-        (`_Quiet`)."""
+        """Stop the workers, and close the HTTP client once no call is out. Replies of the requests still in flight,
+        and replies back but not returned by `poll`, are dropped (they write nothing); their number is printed, since
+        the endpoint may charge for them. What the client and LiteLLM log from the backend's own threads while those
+        calls are still out is dropped too (`_Quiet`)."""
         with self._lock:
             dropped = self._in_flight + len(self._replies)
             self._closed = True
@@ -510,12 +510,19 @@ class ChatAPIBackend:
                 _QUIET.closed.add(self)
                 for name in redaction.REDACTED_LOGGERS:
                     logging.getLogger(name).addFilter(_QUIET)  # added once: addFilter skips a filter already there
+            idle = not self._in_flight  # else the last call back closes the HTTP client (`_work`)
             self._lock.notify_all()
         self._client = None
+        if idle:
+            self._close_http()
         if dropped:
             print(f"textprefbench: warning: {counted(dropped, 'request')} in flight or answered "
                   f"{'was' if dropped == 1 else 'were'} dropped unsaved (the endpoint may charge for "
                   f"{'it' if dropped == 1 else 'them'})", file=sys.stderr, flush=True)
+
+    def _close_http(self) -> None:
+        if self._http is not None:
+            self._http.close()
 
     def in_flight_after_close(self) -> bool:
         """Whether the backend is closed while some of its calls are still out."""
@@ -651,7 +658,10 @@ class ChatAPIBackend:
                             self._settle(request, response, error, finish)
                     except Exception as raised:  # neither answered nor queued: stop, so that poll cannot hang
                         self._stop(f"the api backend failed on a call ({type(raised).__name__}); rerun to resume")
+                    last = self._closed and not self._in_flight
                     self._lock.notify_all()
+                if last:
+                    self._close_http()
         finally:
             with self._errors_lock:
                 self._thread(threading.get_ident(), -1)
