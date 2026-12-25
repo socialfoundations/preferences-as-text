@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-
 import importlib.util
 import json
 import os
@@ -20,8 +19,9 @@ from textprefbench import fileio, metrics
 from textprefbench.cli import _common, data, map_os_error
 from textprefbench.errors import Incomplete, InputError, counted, missing_extra
 from textprefbench.link import tables as link_tables
-from textprefbench.llm import backends, profiles, results, runner, store, tasks
+from textprefbench.llm import backends, profiles, results, runner
 from textprefbench.llm import settings as llm_settings
+from textprefbench.llm import store, tasks
 
 if TYPE_CHECKING:
     from textprefbench.data import Benchmark

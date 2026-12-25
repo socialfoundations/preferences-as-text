@@ -36,13 +36,14 @@ def reference_platform() -> bool:
 
 def test_clicks_1m_reproduces_its_reference_rows(benchmark_root, v2_root):
     pytest.importorskip("implicit")
-    options = baselines.Options(linked=v2_root, threads=4)
-    checks = baselines.check(Benchmark(benchmark_root), ["clicks_1m"], ["amazon_movies_tv"], options=options)
+    options = baselines.Options(threads=4)
+    bench = Benchmark(benchmark_root, linked=v2_root)
+    checks = baselines.check(bench, ["clicks_1m"], ["amazon_movies_tv"], options=options)
     assert [c.split for c in checks] == ["test", "train"]
     print(f"cpu {cpu_model()!r}, reference platform {reference_platform()}")
     for c in checks:  # statuses and means; "within" names the largest difference (for tests/benchmark/tolerances)
         print(f"clicks_1m {c.dataset} {c.split}: {c.status}; {c.detail}")
     allowed = ("exact",) if reference_platform() else ("exact", "within")
     assert all(c.status in allowed for c in checks), [(c.split, c.status, c.detail) for c in checks]
-    scored = baselines.score(Benchmark(benchmark_root), "clicks_1m", "amazon_movies_tv", "test", options=options)
+    scored = baselines.score(bench, "clicks_1m", "amazon_movies_tv", "test", options=options)
     assert scored.settings["n_interactions"] == 1_000_000

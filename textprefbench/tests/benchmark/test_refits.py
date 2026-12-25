@@ -206,9 +206,9 @@ def test_observe_without_matched_rows(fake_benchmark_copy: Path, monkeypatch):
 def test_refits_within_tolerance(benchmark_root: Path):
     pytest.importorskip("sklearn")
     pytest.importorskip("implicit")
-    bench = Benchmark(benchmark_root)
     linked = os.environ.get("TEXTPREFBENCH_LINKED")
-    options = baselines.Options(refit=True, linked=Path(linked) if linked else None)
+    bench = Benchmark(benchmark_root, linked=linked or None)
+    options = baselines.Options(refit=True)
     keys = ["categorical_mlp"] + (["clicks_1m"] if linked else [])
     checks, observed = observe(bench, keys, DATASETS, options, _platform())
     if target := os.environ.get("TEXTPREFBENCH_RECORD"):

@@ -11,8 +11,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from textprefbench import baselines, fileio, metrics, tune
+from textprefbench import baselines, fileio, metrics
 from textprefbench import tags as item_tags
+from textprefbench import tune
 from textprefbench.cli import _common, data
 from textprefbench.datasets import SPLITS
 from textprefbench.errors import InputError

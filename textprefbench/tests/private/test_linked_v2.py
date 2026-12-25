@@ -5,6 +5,7 @@ import json
 import pytest
 
 from textprefbench import data, datasets
+from textprefbench.link.tables import MANIFEST_IN
 
 pytestmark = [pytest.mark.benchmark, pytest.mark.private]
 
@@ -13,7 +14,7 @@ pytestmark = [pytest.mark.benchmark, pytest.mark.private]
 def test_linked_tables_map_to_public_users(benchmark_root, v2_root, dataset):
     bench = data.Benchmark(benchmark_root, linked=v2_root)
     rows = {rel: entry["rows"] for rel, entry in
-            json.loads((benchmark_root / data.MANIFEST_IN).read_text())["files"].items() if "rows" in entry}
+            json.loads((benchmark_root / MANIFEST_IN).read_text())["files"].items() if "rows" in entry}
     text = bench.item_text(dataset)
     assert len(text) == rows[datasets.table_path(dataset, "item_text", "items")]
     assert text.index.isin(bench.items(dataset).item_id).all()

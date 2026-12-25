@@ -16,8 +16,9 @@ from textprefbench.cli import _common
 from textprefbench.data import Benchmark
 from textprefbench.errors import InputError
 from textprefbench.link import tables as link_tables
-from textprefbench.llm import backends, profiles, tasks
+from textprefbench.llm import backends, profiles
 from textprefbench.llm import settings as llm_settings
+from textprefbench.llm import tasks
 from textprefbench.text import prompts
 
 PARTS = ("core", "baselines", "linking")  # the parts of `download --include`, in hub.PARTS order
