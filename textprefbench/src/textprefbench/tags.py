@@ -26,7 +26,7 @@ import pandas as pd
 
 from textprefbench import datasets, fileio, identity
 from textprefbench._version import __version__
-from textprefbench.errors import InputError, check_int, require
+from textprefbench.errors import InputError, check_int, names, require
 from textprefbench.text import prompts
 
 if TYPE_CHECKING:
@@ -169,7 +169,7 @@ def match_tags(item_embeddings: np.ndarray, vocabulary: Sequence[str], tag_embed
                          f"item_embeddings ({items.shape[1]})")
     k = min(k, len(vocabulary))
     tags = _unit(tags)
-    names = np.asarray(vocabulary, dtype=object)
+    labels = np.asarray(vocabulary, dtype=object)
     out: list[list[str]] = []
     for start in range(0, len(items), _BLOCK):  # float64 one block at a time: the item matrix can be GBs
         similarity = _unit(items[start:start + _BLOCK]) @ tags.T
@@ -178,21 +178,8 @@ def match_tags(item_embeddings: np.ndarray, vocabulary: Sequence[str], tag_embed
         for row, limit in zip(similarity, threshold):
             candidates = np.flatnonzero(row >= limit)
             best = candidates[np.argsort(-row[candidates], kind="stable")[:k]]
-            out.append(names[best].tolist())
+            out.append(labels[best].tolist())
     return out
-
-
-def item_tags(model, item_texts: pd.Series, vocabulary: Sequence[str], *, source: str, k: int = K) -> pd.Series:
-    """item_id -> the k best tags (`match_tags`) for the texts of `item_texts` (item_id -> text), in its order.
-    `source` (or a dataset name) picks the query prompt (`text.prompts.TAG_QUERY`)."""
-    if not isinstance(item_texts, pd.Series) or not item_texts.index.is_unique:
-        raise InputError("item_texts must be a Series item_id -> text with unique item ids")
-    prompt = prompts.TAG_QUERY[source if source in datasets.SOURCES else datasets.source_of(source)]
-    vocabulary, k = _check_vocabulary(vocabulary, k)  # before the (long) embedding passes
-    tag_embeddings = embed(model, vocabulary)
-    item_embeddings = embed(model, item_texts.tolist(), prompt=prompt)
-    matched = match_tags(item_embeddings, vocabulary, tag_embeddings, k=k)
-    return pd.Series(matched, index=pd.Index(item_texts.index, name="item_id"), name="tags", dtype=object)
 
 
 # --- the categorical representation of own profiles -----------------------------------------------------------
@@ -286,6 +273,12 @@ def item_tag_table(bench: Benchmark, dataset: str, embedder: Embedder, *, profil
     texts = tag_texts(bench, dataset, items).sort_index()
     words = {split: split_vocabulary(bench, dataset, split, profiles, allow_missing)[0] for split in _splits(splits)}
     k = check_int(k, "k", minimum=1)  # before the (long) embedding pass
+    return _match(dataset, embedder, texts, words, k, batch_size, work)
+
+
+def _match(dataset: str, embedder: Embedder, texts: pd.Series, words: dict[str, list[str]], k: int,
+           batch_size: int, work: Path | None) -> dict[str, pd.DataFrame]:
+    """`item_tag_table` of checked inputs: the tag texts sorted by item_id and split -> its vocabulary."""
     prompt = prompts.TAG_QUERY[datasets.source_of(dataset)]
     items = embed_items(embedder, texts.tolist(), prompt=prompt, batch_size=batch_size, work=work)
     out = {}
@@ -312,15 +305,15 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
     from textprefbench.llm.store import ShardLock
 
     folder = _check_destination(bench, dataset, out, splits)
-    texts, wanted = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing)
+    texts, wanted, words = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing)
     fileio.make_private_dirs(folder)  # after the inputs are checked: a refused derive leaves no folder
     with ShardLock(folder, steal=steal):
         _check_other_splits(folder, dataset, wanted)
         if todo := [split for split in wanted if not _kept(folder, dataset, split, wanted[split])]:
             started = time.monotonic()
             _say(f"{dataset}: embedding {len(texts):,} item texts, matching the tags of {', '.join(todo)}")
-            tables = item_tag_table(bench, dataset, embedder, profiles=profiles, splits=todo, k=k,
-                                    batch_size=batch_size, work=folder / _WORK, allow_missing=allow_missing)
+            tables = _match(dataset, embedder, texts, {split: words[split] for split in todo}, k, batch_size,
+                            folder / _WORK)
             for split, frame in tables.items():
                 path = tags_path(out, dataset, split)
                 arrow = datasets.to_arrow(frame, "item_tags", where=str(path))
@@ -343,7 +336,7 @@ def pending(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pr
     loads (`embedder` may be `describe_embedder`'s, without a model). Its commit is checked only when known: `derive`
     checks it again with the loaded model. With none left, it says on stderr that the tags are already there."""
     folder = _check_destination(bench, dataset, out, ())
-    _, wanted = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing)
+    _, wanted, _ = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing)
     unknown = ("embedder_commit",) if embedder.commit is None else ()
     _check_other_splits(folder, dataset, wanted, unknown=unknown)
     todo = [split for split in wanted if not _kept(folder, dataset, split, wanted[split], unknown=unknown,
@@ -384,16 +377,18 @@ def _check_work(work: Path) -> None:
 
 
 def _wanted(bench: Benchmark, dataset: str, embedder: Embedder, profiles: ProfileSet | None,
-            splits: Sequence[str], k: int, batch_size: int, allow_missing: bool) -> tuple[pd.Series, dict]:
-    """(the tag texts sorted by item_id, split -> the identity of its derive), with the inputs checked."""
+            splits: Sequence[str], k: int, batch_size: int, allow_missing: bool) -> tuple[pd.Series, dict, dict]:
+    """(the tag texts sorted by item_id, split -> the identity of its derive, split -> its vocabulary), with the
+    inputs checked."""
     batch_size = check_int(batch_size, "batch_size", minimum=1)
     k = check_int(k, "k", minimum=1)
     texts = tag_texts(bench, dataset).sort_index()
-    wanted = {}
+    wanted, vocabularies = {}, {}
     for split in _splits(splits):
         words, inputs = split_vocabulary(bench, dataset, split, profiles, allow_missing)
         wanted[split] = _identity(bench, dataset, split, embedder, texts, words, inputs, k, batch_size)
-    return texts, wanted
+        vocabularies[split] = words
+    return texts, wanted, vocabularies
 
 
 def _tag_frame(split: str, item_ids: Sequence[str], tag_lists: Sequence) -> pd.DataFrame:
@@ -517,9 +512,7 @@ def _check_tag_table(arrow: pa.Table, path: Path, vocabulary: str) -> None:
 
 
 def _splits(splits: Sequence[str]) -> list[str]:
-    if isinstance(splits, str):
-        raise InputError(f"splits must be a list of split names, not the string {splits!r}: pass [{splits!r}]")
-    chosen = list(dict.fromkeys(splits))
+    chosen = names(splits, "splits")
     if not chosen or any(split not in datasets.SPLITS for split in chosen):
         raise InputError(f"unknown splits {chosen or splits!r}: use {' and/or '.join(datasets.SPLITS)}")
     return chosen

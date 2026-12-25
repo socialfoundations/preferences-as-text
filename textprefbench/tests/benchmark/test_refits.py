@@ -115,7 +115,7 @@ def observe(bench: Benchmark, keys: list[str], datasets: tuple[str, ...], option
     """(the checks of `keys` on `datasets` against reference_results.json, then matched_results.json for the keys
     with a matched row, the largest difference of each scored refit from its row). The checks of the matched rows
     carry the method name with the suffix MATCHED; their observations have "matched": true. One method at a time:
-    `baselines.result` then scores the fits that `check` has just made (baselines keeps the last two; a method has
+    `baselines.score` then scores the fits that `check` has just made (baselines keeps the last two; a method has
     at most two, one per split, and the matched users reuse the fit of the test split), so every refit runs once."""
     references = {False: bench.reference_results()}
     if "matched_results.json" in bench.manifest["files"]:
@@ -133,7 +133,8 @@ def observe(bench: Benchmark, keys: list[str], datasets: tuple[str, ...], option
                     if check.status not in ("exact", "within", "differs") or expected is None:
                         continue
                     try:
-                        actual = baselines.result(bench, key, dataset, check.split, matched=matched, options=options)
+                        actual = baselines.score(bench, key, dataset, check.split, matched=matched,
+                                                 options=options).result
                     except TextPrefBenchError:  # inputs that contradict each other: the check's detail says so
                         continue
                     observed.append({"method": key, "dataset": dataset, "split": check.split, "matched": matched,
@@ -162,9 +163,9 @@ def test_observe_fits_each_refit_once_and_keeps_differences(fake_benchmark_copy:
     monkeypatch.setattr(baselines, "_memo", collections.OrderedDict())
     options = baselines.Options(refit=True)
     bench = Benchmark(fake_benchmark_copy)
-    rows = {split: baselines.result(bench, "categorical_mlp", "amazon_x", split, options=options)
+    rows = {split: baselines.score(bench, "categorical_mlp", "amazon_x", split, options=options).result
             for split in layout.SPLITS}
-    matched = baselines.result(bench, "categorical_mlp", "amazon_x", "test", matched=True, options=options)
+    matched = baselines.score(bench, "categorical_mlp", "amazon_x", "test", matched=True, options=options).result
     rows["test"]["auc"]["mean"] += 0.05
     matched["mrr"]["mean"] -= 0.02
     (fake_benchmark_copy / "reference_results.json").write_text(json.dumps(
@@ -189,7 +190,7 @@ def test_observe_fits_each_refit_once_and_keeps_differences(fake_benchmark_copy:
 def test_observe_without_matched_rows(fake_benchmark_copy: Path, monkeypatch):
     """A download without matched_results.json, or without a matched row of the method, checks the full rows
     only."""
-    rows = {"test": baselines.result(Benchmark(fake_benchmark_copy), "popularity", "amazon_x", "test")}
+    rows = {"test": baselines.score(Benchmark(fake_benchmark_copy), "popularity", "amazon_x", "test").result}
     (fake_benchmark_copy / "reference_results.json").write_text(json.dumps(
         {"popularity": {"results": {"amazon_x": rows}}}))
     (fake_benchmark_copy / "matched_results.json").write_text(json.dumps({"random": {"results": {"amazon_x": {}}}}))

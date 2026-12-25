@@ -7,15 +7,10 @@ from pathlib import Path
 import fakes
 import pandas as pd
 import pytest
-from cli_fakes import make_download, textprefbench
+from cli_fakes import textprefbench
 
 from textprefbench import baselines, datasets, fileio
 from textprefbench.data import Benchmark
-
-
-@pytest.fixture(scope="module")
-def root(tmp_path_factory):
-    return make_download(tmp_path_factory.mktemp("cli") / "bench")
 
 
 @pytest.fixture
@@ -27,7 +22,8 @@ def referenced(root, tmp_path):
     bench = Benchmark(copy)
     reference = {}
     for key in ("random", "popularity", "als"):
-        rows = {dataset: {"test": baselines.result(bench, key, dataset, "test")} for dataset in bench.datasets}
+        rows = {dataset: {"test": baselines.score(bench, key, dataset, "test").result}
+                for dataset in bench.datasets}
         reference[key] = {"settings": {}, "results": rows}
     reference["als"]["results"]["amazon_x"]["test"]["auc"]["mean"] += 0.01
     fileio.write_json_atomic(copy / "reference_results.json", reference)
@@ -103,7 +99,8 @@ def test_score_the_file_methods(root, capsys, tmp_path):
             pd.testing.assert_frame_equal(exported, scored.candidates[["user_id", "item_id"]].assign(
                 score=scored.scores))
         row = [line for line in blocks[1].splitlines() if line.startswith(f"| {baselines.METHODS[key].label} |")]
-        expected = [f"{baselines.result(bench, key, dataset, 'test')['auc']['mean']:.4f}" for dataset in bench.datasets]
+        expected = [f"{baselines.score(bench, key, dataset, 'test').result['auc']['mean']:.4f}"
+                    for dataset in bench.datasets]
         assert row == [f"| {baselines.METHODS[key].label} | " + " | ".join(expected) + " |"]
 
 
@@ -123,17 +120,17 @@ def test_score_a_run_and_the_matched_users(root, capsys, tmp_path):
     code, text, _ = textprefbench(capsys, "baselines", "popularity", "text_stub", "--runs", f"text_stub={out}",
                                   "--data", root, "--matched")
     bench = Benchmark(root)
-    matched = baselines.result(bench, "text_stub", "amazon_x", "test", matched=True,
-                               options=baselines.Options(runs={"text_stub": out}))
+    matched = baselines.score(bench, "text_stub", "amazon_x", "test", matched=True,
+                              options=baselines.Options(runs={"text_stub": out})).result
     assert code == 0 and f"| stub | {matched['ndcg@10']['mean']:.4f} |" in text and "(N users)" not in text
     small = tmp_path / "small"  # a run of 3 users: its means are marked as over fewer users than popularity's
     assert cli.main(["run", "--data", str(root), "--backend", "stub", "--out", str(small), "--max-users", "3",
                      "--dataset", "amazon_x"]) == 0
     code, text, _ = textprefbench(capsys, "baselines", "popularity", "text_stub", "--runs", f"text_stub={small}",
                                   "--data", root, "--dataset", "amazon_x")
-    three = baselines.result(bench, "text_stub", "amazon_x", "test",
-                             options=baselines.Options(runs={"text_stub": small}))
-    popularity = baselines.result(bench, "popularity", "amazon_x", "test")
+    three = baselines.score(bench, "text_stub", "amazon_x", "test",
+                            options=baselines.Options(runs={"text_stub": small})).result
+    popularity = baselines.score(bench, "popularity", "amazon_x", "test").result
     assert code == 0 and f"| stub | {three['ndcg@10']['mean']:.4f} (3 users) |" in text
     assert f"| {baselines.METHODS['popularity'].label} | {popularity['ndcg@10']['mean']:.4f} |" in text
     assert text.splitlines()[-1].startswith("(N users): a mean over fewer users than the other rows of its column")

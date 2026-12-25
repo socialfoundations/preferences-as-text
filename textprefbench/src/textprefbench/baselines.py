@@ -20,7 +20,6 @@ import contextlib
 import difflib
 import io
 import json
-import os
 import re
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -41,6 +40,7 @@ from textprefbench.errors import (
     MissingExtra,
     check_int,
     check_seed,
+    names,
     require,
 )
 from textprefbench.metrics import summarise
@@ -128,13 +128,9 @@ class Method:
     reference: bool = True
 
     def scores(self, bench: Benchmark, dataset: str, split: str, candidates: pd.DataFrame,
-               options: Options) -> np.ndarray:
-        """float64 scores aligned with the rows of `candidates` (user_id, item_id) of `dataset` and `split`."""
-        return self._scored(bench, dataset, split, candidates, options)[0]
-
-    def _scored(self, bench: Benchmark, dataset: str, split: str, candidates: pd.DataFrame,
-                options: Options) -> tuple[np.ndarray, dict]:
-        """(scores, the settings of the fit or run; {} for a file method)."""
+               options: Options) -> tuple[np.ndarray, dict]:
+        """A pair (float64 scores aligned with the rows of `candidates` (user_id, item_id) of `dataset` and `split`,
+        the settings of the fit or run; {} for a file method)."""
         layout.check_split(split)
         check_columns(candidates, PAIR, "candidates")
         scorer = _run if self.kind == "run" else _SCORERS[self.key]
@@ -228,15 +224,9 @@ def score(bench: Benchmark, key: str, dataset: str, split: str, *, matched: bool
     """Score `key` on its candidates (see `candidates`) and summarise it as the reference results do."""
     found = method(key, options)
     frame = candidates(bench, key, dataset, split, matched=matched, options=options)
-    scores, settings = found._scored(bench, dataset, split, frame, options)
+    scores, settings = found.scores(bench, dataset, split, frame, options)
     return Scored(found.key, dataset, split, frame, scores, settings,
                   summarise(frame, scores, interval=found.interval), "matched" if matched else "full")
-
-
-def result(bench: Benchmark, key: str, dataset: str, split: str, *, matched: bool = False,
-           options: Options = Options()) -> dict:
-    """{"n_users", "auc", "ndcg@10", "mrr"} of `key` in the shape of reference_results.json (metrics.summarise)."""
-    return score(bench, key, dataset, split, matched=matched, options=options).result
 
 
 def check(bench: Benchmark, keys: Sequence[str] | None = None, datasets: Sequence[str] | None = None, *,
@@ -265,7 +255,7 @@ def check(bench: Benchmark, keys: Sequence[str] | None = None, datasets: Sequenc
         keys = [*(key for key in METHODS if not (matched and reference) or key in reference), *options.runs,
                 *(key for key in reference if key.startswith(RUN_PREFIX) and key not in METHODS
                   and key not in options.runs)]
-    keys, datasets = _names(keys, "keys"), _names(bench.datasets if datasets is None else datasets, "datasets")
+    keys, datasets = names(keys, "keys"), names(bench.datasets if datasets is None else datasets, "datasets")
     for key in keys:  # unknown keys and datasets fail before any work
         if not (key in reference and key.startswith(RUN_PREFIX)):
             method(key, options)
@@ -308,11 +298,13 @@ def merged(path: Path, scored: Sequence[Scored], *, bench: Benchmark | None = No
     method's rows of the matched users or of a tune study are marked (`"rows": "matched"` or `"study"`), and rows of
     one kind never replace or join those of another under one method (InputError), nor rows of one split those of
     another split with other settings (the settings are per dataset); the study rows of a file, those saved before
-    included, use one tie mode. Refuses a path inside the download or the link output of `bench`. One writer at a
+    included, use one tie mode. Refuses a path inside a `link.tables.protected` folder of `bench`. One writer at a
     time: two concurrent saves to one file may lose one's rows."""
     path = Path(path)
-    if bench is not None and (folder := _protected(path, bench)) is not None:
-        raise InputError(f"--save {path} is inside {folder}: write the results elsewhere")
+    if bench is not None:
+        from textprefbench.link.tables import check_outside
+
+        check_outside(bench, path, "--save", "write the results elsewhere")
     saved = _saved(path)
     _check_kinds(path, saved, [(row.method, row.rows) for row in scored])
     for row in scored:
@@ -388,31 +380,6 @@ def _saved(path: Path) -> dict:
 
 
 # --- checks ----------------------------------------------------------------------------------------------------
-
-
-def _names(values: Sequence[str], what: str) -> list[str]:
-    """`values` as a list without repeats (first occurrence kept); InputError for a single string."""
-    if isinstance(values, (str, bytes)):
-        raise InputError(f"{what} must be a list of names, not the string {values!r}: pass [{values!r}]")
-    names = list(dict.fromkeys(values))
-    if bad := [value for value in names if not isinstance(value, str)]:
-        raise InputError(f"{what} must be names (strings), not {bad[0]!r}")
-    return names
-
-
-def _protected(path: Path, bench: Benchmark) -> str | None:
-    """The folder of `bench` (its download, link output or Hugging Face cache folder) that `path` would write
-    into, or None. The file itself is not resolved: in a Hugging Face cache download, the files are symlinks to
-    blobs outside the snapshot folder, and replacing one would change the download."""
-    absolute = Path(os.path.abspath(path))
-    locations = [absolute.parent.resolve() / absolute.name, absolute.resolve()]
-    folders = {"the download": bench.root}
-    if bench.linked is not None:
-        folders["the link output"] = bench.linked
-    if bench.root.parent.name == "snapshots":  # <cache>/datasets--<owner>--<name>/snapshots/<revision>: its blobs
-        folders["the Hugging Face cache folder of the download"] = bench.root.parent.parent
-    return next((f"{what} {folder}" for what, folder in folders.items()
-                 if any(place.is_relative_to(folder) for place in locations)), None)
 
 
 def _splits_of(expected: Mapping) -> list[str]:
@@ -530,7 +497,8 @@ def _missing_fit(bench: Benchmark, found: Method, dataset: str, split: str, opti
         return _no_clicks_1m_settings(dataset)
     if found.key == "categorical_mlp" and dataset not in mlp.PAPER_SETTINGS:
         return f"categorical_mlp has paper settings for {', '.join(mlp.PAPER_SETTINGS)} only, not {dataset}"
-    if found.key == "clicks_1m" and (missing := _missing_linked(bench, dataset, options)):
+    if found.key == "clicks_1m" and (
+            missing := _linked(bench, options).missing_linked(dataset, "interactions", "pool")):
         return missing
     if found.key in ("item_als", "item_als_alpha40"):
         for table, part in (("cooccurrences", "pool"), ("history", "test"), ("history", "train")):
@@ -542,11 +510,6 @@ def _missing_fit(bench: Benchmark, found: Method, dataset: str, split: str, opti
         except MissingExtra as error:
             return str(error)
     return None
-
-
-def _missing_linked(bench: Benchmark, dataset: str, options: Options) -> str | None:
-    """Why clicks_1m lacks the pool of a link output (interactions/pool), or None."""
-    return _linked(bench, options).missing_linked(dataset, "interactions", "pool")
 
 
 def _absent(bench: Benchmark, rel: str, fix: str) -> str | None:

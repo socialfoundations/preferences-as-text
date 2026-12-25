@@ -61,34 +61,6 @@ def test_match_checks_inputs():
         tags.match_tags(vectors, ["a", "b"], vectors, k=0)
 
 
-def test_item_tags_prompt_on_items_only():
-    vocabulary = ["cosy", "dark", "epic"]
-    goodreads = prompts.TAG_QUERY["goodreads"]
-    model = FakeEmbedder({"cosy": [1, 0, 0], "dark": [0, 1, 0], "epic": [0, 0, 1],
-                          "A grim tale": [0.1, 1, 0.3], "A big war": [0, 0.2, 1]})
-    texts = pd.Series(["A grim tale", "A big war"], index=["b2", "b1"])
-    result = tags.item_tags(model, texts, vocabulary, source="goodreads_fantasy_paranormal", k=2)
-    assert result.to_dict() == {"b2": ["dark", "epic"], "b1": ["epic", "dark"]}
-    assert result.index.name == "item_id" and result.name == "tags"
-    assert model.calls[0][:2] == (vocabulary, None)
-    assert model.calls[1][:2] == (["A grim tale", "A big war"], goodreads)
-    with pytest.raises(InputError, match="unique item ids"):
-        tags.item_tags(model, pd.Series(["A big war"] * 2, index=["b1", "b1"]), vocabulary, source="goodreads")
-    with pytest.raises(InputError, match="unknown dataset"):
-        tags.item_tags(model, texts, vocabulary, source="steam")
-
-
-def test_item_tags_checks_vocabulary_and_k_before_embedding():
-    model = FakeEmbedder({"a": [1, 0], "b": [0, 1], "x": [1, 1]})
-    texts = pd.Series(["x"], index=["i1"])
-    for vocabulary, k, match in ((["b", "a"], 1, "sorted"), (["a", "a"], 1, "sorted"), ([], 1, "sorted"),
-                                 (["a", 1], 1, "strings"), (["a", "b"], 0, "k must be"),
-                                 (["a", "b"], True, "k must be")):
-        with pytest.raises(InputError, match=match):
-            tags.item_tags(model, texts, vocabulary, source="amazon", k=k)
-    assert model.calls == []  # nothing was embedded
-
-
 def test_match_keeps_float32_items_and_matches_float64():
     rng = np.random.RandomState(1)
     vocabulary = [f"t{k:02d}" for k in range(30)]
@@ -140,7 +112,7 @@ def test_defaults_are_the_papers():
     assert tags.K == 5 and tags.BATCH_SIZE == 50 and tags.ENCODE_BATCH == 32
     import inspect
 
-    for function in (tags.match_tags, tags.item_tags, tags.item_tag_table, tags.derive):
+    for function in (tags.match_tags, tags.item_tag_table, tags.derive):
         assert inspect.signature(function).parameters["k"].default == tags.K
 
 
@@ -541,6 +513,7 @@ def test_the_real_library_loads_embeds_and_tags():
     assert vectors.dtype == np.float32 and vectors.shape[0] == 2
     np.testing.assert_allclose(np.linalg.norm(vectors, axis=1), 1, rtol=1e-5)
     assert not np.allclose(vectors, tags.embed(model, ["a dark tale", "a big war"]))  # the prompt is used
-    found = tags.item_tags(model, pd.Series(["A grim tale", "A big war"], index=["b1", "b2"]),
-                           ["cosy", "dark", "war"], source="goodreads", k=2)
-    assert found.index.tolist() == ["b1", "b2"] and all(len(row) == 2 for row in found)
+    vocabulary = ["cosy", "dark", "war"]
+    found = tags.match_tags(tags.embed(model, ["A grim tale", "A big war"], prompt=prompts.TAG_QUERY["goodreads"]),
+                            vocabulary, tags.embed(model, vocabulary), k=2)
+    assert len(found) == 2 and all(len(row) == 2 and set(row) <= set(vocabulary) for row in found)

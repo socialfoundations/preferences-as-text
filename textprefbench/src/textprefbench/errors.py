@@ -7,6 +7,7 @@ from __future__ import annotations
 import errno
 import importlib
 import math
+from collections.abc import Iterable
 from types import ModuleType
 
 
@@ -110,6 +111,16 @@ def check_number(value: object, name: str, *, positive: bool = True) -> float:
     if isinstance(value, bool) or not math.isfinite(number) or number < 0 or (positive and number == 0):
         raise InputError(f"{name} must be a {'positive number' if positive else 'number >= 0'}, not {value!r}")
     return number
+
+
+def names(values: Iterable[str], what: str) -> list[str]:
+    """`values` as a list without repeats (first occurrence kept); InputError for a single string or a non-string."""
+    if isinstance(values, (str, bytes)):
+        raise InputError(f"{what} must be a list of names, not the string {values!r}: pass [{values!r}]")
+    found = list(dict.fromkeys(values))
+    if bad := [value for value in found if not isinstance(value, str)]:
+        raise InputError(f"{what} must be names (strings), not {bad[0]!r}")
+    return found
 
 
 def counted(count: int, noun: str) -> str:

@@ -121,7 +121,7 @@ def test_simple_methods_follow_the_benchmark_formulas(fake_benchmark, split):
             "tag_overlap": metrics.summarise(candidates, np.array(
                 [len(user_tags[u] & item_tags[i]) for u, i in zip(candidates.user_id, candidates.item_id)], float))}
         for key, summary in expected.items():
-            assert baselines.result(bench, key, dataset, split) == summary
+            assert baselines.score(bench, key, dataset, split).result == summary
         assert "ci95" not in expected["random"]["auc"] and "ci95" in expected["popularity"]["auc"]
 
 
@@ -134,8 +134,8 @@ def test_als_scores_are_the_shipped_factors(fake_benchmark):
         with np.load(fake_benchmark / f"weights/amazon_x/als-{alpha}.npz") as weights:
             expected = np.einsum("nd,nd->n", weights["users"][users.get_indexer(candidates.user_id)],
                                  weights["items"][items.get_indexer(candidates.item_id)])
-        scores = baselines.METHODS[key].scores(bench, "amazon_x", "train", candidates, baselines.Options())
-        assert scores.dtype == np.float64
+        scores, settings = baselines.METHODS[key].scores(bench, "amazon_x", "train", candidates, baselines.Options())
+        assert settings == {} and scores.dtype == np.float64
         np.testing.assert_array_equal(scores, expected)
 
 
@@ -154,14 +154,14 @@ def test_prediction_files_and_the_matched_users(big):
         expected = scored.candidates.merge(file, on=["user_id", "item_id"]).score.to_numpy(dtype=float)
         np.testing.assert_array_equal(scored.scores, expected)
         assert scored.result == metrics.summarise(scored.candidates, file)
-    assert baselines.result(big, "categorical_mlp", "amazon_x", "test", matched=True)["n_users"] == 100
-    assert baselines.result(big, "categorical_mlp", "amazon_x", "test")["n_users"] == 104
+    assert baselines.score(big, "categorical_mlp", "amazon_x", "test", matched=True).result["n_users"] == 100
+    assert baselines.score(big, "categorical_mlp", "amazon_x", "test").result["n_users"] == 104
     with pytest.raises(InputError, match="test users only"):
-        baselines.result(big, "random", "amazon_x", "train", matched=True)
+        baselines.score(big, "random", "amazon_x", "train", matched=True).result
     with pytest.raises(InputError, match="test users only"):
-        baselines.result(big, "text_gpt-6-luna_hub", "amazon_x", "train")
+        baselines.score(big, "text_gpt-6-luna_hub", "amazon_x", "train").result
     with pytest.raises(InputError, match="test split only: pass refit=True"):
-        baselines.result(big, "categorical_mlp", "amazon_x", "train")
+        baselines.score(big, "categorical_mlp", "amazon_x", "train").result
 
 
 def test_luna_files_with_other_users_are_refused(big, monkeypatch):
@@ -197,7 +197,7 @@ def test_prediction_files_must_hold_the_candidate_pairs(big, monkeypatch, change
 
     monkeypatch.setattr(Benchmark, "predictions", changed)
     with pytest.raises(IntegrityError, match=message):
-        baselines.result(big, "categorical_mlp", "amazon_x", "test")
+        baselines.score(big, "categorical_mlp", "amazon_x", "test").result
     # check: a defect of a published file "differs" (exit 1), like a changed score; it is not a missing input. The
     # change applies to every file, so the Luna files no longer agree on the matched users either.
     found = {c.method: c for c in baselines.check(big, ["categorical_mlp", "text_gpt-6.3-astra_hub"], ["amazon_x"])}
@@ -255,7 +255,7 @@ def test_clicks_1m_equals_the_reference_example(linked_download, clicks_settings
 def test_clicks_1m_needs_the_pool(fake_benchmark, fake_linked, clicks_settings):
     bench = Benchmark(fake_benchmark)
     with pytest.raises(InputError, match="link rebuild"):
-        baselines.result(bench, "clicks_1m", "amazon_x", "test")
+        baselines.score(bench, "clicks_1m", "amazon_x", "test").result
     assert {c.status for c in baselines.check(bench, ["clicks_1m"], ["amazon_x"])} == {"skipped"}
     found = baselines._missing(bench, baselines.METHODS["clicks_1m"], "amazon_x", "test", False, baselines.Options())
     assert "pass --linked DIR" in found
@@ -267,20 +267,25 @@ def test_clicks_1m_needs_the_pool(fake_benchmark, fake_linked, clicks_settings):
         assert "pip install './textprefbench[baselines]'" in with_pool
 
 
-def test_clicks_1m_needs_only_the_pool_of_the_link_output(fake_benchmark, fake_linked, tmp_path):
+def test_clicks_1m_needs_only_the_pool_of_the_link_output(fake_benchmark, fake_linked, tmp_path, monkeypatch):
     bench = Benchmark(fake_benchmark)
     linked = shutil.copytree(fake_linked, tmp_path / "linked")
+    monkeypatch.setattr(baselines, "CLICKS_1M", {**baselines.CLICKS_1M, "amazon_x": {}})
+
+    def missing() -> str:
+        return baselines._missing_fit(bench, baselines.METHODS["clicks_1m"], "amazon_x", "test",
+                                      baselines.Options(linked=linked)) or ""
+
     (linked / datasets.table_path("amazon_x", "users", "test")).unlink()  # clicks_1m reads the core history
-    assert baselines._missing_linked(bench, "amazon_x", baselines.Options(linked=linked)) is None
+    assert "interactions" not in missing()  # None, or the [baselines] extra
     (linked / datasets.table_path("amazon_x", "interactions", "pool")).unlink()
-    assert "has no data/core/amazon_x/interactions/pool.parquet: run" in baselines._missing_linked(
-        bench, "amazon_x", baselines.Options(linked=linked))
+    assert "has no data/core/amazon_x/interactions/pool.parquet: run" in missing()
 
 
 def test_clicks_1m_has_settings_for_the_benchmark_datasets_only(fake_benchmark, fake_linked):
     with pytest.raises(InputError, match="clicks_1m has settings for amazon_movies_tv"):
-        baselines.result(Benchmark(fake_benchmark), "clicks_1m", "amazon_x", "test",
-                         options=baselines.Options(linked=fake_linked))
+        baselines.score(Benchmark(fake_benchmark), "clicks_1m", "amazon_x", "test",
+                        options=baselines.Options(linked=fake_linked))
 
 
 def test_item_als_fits_once_for_both_splits(fake_benchmark, monkeypatch):
@@ -352,7 +357,7 @@ def test_a_sampled_run_is_evaluated_on_its_users(fake_benchmark, tmp_path):
     candidates = write_run(bench, tmp_path / "run", "goodreads_x", [0.3] * 1000, max_users=5)
     options = baselines.Options(runs={"text_mine": tmp_path / "run"})
     assert baselines.candidates(bench, "text_mine", "goodreads_x", "test", options=options).equals(candidates)
-    assert baselines.result(bench, "text_mine", "goodreads_x", "test", options=options)["n_users"] == 5
+    assert baselines.score(bench, "text_mine", "goodreads_x", "test", options=options).result["n_users"] == 5
     checks = baselines.check(bench, ["text_mine"], ["goodreads_x"], matched=True, options=options)
     assert [c.status for c in checks] == ["skipped"] and "scored 5 users of goodreads_x, fewer" in checks[0].detail
     assert [c.status for c in baselines.check(bench, ["text_mine"], ["goodreads_x"], options=options)] == [
@@ -367,7 +372,7 @@ def test_an_incomplete_run_is_skipped(fake_benchmark, tmp_path):
     answers.write_text("".join(answers.read_text().splitlines(keepends=True)[1:]))
     options = baselines.Options(runs={"text_mine": tmp_path / "run"})
     with pytest.raises(Incomplete, match="1 of .* pairs still need an answer"):
-        baselines.result(bench, "text_mine", "amazon_x", "test", options=options)
+        baselines.score(bench, "text_mine", "amazon_x", "test", options=options).result
     checks = baselines.check(bench, ["text_mine"], options=options)
     assert [(c.dataset, c.split, c.status) for c in checks] == [("amazon_x", "test", "skipped")]
     assert "still need an answer" in checks[0].detail
@@ -398,7 +403,8 @@ def test_a_run_that_contradicts_the_benchmark_differs(fake_benchmark, fake_bench
 def test_check_skips_the_train_split_of_a_test_only_file(fake_benchmark_copy):
     """A reference row of the train split for a prediction file of the test split: skipped (refit), not differs."""
     bench = Benchmark(fake_benchmark_copy)
-    test = {key: baselines.result(bench, key, "amazon_x", "test") for key in ("categorical_mlp", "text_gpt-6-luna")}
+    test = {key: baselines.score(bench, key, "amazon_x", "test").result
+            for key in ("categorical_mlp", "text_gpt-6-luna")}
     rows = {key: row({"amazon_x": dict.fromkeys(datasets.SPLITS, summary)}) for key, summary in test.items()}
     checks = baselines.check(with_reference(fake_benchmark_copy, rows), list(rows), ["amazon_x"])
     assert [(c.method, c.split, c.status) for c in checks] == [
@@ -421,12 +427,13 @@ def referenced(linked_download, clicks_settings, tmp_path):
         results = {}
         for dataset in bench.datasets:
             splits = ["test"] if key == "categorical_mlp" or key in baselines._TEXT_FILES else ["test", "train"]
-            results[dataset] = {split: baselines.result(bench, key, dataset, split, options=options)
+            results[dataset] = {split: baselines.score(bench, key, dataset, split, options=options).result
                                 for split in splits}
         reference[key] = row(results)
         if key != "clicks_1m":
-            matched[key] = {"results": {dataset: {"test": baselines.result(bench, key, dataset, "test", matched=True)}
-                                        for dataset in bench.datasets}}
+            matched[key] = {"results": {
+                dataset: {"test": baselines.score(bench, key, dataset, "test", matched=True).result}
+                for dataset in bench.datasets}}
     n = len(bench.candidates("amazon_x", "test"))
     values = [round((k % 9) / 10, 1) for k in range(n)]
     reference["text_mine"] = row({"amazon_x": {"test": metrics.summarise(bench.candidates("amazon_x", "test"),
@@ -533,7 +540,7 @@ def test_save_shape_and_refusals(linked_download, tmp_path, clicks_settings):
     assert saved["random"] == {"settings": {}, "results": {"amazon_x": random}}
     assert saved["clicks_1m"]["settings"] == {"amazon_x": rows[3].settings}
     assert saved["clicks_1m"]["results"]["amazon_x"]["train"] == rows[3].result
-    with pytest.raises(InputError, match="inside the download"):
+    with pytest.raises(InputError, match="inside the benchmark download"):
         baselines.save(linked_download / "results.json", rows, bench=bench)
     for bad in ("[1]", '{"random": [1]}', '{"random": {"settings": [], "results": {}}}',
                 '{"random": {"results": {"amazon_x": 1}}}'):
@@ -626,7 +633,7 @@ def test_save_refuses_a_symlinked_file_of_a_cache_download(tmp_path):
     rows = [baselines.score(bench, "random", "amazon_x", "test")]
     for path in (root / "reference_results.json", tmp_path / "alias" / "reference_results.json",
                  tmp_path / "alias" / "new.json", root / "sub" / ".." / "new.json"):
-        with pytest.raises(InputError, match="inside the download"):
+        with pytest.raises(InputError, match="inside the (benchmark download|Hugging Face cache folder)"):
             baselines.save(path, rows, bench=bench)
     with pytest.raises(InputError, match="inside the Hugging Face cache folder"):
         baselines.save(blob.with_name("other.json"), rows, bench=bench)

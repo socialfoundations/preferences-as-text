@@ -56,4 +56,4 @@ def test_simple_methods_equal_simple_baselines_script(benchmark_root, fake_bench
     for key in ("random", "popularity", "tag_overlap"):
         for dataset in fake.datasets:
             for split in ("test", "train"):
-                assert baselines.result(fake, key, dataset, split) == saved[key]["results"][dataset][split]
+                assert baselines.score(fake, key, dataset, split).result == saved[key]["results"][dataset][split]
