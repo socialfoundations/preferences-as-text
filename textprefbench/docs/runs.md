@@ -56,7 +56,8 @@ hard link, a special file or another user's file in their place is refused befor
 `max_prompt_tokens` (for API runs with `token_estimate`, how tokens were counted). Each session adds when it started,
 the model path, the engine options and seed (vLLM), the GPUs, the context length the engine used (`max_model_len`: with
 `engine.max_model_len = -1`, the model's own or what fits in GPU memory), the effective sampling, the weights' commit
-(`model_commit`, for a model given by Hub id), the endpoint host (API) and the package versions.
+(`model_commit`, for a model given by Hub id), the endpoint host, API root and Azure API version (API) and the
+package versions.
 
 A row of `answers.jsonl` holds `user_id`, `item_id`, `attempt`, `score` (0 to 1, or null), `answer`, `finish_reason`
 and the token counts `prompt_tokens` (of which `cached_tokens`) and `output_tokens` (of which `reasoning_tokens`).
