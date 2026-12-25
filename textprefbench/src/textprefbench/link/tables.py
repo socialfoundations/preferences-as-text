@@ -258,28 +258,41 @@ def protected(bench: Benchmark, linked: Path | None = None) -> list[tuple[Path, 
             (Path(__file__).resolve().parents[1], "the textprefbench package")]
 
 
+def check_outside(bench: Benchmark, path: Path, flag: str, fix: str, *, linked: Path | None = None) -> Path:
+    """`path` resolved; InputError if a write of it would land inside a `protected` folder (`linked`: the link
+    output, default `bench.linked`), also through a final symbolic link or at the link's own name
+    (`fileio.destinations`)."""
+    places = protected(bench, linked)
+    for found in fileio.destinations(path, flag):
+        for place, what in places:
+            if found.is_relative_to(place):
+                raise InputError(f"{f'{flag} ' if flag else ''}{path} is inside {what}: {fix}")
+    return fileio.resolved(path, flag)
+
+
 def check_locations(bench: Benchmark, out: Path, raw: Path | None = None, *, flag: str = "--out",
-                    private: bool = True) -> None:
+                    private: bool = True, files: Iterable[Path] = ()) -> None:
     """InputError if `out` (named `flag` in messages) or `raw` is inside a `protected` folder or, unless git ignores
     it, a clone of the repository (`fileio.check_private`; for `out` only if `private`: it will hold private text or
-    user ids), if `out` holds the download, or if `raw` is `out`. The writers that take a benchmark check their
-    folder with this before their work."""
-    places = protected(bench)
-
+    user ids), if `out` holds the download, or if `raw` is `out`; also if a write of one of `files` (under `out`)
+    would land inside a protected folder, which a link or a protected folder inside `out` would allow, or, if
+    `private`, `fileio.check_private` refuses it in `out`. The writers that take a benchmark check their folder and
+    files with this before their work."""
     def check(path: Path, flag: str, fix: str, private: bool = True) -> Path:
-        path = fileio.resolved(path, flag)
-        for place, what in places:
-            if path.is_relative_to(place):
-                raise InputError(f"{flag} {path} is inside {what}: {fix}")
+        path = check_outside(bench, path, flag, fix)
         return fileio.check_private(path, flag, fix) if private else path
 
-    out = check(out, flag, "choose a folder outside it", private)
-    if bench.root.is_relative_to(out):
-        raise InputError(f"{flag} {out} holds the benchmark download: choose a folder outside it")
+    resolved = check(out, flag, "choose a folder outside it", private)
+    if bench.root.is_relative_to(resolved):
+        raise InputError(f"{flag} {resolved} holds the benchmark download: choose a folder outside it")
     if raw is not None:
         raw = check(raw, "--raw", "keep the upstream files outside it")
-        if raw == out:
+        if raw == resolved:
             raise InputError("--raw and --out are the same folder: choose separate folders")
+    for path in files:
+        check_outside(bench, path, "", "write it elsewhere")
+        if private:
+            fileio.check_private(path, "", "write it elsewhere", file=True, within=out)
 
 
 def open_out(bench: Benchmark, out: Path, reference: Reference, *, raw: Path | None = None) -> Path:

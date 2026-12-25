@@ -2,6 +2,7 @@
 the derivation of own item tags (vocabularies, item texts, blocks, checkpoints, files) and TagSet."""
 import json
 import os
+import shutil
 
 import fakes
 import numpy as np
@@ -217,6 +218,20 @@ def test_derive_files_skip_and_refusals(linked_bench, tmp_path, capsys):
         tags.derive(linked_bench, "goodreads_x", out, embedder(), profiles=own, batch_size=9, k=2)
     with pytest.raises(InputError, match="profiles, vocabulary, writer_model differ"):
         tags.derive(linked_bench, "goodreads_x", out, embedder(), batch_size=9)  # the published profiles
+
+
+def test_derive_never_writes_into_a_protected_folder_inside_out(linked_bench, tmp_path):
+    """A dataset folder of `out` that is the link output, or a link into the download, is refused before the
+    embedder runs, although `out` itself is outside both."""
+    out = tmp_path / "out"
+    shutil.copytree(linked_bench.linked, out / "goodreads_x")
+    (out / "amazon_x").symlink_to(linked_bench.root, target_is_directory=True)
+    bench = data.Benchmark(linked_bench.root, linked=out / "goodreads_x")
+    for dataset, what in (("goodreads_x", "the link output"), ("amazon_x", "the benchmark download")):
+        model = embedder()
+        with pytest.raises(InputError, match=f"item_tags-[a-z]+.parquet is inside {what}"):
+            tags.derive(bench, dataset, out, model, batch_size=9)
+        assert model.model.calls == [] and not list(out.glob(f"{dataset}/item_tags-*"))
 
 
 def test_derive_resumes_from_its_chunks(linked_bench, tmp_path, monkeypatch):

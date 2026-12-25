@@ -11,7 +11,6 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from textprefbench import fileio
 from textprefbench.cli import _common
 from textprefbench.errors import InputError
 
@@ -105,13 +104,11 @@ def datasets(bench: Benchmark, names: Sequence[str] | None) -> list[str]:
 
 def outside(bench: Benchmark, path: Path, flag: str, *, linked: Path | None = None) -> Path:
     """`path`, refused if it is inside a `link.tables.protected` folder (`linked`: the link output, default
-    `bench.linked`) or holds the download. Outputs with private text are checked by `link.tables.check_locations`."""
-    from textprefbench.link.tables import protected
+    `bench.linked`; `link.tables.check_outside`) or holds the download. Outputs with private text are checked by
+    `link.tables.check_locations`."""
+    from textprefbench.link.tables import check_outside
 
-    resolved, root = fileio.resolved(path, flag), bench.root.resolve()
-    for place, what in protected(bench, linked):
-        if resolved.is_relative_to(place):
-            raise InputError(f"{flag} {path} is inside {what}: write it elsewhere")
+    resolved, root = check_outside(bench, path, flag, "write it elsewhere", linked=linked), bench.root.resolve()
     if root.is_relative_to(resolved):
         raise InputError(f"{flag} {path} holds the benchmark download {bench.root}: write it elsewhere")
     return Path(path)

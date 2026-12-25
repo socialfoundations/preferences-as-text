@@ -2,6 +2,7 @@
 against a synthetic reference file."""
 import json
 import shutil
+from pathlib import Path
 
 import fakes
 import pandas as pd
@@ -203,6 +204,18 @@ def test_outputs_inside_the_link_output_are_refused(root, capsys, flag, name):
                                  "amazon_x", flag, linked / name)
     assert code == 2 and f"{flag} {linked / name} is inside the link output {linked}: write it elsewhere" in err
     assert not (linked / name).exists()
+
+
+def test_an_export_file_inside_the_link_output_is_refused(root, capsys, tmp_path):
+    """--export outside the link output that holds it under a method's name: its files are checked, not only the
+    folder."""
+    export = tmp_path / "scores"
+    linked = Path(shutil.copytree(fakes.linked_dir(root), export / "popularity"))
+    before = sorted(linked.rglob("*"))
+    code, _, err = textprefbench(capsys, "baselines", "popularity", "--data", root, "--linked", linked, "--dataset",
+                                 "amazon_x", "--export", export)
+    assert code == 2 and "amazon_x.parquet is inside the link output" in err, err
+    assert sorted(linked.rglob("*")) == before
 
 
 def test_a_save_file_of_another_shape_is_refused_before_scoring(root, capsys, tmp_path, monkeypatch):

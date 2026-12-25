@@ -314,7 +314,8 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
     from textprefbench.llm.store import ShardLock
 
     folder = Path(out) / dataset
-    check_locations(bench, out)
+    tables = [tags_path(out, dataset, split) for split in splits]
+    check_locations(bench, out, files=[*tables, *(path.with_suffix(".json") for path in tables)])
     fileio.check_private(folder, within=out)
     texts, wanted = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing)
     fileio.make_private_dirs(folder)  # after the inputs are checked: a refused derive leaves no folder

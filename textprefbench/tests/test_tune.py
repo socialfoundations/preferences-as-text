@@ -175,6 +175,19 @@ def test_fit_records_the_grid_point(bench, tmp_path):
         tune.fit(bench, found, point, "amazon_x", tmp_path / "t", threads=-1)
 
 
+def test_fit_never_writes_into_the_download_through_a_link_in_out(bench, tmp_path):
+    """A result goes through a link in `out` into the download only if refused, with or without predictions."""
+    grid = tune.grid("popularity")
+    out = tmp_path / "grouped"
+    out.mkdir()
+    (out / grid.name).symlink_to(bench.root, target_is_directory=True)
+    before = sorted(bench.root.rglob("*"))
+    for predictions in (False, True):
+        with pytest.raises(InputError, match="is inside the benchmark download"):
+            tune.fit(bench, grid, grid.configs()[0], "amazon_x", out, save_predictions=predictions)
+    assert sorted(bench.root.rglob("*")) == before
+
+
 # --- fit, select ---------------------------------------------------------------------------------------------------
 
 

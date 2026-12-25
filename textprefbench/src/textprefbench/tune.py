@@ -439,9 +439,8 @@ def _fit_split(bench: Benchmark, grid: Grid, config: Config, dataset: str, split
         raise InputError(f"config {config.id} is not a point of grid {grid.name}")
     config = points[config.id]  # the grid's own point: its index and values are recorded
     path = result_path(out, grid, dataset, split, config)
-    check_locations(bench, out, flag="out", private=save_predictions)  # predictions name users
-    if save_predictions:  # before the scores: no link out of `out` either
-        fileio.check_private(path.with_suffix(".parquet"), "", "write it elsewhere", file=True, within=out)
+    check_locations(bench, out, flag="out", private=save_predictions,  # predictions name users
+                    files=[path, *([path.with_suffix(".parquet")] if save_predictions else [])])
     used = inputs(bench, config, dataset, split, profiles=profiles, tags=tags, allow_missing=allow_missing)
     wanted = {"grid_sha256": grid.sha256(), "config_id": config.id, "inputs_sha256": identity.inputs_sha256(used),
               "ties": ties}
