@@ -286,11 +286,8 @@ def open_out(bench: Benchmark, out: Path, reference: Reference, *, raw: Path | N
     out = Path(out)
     marker = out / LINKED
     if marker.exists():
-        try:
-            built = json.loads(marker.read_text(encoding="utf-8")).get("manifest_in_sha256")
-        except (OSError, ValueError, AttributeError):
-            built = None
-        if built != reference.manifest_in_sha256:
+        found = fileio.read_json(marker, "choose a new --out")
+        if not isinstance(found, dict) or found.get("manifest_in_sha256") != reference.manifest_in_sha256:
             raise InputError(f"{out} holds a link output of another benchmark revision: choose a new --out")
         fileio.remove_orphans(out.rglob(f"*{PARTIAL}"), PARTIAL, "a link task")
         return out

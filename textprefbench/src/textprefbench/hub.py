@@ -10,7 +10,6 @@ import contextlib
 import errno
 import fnmatch
 import hashlib
-import json
 import os
 import re
 import socket
@@ -383,12 +382,9 @@ def _read_source(root: Path, *, current: bool = True) -> dict | None:
     """The download record (SOURCE) of `root`, or None; InputError if it is not one or, if `current`, was written for
     another MANIFEST.json."""
     path = Path(root) / SOURCE
-    if not path.is_file():
+    if not fileio.exists(path):
         return None
-    try:
-        source = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError:
-        source = None
+    source = fileio.read_json(path, "download to another --local-dir")
     if (not isinstance(source, dict) or source.get("repo") != REPO_ID or not isinstance(source.get("parts"), list)
             or not _COMMIT.fullmatch(str(source.get("revision")))
             or not _SHA256.fullmatch(str(source.get("manifest_sha256")))):

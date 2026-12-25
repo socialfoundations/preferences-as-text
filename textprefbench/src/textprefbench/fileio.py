@@ -565,8 +565,9 @@ def _stale_marker(marker: Path) -> bool:
     return not text.isdigit() or process_gone(int(text))
 
 
-def read_json(path: Path, fix: str = "write to another folder") -> object | None:
-    """The JSON value of `path`; None if it is missing or not JSON (InputError, saying `fix`, if it is no file)."""
+def read_json(path: Path, fix: str = "write to another folder", *, strict: bool = False) -> object | None:
+    """The JSON value of `path`; None if it is missing or (unless `strict`: InputError) not JSON. InputError, saying
+    `fix`, if it is no file."""
     try:
         file = open_file(path, fix)
     except FileNotFoundError:
@@ -574,7 +575,9 @@ def read_json(path: Path, fix: str = "write to another folder") -> object | None
     with file:
         try:
             return json.loads(file.read().decode("utf-8"))
-        except ValueError:
+        except ValueError as error:
+            if strict:
+                raise InputError(f"{path} is not valid JSON ({error}): restore it, or {fix}") from None
             return None
 
 
