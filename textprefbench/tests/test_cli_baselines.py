@@ -272,6 +272,27 @@ def test_a_save_where_an_export_goes_is_refused_before_scoring(root, capsys, tmp
         (export / "summary.json").read_text()), err
 
 
+def test_two_exports_that_are_one_file_through_a_link_are_refused_before_scoring(root, capsys, tmp_path, monkeypatch):
+    """A method's export folder linked to another's (or one file linked to another) would make the later scores
+    replace the earlier: refused before the fits. Exports that only share a folder are not."""
+    export = tmp_path / "scores"
+    (export / "popularity" / "test").mkdir(parents=True)
+    (export / "random").symlink_to(export / "popularity", target_is_directory=True)
+    (export / "tag_overlap" / "test").mkdir(parents=True)
+    (export / "tag_overlap" / "test" / "amazon_x.parquet").symlink_to(export / "popularity" / "test" / "x.parquet")
+    (export / "popularity" / "test" / "goodreads_x.parquet").symlink_to(export / "popularity" / "test" / "x.parquet")
+    with monkeypatch.context() as patch:
+        patch.setattr(baselines, "score", lambda *args, **kw: pytest.fail("scored before checking --export"))
+        for keys in (["random", "popularity"], ["popularity", "tag_overlap"]):
+            code, _, err = textprefbench(capsys, "baselines", *keys, "--data", root, "--export", export)
+            assert code == 2 and "to one file through a link" in err, err
+    assert sorted(path.name for path in (export / "popularity" / "test").iterdir()) == ["goodreads_x.parquet"]
+    (export / "random").unlink()
+    code, _, err = textprefbench(capsys, "baselines", "random", "popularity", "--data", root, "--dataset", "amazon_x",
+                                 "--export", export)
+    assert code == 0, err
+
+
 def test_matched_rows_never_replace_the_full_ones(root, capsys, tmp_path):
     """--matched rows go to their own file and export folder: saving them over a method's rows of every user is
     refused, and their scores are written to <method>/test-matched/."""

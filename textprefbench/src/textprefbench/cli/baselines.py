@@ -157,15 +157,21 @@ def _check_export(args: argparse.Namespace, bench: Benchmark, keys: list[str], s
                   names: list[str]) -> None:
     """`fileio.check_private` of --export and of each file it will hold, before the fits: the scores name users,
     which in a dataset directory are source ids. InputError if a file is inside a protected folder (`data.outside`;
-    one may be inside --export), or if --save is one of these files or a folder that holds one, also through a link:
-    the summary is written after the exports."""
+    one may be inside --export), if two of them are one file through a link (the later would replace the earlier), or
+    if --save is one of these files or a folder that holds one, also through a link: the summary is written after the
+    exports."""
     export, save = args.export, args.save
     fileio.check_private(export, "--export", "write it elsewhere")
     files = [_export_path(export, key, split, rows, dataset) for key, dataset in itertools.product(keys, names)]
     taken = {fileio.resolved(export)}
+    written: dict[Path, Path] = {}  # where a write lands -> the file of --export written there
     for path in files:
         fileio.check_private(path, "", "write it elsewhere", file=True, within=export)
         data.outside(bench, path, "--export", linked=args.linked)
+        for place in fileio.destinations(path):
+            if (other := written.setdefault(place, path)) != path:
+                raise InputError(f"--export {export} writes {other} and {path} to one file through a link ({place}): "
+                                 "remove the link, or export elsewhere")
         taken.update(place for found in fileio.destinations(path) for place in (found, *found.parents)
                      if place.is_relative_to(fileio.resolved(export)))
     if save is not None and not taken.isdisjoint(fileio.destinations(save, "--save")):
