@@ -12,13 +12,28 @@ CANDIDATES = pd.DataFrame({"user_id": ["u1", "u1", "u2", "u2"], "item_id": ["a",
                            "label": np.array([1, 0, 0, 1], dtype=np.int8)})
 
 
-def test_popularity_from_a_dict_and_input_errors():
+ITEM_TAGS = pd.Series([["y", "x", "z"], ["q"], ["x"]], index=["a", "b", "c"])
+
+
+@pytest.mark.parametrize("call, match", [
+    (lambda: simple.random_scores(CANDIDATES, seed=2**32), "seed"),
+    (lambda: simple.random_scores(CANDIDATES, -1), "seed"),
+    (lambda: simple.random_scores(CANDIDATES[["user_id"]]), "lacks the column 'item_id'"),
+    (lambda: simple.popularity_scores(CANDIDATES.assign(item_id=[None, "a", "b", "c"]), pd.Series([1], index=["a"])),
+     "without user_id or item_id"),
+    (lambda: simple.popularity_scores(CANDIDATES, pd.Series([1, None], index=["a", "b"])), "numeric"),
+    (lambda: simple.tag_overlap_scores(CANDIDATES, pd.Series(["x y", "z"], index=["u1", "u2"]), ITEM_TAGS),
+     "lists of strings"),
+    (lambda: matrix.index(["a", 1]), "strings"),
+    (lambda: matrix.positions(pd.Index(["a", "a"]), ["a"], "item"), "not unique")])
+def test_refusals(call, match):
+    with pytest.raises(InputError, match=match):
+        call()
+
+
+def test_popularity_from_a_dict_and_the_largest_seed():
     np.testing.assert_array_equal(simple.popularity_scores(CANDIDATES, {"a": 3, "c": 1}), [3, 0, 3, 1])
-    with pytest.raises(InputError, match="seed"):
-        simple.random_scores(CANDIDATES, seed=2**32)
     assert simple.random_scores(CANDIDATES, seed=2**32 - 1).shape == (4,)
-    with pytest.raises(InputError, match="strings"):
-        matrix.index(["a", 1])
 
 
 def test_hf_code_skips_or_fails_without_the_scripts(tmp_path, monkeypatch):
@@ -42,8 +57,6 @@ def test_random_zeros_or_one_generator_over_the_rows():
     rng = np.random.RandomState(3)
     np.testing.assert_array_equal(np.concatenate([rng.random(2), rng.random(2)]), expected)
     assert simple.random_scores(CANDIDATES).dtype == np.float64
-    with pytest.raises(InputError, match="seed"):
-        simple.random_scores(CANDIDATES, -1)
 
 
 def test_item_counts_count_distinct_users():
@@ -59,27 +72,13 @@ def test_popularity_is_the_raw_count_and_unknown_items_zero():
     no_pairs = simple.item_counts(pd.DataFrame({"user_id": [], "item_id": []}, dtype=str))  # e.g. no rated train rows
     for empty in (no_pairs, {}, pd.Series([], dtype=float)):
         np.testing.assert_array_equal(simple.popularity_scores(CANDIDATES, empty), [0, 0, 0, 0])
-    with pytest.raises(InputError, match="numeric"):
-        simple.popularity_scores(CANDIDATES, pd.Series([1, None], index=["a", "b"]))
 
 
 def test_tag_overlap_counts_shared_distinct_tags():
     users = pd.Series([["x", "y", "y"], []], index=["u1", "u2"])
-    items = pd.Series([["y", "x", "z"], ["q"], ["x"]], index=["a", "b", "c"])
-    np.testing.assert_array_equal(simple.tag_overlap_scores(CANDIDATES, users, items), [2, 0, 0, 0])
+    np.testing.assert_array_equal(simple.tag_overlap_scores(CANDIDATES, users, ITEM_TAGS), [2, 0, 0, 0])
     with pytest.raises(InputError, match="unknown item 'c'"):
-        simple.tag_overlap_scores(CANDIDATES, users, items.drop("c"))
-    with pytest.raises(InputError, match="lists of strings"):
-        simple.tag_overlap_scores(CANDIDATES, pd.Series(["x y", "z"], index=["u1", "u2"]), items)
-
-
-def test_inputs_are_checked():
-    with pytest.raises(InputError, match="lacks the column 'item_id'"):
-        simple.random_scores(CANDIDATES[["user_id"]])
-    with pytest.raises(InputError, match="without user_id or item_id"):
-        simple.popularity_scores(CANDIDATES.assign(item_id=[None, "a", "b", "c"]), pd.Series([1], index=["a"]))
-    with pytest.raises(InputError, match="not unique"):
-        matrix.positions(pd.Index(["a", "a"]), ["a"], "item")
+        simple.tag_overlap_scores(CANDIDATES, users, ITEM_TAGS.drop("c"))
 
 
 @pytest.mark.benchmark

@@ -159,7 +159,6 @@ def test_score_is_the_dot_product(model):
     assert scores.dtype == np.float64
     assert scores[0] == np.einsum("nd,nd->n", model.user_factors[[1]], model.item_factors[[3]])[0]
     assert scores[1] == 0.0
-    assert als.score(model, candidates)[1] == 0.0
     with pytest.raises(InputError, match="2 unknown users"):
         als.score(model, candidates.assign(user_id="nobody"))
 

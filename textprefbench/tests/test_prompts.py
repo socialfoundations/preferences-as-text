@@ -18,12 +18,11 @@ PINS = {
     ("goodreads", "profile"): "sha256:10cf9b0e3150b9e97a72636de06327893f2d18fbfc9ac0926cff61b8ca3e8eff",
     ("goodreads", "score"): "sha256:4b30d4dcd2416032cc454d061a3673b7edc05a5aa588b7b0a814d5d839b6e0f6",
 }
-# SHA-256 of each system prompt and tag query, so a change of one string shows which one.
+# SHA-256 of each scoring system prompt and tag query, so a change of one string shows which one (a profiler
+# template's is its PINS digest).
 TEMPLATE_PINS = {
     "score goodreads": "71bb6ea6169dd581bf41d0e561c6cedd13afaa75d026c4c890dfe75ea8fc3ceb",
     "score amazon": "f75373f2f3a34fc992e4e9d7ec451a945055879b7720a78255012684c5cd2e80",
-    "profile goodreads": "10cf9b0e3150b9e97a72636de06327893f2d18fbfc9ac0926cff61b8ca3e8eff",
-    "profile amazon": "3c660ccccada7b2d90791e7ae0bb9626d8f3df70981e3f28c6024fad54ca30ba",
     "tags goodreads": "43a6f4dbfdd887498e9221e42855724a709684caf1aec19093ddd72fade51eea",
     "tags amazon": "2b5df08c700d35451c6fdef42c74846e18960a890c453369f44ee6760e4db36d",
 }
@@ -41,7 +40,6 @@ def test_sha256_pins():
 
 def test_template_pins():
     got = {f"score {s}": _sha(p.system) for s, p in prompts.SCORING.items()}
-    got |= {f"profile {s}": _sha(p) for s, p in prompts.PROFILER.items()}
     got |= {f"tags {s}": _sha(p) for s, p in prompts.TAG_QUERY.items()}
     assert got == TEMPLATE_PINS
 
@@ -64,27 +62,22 @@ def test_chats():
         {"role": "system", "content": prompts.PROFILER["goodreads"]}, {"role": "user", "content": "input"}]
 
 
-@pytest.mark.parametrize("profile, item, match", [
-    ("", "I", "profile_text is empty"), ("P", "", "item_text is empty"),
-    (None, "I", "profile_text must be a string"), ("P", float("nan"), "item_text must be a string"),
-])
-def test_empty_inputs_refused(profile, item, match):
-    with pytest.raises(InputError, match=match):
-        prompts.user_message("amazon", profile, item)
+def _replace_a_template():
+    prompts.SCORING["amazon"] = prompts.SCORING["goodreads"]  # type: ignore[index]
 
 
-def test_refusals():
-    with pytest.raises(InputError, match="unknown dataset"):
-        prompts.user_message("yelp_x", "P", "I")
-    with pytest.raises(InputError, match="profiler_input is empty"):
-        prompts.profiler_chat("amazon", "")
-    with pytest.raises(InputError, match="unknown task"):
-        prompts.prompts_sha256("amazon", "rank")
-
-
-def test_templates_are_read_only():
-    with pytest.raises(TypeError):
-        prompts.SCORING["amazon"] = prompts.SCORING["goodreads"]  # type: ignore[index]
+@pytest.mark.parametrize("call, error, match", [
+    *[(lambda profile=profile, item=item: prompts.user_message("amazon", profile, item), InputError, match)
+      for profile, item, match in (("", "I", "profile_text is empty"), ("P", "", "item_text is empty"),
+                                   (None, "I", "profile_text must be a string"),
+                                   ("P", float("nan"), "item_text must be a string"))],
+    (lambda: prompts.user_message("yelp_x", "P", "I"), InputError, "unknown dataset"),
+    (lambda: prompts.profiler_chat("amazon", ""), InputError, "profiler_input is empty"),
+    (lambda: prompts.prompts_sha256("amazon", "rank"), InputError, "unknown task"),
+    (_replace_a_template, TypeError, None)])  # the templates are read only
+def test_refusals(call, error, match):
+    with pytest.raises(error, match=match):
+        call()
 
 
 @pytest.mark.benchmark
