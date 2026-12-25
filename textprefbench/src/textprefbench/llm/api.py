@@ -714,8 +714,9 @@ class ChatAPIBackend:
                     f"check {self._hint()}; rerun to resume")
         if response.is_success and (odd := odd_fields(response.read())) is not None:
             _refuse(f"the endpoint's reply has fields of another type than the Chat Completions format gives them"
-                    f"{': ' + ', '.join(odd) if odd else ''}, which the OpenAI client would quote in a warning, so the "
-                    f"reply was not used: check that {self._hint()} name an endpoint that answers in that format")
+                    f"{': ' + ', '.join(odd) if odd else ''}, which pydantic would quote in a warning when LiteLLM "
+                    f"converts the reply, so it was not used: check that {self._hint()} name an endpoint that answers "
+                    "in that format")
 
     def _recording(self, call):
         """`call`, keeping by the id of the call's messages that it was made, the class and status of what it raises
