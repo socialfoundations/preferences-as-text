@@ -2,13 +2,18 @@
 test_experiments.py (test_run_llm_default_backend_wires_the_gateway)."""
 import contextlib
 import importlib
+import json
 import logging
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from textprefbench.errors import InputError
+from textprefbench.errors import InputError, RunStopped
+from textprefbench.llm import api, settings
+from textprefbench.llm.backends import Request
 
-from llms_for_md import llm_providers
+from llms_for_md import experiments, llm_providers
 
 
 @pytest.fixture
@@ -19,52 +24,51 @@ def bifrost_env(monkeypatch):
     monkeypatch.setattr(llm_providers, "SYSTEM_CA_BUNDLE_PATHS", ("/nonexistent/ca.crt",))
 
 
-def test_to_litellm_model_name():
-    assert llm_providers.to_litellm_model_name("bifrost/example-model") == "openai/example-model"
-    assert llm_providers.to_litellm_model_name("azure/gpt-5") == "azure/gpt-5"
-    assert llm_providers.to_litellm_model_name("openai/gpt-5") == "openai/gpt-5"
+def set_env(monkeypatch, env: dict) -> None:
+    """Set the variables of `env`; None unsets one."""
+    for name, value in env.items():
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
 
 
-def test_backend_options_non_bifrost_is_empty(monkeypatch):
-    monkeypatch.delenv("BIFROST_KEY", raising=False)
-    assert llm_providers.get_backend_options("azure/gpt-5") == {}
+@pytest.mark.parametrize("model, expected", [("bifrost/example-model", "openai/example-model"),
+                                             ("azure/gpt-5", "azure/gpt-5"), ("openai/gpt-5", "openai/gpt-5")])
+def test_to_litellm_model_name(model, expected):
+    assert llm_providers.to_litellm_model_name(model) == expected
 
 
-def test_backend_options_bifrost(bifrost_env):
-    options = llm_providers.get_backend_options("bifrost/example-chat")
+# The name of the key's variable, not the key: the backend reads it and makes the client that sends requests.
+@pytest.mark.parametrize("model, env, expected", [
+    pytest.param("azure/gpt-5", {"BIFROST_KEY": None}, {}, id="non_bifrost_is_empty"),
+    pytest.param("bifrost/example-chat", {},
+                 {"base_url": "https://gateway.example/openai", "api_key_env": "BIFROST_KEY", "ca_bundle": None},
+                 id="bifrost"),
+    pytest.param("bifrost/example-chat", {"BIFROST_API_BASE": "https://example.org/v1"},
+                 {"base_url": "https://example.org/v1", "api_key_env": "BIFROST_KEY", "ca_bundle": None},
+                 id="bifrost_api_base_override"),
+])
+def test_backend_options(bifrost_env, monkeypatch, model, env, expected):
+    set_env(monkeypatch, env)
+    assert llm_providers.get_backend_options(model) == expected
 
-    # The name of the key's variable, not the key: the backend reads it and makes the client that sends requests
-    assert options == {"base_url": "https://gateway.example/openai", "api_key_env": "BIFROST_KEY", "ca_bundle": None}
 
-
-def test_backend_options_bifrost_api_base_override(bifrost_env, monkeypatch):
-    monkeypatch.setenv("BIFROST_API_BASE", "https://example.org/v1")
-    assert llm_providers.get_backend_options("bifrost/example-chat")["base_url"] == "https://example.org/v1"
-
-
-def test_backend_options_bifrost_missing_api_base(bifrost_env, monkeypatch):
-    monkeypatch.delenv("BIFROST_API_BASE", raising=False)
-    with pytest.raises(InputError, match="BIFROST_API_BASE"):
+@pytest.mark.parametrize("missing", ["BIFROST_API_BASE", "BIFROST_KEY"])
+def test_backend_options_bifrost_missing_variable(bifrost_env, monkeypatch, missing):
+    monkeypatch.delenv(missing)
+    with pytest.raises(InputError, match=missing):
         llm_providers.get_backend_options("bifrost/example-chat")
 
 
-def test_backend_options_bifrost_missing_key(monkeypatch):
-    monkeypatch.delenv("BIFROST_KEY", raising=False)
-    with pytest.raises(InputError, match="BIFROST_KEY"):
-        llm_providers.get_backend_options("bifrost/example-model")
-
-
-def test_ca_bundle_from_system_store(monkeypatch, tmp_path):
+@pytest.mark.parametrize("ssl_cert_file", [None, "/some/ca-bundle.crt"], ids=["system_store", "env"])
+def test_ca_bundle(monkeypatch, tmp_path, ssl_cert_file):
+    """SSL_CERT_FILE, else the first system store path that exists."""
     bundle = tmp_path / "ca.crt"
     bundle.write_text("")
-    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    set_env(monkeypatch, {"SSL_CERT_FILE": ssl_cert_file})
     monkeypatch.setattr(llm_providers, "SYSTEM_CA_BUNDLE_PATHS", ("/nonexistent/ca.crt", str(bundle)))
-    assert llm_providers.get_ca_bundle_path() == str(bundle)
-
-
-def test_ca_bundle_from_env(monkeypatch):
-    monkeypatch.setenv("SSL_CERT_FILE", "/some/ca-bundle.crt")
-    assert llm_providers.get_ca_bundle_path() == "/some/ca-bundle.crt"
+    assert llm_providers.get_ca_bundle_path() == (ssl_cert_file or str(bundle))
 
 
 def test_ca_bundle_is_given_to_the_backend(bifrost_env, monkeypatch):
@@ -80,10 +84,6 @@ def test_backend_options_send_nothing_before_the_backend_checks_the_gateway(monk
     """Making the paper's backend for a model LiteLLM does not know sends no request (no model listing, no key) to
     the gateway, valid or not: only the backend sends, to the URL it has checked, through its own HTTP client."""
     pytest.importorskip("openai")
-    from textprefbench.llm import settings
-
-    from llms_for_md import experiments
-
     sent = []
 
     def handle(transport, request):
@@ -109,16 +109,6 @@ def test_gateway_requests_are_sent_once(monkeypatch):
     limit one resend; a resend of LiteLLM's own (after a 400 on alternating roles) and a redirect are not sent."""
     pytest.importorskip("openai")
     pytest.importorskip("llm_api_client")
-    import json
-    import threading
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
-    from textprefbench.errors import RunStopped
-    from textprefbench.llm import api, settings
-    from textprefbench.llm.backends import Request
-
-    from llms_for_md import experiments
-
     posts, answer = [], {}
 
     class Gateway(BaseHTTPRequestHandler):
