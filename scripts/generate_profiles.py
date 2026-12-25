@@ -33,10 +33,10 @@ from pathlib import Path
 
 import pandas as pd
 from textprefbench import datasets, fileio
-from textprefbench.errors import Incomplete, InputError, RunStopped, TextPrefBenchError, counted
+from textprefbench.errors import InputError, TextPrefBenchError, counted
 
 from llms_for_md import experiments
-from llms_for_md.pipeline.commons import load_dotenv
+from llms_for_md.pipeline.commons import failed, load_dotenv
 
 # Requests per user: the paper's profile step asked again after a reply without a tag line up to three times
 # (`complete_prompt_responses(..., max_retries_invalid_answers=3)` at the tag), 4 requests in all. Scoring runs
@@ -157,9 +157,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{counted(missing, 'user')} with candidates {'has' if missing == 1 else 'have'} no profile: "
                       "the paper drew candidates only for profiled users; build a new directory with "
                       f"scripts/build_dataset.py ... --profiles-from {args.dataset_dir}")
-    except TextPrefBenchError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 3 if isinstance(error, (Incomplete, RunStopped)) else 2
+    except (TextPrefBenchError, OSError) as error:
+        return failed(error)
     return 0
 
 

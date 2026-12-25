@@ -602,15 +602,21 @@ def test_a_failed_dataset_write_leaves_no_partial_file(built, tmp_path, monkeypa
     assert build(built["db"], tmp_path / "x") == 0 and not list(tmp_path.rglob("*.partial"))
 
 
-def test_an_io_error_of_a_dataset_write_exits_74(built, tmp_path, monkeypatch, capsys):
-    """An operating-system error such as EIO is one line and exit 74, as for the textprefbench command."""
+@pytest.mark.parametrize("script", ["build_dataset", "generate_profiles"])
+def test_an_io_error_of_a_dataset_write_exits_74(built, tmp_path, monkeypatch, capsys, script):
+    """An operating-system error such as EIO is one line and exit 74, as for the textprefbench command: also at the
+    write of the profiles, after every request."""
     def broken(arrow, path):
         raise OSError(errno.EIO, "Input/output error", str(path))
 
+    if script == "generate_profiles":
+        assert build(built["db"], tmp_path / "x") == 0
+        fake_api(monkeypatch, profile_replies())
     monkeypatch.setattr(datasets, "write_parquet", broken)
-    assert build(built["db"], tmp_path / "x") == 74
+    code = build(built["db"], tmp_path / "x") if script == "build_dataset" else profile(tmp_path / "x", tmp_path / "r")
     err = capsys.readouterr().err
-    assert "system error" in err and "Traceback" not in err and not list(tmp_path.rglob("*.partial"))
+    assert code == 74 and "system error" in err and "Traceback" not in err, err
+    assert not list(tmp_path.rglob("*.partial"))
 
 
 @pytest.mark.parametrize("target", ["log", "predictions", "stats"])

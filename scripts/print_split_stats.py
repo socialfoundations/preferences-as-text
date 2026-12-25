@@ -24,7 +24,7 @@ from build_dataset import add_source_arguments, load_source, split_config
 from textprefbench.errors import InputError, TextPrefBenchError
 
 from llms_for_md import protocol, stats
-from llms_for_md.pipeline.commons import write_appendix_statistics
+from llms_for_md.pipeline.commons import failed, write_appendix_statistics
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -53,9 +53,8 @@ def main(argv: list[str] | None = None) -> int:
             path = write_appendix_statistics(source, split, results_dir=args.results_dir,
                                              basic_summary=summary, include_dataset=args.appendix_include_dataset)
             print(f"Wrote {path}", file=sys.stderr)  # stdout holds only the summary: step-0 logs are read as JSON
-    except TextPrefBenchError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 2
+    except (TextPrefBenchError, OSError) as error:
+        return failed(error)
     return 0
 
 

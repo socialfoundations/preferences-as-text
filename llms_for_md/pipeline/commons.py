@@ -1,5 +1,5 @@
-"""Helpers shared by the paper's entry points (scripts/): KEY=VALUE options, file names and the appendix
-statistics file (local copies of databases: `llms_for_md.sources.local_copy`)."""
+"""Helpers shared by the paper's entry points (scripts/): KEY=VALUE options, exit codes, file names and the
+appendix statistics file (local copies of databases: `llms_for_md.sources.local_copy`)."""
 from __future__ import annotations
 
 import ast
@@ -7,6 +7,7 @@ import dataclasses
 import json
 import logging
 import re
+import sys
 from argparse import Action
 from datetime import datetime
 from pathlib import Path
@@ -62,6 +63,21 @@ def load_dotenv() -> Path | None:
         return None
     load(path)
     return path
+
+
+def failed(error: Exception) -> int:
+    """For a script's `except (TextPrefBenchError, OSError)`: print the error in one line and return the exit code of
+    the textprefbench command, 3 if a rerun resumes (Incomplete, RunStopped: e.g. a full disk), 2 for another input
+    error, 74 for a failed system call such as EIO. An OSError with no errno (a library's) is raised again."""
+    from textprefbench.errors import Incomplete, RunStopped, TextPrefBenchError
+
+    if isinstance(error, TextPrefBenchError):
+        print(f"error: {error}", file=sys.stderr)
+        return 3 if isinstance(error, (Incomplete, RunStopped)) else 2
+    if not isinstance(error, OSError) or not error.errno:
+        raise error
+    print(f"error: system error: {error}; fix its cause and rerun the command", file=sys.stderr)
+    return 74
 
 
 def sanitize_name(name: str, *, omit_org: bool = False) -> str:

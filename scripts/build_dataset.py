@@ -38,9 +38,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from textprefbench import datasets, fileio
-from textprefbench.errors import InputError, RunStopped, TextPrefBenchError, counted
+from textprefbench.errors import InputError, TextPrefBenchError, counted
 
 from llms_for_md import protocol
+from llms_for_md.pipeline.commons import failed
 
 
 def _optional_int(text: str) -> int | None:
@@ -225,14 +226,8 @@ def main(argv: list[str] | None = None) -> int:
         tables.update(heldout_tables(split, tables))
         tables.update(train_cap_tables(source, split, state, args.train_cap))
         datasets.write_dataset(args.out, args.dataset, tables)
-    except TextPrefBenchError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 3 if isinstance(error, RunStopped) else 2  # 3: a full disk or quota
-    except OSError as error:
-        if not error.errno:
-            raise
-        print(f"error: system error: {error}; fix its cause and rerun the command", file=sys.stderr)
-        return 74  # as the textprefbench command: an operating-system error such as EIO
+    except (TextPrefBenchError, OSError) as error:
+        return failed(error)
     print(f"Wrote {args.dataset} to {args.out}")
     return 0
 

@@ -20,10 +20,10 @@ from pathlib import Path
 
 import numpy as np
 from textprefbench import datasets, fileio, tags
-from textprefbench.errors import RunStopped, TextPrefBenchError, require
+from textprefbench.errors import TextPrefBenchError, require
 from textprefbench.text import prompts
 
-from llms_for_md.pipeline.commons import sanitize_name
+from llms_for_md.pipeline.commons import failed, sanitize_name
 
 # The paper's queries for the tag embeddings of the clustering (Goodreads: a reading-preference instruction).
 CLUSTER_PROMPT = {
@@ -93,9 +93,8 @@ def main(argv: list[str] | None = None) -> int:
         assigned["merged"] = dict(sorted({**assigned["test"], **assigned["train"]}.items()))
         path = args.out_dir / f"tag_clusters.{sanitize_name(args.model)}.{args.n_clusters}.json"
         fileio.write_json_private(path, assigned, within=args.out_dir)
-    except TextPrefBenchError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 3 if isinstance(error, RunStopped) else 2  # 3: a full disk or quota
+    except (TextPrefBenchError, OSError) as error:
+        return failed(error)
     print(f"Wrote {path}: {len(found['train'])} train and {len(found['test'])} test tags in {args.n_clusters} clusters")
     return 0
 

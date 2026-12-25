@@ -26,10 +26,10 @@ import sys
 from pathlib import Path
 
 from textprefbench import fileio
-from textprefbench.errors import Incomplete, InputError, RunStopped, TextPrefBenchError, unwritable
+from textprefbench.errors import InputError, TextPrefBenchError, unwritable
 
 from llms_for_md import experiments, protocol
-from llms_for_md.pipeline.commons import KeyValueAction, load_dotenv
+from llms_for_md.pipeline.commons import KeyValueAction, failed, load_dotenv
 from llms_for_md.utils import setup_log_file
 
 SEEDED = ("random_baseline", "collaborative_filtering_baseline", "supervised_tabular_baseline")  # models with a seed
@@ -110,14 +110,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.model, bench, args.dataset, args.split, params, results_dir=args.results_dir,
                 out=run_dir if experiments.is_llm(args.model) else None, data_details=cap, prefix=prefix,
                 n_eval_users=args.n_eval_users, eval_seed=args.seed, steal_lock=args.steal_lock)
-    except TextPrefBenchError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 3 if isinstance(error, (Incomplete, RunStopped)) else 2  # 3: stopped, a rerun resumes
-    except OSError as error:
-        if not error.errno:
-            raise
-        print(f"error: system error: {error}; fix its cause and rerun the command", file=sys.stderr)
-        return 74  # as the textprefbench command: an operating-system error such as EIO
+    except (TextPrefBenchError, OSError) as error:
+        return failed(error)
     finally:
         for handler in logging.getLogger().handlers[len(handlers):]:
             logging.getLogger().removeHandler(handler)

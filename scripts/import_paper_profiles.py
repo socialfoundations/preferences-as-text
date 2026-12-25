@@ -28,7 +28,9 @@ from pathlib import Path
 
 import pandas as pd
 from textprefbench import datasets
-from textprefbench.errors import InputError, RunStopped, TextPrefBenchError, counted
+from textprefbench.errors import InputError, TextPrefBenchError, counted
+
+from llms_for_md.pipeline.commons import failed
 
 ALIASES = "the files of paper-inputs.tar.gz use aliases and cannot be imported"
 
@@ -139,9 +141,8 @@ def main(argv: list[str] | None = None) -> int:
         if tag_files:
             tables["item_tags", "items"] = item_tags_table(bench, args.dataset, tag_files)
         datasets.write_dataset(args.dataset_dir, args.dataset, tables)
-    except TextPrefBenchError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 3 if isinstance(error, RunStopped) else 2  # 3: a full disk or quota
+    except (TextPrefBenchError, OSError) as error:
+        return failed(error)
     for (table, split), frame in sorted(tables.items()):
         print(f"Wrote {table} ({split}) of {args.dataset}: {len(frame)} rows")
     if ("item_tags", "items") in tables:

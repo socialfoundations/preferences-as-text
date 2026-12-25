@@ -47,6 +47,7 @@ from textprefbench.errors import InputError, TextPrefBenchError
 from textprefbench.models import sampling
 
 from llms_for_md import experiments
+from llms_for_md.pipeline.commons import failed
 
 SOURCES = {"validation": "val", "validation_test": "val_test"}  # user source -> file-name prefix
 
@@ -180,9 +181,8 @@ def main(argv: list[str] | None = None) -> int:
                   "n_items_outside_items_table": int((~pd.Index(pairs.item_id.unique()).isin(
                       bench.items(args.dataset).item_id.astype(str))).sum())}
         write(pairs, path, record, overwrite=args.overwrite)
-    except TextPrefBenchError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 2
+    except (TextPrefBenchError, OSError) as error:
+        return failed(error)
     print(f"Wrote {len(pairs)} pairs of {record['n_users']} users to {path} ({n_positive} positive)")
     return 0
 
