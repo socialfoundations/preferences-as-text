@@ -155,6 +155,27 @@ def test_check_destination_refuses_a_file_it_cannot_write(tmp_path):
     datasets.check_destination(root, "amazon_x", [("profiles", "test")])
 
 
+def test_check_destination_refuses_an_existing_file_of_another_kind(tmp_path):
+    """A file already where the write goes is compared with the data only at the write (a rerun may find its own
+    file there), but one that cannot hold the data is refused before the work: not Parquet, a table without the
+    table's columns, or a user_order that is not a NumPy array."""
+    root = tmp_path / "out"
+    datasets.write_dataset(root, "amazon_x", {("profiles", "test"): profiles(), ("candidates", "test"): candidates()})
+    datasets.check_destination(root, "amazon_x", [("profiles", "test")])
+    table = root / datasets.table_path("amazon_x", "profiles", "test")
+    order = root / datasets.user_order_path("amazon_x", "test")
+    for path, what in ((table, "a Parquet file"), (order, "a NumPy array")):
+        kept = path.read_bytes()
+        for junk in (b"old unfinished data", b""):
+            path.write_bytes(junk)
+            with pytest.raises(InputError, match=f"{path.name} exists and is not {what}: move it away"):
+                datasets.check_destination(root, "amazon_x", [("profiles", "test")])
+        path.write_bytes(kept)
+    shutil.copyfile(root / datasets.table_path("amazon_x", "candidates", "test"), table)
+    with pytest.raises(InputError, match="test.parquet exists and is not a profiles table .column profile_text"):
+        datasets.check_destination(root, "amazon_x", [("profiles", "test")])
+
+
 def test_conversion_errors_name_no_value():
     """Values may be source ids or private text: a column of mixed types is named with its types and the first row
     of another type, never with a value."""

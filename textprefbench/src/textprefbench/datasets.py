@@ -226,16 +226,45 @@ def check_destination(root: Path, dataset: str, tables: Iterable[tuple[str, str]
     table and the lock file) private and writable (`fileio.check_private`, with no link out of `root`), and no
     foreign MANIFEST.json.
     A script that runs paid or long work before its write calls it first, so that a destination it cannot use costs
-    nothing. A file that is already there is compared with the data only at the write."""
+    nothing. A file that is already there is compared with the data only at the write (it may be a rerun's own), but
+    one that cannot hold the data is refused here (`_check_existing`)."""
     source_of(dataset)
     root = Path(root)
     fileio.check_private(root, flag, "write it elsewhere")
     _read_manifest(root / "MANIFEST.json")
     keys = list(tables)
-    rels = [table_path(dataset, *key) for key in keys]
-    rels += [user_order_path(dataset, split) for table, split in keys if table == "profiles"]
-    for rel in [*rels, LOCK]:  # the lock file: `root` itself must be writable, for it and MANIFEST.json
+    files = {table_path(dataset, *key): key[0] for key in keys}
+    files |= {user_order_path(dataset, split): None for table, split in keys if table == "profiles"}
+    for rel in [*files, LOCK]:  # the lock file: `root` itself must be writable, for it and MANIFEST.json
         fileio.check_private(root / rel, "", "write it elsewhere", file=True, within=root)
+    for rel, table in files.items():
+        _check_existing(root / rel, table)
+
+
+def _check_existing(path: Path, table: str | None) -> None:
+    """InputError if a file at `path` cannot be the `table` (None: a user_order) that a write puts there: a table
+    that is not Parquet or lacks a column of COLUMNS with its type, a user_order that is not a NumPy array. Such a
+    file would be refused at the write, after the work; one that can is compared with the data there."""
+    import numpy as np
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    if not path.is_file():
+        return
+    try:
+        if table is None:
+            np.load(path, mmap_mode="r", allow_pickle=False)
+            return
+        schema = pq.read_schema(path)
+    except (OSError, ValueError, EOFError, pa.ArrowException) as error:
+        if fileio.failed_call(error):  # a failed system call (EACCES, EIO), not bad content
+            raise
+        what = "a NumPy array" if table is None else "a Parquet file"
+        raise InputError(f"{path} exists and is not {what}: move it away, or write the dataset elsewhere") from None
+    columns = {field.name: type_name(field.type) for field in schema}
+    if wrong := [name for name, kind in COLUMNS.get(table, {}).items() if columns.get(name) != kind]:
+        raise InputError(f"{path} exists and is not a {table} table (column {wrong[0]}): move it away, or write the "
+                         "dataset elsewhere")
 
 
 def register_files(root: Path, rels: Iterable[str]) -> None:
