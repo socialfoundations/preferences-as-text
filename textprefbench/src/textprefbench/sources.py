@@ -143,10 +143,14 @@ class Sources:
         """`<raw>/<source>/<name>`, ready to read: downloaded if missing and `download` (a partial transfer is
         resumed), extracted from its archive if needed, and checked by size and SHA-256 (results kept in
         `<raw>/.textprefbench-verified.json`; `recheck` hashes again). Nothing is downloaded while the file or its
-        archive is there. IntegrityError if it differs from sources.json."""
+        archive is there. IntegrityError if it differs from sources.json. The files hold reviews and source user
+        ids: before a download or an extraction, its folder and partial files are checked as `fileio.check_private`
+        checks such outputs (in `raw`), and new files are 0600; files that are there are read wherever they lead."""
         _check_mirror(mirror)
         raw = Path(raw)
         key, dest, archive = self._paths(raw, f)
+        if not dest.exists() and (download or archive.exists()):
+            _check_destination(raw, dest, archive)
         if not dest.exists() and not archive.exists() and download:
             _make_dirs(dest.parent)
             if mirror == "hub" and f.hub_path is not None:
@@ -310,7 +314,7 @@ def _extract(raw: Path, f: SourceFile, archive: Path, dest: Path, key: str) -> N
     ours = False
     try:
         try:
-            with gzip.open(archive, "rb") as source, temporary.open("xb") as target:
+            with gzip.open(archive, "rb") as source, open(_create(temporary), "wb") as target:
                 written = 0
                 while block := _read_archive(source, archive):
                     written += len(block)
@@ -374,9 +378,17 @@ def _place(temporary: Path, dest: Path) -> bool:
                          ) from None
 
 
+def _check_destination(raw: Path, dest: Path, archive: Path) -> None:
+    """`fileio.check_private` (in `raw`) of the folder of `dest` and of the partial files of a download of `dest` or
+    `archive`."""
+    fileio.check_private(dest.parent, "", "choose another --raw", within=raw)
+    for path in (dest, archive):
+        fileio.check_private(path.with_name(path.name + ".part"), "", "choose another --raw", file=True, within=raw)
+
+
 def _make_dirs(folder: Path) -> None:
     try:
-        folder.mkdir(parents=True, exist_ok=True)
+        fileio.make_private_dirs(folder)
     except OSError as error:
         raise unwritable(error, f"cannot create {folder}", "choose a --raw folder you can write") from None
 
@@ -496,7 +508,7 @@ def _receive(response, url: str, part: Path, start: int, length: int, other_size
     if status != 206:
         start = 0
     try:
-        file = part.open("ab" if status == 206 else "wb")
+        file = open(_create(part, append=status == 206), "ab" if status == 206 else "wb")
     except OSError as error:
         raise _cannot_write(part, error) from None
     with file:
@@ -504,6 +516,13 @@ def _receive(response, url: str, part: Path, start: int, length: int, other_size
     if not whole:
         raise _other_size(url, part, None, length, other_size)
     return start
+
+
+def _create(path: Path, *, append: bool | None = None) -> int:
+    """A descriptor of `path` for writing, a new file of mode 0600 (`append` None: it must not exist; True: appended
+    to if it does, False: emptied)."""
+    flags = os.O_WRONLY | os.O_CREAT | {None: os.O_EXCL, True: os.O_APPEND, False: os.O_TRUNC}[append]
+    return os.open(path, flags, 0o600)
 
 
 def _copy(response, file, part: Path, left: int) -> bool:

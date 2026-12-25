@@ -255,6 +255,43 @@ def test_a_broken_link_to_a_source_is_an_input_error(bench, raw_files, tmp_path,
     assert "Extracting" not in capsys.readouterr().err
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_upstream_files_are_written_only_where_private_outputs_may_go(bench, raw_files, tmp_path, monkeypatch):
+    """Downloads and extractions (reviews and source user ids) never go through a link out of the raw folder, to a
+    folder of a clone that git does not ignore or to a partial file of either; new files are 0600. Files already
+    there are read through any link."""
+    clone = fakes.make_clone(tmp_path / "clone", ["/sources/"])
+    listed = sources.Sources(bench)
+    f = listed.files_for("amazon_x", "items")[0]
+    archive = f.url.rsplit("/", 1)[1]
+    visible, raw = clone / "visible", clone / "sources"
+    visible.mkdir()
+    raw.mkdir()
+    (raw / "amazon").symlink_to(visible, target_is_directory=True)
+    (visible / archive).symlink_to(raw_files / "amazon" / archive)
+    monkeypatch.setattr(sources, "_open", Server((raw_files / "amazon" / archive).read_bytes(), 50))
+    for download in (False, True):
+        with pytest.raises(InputError, match="leads out of .* through a symbolic link"):
+            listed.prepare(raw, f, download=download, mirror="ucsd")
+    assert sorted(path.name for path in visible.iterdir()) == [archive]
+    (visible / f.name).symlink_to(raw_files / "amazon" / f.name)  # read only: no write needed
+    assert listed.prepare(raw, f, download=False, mirror="ucsd").read_bytes() == (
+        raw_files / "amazon" / f.name).read_bytes()
+    (raw / "amazon").unlink()
+    (raw / "amazon").mkdir()
+    (raw / "amazon" / f"{archive}.part").symlink_to(visible / "part")
+    with pytest.raises(InputError, match="leads out of"):
+        listed.prepare(raw, f, download=True, mirror="ucsd")
+    assert not (visible / "part").exists()
+    (raw / "amazon" / f"{archive}.part").unlink()
+    previous = os.umask(0o022)
+    try:
+        path = listed.prepare(raw, f, download=True, mirror="ucsd")
+    finally:
+        os.umask(previous)
+    assert {stat.S_IMODE(found.stat().st_mode) for found in (path, path.with_name(archive))} == {0o600}
+
+
 def test_extraction_stops_at_the_listed_size(bench, raw_files, tmp_path, monkeypatch):
     """An archive that decompresses to more than the listed size (a wrong file, a gzip bomb) is refused as soon as
     the output passes that size, before it is written out in full, and leaves nothing."""
