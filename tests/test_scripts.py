@@ -271,6 +271,13 @@ def test_profiles_over_the_token_limit_name_the_option_of_the_script(built, monk
     assert requests == [] and "raise --max-api-tpm" in err and "--max-tpm" not in err, err
 
 
+@pytest.mark.parametrize("option", ["--attempts", "--max-users", "--max-api-rpm", "--timeout-s", "--max-requests"])
+def test_profiles_refuse_a_bad_limit_before_the_run_folder(built, monkeypatch, tmp_path, capsys, option):
+    requests = fake_api(monkeypatch, profile_replies())
+    assert profile(built["out"], tmp_path / "run", option, "0") == 2
+    assert requests == [] and not (tmp_path / "run").exists() and f"{option} must be" in capsys.readouterr().err
+
+
 def test_profiles_refusals_name_a_new_run_folder(built, monkeypatch, tmp_path, capsys):
     """The advice names a run folder, not the package's --out: for no profile at all (with a larger --attempts,
     which is part of a run's identity), and for a resume with another prompt limit."""

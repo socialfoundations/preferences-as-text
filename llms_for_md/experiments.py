@@ -430,13 +430,6 @@ def run(model_name: str, bench: Benchmark, dataset: str, split: str, params: Map
     return replace(scored, data_details=data, candidates=candidates)
 
 
-def score(model_name: str, bench: Benchmark, dataset: str, split: str, params: Mapping | None = None, *,
-          out: Path | None = None, n_eval_users: int | None = None, eval_seed: int = PAPER_SEED) -> np.ndarray:
-    """The scores of `run`, one per scored candidate row, in order."""
-    return run(model_name, bench, dataset, split, params, out=out, n_eval_users=n_eval_users,
-               eval_seed=eval_seed).scores
-
-
 # ── API LLMs ────────────────────────────────────────────────────────────────
 
 LLM_DEFAULTS = MappingProxyType({"attempts": DEFAULT_ATTEMPTS, "seed": PAPER_SEED, "temperature": None,
@@ -458,6 +451,17 @@ def request_overrides(extra: Sequence[str], *, seed: int | None, temperature: fl
 LLM_FLAGS = MappingProxyType({"max_rpm": "--param max_api_rpm", "max_tpm": "--param max_api_tpm",
                               "workers": "--param workers", "timeout_s": "--param timeout_s",
                               "max_requests": "--param max_requests"})
+
+
+def client_limits(values: Mapping, flags: Mapping[str, str]) -> dict[str, Any]:
+    """The client limits of `api_backend` from `values` (keys max_api_rpm, max_api_tpm, workers, timeout_s,
+    max_requests), checked before any request; messages name them by `flags`, the caller's options."""
+    return {"max_rpm": check_int(values["max_api_rpm"], flags["max_rpm"], minimum=1),
+            "max_tpm": check_int(values["max_api_tpm"], flags["max_tpm"], minimum=1),
+            "workers": check_int(values["workers"], flags["workers"], minimum=1),
+            "timeout_s": check_number(values["timeout_s"], flags["timeout_s"]),
+            "max_requests": (None if values["max_requests"] is None
+                             else check_int(values["max_requests"], flags["max_requests"], minimum=1))}
 
 
 def api_backend(model_name: str, settings, *, max_rpm: int, max_tpm: int, workers: int, timeout_s: float,
@@ -488,25 +492,17 @@ def api_plan(model_name: str, settings) -> dict:
 def run_llm(model_name: str, bench: Benchmark, dataset: str, split: str, out: Path, params: Mapping | None = None,
             *, candidates: pd.DataFrame | None = None, backend_factory: Callable[[], Backend] | None = None,
             steal_lock: bool = False) -> Scored:
-    """Score the candidates with an API LLM through `textprefbench.llm` (scoring prompt of the source, the
-    dataset's profiles and item texts, whole reply as the answer); answers are stored under `out` and a rerun
-    resumes. A pair without a score after all attempts gets 0.5 (float64 scores). One `out` per set of scored
-    users: a folder with answers for users outside `candidates` is refused.
+    """Score the candidates with an API LLM through `textprefbench.llm` (the source's scoring prompt, the dataset's
+    profiles and item texts); answers are stored under `out`, a rerun resumes, and a pair without a score after all
+    attempts gets 0.5. `params`: LLM_DEFAULTS. `backend_factory`: a backend instead of ChatAPIBackend (tests).
+    `steal_lock`: take over the lock of a job that is gone (`runner.run`).
 
-    `params`: LLM_DEFAULTS (request seed and temperature, client limits, `set` overrides). `backend_factory`: the
-    backend to use instead of ChatAPIBackend (tests). `steal_lock`: take over the lock of a job that is gone but ran
-    on another host (a job stopped by SIGKILL, or restarted elsewhere; the lock of a process of this host that is
-    gone is taken over anyway).
+    The defaults send the paper's requests: `seed` = PAPER_SEED (None: the model file's, or none; a `request.seed`
+    in `set` wins, and `temperature` wins over `set`) and 2 `attempts` per pair (the paper's one retry of an invalid
+    answer). A transport failure (no response, 5xx, rate limit) uses no attempt: the backend resends the request.
 
-    The defaults send the paper's requests: `seed` = PAPER_SEED (the job's seed, which the paper's LLMClassifier put
-    into every request; None sends the model file's seed, or none) and 2 `attempts` per pair (the first request and
-    the paper's one retry of an invalid answer, max_retries_invalid_answers=1). A `request.seed` in `set` wins over
-    `seed`; `temperature` wins over `set`. A transport failure (no response, 5xx, rate limit) uses no attempt: the
-    backend sends the request once more (the paper's client resent it up to 3 times).
-
-    `stats["api_stats"]` (eval_stats.json): num_api_calls (stored requests, resumed sessions included) and the
-    token totals the provider reported (total_prompt_tokens, total_completion_tokens, total_reasoning_tokens);
-    total_cost is None, as the run store keeps no prices (price the token totals)."""
+    `stats["api_stats"]`: num_api_calls (stored requests, resumed sessions included) and the provider's token totals;
+    total_cost is None, as the run store keeps no prices."""
     from textprefbench.llm import results, runner
     from textprefbench.llm import settings as llm_settings
     from textprefbench.llm import store, tasks
@@ -528,13 +524,7 @@ def run_llm(model_name: str, bench: Benchmark, dataset: str, split: str, out: Pa
                                      max_users=None, shard=(0, 1), attempts=attempts, linked=True)
     folder = store.RunFolder(Path(out), description, api_plan(model_name, settings), keys, task, bench=bench)
     if backend_factory is None:
-        client: dict[str, Any] = {
-            "max_rpm": check_int(values["max_api_rpm"], "max_api_rpm", minimum=1),
-            "max_tpm": check_int(values["max_api_tpm"], "max_api_tpm", minimum=1),
-            "workers": check_int(values["workers"], "workers", minimum=1),
-            "timeout_s": check_number(values["timeout_s"], "timeout_s"),
-            "max_requests": (None if values["max_requests"] is None
-                             else check_int(values["max_requests"], "max_requests", minimum=1))}
+        client = client_limits(values, LLM_FLAGS)
 
         def backend_factory() -> Backend:   # the gateway client is made only when some pair is still open
             return api_backend(model_name, settings, **client, flags=LLM_FLAGS)

@@ -57,7 +57,7 @@ def test_random_baseline_is_one_stream_over_the_rows(tiny):
     scored = experiments.run("random_baseline", tiny, TINY, "test", {"seed": 7})
     assert np.array_equal(scored.scores, np.random.RandomState(7).random(6))
     assert scored.details == {"class_name": "RandomClassifier", "seed": 7}
-    assert np.array_equal(experiments.score("random_baseline", tiny, TINY, "test"),
+    assert np.array_equal(experiments.run("random_baseline", tiny, TINY, "test").scores,
                           np.random.RandomState(experiments.PAPER_SEED).random(6))
 
 

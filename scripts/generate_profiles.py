@@ -33,7 +33,7 @@ from pathlib import Path
 
 import pandas as pd
 from textprefbench import datasets, fileio
-from textprefbench.errors import InputError, TextPrefBenchError, counted
+from textprefbench.errors import InputError, TextPrefBenchError, check_int, counted
 
 from llms_for_md import experiments
 from llms_for_md.pipeline.commons import failed, load_dotenv
@@ -100,10 +100,10 @@ def run_profiles(bench, args: argparse.Namespace) -> tuple[pd.DataFrame, int]:
     from textprefbench.llm import settings as llm_settings
     from textprefbench.llm.backends import estimate_tokens
 
-    if args.attempts < 1:
-        raise InputError(f"--attempts must be a positive integer, not {args.attempts}")
-    if args.max_users is not None and args.max_users < 1:
-        raise InputError(f"--max-users must be a positive integer, not {args.max_users}")
+    check_int(args.attempts, "--attempts", minimum=1)
+    if args.max_users is not None:
+        check_int(args.max_users, "--max-users", minimum=1)
+    client = experiments.client_limits(vars(args), FLAGS)
     settings = llm_settings.load(args.model, "api", overrides=settings_overrides(args), task=llm_settings.PROFILE)
     task = profiles.profile_task(bench, args.dataset, args.split, max_users=args.max_users, shard=(0, 1),
                                  users="profiler_inputs", max_prompt_tokens=settings.max_prompt_tokens,
@@ -119,9 +119,7 @@ def run_profiles(bench, args: argparse.Namespace) -> tuple[pd.DataFrame, int]:
             raise InputError(f"{args.dataset_dir} already holds the profiles of {args.dataset} ({args.split}) and "
                              "a table is written once, so nothing was sent: build a new directory with "
                              "scripts/build_dataset.py to profile again")
-        return experiments.api_backend(args.model, settings, max_rpm=args.max_api_rpm, max_tpm=args.max_api_tpm,
-                                       workers=args.workers, timeout_s=args.timeout_s, max_requests=args.max_requests,
-                                       flags=FLAGS)
+        return experiments.api_backend(args.model, settings, **client, flags=FLAGS)
 
     runner.run([(task, folder)], backend_factory, settings, steal_lock=args.steal_lock)
     runs = results.load_parts(folder.folder.parent, bench=bench)
