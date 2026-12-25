@@ -915,6 +915,52 @@ def test_real_client_is_quiet_after_close(tmp_path):
     assert "Give Feedback" not in done.stdout and "LiteLLM.Info" not in done.stdout, done.stdout  # LiteLLM's print()
 
 
+def test_real_client_prints_no_reply_in_a_warning(tmp_path, real_litellm, loopback_only):
+    """With the real llm_api_client and LiteLLM, in a process with the default warning filters: the pydantic warnings
+    of the client's history and of LiteLLM's logging thread, which quote the start of the reply they serialize (with
+    some versions of pydantic), are not shown."""
+    script = tmp_path / "one_reply.py"
+    script.write_text(textwrap.dedent('''
+        import json, sys, threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from textprefbench.llm import settings
+        from textprefbench.llm.api import ChatAPIBackend
+        from textprefbench.llm.backends import Request
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                data = json.dumps({"id": "x", "object": "chat.completion", "created": 1, "model": "m", "choices": [
+                    {"index": 0, "message": {"role": "assistant", "content": "Q7R2 " + "x" * 400 + " [[6]]"},
+                     "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 2,
+                                                          "total_tokens": 5}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        backend = ChatAPIBackend("openai/m", settings.load("openai/m", "api"), workers=1, timeout_s=30,
+                                 base_url=f"http://127.0.0.1:{server.server_address[1]}/v1")
+        backend.start()
+        backend.submit([Request(("u", "i"), [{"role": "user", "content": "hi"}], 1)])
+        replies = backend.poll()
+        backend.close()
+        sys.modules["litellm.utils"].executor.shutdown(wait=True)  # LiteLLM's logging of the call is done
+        print(len(replies), replies[0].text.startswith("Q7R2"))
+    '''))
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONWARNINGS"}
+    env.update(LITELLM_LOCAL_MODEL_COST_MAP="True", PYTHONPATH=os.pathsep.join(sys.path))
+    done = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0 and done.stdout.split() == ["1", "True"], done.stderr[-2000:]
+    assert "Q7R2" not in done.stderr and "Pydantic serializer warnings" not in done.stderr
+
+
 def test_run_stopped_with_calls_out_exits_at_once(tmp_path, real_litellm, loopback_only):
     """With the real llm_api_client and LiteLLM: `textprefbench run` stopped by SIGTERM while calls are out exits
     with 3 right away, not after those calls return, and leaves no shard lock."""

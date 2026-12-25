@@ -389,7 +389,8 @@ class ChatAPIBackend:
         the client's logger (it logs failed calls with the endpoint's error, which may quote the prompt; the backend
         reports each failure itself) and gives the client its token counts (`_count_tokens`). It also sets
         `litellm.suppress_debug_info`, for the rest of the process: LiteLLM would print a help banner to stdout for
-        every failed call.
+        every failed call; and hides pydantic's serializer warnings, which may quote a reply
+        (`redaction.quiet_serializer`).
         """
         if self._client is not None:
             raise RuntimeError("ChatAPIBackend.start() was called twice")
@@ -405,6 +406,7 @@ class ChatAPIBackend:
             raise InputError("litellm.set_verbose prints every call, API key included, to stdout: turn it off "
                              "(LITELLM_LOG=DEBUG logs calls without the key)")
         redaction.redact(*redaction.secrets(bound))
+        redaction.quiet_serializer()
         self._check_model()
         bound["client"] = self._provider_client(bound)
         _guard_sends()
