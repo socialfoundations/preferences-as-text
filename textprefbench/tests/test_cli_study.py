@@ -362,6 +362,35 @@ def test_collect_stops_on_a_folder_it_cannot_read(root, tmp_path, capsys, mode, 
         assert evaluated[0] == 74 and f"Permission denied: '{hidden}" in evaluated[2]
 
 
+@pytest.mark.skipif(sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
+                    reason="needs POSIX permissions that apply to this user")
+def test_a_folder_that_holds_no_dataset_is_not_read(root, tmp_path, capsys):
+    """A folder of a run or of predictions files that is named after no dataset (logs, say) holds nothing they
+    read: one that cannot be read does not stop `evaluate` or `tune collect`."""
+    from textprefbench import cli
+
+    study, run, preds = tmp_path / "study", tmp_path / "run", tmp_path / "preds"
+    for step in (["fit", "--all", "--save-predictions"], ["select"]):
+        assert textprefbench(capsys, "tune", *step, "--data", root, "--method", "popularity", "--out", study)[0] == 0
+    assert cli.main(["run", "--data", str(root), "--backend", "stub", "--out", str(run), "--max-users", "3",
+                     "--dataset", "amazon_x"]) == 0
+    preds.mkdir()
+    shutil.copy(next((study / "popularity" / "amazon_x" / "train").glob("*.parquet")), preds / "amazon_x.parquet")
+    hidden = [run / "logs", run / "amazon_x" / "logs", preds / "private"]
+    for folder in hidden:
+        folder.mkdir()
+        folder.chmod(0)
+    try:
+        found = [textprefbench(capsys, "evaluate", run, "--data", root),
+                 textprefbench(capsys, "evaluate", preds, "--data", root, "--split", "train", "--partial"),
+                 textprefbench(capsys, "tune", "collect", "--data", root, "--out", study, "--runs",
+                               f"text_stub={run}", "--save", tmp_path / "study.json")]
+    finally:
+        for folder in hidden:
+            folder.chmod(0o700)
+    assert [code for code, _, _ in found] == [0, 0, 0], [err for _, _, err in found]
+
+
 def test_collect_says_when_only_the_runs_were_found(root, tmp_path, capsys):
     """A --out without selections (such as a wrong folder) next to --runs: the text rows are printed and saved,
     with a notice that nothing was selected."""

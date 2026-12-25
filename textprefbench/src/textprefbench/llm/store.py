@@ -83,14 +83,31 @@ def _read_run(file: Path) -> dict:
     return run
 
 
+def part_folders(out: Path, split: str | None = None, datasets: Iterable[str] = ()) -> list[Path]:
+    """The shard folders <out>/<dataset>/<split>/part-i-of-n, sorted (of every split if `split` is None). `out` and
+    the folders of `datasets` that cannot be read are an OSError, not a run that looks not started (Path.glob and,
+    from Python 3.14, Path.exists skip them); another folder of `out` that cannot be read (logs, say) is left out."""
+    out, datasets = Path(out), set(datasets)
+
+    def listed(folder: Path, pattern: str = "*") -> list[Path]:
+        try:
+            return fileio.entries(folder, pattern)
+        except OSError:
+            if folder == out or folder.relative_to(out).parts[0] in datasets:
+                raise
+            return []  # holds no part of the run
+
+    folders = sorted({*listed(out), *(out / name for name in datasets)})
+    places = [place for folder in folders for place in (listed(folder) if split is None else [folder / split])]
+    return [part for place in places for part in listed(place, "part-*-of-*")]
+
+
 def load_runs(out: Path, split: str, *, bench: Benchmark | None = None) -> dict[Path, dict]:
     """{shard folder: its run.json} of every started shard of one split, refused unless all belong to one run
     (`check_one_run`: with `bench`, prefs-bench runs are compared by their inputs, without it by their manifest)."""
     out = Path(out)
     runs = {}
-    # Not Path.glob or Path.exists: they skip a folder that cannot be read, and a run would look not started.
-    for folder in [part for dataset in fileio.entries(out)
-                   for part in fileio.entries(dataset / split, "part-*-of-*")]:
+    for folder in part_folders(out, split, bench.datasets if bench is not None else ()):
         file, answers = folder / "run.json", folder / ANSWERS
         # In this order, because another job may be starting: it saves run.json before its first answer.
         answered = fileio.exists(answers) and answers.stat().st_size > 0

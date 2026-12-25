@@ -335,12 +335,12 @@ def _metric_list(text: str) -> tuple[str, ...]:
 def evaluate(args: argparse.Namespace) -> int | None:
     """Metrics of a run folder, a predictions file or a folder of predictions; 1 if nothing could be evaluated."""
     path = args.path
-    if not path.exists():
+    from textprefbench.llm import store
+
+    if not fileio.exists(path):
         raise InputError(f"{path}: no such run folder or predictions file")
-    # A run folder holds run-<split>.json or <dataset>/<split>/part-i-of-n; a folder that cannot be read stops it.
-    run = fileio.is_dir(path) and bool(fileio.entries(path, "run-*.json") or [
-        part for dataset in fileio.entries(path) for split in fileio.entries(dataset)
-        for part in fileio.entries(split, "part-*-of-*")])
+    # A run folder holds run-<split>.json or <dataset>/<split>/part-i-of-n (its datasets are checked once known).
+    run = fileio.is_dir(path) and bool(fileio.entries(path, "run-*.json") or store.part_folders(path))
     _check_outputs(args, run)
     for flag, value, file in (("--per-user", args.per_user, True), ("--export", args.export, False)):
         if value is not None:  # they name users, which in a dataset directory are source ids
@@ -407,7 +407,7 @@ def _evaluate_run(args: argparse.Namespace, bench: Benchmark) -> int | None:
     if args.partial:
         raise InputError("--partial applies to prediction files: a run folder is evaluated on its complete "
                          "datasets; pass --max-users N to evaluate its first N users")
-    started = [name for name in bench.datasets if (args.path / name / args.split).is_dir()]
+    started = [name for name in bench.datasets if fileio.is_dir(args.path / name / args.split)]
     names = data.datasets(bench, args.dataset) if args.dataset else started
     if not names:
         print(f"No {args.split} run under {args.path}", file=sys.stderr)
