@@ -1027,6 +1027,75 @@ def test_a_failed_pairs_record_is_written_by_a_rerun(built, tmp_path, monkeypatc
     assert pairs(built, tmp_path, *args, "--seed", "1") == 0 and json.loads(record.read_text())["seed"] == 1
 
 
+def test_a_pairs_record_without_its_pairs_is_kept(built, tmp_path, monkeypatch, capsys):
+    """A record without its pairs is refused before the draw unless --overwrite; a failed write with --overwrite
+    keeps it too (it goes only once the new pairs are written in full). A named pipe at a destination is refused
+    before the draw (a reader would block on it)."""
+    args = ("--user-source", "validation", "--no-eval-interactions")
+    name = "val_pairs_popularity_weighted_2x_profile-only.parquet"
+    path = tmp_path / name
+    record = path.with_suffix(".json")
+    record.write_bytes(b"other bytes")
+    write = generate_train_tabular_pairs.fileio.write_atomic
+    with monkeypatch.context() as patch:
+        patch.setattr(generate_train_tabular_pairs, "make_pairs", lambda *a: pytest.fail("the pairs were drawn"))
+        assert pairs(built, tmp_path, *args) == 2 and "without the pairs" in capsys.readouterr().err
+        (tmp_path / "pipe").mkdir()
+        for place in (tmp_path / "pipe" / name, tmp_path / "pipe" / datasets.LOCK):
+            os.mkfifo(place)
+            assert pairs(built, tmp_path / "pipe", *args) == 2 and "is not a file" in capsys.readouterr().err
+            place.unlink()
+
+    def full(destination, fn):
+        if Path(destination) == path:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(destination))
+        return write(destination, fn)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(generate_train_tabular_pairs.fileio, "write_atomic", full)
+        assert pairs(built, tmp_path, *args, "--overwrite") == 3
+    assert record.read_bytes() == b"other bytes" and not path.exists()
+    assert pairs(built, tmp_path, *args, "--overwrite") == 0
+    assert json.loads(record.read_text())["n_positive"] == int(pd.read_parquet(path).label.sum())
+
+
+def test_two_runs_that_write_the_same_pairs_never_mix_them(built, tmp_path, monkeypatch, capsys):
+    """Two runs with other seeds and the same destination, the second started while the first writes its pairs: the
+    second waits for the folder's lock, finds both files and is refused, so the record describes the pairs there."""
+    import threading
+
+    args = ("--user-source", "validation", "--no-eval-interactions")
+    assert pairs(built, tmp_path / "control", *args, "--seed", "2") == 0
+    (control,) = (tmp_path / "control").glob("*.parquet")
+    path = tmp_path / "out" / control.name
+    claim, write = fileio.claim_json, fileio.write_private
+    waiting, codes = threading.Event(), {}
+
+    def claim_json(lock, obj):
+        if not (won := claim(lock, obj)):
+            waiting.set()
+        return won
+
+    def second() -> None:
+        codes[1] = pairs(built, path.parent, *args, "--seed", "1")
+        waiting.set()
+
+    def write_private(destination, fn, **kwargs):
+        if destination == path and runner.ident is None:
+            runner.start()
+            assert waiting.wait(30)  # the second run is waiting for the lock, or (without it) has written the pairs
+        return write(destination, fn, **kwargs)
+
+    runner = threading.Thread(target=second)
+    monkeypatch.setattr(fileio, "claim_json", claim_json)
+    monkeypatch.setattr(fileio, "write_private", write_private)
+    codes[2] = pairs(built, path.parent, *args, "--seed", "2")
+    runner.join(30)
+    assert codes == {2: 0, 1: 2} and "exists: pass --overwrite" in capsys.readouterr().err
+    assert json.loads(path.with_suffix(".json").read_text())["seed"] == 2
+    assert path.read_bytes() == control.read_bytes()
+
+
 def test_print_split_stats(built, tmp_path, capsys):
     assert print_split_stats.main(["--db-path", str(built["db"]), "--category", fx.GENRE, "--dataset", DATASET,
                                    *SPLIT_ARGS, "--appendix-stats", "--results-dir", str(tmp_path),
