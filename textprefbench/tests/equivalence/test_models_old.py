@@ -1,12 +1,6 @@
-"""Collaborative filtering, popularity and random scores and their eval stats against the paper's classifiers at
-the tag paper-reproduction (its `run_goodreads_interactions_eval.run_evaluation`, run in a subprocess) on the
-fixture DB of the paper's golden test, with settings beyond the golden's: other factors, regularisation, alpha and
-iterations, capped and uncapped training users, both splits. Same machine, same BLAS: the predictions (scores,
-confidences, class predictions), the pooled metrics and the per-user metrics are equal bit for bit.
-
-The paper's golden test (tests/test_goodreads_eval_golden.py) keeps the golden's four scenarios in unit CI, one
-golden per OpenBLAS kernel; these settings are compared only here, live.
-"""
+"""CF, popularity and random scores and eval stats against the paper's `run_evaluation` at the tag (in a
+subprocess) on the golden test's fixture DB, with settings beyond the golden's: bit for bit on the same machine and
+BLAS. Compared only live: CF factors depend on the OpenBLAS kernel (the paper's golden test keeps one per kernel)."""
 from __future__ import annotations
 
 import json

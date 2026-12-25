@@ -1,22 +1,8 @@
-"""The paper protocol (`llms_for_md.protocol`) against the paper's split code at the tag paper-reproduction.
-
-The old `UserInteractionsEvalDataSplit` runs in a subprocess from $TEXTPREFBENCH_OLD_CODE (old and new
-`llms_for_md` share a name). On the fixtures of the paper tests (the Goodreads golden DB of tests/_goodreads_fixtures.py
-and the Amazon JSON Lines of tests/data/amazon) and on synthetic databases that exercise duplicate items, discarded
-review texts, missing dates, date ties, too few negatives and zero popularity, these must be bit-identical:
-
-- split membership (pool, train = validation, test), in order;
-- every user's interactions after the split (order, duplicates removed, texts discarded) and the profile/eval rows;
-- the candidate sets of both splits (users, items and labels in order), also with users without profiles;
-- the train caps (`n_train_users`, `n_train_interactions`) and the candidates drawn after a cap;
-- the split summary and the appendix statistics;
-- the item texts (`describe(max_reviews=5)`, up to the dropped "N/A (no reviews found)" line) and profiler inputs;
-- the users the profile scripts profiled (`maybe_subsample_users` of scripts/utils/user_profile_generation.py).
-
-The golden of the paper's evaluation test (tests/golden/goodreads_eval_default_path.json at the tag) pins the
-candidate sets of the test split (drawn without a cap) and of the validation split (drawn after the cap of 150
-interactions, by the scenario that wrote the eval points), and the cap sizes.
-"""
+"""`llms_for_md.protocol` against the paper's split code at the tag (in a subprocess), on the paper tests' fixtures and
+on synthetic databases (duplicate items, discarded texts, missing or tied dates, too few negatives, zero popularity):
+split membership, interactions, candidates (also after train caps and without profiles), summaries, appendix
+statistics, item texts, profiler inputs and the profiled users are bit-identical (texts up to the empty-reviews line);
+the golden of the paper's evaluation test pins the candidate sets and cap sizes."""
 from __future__ import annotations
 
 import hashlib
@@ -398,26 +384,29 @@ def test_amazon_fixture(old_code: Path, amazon_fixture_db: Path, tmp_path: Path)
         compare(old_code, spec_for("amazon", amazon_fixture_db, "All Beauty", split), tmp_path)
 
 
-@pytest.mark.parametrize("seed", [0, 1, 2])
-def test_synthetic_goodreads(old_code: Path, tmp_path: Path, seed: int):
-    db = write_goodreads_db(tmp_path / "synth.db", seed)
-    split = dict(test_frac=0.2, validation_frac=0.25, n_test_users=None, n_validation_users=9, min_profile_reviews=2,
-                 min_profile_review_len=30, min_eval_nonreview_ratings=3, seed=100 + seed)
-    old = compare(old_code, spec_for("goodreads", db, "synth", split, n_users=5 if seed == 2 else 1000), tmp_path)
-    assert old["users"]["test"] and old["users"]["train"]
+def _goodreads(seed, **options):
+    return lambda old_code, tmp_path: write_goodreads_db(tmp_path / "synth.db", seed, **options)
 
 
-def test_synthetic_goodreads_zero_popularity(old_code: Path, tmp_path: Path):
-    db = write_goodreads_db(tmp_path / "synth.db", 5, zero_popularity=True)
-    split = dict(test_frac=0.3, validation_frac=0.3, n_test_users=None, n_validation_users=None, min_profile_reviews=2,
-                 min_profile_review_len=30, min_eval_nonreview_ratings=4, seed=3)
-    compare(old_code, spec_for("goodreads", db, "synth", split, temperature=0.7), tmp_path)
+def _amazon(seed):
+    return lambda old_code, tmp_path: ingest_amazon(old_code, write_amazon_jsonl(tmp_path / "jsonl", seed),
+                                                    tmp_path / "amazon.db")
 
 
-@pytest.mark.parametrize("seed", [0, 1])
-def test_synthetic_amazon(old_code: Path, tmp_path: Path, seed: int):
-    db = ingest_amazon(old_code, write_amazon_jsonl(tmp_path / "jsonl", seed), tmp_path / "amazon.db")
-    split = dict(test_frac=0.2, validation_frac=0.2, n_test_users=None, n_validation_users=None, min_profile_reviews=3,
-                 min_profile_review_len=40, min_eval_nonreview_ratings=4, seed=11 + seed)
-    old = compare(old_code, spec_for("amazon", db, "Synth Goods", split), tmp_path)
+GOODREADS = dict(n_test_users=None, min_profile_reviews=2, min_profile_review_len=30)
+AMAZON = dict(test_frac=0.2, validation_frac=0.2, n_test_users=None, n_validation_users=None, min_profile_reviews=3,
+              min_profile_review_len=40, min_eval_nonreview_ratings=4)
+
+
+@pytest.mark.parametrize("source, category, write, split, options", [
+    *[pytest.param("goodreads", "synth", _goodreads(seed), dict(
+        test_frac=0.2, validation_frac=0.25, n_validation_users=9, min_eval_nonreview_ratings=3, seed=100 + seed,
+        **GOODREADS), {"n_users": 5 if seed == 2 else 1000}, id=f"goodreads {seed}") for seed in (0, 1, 2)],
+    pytest.param("goodreads", "synth", _goodreads(5, zero_popularity=True), dict(
+        test_frac=0.3, validation_frac=0.3, n_validation_users=None, min_eval_nonreview_ratings=4, seed=3,
+        **GOODREADS), {"temperature": 0.7}, id="goodreads zero popularity"),
+    *[pytest.param("amazon", "Synth Goods", _amazon(seed), dict(AMAZON, seed=11 + seed), {}, id=f"amazon {seed}")
+      for seed in (0, 1)]])
+def test_synthetic(old_code: Path, tmp_path: Path, source, category, write, split, options):
+    old = compare(old_code, spec_for(source, write(old_code, tmp_path), category, split, **options), tmp_path)
     assert old["users"]["test"] and old["users"]["train"]

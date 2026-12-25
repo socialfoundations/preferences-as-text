@@ -1,18 +1,8 @@
-"""Equivalence cases: the code of the tag paper-reproduction and the new code on the same inputs.
-
-The old code runs in a subprocess with `PYTHONPATH=$TEXTPREFBENCH_OLD_CODE` (old and new `llms_for_md` share a name)
-and prints its outcome as one JSON line. The subprocess's Python is $TEXTPREFBENCH_OLD_PYTHON, else the one running
-the tests: CI points it to a venv of the tag's requirements/paper.txt (the paper's pinned numpy, pandas, scikit-learn
-and implicit, plus pyarrow for the runner), so that the old outcome does not move with new library releases.
-
-Each case has an `old_*` function (the old outcome) and a `new_*` function (the same shape from the new code), and a
-`compare_*` function that names the first difference. The cases frozen in
-tests/goldens (`GOLDEN_CASES`) keep the comparison in the unit tests, where no old code is at hand;
-tools/make_equivalence_goldens.py writes them, and the equivalence tests check that they are still the old outcome.
-
-Not frozen: collaborative filtering (its float32 factors depend on the OpenBLAS kernels: the paper's golden test,
-tests/test_goodreads_eval_golden.py, keeps one golden per kernel) and the runner (it needs the benchmark download).
-"""
+"""Equivalence cases: `old_*` (the tag paper-reproduction, in a subprocess with PYTHONPATH=$TEXTPREFBENCH_OLD_CODE;
+its Python is $TEXTPREFBENCH_OLD_PYTHON, in CI a venv of the tag's pinned requirements, so that the old outcome does
+not move with library releases), `new_*` and `compare_*` (the first difference). GOLDEN_CASES are frozen in
+tests/goldens for the unit tests. Not frozen: CF (its float32 factors depend on the OpenBLAS kernels) and the runner
+(it needs the benchmark download)."""
 from __future__ import annotations
 
 import contextlib
@@ -97,11 +87,6 @@ def paper_layer_missing() -> str | None:
     if missing := [name for name in PAPER_NEEDS if importlib.util.find_spec(name) is None]:
         return f"needs the paper layer (missing: {', '.join(missing)}); {INSTALL_PAPER}"
     return None
-
-
-def has_paper_layer() -> bool:
-    """Whether the new paper layer (llms_for_md and the paper's test fixtures) is usable here."""
-    return paper_layer_missing() is None
 
 
 def paper_required(environ: Mapping[str, str] = os.environ) -> bool:
@@ -295,7 +280,7 @@ def new_metrics(n: int = LISTS, *, paper: bool | None = None) -> dict:
     orders = [[metrics.paper_argsort(np.asarray(s)).tolist(), metrics.paper_argsort(-np.asarray(s)).tolist()]
               for _, s in lists if len(s) == 50]
     out["package"]["argsort"] = digest(orders)
-    if paper if paper is not None else has_paper_layer():
+    if paper if paper is not None else paper_layer_missing() is None:
         out["paper"] = _paper_metrics(lists)
     return nan_to_none(out)
 
@@ -561,49 +546,28 @@ def new_prompts(workdir: Path) -> dict:
     return out
 
 
-def prompt_view(source: str, message: str) -> dict[str, str]:
-    """The parts of one user message, as digests: `frame` (headers, profile and question), `reviews` (the numbered
-    community-review lines of the item) and `item` (the item's other lines). The old message is first stripped of
-    the empty-reviews line."""
-    from textprefbench.text import prompts
-
-    template = prompts.SCORING[source]
-    message = message.replace(NO_REVIEWS, "")
-    head, separator, rest = message.partition(f"\n\n{template.item_header}\n")
-    item, ending = rest.rpartition(f"\n\n{template.question}\n")[0], f"{template.question}\n"
-    if not separator or not message.endswith(ending) or not head.startswith(template.profile_header + "\n"):
-        return {"frame": digest(message), "item": "", "reviews": ""}
-    lines = item.splitlines()
-    return {"frame": digest([head, template.item_header, template.question]),
-            "item": digest([line for line in lines if not line.startswith("\t")]),
-            "reviews": digest([line for line in lines if line.startswith("\t")])}
-
-
-PARTS = ("frame", "item", "reviews")
-
-
 def summarise_prompts(found: dict) -> dict:
     """The golden shape of an `old_prompts`/`new_prompts` outcome: per source the system prompt's digest, the number
     of messages with the empty-reviews line (`empty_reviews`) and, per split and user in order, the digests of the
-    item ids, labels and every part of the user messages, after the rewrites of EXPECTED_CHANGES; `rewritten` lists
-    the items whose message a rewrite changed."""
+    item ids, labels and user messages (after the rewrites of EXPECTED_CHANGES, without the empty-reviews line);
+    `rewritten` lists the items whose message a rewrite changed."""
     out = {}
     for source, outcome in found.items():
         splits, empty = {}, 0
         for which, rows in outcome["splits"].items():
             users = []
             for user, pairs in rows:
-                views, rewritten = [], []
+                messages, rewritten = [], []
                 for item, _, message in pairs:
                     empty += NO_REVIEWS in message
                     if rule := EXPECTED_CHANGES.get((source, user, item)):
                         if (changed := REWRITES[rule][0](message)) != message:
                             message = changed
                             rewritten.append(item)
-                    views.append(prompt_view(source, message))
+                    messages.append(message.replace(NO_REVIEWS, ""))
                 users.append({"user": user, "items": digest([p[0] for p in pairs]),
-                              "labels": digest([p[1] for p in pairs]),
-                              **{part: digest([v[part] for v in views]) for part in PARTS}, "rewritten": rewritten})
+                              "labels": digest([p[1] for p in pairs]), "messages": digest(messages),
+                              "rewritten": rewritten})
             splits[which] = users
         out[source] = {"system": digest(outcome["system"]), "empty_reviews": empty, "splits": splits}
     return out
@@ -641,7 +605,7 @@ def _compare_users(where: str, ours: list[dict], theirs: list[dict]) -> list[str
         return [f"{where}: the users differ"]
     problems = []
     for a, b in zip(ours, theirs):
-        problems += [f"{where} user {a['user']}: {part} differ" for part in ("items", "labels", *PARTS)
+        problems += [f"{where} user {a['user']}: {part} differ" for part in ("items", "labels", "messages")
                      if a[part] != b[part]]
         if a["rewritten"]:
             problems.append(f"{where} user {a['user']}: a rewrite changes the new message of "
@@ -659,16 +623,9 @@ def _first_user(found: dict) -> dict:
 # Goldens
 # ---------------------------------------------------------------------------------------------------------------
 
-def _old_metrics_golden(old_code: Path, workdir: Path) -> dict:
-    return old_metrics(old_code, workdir, GOLDEN_LISTS)
-
-
-def _old_prompts_golden(old_code: Path, workdir: Path) -> dict:
-    return summarise_prompts(old_prompts(old_code, workdir))
-
-
-GOLDEN_CASES: dict[str, Callable[[Path, Path], dict]] = {"metrics": _old_metrics_golden,
-                                                         "prompts": _old_prompts_golden}
+GOLDEN_CASES: dict[str, Callable[[Path, Path], dict]] = {
+    "metrics": lambda old_code, workdir: old_metrics(old_code, workdir, GOLDEN_LISTS),
+    "prompts": lambda old_code, workdir: summarise_prompts(old_prompts(old_code, workdir))}
 
 
 def golden_path(name: str) -> Path:

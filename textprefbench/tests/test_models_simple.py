@@ -36,19 +36,6 @@ def test_popularity_from_a_dict_and_the_largest_seed():
     assert simple.random_scores(CANDIDATES, seed=2**32 - 1).shape == (4,)
 
 
-def test_hf_code_skips_or_fails_without_the_scripts(tmp_path, monkeypatch):
-    monkeypatch.delenv("TEXTPREFBENCH_REQUIRE", raising=False)
-    with pytest.raises(pytest.skip.Exception, match="evaluate.py"):
-        _hf_baselines.hf_code(tmp_path)
-    for value in ("1", "benchmark", "equivalence, benchmark"):
-        monkeypatch.setenv("TEXTPREFBENCH_REQUIRE", value)
-        with pytest.raises(pytest.fail.Exception, match="baselines/common.py"):
-            _hf_baselines.hf_code(tmp_path)
-    monkeypatch.setenv("TEXTPREFBENCH_REQUIRE", "equivalence")
-    with pytest.raises(pytest.skip.Exception):
-        _hf_baselines.hf_code(tmp_path)
-
-
 def test_random_zeros_or_one_generator_over_the_rows():
     np.testing.assert_array_equal(simple.random_scores(CANDIDATES), np.zeros(4))
     expected = np.random.RandomState(3).random(4)

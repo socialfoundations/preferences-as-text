@@ -1,14 +1,7 @@
-"""Evaluation of run folders against the vLLM runner prefs-bench 0.3.0 of the tag paper-reproduction (its
-`results.evaluate`, run in a subprocess on the benchmark download): metrics with intervals, counts of pairs,
-unscored pairs, requests, truncated requests and output tokens, and the exported predictions are equal.
-
-Two kinds of run folder:
-- a synthetic prefs-bench run (two datasets, two shards, sampled users; retried, truncated and never-scored pairs)
-  written for the download's current MANIFEST.json, which prefs-bench requires;
-- with TEXTPREFBENCH_RUNS (a folder of runs, e.g. the leaderboard's open-weight runs), every complete run under
-  it: prefs-bench gets a copy whose run.json files name the current MANIFEST.json (their own one is a known earlier
-  manifest with the same pair inputs, which `textprefbench` resolves); `textprefbench` reads the original.
-"""
+"""Run folders evaluated as by prefs-bench 0.3.0 of the tag (in a subprocess, on the download): metrics, counts and
+exported predictions are equal, for synthetic runs (retried, truncated and never-scored pairs) and, with
+TEXTPREFBENCH_RUNS, every complete run there (prefs-bench gets a copy naming the current MANIFEST.json, which it
+requires; `textprefbench` resolves the original's known earlier manifest)."""
 from __future__ import annotations
 
 import glob
@@ -97,26 +90,21 @@ def bench(benchmark_root: Path) -> Benchmark:
     return Benchmark(benchmark_root)
 
 
-def test_synthetic_run(bench: Benchmark, benchmark_root: Path, old_code: Path, tmp_path: Path):
-    out = tmp_path / "run"
-    write_synthetic_run(bench, out, max_users=30, shards=2, attempts=3)
-    old = old_evaluate(old_code, benchmark_root, out, "test", list(DATASETS), 30, tmp_path / "old")
-    new = new_evaluate(bench, out, "test", list(DATASETS), tmp_path / "new")
-    same(new, old)
-    assert all(row["unscored_pairs"] > 0 and row["truncated_requests"] > 0 for row in new["results"].values())
-
-
-def test_synthetic_run_with_an_incomplete_dataset(bench: Benchmark, benchmark_root: Path, old_code: Path,
-                                                  tmp_path: Path):
+@pytest.mark.parametrize("max_users, attempts, open_pair", [(30, 3, False), (10, 2, True)],
+                         ids=["complete", "a pair still open"])
+def test_synthetic_run(bench: Benchmark, benchmark_root: Path, old_code: Path, tmp_path: Path, max_users, attempts,
+                       open_pair):
     """A dataset with a pair still open is left out by both; the other is evaluated the same."""
     out = tmp_path / "run"
-    write_synthetic_run(bench, out, max_users=10, shards=2, attempts=2)
+    write_synthetic_run(bench, out, max_users=max_users, shards=2, attempts=attempts)
     answers = out / DATASETS[1] / "test" / "part-1-of-2" / "answers.jsonl"
-    answers.write_text("".join(answers.read_text().splitlines(keepends=True)[:-1]))
-    old = old_evaluate(old_code, benchmark_root, out, "test", list(DATASETS), 10, tmp_path / "old")
+    lines = answers.read_text().splitlines(keepends=True)
+    answers.write_text("".join(lines[:len(lines) - open_pair]))
+    old = old_evaluate(old_code, benchmark_root, out, "test", list(DATASETS), max_users, tmp_path / "old")
     new = new_evaluate(bench, out, "test", list(DATASETS), tmp_path / "new")
     same(new, old)
-    assert list(new["results"]) == [DATASETS[0]]
+    assert list(new["results"]) == list(DATASETS[:len(DATASETS) - open_pair])
+    assert all(row["unscored_pairs"] > 0 and row["truncated_requests"] > 0 for row in new["results"].values())
 
 
 def run_folders(store: Path) -> list[Path]:
