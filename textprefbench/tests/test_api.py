@@ -996,6 +996,12 @@ def test_real_client_is_quiet_after_close(tmp_path):
     assert "Give Feedback" not in done.stdout and "LiteLLM.Info" not in done.stdout, done.stdout  # LiteLLM's print()
 
 
+def test_a_call_outcome_never_shows_the_reply():
+    """The client formats each call's response into a debug line: what the backend passes back as one shows nothing."""
+    outcome = api._Outcome(testing.fake_completion("PRIVATE"), None, api._UNREAD, True, 0)
+    assert "PRIVATE" not in f"{outcome} {outcome!r} " + "%s" % (outcome,)
+
+
 def test_odd_fields_are_named_by_path_and_type():
     """A response body field of another type than the OpenAI client declares is named with its JSON type, never its
     value, also where lax validation would convert it; missing fields, other finish reasons and extra fields are not

@@ -361,10 +361,8 @@ class _Outcome(NamedTuple):
     sent: bool
     thread: int
 
-    def __repr__(self) -> str:
+    def __repr__(self) -> str:  # also str() and f-strings: tuple has no __str__ of its own
         return "<call outcome>"
-
-    __str__ = __repr__
 
 
 _NOT_MADE = _Outcome(None, None, _UNREAD, False, 0)  # the client did not make the call
