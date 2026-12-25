@@ -474,21 +474,30 @@ def test_download_without_ranges_restarts(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("ranges", [True, False])
-def test_a_part_is_never_written_through_a_link_and_ends_0600(monkeypatch, tmp_path, ranges):
-    """A part file that is a link (here to another file of the raw folder) is refused and its target kept; a part an
-    earlier version left with another mode gives a 0600 file."""
+@pytest.mark.parametrize("link", ["symbolic", "hard"])
+@pytest.mark.parametrize("complete", [False, True])
+def test_a_part_is_never_written_through_a_link_and_ends_0600(monkeypatch, tmp_path, ranges, link, complete):
+    """A part file with another name (a link to a file next to it, which git might not ignore) is refused before a
+    request or a change to that file, also a complete part that needs no request; a part an earlier version left with
+    another mode gives a 0600 file, written by a 200 or 206 response or promoted as it is."""
+    body = b"abcdefg"
+    saved = body if complete else b"ab"
     other, part = tmp_path / "other", tmp_path / "test.gz.part"
-    other.write_bytes(b"ab")
-    part.symlink_to(other)
-    monkeypatch.setattr(sources, "_open", Server(b"abcdefg", 3 if ranges else 7, ranges=ranges))
-    with pytest.raises(InputError, match="test.gz.part is a symbolic link"):
+    other.write_bytes(saved)
+    mode = stat.S_IMODE(other.stat().st_mode)
+    os.link(other, part) if link == "hard" else part.symlink_to(other)
+    server = Server(body, 3 if ranges else 7, ranges=ranges)
+    monkeypatch.setattr(sources, "_open", server)
+    with pytest.raises(InputError, match="test.gz.part (is a symbolic link|has another name)"):
         sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7)
-    assert other.read_bytes() == b"ab" and not (tmp_path / "test.gz").exists()
+    assert other.read_bytes() == saved and stat.S_IMODE(other.stat().st_mode) == mode
+    assert server.headers == [] and not (tmp_path / "test.gz").exists()
     part.unlink()
-    part.write_bytes(b"ab")
+    part.write_bytes(saved)
     part.chmod(0o644)
     path = sources._download("https://example.org/test.gz", tmp_path / "test.gz", 7)
-    assert path.read_bytes() == b"abcdefg" and stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert path.read_bytes() == body and stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert server.headers == ([] if complete else ["bytes=2-", "bytes=5-"] if ranges else ["bytes=2-"])
 
 
 def test_download_refusals(monkeypatch, tmp_path):

@@ -146,7 +146,8 @@ class Sources:
         `<raw>/.textprefbench-verified.json`; `recheck` hashes again). Nothing is downloaded while the file or its
         archive is there. IntegrityError if it differs from sources.json. The files hold reviews and source user
         ids: before a download or an extraction, its folder and partial files are checked as `fileio.check_private`
-        checks such outputs (in `raw`), and new files are 0600; files that are there are read wherever they lead."""
+        checks such outputs (in `raw`), a partial file is refused unless a regular file of this user with no other
+        name, and the files written are 0600; files that are there are read wherever they lead."""
         _check_mirror(mirror)
         raw = Path(raw)
         key, dest, archive = self._paths(raw, f)
@@ -462,8 +463,12 @@ def _transfer(url: str, part: Path, length: int, other_size: str = "retry later"
     says `other_size`, and the part is removed; so is a part already larger than `length`. An HTTP status that a
     rerun would get again (4xx but 408 and 429: the file is gone, moved or forbidden) is an InputError that says
     `unavailable`; network errors, 5xx, 408 and 429 are RunStopped (a rerun resumes), and a part that cannot be
-    written is `unwritable`."""
-    start = part.stat().st_size if part.exists() else 0
+    written is `unwritable`. A part there is checked as the writers of private text check their files before
+    anything changes it, also a complete one that needs no request (`_open_part`)."""
+    start = 0
+    if (descriptor := _open_part(part, create=False)) is not None:
+        start = os.fstat(descriptor).st_size
+        os.close(descriptor)
     if start > length:
         print(f"Removed {part}, larger than the file it downloads", file=sys.stderr, flush=True)
         part.unlink()
@@ -508,10 +513,7 @@ def _receive(response, url: str, part: Path, start: int, length: int, other_size
         raise _other_size(url, part, size, length, other_size)
     if status != 206:
         start = 0
-    try:
-        file = open(_create(part, append=status == 206), "ab" if status == 206 else "wb")
-    except OSError as error:
-        raise _cannot_write(part, error) from None
+    file = open(_open_part(part, create=True, empty=status != 206), "ab")
     with file:
         whole = _copy(response, file, part, length - start)
     if not whole:
@@ -519,12 +521,11 @@ def _receive(response, url: str, part: Path, start: int, length: int, other_size
     return start
 
 
-def _create(path: Path, *, append: bool | None = None) -> int:
-    """A descriptor of `path` for writing, of mode 0600 also if it existed with another (`append` None: it must not
-    exist; True: appended to if it does, False: emptied). InputError for a symbolic link, never followed."""
-    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | {None: os.O_EXCL, True: os.O_APPEND, False: os.O_TRUNC}[append]
+def _create(path: Path) -> int:
+    """A descriptor of the new file `path` for writing, of mode 0600. InputError for a symbolic link, never
+    followed."""
     try:
-        descriptor = os.open(path, flags, 0o600)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_EXCL, 0o600)
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise InputError(f"{path} is a symbolic link: remove it, or choose another --raw") from None
@@ -534,6 +535,26 @@ def _create(path: Path, *, append: bool | None = None) -> int:
     except BaseException:
         os.close(descriptor)
         raise
+    return descriptor
+
+
+def _open_part(part: Path, *, create: bool, empty: bool = False) -> int | None:
+    """A descriptor of `part` for appending (`fileio.open_private`: refused unless a regular file of this user with
+    no other name, checked before anything changes it), made 0600 and, if `empty`, emptied; None if `part` does not
+    exist and not `create`. An OSError is `unwritable`."""
+    try:
+        descriptor = fileio.open_private(part, create=create, fix="choose another --raw")
+        if descriptor is None:
+            return None
+        try:
+            os.fchmod(descriptor, 0o600)
+            if empty:
+                os.ftruncate(descriptor, 0)
+        except BaseException:
+            os.close(descriptor)
+            raise
+    except OSError as error:
+        raise _cannot_write(part, error) from None
     return descriptor
 
 

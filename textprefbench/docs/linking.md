@@ -48,7 +48,8 @@ at the commit whose files match `sources.json`; Goodreads files always come from
 checked by size and SHA-256 before use; the results are kept in `DIR/.textprefbench-verified.json` so that a later
 task does not hash the same file again, and `--recheck` hashes it anyway. The files hold reviews and source user ids:
 downloads and extractions go only where `--out` may go, never through a link out of `DIR`, and new files are readable
-by you alone. Files already there may be links to anywhere. Categories span several files: 40,253 of the 41,091
+by you alone. A partial download is resumed only if it is a file of yours with no other name (no link). Complete files
+already there may be links to anywhere. Categories span several files: 40,253 of the 41,091
 Digital Music profile reviews come from CDs_and_Vinyl.
 
 | Output | Disk, archives included |

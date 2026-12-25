@@ -253,7 +253,7 @@ def append_private(paths: Sequence[Path], *, within: Path | None = None) -> Iter
         check_private(path, "", "write it elsewhere", file=True, within=within)
     with contextlib.ExitStack() as stack:
         def opened(path: Path, create: bool) -> TextIO | None:
-            descriptor = _open_append(path, create)
+            descriptor = open_private(path, create=create)
             return None if descriptor is None else stack.enter_context(
                 open(descriptor, "a", buffering=1, encoding="utf-8"))
 
@@ -265,12 +265,14 @@ def append_private(paths: Sequence[Path], *, within: Path | None = None) -> Iter
         yield files
 
 
-def _open_append(path: Path, create: bool) -> int | None:
-    """A descriptor of `path` for reading and appending, None if it does not exist and not `create`; InputError for a
-    symbolic link, a folder or another special file (refused before it is opened, which may act on a device), a file
-    with another name (hard link) or of another user (whose mode this process cannot set), or one that is no longer
-    the file at the place `check_private` checked."""
-    if not _present(path) and not create:
+def open_private(path: Path, *, create: bool, fix: str = "write the run to another folder") -> int | None:
+    """A descriptor of `path` for reading and appending (its mode unchanged), None if it does not exist and not
+    `create`. InputError, saying `fix`, for a symbolic link, a folder or another special file (refused before it is
+    opened, which may act on a device or block on a named pipe), a file with another name (a hard link elsewhere,
+    perhaps where git does not ignore it, would show what is written) or of another user (whose mode this process
+    cannot set), or one that is no longer the file at the place `check_private` checked. The writers of private text
+    open existing files only through this."""
+    if not _present(path, fix) and not create:
         return None
     flags = os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_CREAT if create else 0)
     try:
@@ -278,42 +280,41 @@ def _open_append(path: Path, create: bool) -> int | None:
     except OSError as error:
         if error.errno not in (errno.ELOOP, errno.EISDIR, errno.ENXIO):
             raise
-        raise _not_appendable(path, error.errno == errno.ELOOP) from None
+        raise _not_appendable(path, error.errno == errno.ELOOP, fix) from None
     try:
-        _check_appendable(path, descriptor)
+        _check_appendable(path, descriptor, fix)
     except BaseException:
         os.close(descriptor)
         raise
     return descriptor
 
 
-def _present(path: Path) -> bool:
+def _present(path: Path, fix: str) -> bool:
     """Whether `path` exists; InputError if it is no regular file, before it is opened."""
     try:
         mode = os.lstat(path).st_mode
     except FileNotFoundError:
         return False
     if not S_ISREG(mode):
-        raise _not_appendable(path, S_ISLNK(mode))
+        raise _not_appendable(path, S_ISLNK(mode), fix)
     return True
 
 
-def _not_appendable(path: Path, link: bool) -> InputError:
-    return InputError(f"{path} is {'a symbolic link' if link else 'not a file'}: remove it, or write the run to "
-                      "another folder")
+def _not_appendable(path: Path, link: bool, fix: str) -> InputError:
+    return InputError(f"{path} is {'a symbolic link' if link else 'not a file'}: remove it, or {fix}")
 
 
-def _check_appendable(path: Path, descriptor: int) -> None:
+def _check_appendable(path: Path, descriptor: int, fix: str) -> None:
     """InputError unless the file open as `descriptor` is a regular file of this user (or of any, for root), with no
     other name, and still the one named `path`."""
     found, named = os.fstat(descriptor), os.lstat(resolved(path.parent) / path.name)
     if not S_ISREG(found.st_mode) or (found.st_dev, found.st_ino) != (named.st_dev, named.st_ino):
-        raise _not_appendable(path, False)
+        raise _not_appendable(path, False, fix)
     if found.st_nlink != 1:
         raise InputError(f"{path} has another name (a hard link), which would show what is written: replace it "
-                         "with a copy, or write the run to another folder")
+                         f"with a copy, or {fix}")
     if found.st_uid != os.geteuid() and os.geteuid() != 0:
-        raise InputError(f"{path} belongs to another user: write the run to another folder")
+        raise InputError(f"{path} belongs to another user: {fix}")
 
 
 # --- atomic writes --------------------------------------------------------------------------------------------
