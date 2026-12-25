@@ -130,7 +130,7 @@ def _score(args: argparse.Namespace, keys: list[str], options: Options) -> None:
                       *(["clicks_1m"] if args.linked is not None else []), *options.runs]
     rows = "matched" if args.matched else "full"
     if args.export is not None:
-        _check_export(args.export, chosen, split, rows, names)
+        _check_export(args.export, args.save, chosen, split, rows, names)
     if args.save is not None:  # a file save would refuse fails before the fits
         methods.check_save(args.save, chosen, rows, split=split, datasets=names, options=options)
     scored = _scored(args, bench, names, chosen, split, options, skip=not keys)
@@ -153,13 +153,20 @@ def _export_path(export: Path, method: str, split: str, rows: str, dataset: str)
     return export / method / (split if rows == "full" else f"{split}-{rows}") / f"{dataset}.parquet"
 
 
-def _check_export(export: Path, keys: list[str], split: str, rows: str, names: list[str]) -> None:
+def _check_export(export: Path, save: Path | None, keys: list[str], split: str, rows: str, names: list[str]) -> None:
     """`fileio.check_private` of --export and of each file it will hold, before the fits: the scores name users,
-    which in a dataset directory are source ids."""
+    which in a dataset directory are source ids. InputError if --save `save` is one of these files or a folder that
+    holds one, also through a link: the summary is written after the exports."""
     fileio.check_private(export, "--export", "write it elsewhere")
-    for key, dataset in itertools.product(keys, names):
-        fileio.check_private(_export_path(export, key, split, rows, dataset), "", "write it elsewhere", file=True,
-                             within=export)
+    files = [_export_path(export, key, split, rows, dataset) for key, dataset in itertools.product(keys, names)]
+    taken = {fileio.resolved(export)}
+    for path in files:
+        fileio.check_private(path, "", "write it elsewhere", file=True, within=export)
+        taken.update(place for found in fileio.destinations(path) for place in (found, *found.parents)
+                     if place.is_relative_to(fileio.resolved(export)))
+    if save is not None and not taken.isdisjoint(fileio.destinations(save, "--save")):
+        raise InputError(f"--save {save} is a file or folder that --export {export} writes: save the summary "
+                         "elsewhere")
 
 
 def _scored(args: argparse.Namespace, bench: Benchmark, names: list[str], keys: list[str], split: str,

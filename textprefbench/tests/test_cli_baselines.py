@@ -240,6 +240,25 @@ def test_a_save_refused_after_scoring_writes_no_export(root, capsys, tmp_path):
     assert path.read_bytes() == saved and not export.exists()
 
 
+def test_a_save_where_an_export_goes_is_refused_before_scoring(root, capsys, tmp_path, monkeypatch):
+    """--save at a file --export writes, at a folder that holds one, or at a link to either is refused before the
+    fits; a summary next to the exports is not."""
+    export = tmp_path / "scores"
+    prediction = export / "popularity" / "test" / "amazon_x.parquet"
+    (tmp_path / "alias.json").symlink_to(prediction)
+    with monkeypatch.context() as patch:
+        patch.setattr(baselines, "score", lambda *args, **kw: pytest.fail("scored before checking --save"))
+        for save in (prediction, prediction.parent, export, tmp_path / "alias.json"):
+            code, _, err = textprefbench(capsys, "baselines", "popularity", "--data", root, "--dataset", "amazon_x",
+                                         "--export", export, "--save", save)
+            assert code == 2 and f"--save {save} is a file or folder that --export {export} writes" in err, err
+    assert not export.exists()
+    code, _, err = textprefbench(capsys, "baselines", "popularity", "--data", root, "--dataset", "amazon_x",
+                                 "--export", export, "--save", export / "summary.json")
+    assert code == 0 and prediction.read_bytes()[:4] == b"PAR1" and "popularity" in json.loads(
+        (export / "summary.json").read_text()), err
+
+
 def test_matched_rows_never_replace_the_full_ones(root, capsys, tmp_path):
     """--matched rows go to their own file and export folder: saving them over a method's rows of every user is
     refused, and their scores are written to <method>/test-matched/."""
