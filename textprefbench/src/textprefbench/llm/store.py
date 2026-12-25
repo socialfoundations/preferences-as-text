@@ -369,12 +369,14 @@ class RunFolder:
 
     def check_location(self) -> None:
         """InputError unless the run folder may hold replies, which may quote private text: outside the benchmark
-        download, its link output, a cache and the package (if `bench` is given), in a clone of the repository only
-        where git ignores it, and with no link from the shard folder out of it (`fileio.check_private`)."""
+        download, its link output, a cache and the package (if `bench` is given), also the shard folder, which a link
+        or a protected folder inside the run folder could place there, in a clone of the repository only where git
+        ignores it, and with no link from the shard folder out of it (`fileio.check_private`)."""
         if self.bench is not None:
-            from textprefbench.link.tables import check_locations
+            from textprefbench.link.tables import check_locations, check_outside
 
             check_locations(self.bench, self.out, flag="the run folder")
+            check_outside(self.bench, self.folder, "", "write the run to another folder")
         else:
             check_private(self.out, "the run folder")
         check_private(self.folder, "the run folder", within=self.out)

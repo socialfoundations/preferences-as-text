@@ -357,9 +357,10 @@ def evaluate(args: argparse.Namespace) -> int | None:
 
 def _check_outputs(args: argparse.Namespace, run: bool, exported: Sequence[str] = ()) -> None:
     """InputError if an output of `evaluate` (--save, --per-user, --export) would overwrite what it reads or another
-    output: PATH or --candidates (also through a symlink or a hard link), a file of the run folder PATH, a file of
-    predictions (.parquet, .csv, .csv.gz) in the folder PATH (also a link there to a file elsewhere, which an atomic
-    replace would turn into the output), or the file --export writes for a dataset of `exported`."""
+    output: PATH or --candidates (also through a symlink or a hard link), a place in the run folder PATH (also in a
+    folder that a link there leads to, or a file a link there leads to), a file of predictions (.parquet, .csv,
+    .csv.gz) in the folder PATH or one that a link there leads to (an atomic replace would turn the link into the
+    output), or the file --export writes for a dataset of `exported`."""
     named = (("--save", args.save), ("--per-user", args.per_user), ("--export", args.export))
     outputs = [(flag, Path(value)) for flag, value in named if value is not None and flag != "--export"]
     if args.export is not None:
@@ -367,15 +368,34 @@ def _check_outputs(args: argparse.Namespace, run: bool, exported: Sequence[str] 
                                                     for name in exported)]
     inputs = [("the input", args.path), *([("--candidates", args.candidates)] if args.candidates is not None else [])]
     folder = args.path.resolve() if args.path.is_dir() else None
+    folders, files = _read_places(args.path, run)
     for n, (flag, output) in enumerate(outputs):
         places = fileio.destinations(output, flag)  # also the name of a final link, which a replace makes a file
-        if folder is not None and any(folder in place.parents and (run or place.name.endswith(PREDICTION_SUFFIXES))
-                                      for place in places):
+        if any(place in files or not folders.isdisjoint(place.parents)
+               or (folder in place.parents and place.name.endswith(PREDICTION_SUFFIXES)) for place in places):
             raise InputError(f"{flag} {output} is inside {'the run folder' if run else 'the predictions folder'} "
                              f"{args.path}: write it elsewhere")
         for other, path in [*inputs, *outputs[:n]]:
             if path.resolve() in places or (output.exists() and path.exists() and os.path.samefile(output, path)):
                 raise InputError(f"{flag} {output} is the same file as {other}: write it elsewhere")
+
+
+def _read_places(path: Path, run: bool) -> tuple[set[Path], set[Path]]:
+    """The folders that no output of `evaluate` may go into and the files it must not replace, resolved, as links
+    lead: for a run folder PATH, PATH and the folders of its datasets, splits and shards
+    (`<dataset>/<split>/part-i-of-n`), and the files in them; for a folder of predictions, its prediction files."""
+    def real(path: Path) -> Path:
+        return Path(os.path.realpath(path))  # a loop of links is no file that evaluate reads
+
+    if not path.is_dir():
+        return set(), set()
+    if not run:
+        return set(), {real(file) for file in path.iterdir() if file.name.endswith(PREDICTION_SUFFIXES)}
+    levels = [[path]]
+    for pattern in ("*", "*", "part-*-of-*"):
+        levels.append([child for folder in levels[-1] for child in folder.glob(pattern) if child.is_dir()])
+    folders = [folder for level in levels for folder in level]
+    return {real(folder) for folder in folders}, {real(file) for folder in folders for file in folder.iterdir()}
 
 
 def _evaluate_run(args: argparse.Namespace, bench: Benchmark) -> int | None:

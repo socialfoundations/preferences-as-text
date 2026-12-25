@@ -299,6 +299,38 @@ def test_out_inside_the_download_is_refused(root, capsys):
     assert not (root / "runs").exists()
 
 
+@pytest.mark.parametrize("command", ["run", "profile"])
+@pytest.mark.parametrize("placed", ["copy", "link"])
+def test_a_shard_folder_inside_the_link_output_is_refused(root, tmp_path, capsys, command, placed):
+    """A dataset folder of --out that is the link output, or a link to it, is refused before a reply is written,
+    although --out itself is outside it."""
+    out = tmp_path / "out"
+    linked = shutil.copytree(fakes.linked_dir(root), out / ("amazon_x" if placed == "copy" else "L"))
+    if placed == "link":
+        (out / "amazon_x").symlink_to(linked, target_is_directory=True)
+    before = sorted(linked.rglob("*"))
+    code, _, err = textprefbench(capsys, command, "--data", root, "--backend", "stub", "--linked", linked,
+                                 "--out", out, "--dataset", "amazon_x", "--max-users", 2)
+    assert code == 2 and f"part-0-of-1 is inside the link output {linked}" in err, err
+    assert sorted(linked.rglob("*")) == before
+
+
+def test_profiles_are_never_exported_into_the_link_output(root, tmp_path, capsys):
+    """A profiles table of --out that is a link into the link output (also inside --out) is refused."""
+    out = tmp_path / "out"
+    linked = shutil.copytree(fakes.linked_dir(root), out / "L")
+    argv = ["profile", "--data", root, "--backend", "stub", "--linked", linked, "--out", out, "--dataset", "amazon_x",
+            "--max-users", 2]
+    assert textprefbench(capsys, *argv)[0] == 0
+    table = out / "amazon_x" / "profiles-test.parquet"
+    table.unlink()
+    table.symlink_to(linked / "kept.parquet")
+    (linked / "kept.parquet").write_bytes(b"kept")
+    code, _, err = textprefbench(capsys, *argv)
+    assert code == 2 and "profiles-test.parquet is inside the link output" in err, err
+    assert (linked / "kept.parquet").read_bytes() == b"kept" and table.is_symlink()
+
+
 # --- the API backend and its confirmation ------------------------------------------------------------------------
 
 
@@ -659,6 +691,29 @@ def test_evaluate_never_replaces_a_link_of_what_it_reads(root, stub_run, predict
         code, _, err = textprefbench(capsys, "evaluate", *argv, "--data", root)
         assert code == 2 and message in err, (argv, err)
     assert all(link.is_symlink() for link in links) and [link.read_bytes() for link in links] == before
+    code, _, err = textprefbench(capsys, "evaluate", run, "--data", root)
+    assert code == 0, err
+
+
+def test_evaluate_never_writes_where_a_folder_link_of_the_run_leads(root, stub_run, tmp_path, capsys):
+    """An output in a dataset folder that the run reaches through a link is refused, at its name in the run folder
+    and where the link leads, as is the file a link there leads to."""
+    run, elsewhere = tmp_path / "run", tmp_path / "elsewhere"
+    shutil.copytree(stub_run, run)
+    elsewhere.mkdir()
+    (run / "amazon_x").rename(elsewhere / "amazon_x")
+    (run / "amazon_x").symlink_to(elsewhere / "amazon_x", target_is_directory=True)
+    part = next((run / "amazon_x" / "test").glob("part-*"))
+    (part / "kept.json").symlink_to(tmp_path / "kept.json")
+    (tmp_path / "kept.json").write_text("kept")
+    files = sorted(elsewhere.rglob("*"))
+    before = [file.read_bytes() for file in files if file.is_file()]
+    real = elsewhere / "amazon_x" / "test" / part.name
+    for save in (part / ANSWERS, real / ANSWERS, real / "run.json", real / "new.json", tmp_path / "kept.json"):
+        code, _, err = textprefbench(capsys, "evaluate", run, "--data", root, "--save", save)
+        assert code == 2 and "inside the run folder" in err, (save, err)
+    assert sorted(elsewhere.rglob("*")) == files and [file.read_bytes() for file in files if file.is_file()] == before
+    assert (tmp_path / "kept.json").read_text() == "kept"
     code, _, err = textprefbench(capsys, "evaluate", run, "--data", root)
     assert code == 0, err
 

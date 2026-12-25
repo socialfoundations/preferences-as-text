@@ -10,9 +10,10 @@ succeeds.
 ## One folder per run
 
 `--out` holds one run: the same model, settings and benchmark inputs in all its datasets, shards and sessions. It
-must be outside the download, the link output, the Hugging Face cache and the package, and in a clone of the
-repository a folder git ignores (as the README's are), with no link inside it that leads out of it; the Python API
-checks this too. New run folders and their files are readable by you alone: replies may quote what the model read.
+must be outside the download, the link output, the Hugging Face cache and the package, as must each folder the run
+writes in it (a dataset folder of `--out` that is the link output, or a link to it, is refused), and in a clone of the repository
+a folder git ignores (as the README's are), with no link inside it that leads out of it; the Python API checks this
+too. New run folders and their files are readable by you alone: replies may quote what the model read.
 Repeat the command to resume an interrupted run; pairs that have a score or no attempts left are not asked again. A
 command whose model, revision, seed, sampling, template, request fields, inputs, `--max-users`, `--attempts` or
 number of shards differ from the saved run is refused. Only the GPUs and the engine options that fit a model to them
@@ -84,8 +85,8 @@ reply again.
 scores used (unscored pairs as 0.5), and `--per-user` writes one CSV row per dataset and user. `--ties`, `--metrics`:
 see [metrics](metrics.md). `evaluate FILE --candidates CANDIDATES` reads only these two files, prints the means as the
 benchmark's former `evaluate.py` did, and saves the same summary with `--save`. Outputs are written through a
-temporary file, and one that is an input (also through a link), inside the run folder or a predictions file of the
-folder evaluated, or a file that `--export` writes, is refused. `--export` and `--per-user` name users: in a clone of
+temporary file, and one that is an input (also through a link), inside the run folder (also where a link in it
+leads) or a predictions file of the folder evaluated, or a file that `--export` writes, is refused. `--export` and `--per-user` name users: in a clone of
 the repository they go only to places git ignores (each file is checked, and a link out of `--export` is refused),
 readable by you alone. `--per-user users.csv.gz` is compressed as its name says.
 

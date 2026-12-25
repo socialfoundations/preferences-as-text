@@ -282,14 +282,16 @@ def export(out: Path, dataset: str, split: str, *, bench: Benchmark) -> Path:
     the prompt and profiler-input digests, n_users, the package version, and n_fitted and `fitted`: the token counts
     of the users whose profiler inputs were shortened, in sampling order). Incomplete while a shard has not started
     or a user has attempts left; InputError if the run sampled its users from other benchmark files than `bench`,
-    or if no user got a profile, or if `out` is in the benchmark, or in a clone of the repository and not ignored by
-    git (`link.tables.check_locations`). The table is checked as ProfileSet checks it before it is written.
+    or if no user got a profile, or if `out` or the two files would land in the benchmark or its link output (also
+    through a link in `out`), or in a clone of the repository and not ignored by git (`link.tables.check_locations`).
+    The table is checked as ProfileSet checks it before it is written.
     """
     from textprefbench.link.tables import check_locations
     from textprefbench.llm.results import checked_inputs, load_parts, recorded_commit, run_sessions
 
     out, folder = Path(out), Path(out) / dataset / split
-    check_locations(bench, out, flag="the run folder")
+    path = profiles_path(out, dataset, split)
+    check_locations(bench, out, flag="the run folder", files=[path, path.with_suffix(".json")])
     runs = load_parts(folder, bench=bench)
     run = next(iter(runs.values()))
     if run.get("task", "score") != "profile":
@@ -297,7 +299,6 @@ def export(out: Path, dataset: str, split: str, *, bench: Benchmark) -> Path:
     inputs = checked_inputs(bench, out, dataset, split, run, USER_INPUTS)
     sampled = bench.sample_users(dataset, split, run.get("max_users")).tolist()
     frame = profile_frame(runs, sampled, folder)
-    path = profiles_path(out, dataset, split)
     arrow = layout.to_arrow(frame, "profiles", where=str(path))
     _check_profiles(arrow, path)
     write_table_private(arrow, path, within=out)
