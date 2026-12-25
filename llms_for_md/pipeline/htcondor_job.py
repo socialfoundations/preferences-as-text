@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 from textprefbench import fileio
 
 from llms_for_md.pipeline import site_config
-from llms_for_md.utils import hash_dict
+from llms_for_md.pipeline.commons import hash_dict
 
 # Default resources of a job
 DEFAULT_JOB_BID = 200            # priority bid; rendered as ``jobprio = bid - 1000``

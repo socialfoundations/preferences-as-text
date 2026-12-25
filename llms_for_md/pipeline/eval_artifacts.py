@@ -20,8 +20,7 @@ from textprefbench.errors import InputError
 
 from llms_for_md import experiments
 from llms_for_md.metrics import compute_metrics
-from llms_for_md.pipeline.commons import get_results_file_prefix
-from llms_for_md.utils import hash_dict
+from llms_for_md.pipeline.commons import get_results_file_prefix, hash_dict
 
 if TYPE_CHECKING:
     from textprefbench.data import Benchmark

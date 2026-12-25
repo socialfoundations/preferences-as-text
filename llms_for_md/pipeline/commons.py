@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import errno
+import hashlib
 import json
 import logging
 import os
@@ -45,6 +46,11 @@ class KeyValueAction(Action):
             current = {}
         current[key] = val
         setattr(namespace, self.dest, current)
+
+
+def hash_dict(d: dict, length: int = 8) -> str:
+    """SHAKE-256 hex digest of `d` as sorted-key JSON, `length` characters (job hashes, db_hash, user_ids_hash)."""
+    return hashlib.shake_256(json.dumps(d, sort_keys=True).encode()).hexdigest(length // 2)
 
 
 def load_dotenv() -> Path | None:
