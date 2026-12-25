@@ -246,16 +246,18 @@ def protected(bench: Benchmark, linked: Path | None = None) -> list[tuple[Path, 
             (Path(__file__).resolve().parents[1], "the textprefbench package")]
 
 
-def check_outside(bench: Benchmark, path: Path, flag: str, fix: str, *, linked: Path | None = None) -> Path:
-    """`path` resolved; InputError if it holds the download, or if a write of it would land inside a `protected`
-    folder (at any of `fileio.destinations`)."""
+def check_outside(bench: Benchmark, path: Path, flag: str, fix: str, *, linked: Path | None = None,
+                  holds: bool = False) -> Path:
+    """`path` resolved; InputError if a write of it would land inside a `protected` folder (at any of
+    `fileio.destinations`) or, if `holds` (an output folder), if it holds the download."""
     label = f"{flag} {path}" if flag else str(path)
     places = protected(bench, linked)
     for found in fileio.destinations(path, flag):
         for place, what in places:
             if found.is_relative_to(place):
                 raise InputError(f"{label} is inside {what}: {fix}")
-    if bench.root.resolve().is_relative_to(resolved := fileio.resolved(path, flag)):
+    resolved = fileio.resolved(path, flag)
+    if holds and bench.root.resolve().is_relative_to(resolved):
         raise InputError(f"{label} holds the benchmark download {bench.root}: {fix}")
     return resolved
 
@@ -264,12 +266,13 @@ def check_locations(bench: Benchmark, out: Path, raw: Path | None = None, *, fla
                     private: bool = True, files: Iterable[Path] = ()) -> None:
     """The checks of the writers that take a benchmark, before their work: InputError if `out` (`flag` in messages)
     or `raw` fails `check_outside` or `fileio.check_private` (for `out`, git is asked only if `private`: it will hold
-    private text or user ids), if `raw` is `out`, or if one of `files` (under `out`, replaced ones included) fails
-    them too, which a link or a protected folder inside `out` would allow."""
-    def check(path: Path, flag: str, fix: str, private: bool = True) -> Path:
-        return fileio.check_private(check_outside(bench, path, flag, fix), flag, fix, git_ignored=private)
+    private text or user ids), if `out` holds the download (`raw` may: it only gets amazon/, goodreads/ and a check
+    record), if `raw` is `out`, or if one of `files` (under `out`, replaced ones included) fails them too, which a
+    link or a protected folder inside `out` would allow."""
+    def check(path: Path, flag: str, fix: str, private: bool = True, holds: bool = False) -> Path:
+        return fileio.check_private(check_outside(bench, path, flag, fix, holds=holds), flag, fix, git_ignored=private)
 
-    resolved = check(out, flag, "choose a folder outside it", private)
+    resolved = check(out, flag, "choose a folder outside it", private, holds=True)
     if raw is not None and check(raw, "--raw", "keep the upstream files outside it") == resolved:
         raise InputError("--raw and --out are the same folder: choose separate folders")
     for path in files:

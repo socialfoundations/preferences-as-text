@@ -535,7 +535,8 @@ def _other_size(url: str, part: Path, size: int | None, length: int, advice: str
 
 @contextmanager
 def _claim(part: Path) -> Iterator[None]:
-    """Hold `<part>.lock` while downloading to `part`; InputError at once while another download holds it."""
+    """Hold `<part>.lock` while downloading to `part` (`fileio.lock`, no waiting): a gone holder's lock is taken
+    over, a running download's is an InputError naming it."""
     lock = part.with_name(part.name + ".lock")
 
     def busy(holder: dict | None) -> str:

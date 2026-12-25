@@ -50,9 +50,9 @@ def download(*, revision: str | None = None, local_dir: Path | None = None,
     A branch or tag is resolved to its commit first, so that all files come from one commit. Online, the
     MANIFEST.json of a `local_dir` is always fetched again (the Hub client would return the file on disk when it
     cannot reach the Hub), so a folder is recorded as a commit (SOURCE, bound to the MANIFEST.json bytes checked)
-    only after the Hub served it; a folder of another revision is refused. Downloads into one `local_dir` take turns
-    under its MANIFEST lock. `offline` (None: $HF_HUB_OFFLINE): only files on disk; a `local_dir` then holds the
-    commit `folder_commits` finds, which a `revision` given must be.
+    only after the Hub served it; a folder of another revision is refused. Online, downloads into one `local_dir`
+    take turns under its MANIFEST lock. `offline` (None: $HF_HUB_OFFLINE): only files on disk; a `local_dir` then
+    holds the commit `folder_commits` finds, which a `revision` given must be.
     """
     offline = is_offline(offline)
     parts, patterns = _parts(include)
@@ -464,24 +464,25 @@ def _hub_settings(offline: bool) -> Iterator[None]:
     from huggingface_hub.utils import are_progress_bars_disabled, disable_progress_bars, enable_progress_bars
 
     before = constants.HF_HUB_OFFLINE
-    bars = not (getattr(sys.stderr, "isatty", lambda: False)() or "HF_HUB_DISABLE_PROGRESS_BARS" in os.environ
-                or are_progress_bars_disabled())
+    quiet = not (getattr(sys.stderr, "isatty", lambda: False)() or "HF_HUB_DISABLE_PROGRESS_BARS" in os.environ
+                 or are_progress_bars_disabled())
     constants.HF_HUB_OFFLINE = before or offline
-    if bars:
+    if quiet:
         disable_progress_bars()
     try:
         yield
     finally:
         constants.HF_HUB_OFFLINE = before
-        if bars:
+        if quiet:
             enable_progress_bars()
 
 
 def _failure(error: BaseException, revision: str) -> InputError | RunStopped | OSError | None:
     """The package error for an OSError, RuntimeError or HTTP client error of huggingface_hub; None: it propagates
     (a bug, or a local system error)."""
-    if (status := _status(error)) in (" (HTTP 401)", " (HTTP 403)"):
-        return InputError(f"{REPO_ID} at {revision[:7]} is not accessible{status}: check HF_TOKEN (unset an "
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    if status in (401, 403):
+        return InputError(f"{REPO_ID} at {revision[:7]} is not accessible (HTTP {status}): check HF_TOKEN (unset an "
                           "invalid token; the benchmark needs none)")
     if (isinstance(error, OSError) and error.errno is not None and not isinstance(error, _SOCKET_ERRORS)
             and error.errno not in _UNREACHABLE):  # a local system error

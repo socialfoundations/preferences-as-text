@@ -373,6 +373,7 @@ def test_output_folder_refusals(linking, bench, tmp_path, monkeypatch):
         rebuild.items(bench, "amazon_x", raw, linking.root / "out")
     with pytest.raises(InputError, match="holds the benchmark download"):
         rebuild.items(bench, "amazon_x", raw, linking.root.parent)
+    tables.check_locations(bench, tmp_path / "out", linking.root.parent)  # a --raw may hold the download
     with pytest.raises(InputError, match="the same folder"):
         rebuild.items(bench, "amazon_x", tmp_path, tmp_path)
     with pytest.raises(InputError, match="--raw .* is inside the benchmark download"):

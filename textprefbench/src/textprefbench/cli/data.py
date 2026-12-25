@@ -107,7 +107,7 @@ def outside(bench: Benchmark, path: Path, flag: str, *, linked: Path | None = No
     private text are checked by `link.tables.check_locations`."""
     from textprefbench.link.tables import check_outside
 
-    check_outside(bench, path, flag, "write it elsewhere", linked=linked)
+    check_outside(bench, path, flag, "write it elsewhere", linked=linked, holds=True)
     return Path(path)
 
 
