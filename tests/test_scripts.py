@@ -978,6 +978,23 @@ def test_training_pairs_leak_is_refused(built, tmp_path, capsys, monkeypatch):
     assert not list(tmp_path.iterdir())
 
 
+def test_a_pairs_destination_is_checked_before_the_draw(built, tmp_path, monkeypatch, capsys):
+    """Pairs and their record already there without --overwrite, or a folder where the record goes: refused (2)
+    before any pairs are drawn."""
+    args = ("--user-source", "validation", "--no-eval-interactions")
+    assert pairs(built, tmp_path / "out", *args) == 0
+    (path,) = (tmp_path / "out").glob("*.parquet")
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    path.with_suffix(".json").rename(folder / path.with_suffix(".json").name)
+    path.rename(folder / path.name)
+    (tmp_path / "out" / path.with_suffix(".json").name).mkdir()
+    monkeypatch.setattr(generate_train_tabular_pairs, "make_pairs", lambda *a: pytest.fail("the pairs were drawn"))
+    assert pairs(built, folder, *args) == 2 and "exists: pass --overwrite" in capsys.readouterr().err
+    assert pairs(built, tmp_path / "out", *args) == 2 and "json is a folder" in capsys.readouterr().err
+    assert not (tmp_path / "out" / path.name).exists()
+
+
 @pytest.mark.parametrize("code, status", [("ENOSPC", 3), ("EACCES", 2), ("EIO", 74)])
 def test_a_failed_pairs_record_is_written_by_a_rerun(built, tmp_path, monkeypatch, capsys, code, status):
     """A failed write of the JSON record after the pairs: 3 (full disk), 2 (cannot be written) or 74, in one line. A

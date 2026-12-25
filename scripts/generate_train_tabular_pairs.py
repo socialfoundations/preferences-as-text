@@ -167,15 +167,23 @@ def same_pairs(path: Path, pairs: pd.DataFrame) -> bool:
         for column in pairs.columns)
 
 
+def check_destination(path: Path, *, overwrite: bool) -> None:
+    """The checks before the draw: the pairs and their record can be written there (`fileio.check_private`; the
+    pairs name users), and without `overwrite` they are not both there already."""
+    for place in (path, path.with_suffix(".json")):
+        fileio.check_private(place, "--output-path" if place == path else "", "write it elsewhere", file=True)
+    if not overwrite and path.exists() and path.with_suffix(".json").exists():
+        raise InputError(f"{path} exists: pass --overwrite to replace it")
+
+
 def write(pairs: pd.DataFrame, path: Path, record: dict, *, overwrite: bool) -> None:
     """The pairs as Parquet, then `record` as JSON next to it, each with `fileio.write_private` (a failed write is
     `errors.unwritable`). A run stopped between the two leaves the pairs without their record: a rerun that draws the
     same pairs writes the record only. With `overwrite` the old record goes first, so that none describes other pairs.
     """
     record_path = path.with_suffix(".json")
+    check_destination(path, overwrite=overwrite)  # again: another run may have written there since
     if path.exists() and not overwrite:
-        if record_path.exists():
-            raise InputError(f"{path} exists: pass --overwrite to replace it")
         if not same_pairs(path, pairs):
             raise InputError(f"{path} exists without its record {record_path.name} and holds other pairs: pass "
                              "--overwrite to replace it")
@@ -195,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         bench = Benchmark(args.dataset_dir)
         path = args.output_path if args.output_path.suffix == ".parquet" else args.output_path / pairs_name(args)
-        fileio.check_private(path, "--output-path", "write it elsewhere", file=True)  # the pairs name users
+        check_destination(path, overwrite=args.overwrite)
         pairs = make_pairs(bench, args)
         n_positive = int(pairs.label.sum())
         record = {"dataset": args.dataset, "dataset_manifest_sha256": bench.manifest_sha256(),
