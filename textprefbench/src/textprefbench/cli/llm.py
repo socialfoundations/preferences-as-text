@@ -358,8 +358,8 @@ def evaluate(args: argparse.Namespace) -> int | None:
 def _check_outputs(args: argparse.Namespace, run: bool, exported: Sequence[str] = ()) -> None:
     """InputError if an output of `evaluate` (--save, --per-user, --export) would overwrite what it reads or another
     output: PATH or --candidates (also through a symlink or a hard link), a file of the run folder PATH, a file of
-    predictions (.parquet, .csv, .csv.gz) in the folder PATH, or the file --export writes for a dataset of
-    `exported`."""
+    predictions (.parquet, .csv, .csv.gz) in the folder PATH (also a link there to a file elsewhere, which an atomic
+    replace would turn into the output), or the file --export writes for a dataset of `exported`."""
     named = (("--save", args.save), ("--per-user", args.per_user), ("--export", args.export))
     outputs = [(flag, Path(value)) for flag, value in named if value is not None and flag != "--export"]
     if args.export is not None:
@@ -368,12 +368,13 @@ def _check_outputs(args: argparse.Namespace, run: bool, exported: Sequence[str] 
     inputs = [("the input", args.path), *([("--candidates", args.candidates)] if args.candidates is not None else [])]
     folder = args.path.resolve() if args.path.is_dir() else None
     for n, (flag, output) in enumerate(outputs):
-        resolved = fileio.resolved(output, flag)
-        if folder is not None and folder in resolved.parents and (run or resolved.name.endswith(PREDICTION_SUFFIXES)):
+        places = fileio.destinations(output, flag)  # also the name of a final link, which a replace makes a file
+        if folder is not None and any(folder in place.parents and (run or place.name.endswith(PREDICTION_SUFFIXES))
+                                      for place in places):
             raise InputError(f"{flag} {output} is inside {'the run folder' if run else 'the predictions folder'} "
                              f"{args.path}: write it elsewhere")
         for other, path in [*inputs, *outputs[:n]]:
-            if resolved == path.resolve() or (output.exists() and path.exists() and os.path.samefile(output, path)):
+            if path.resolve() in places or (output.exists() and path.exists() and os.path.samefile(output, path)):
                 raise InputError(f"{flag} {output} is the same file as {other}: write it elsewhere")
 
 

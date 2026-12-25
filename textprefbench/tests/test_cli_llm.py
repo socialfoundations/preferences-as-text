@@ -642,6 +642,27 @@ def test_evaluate_never_writes_over_what_it_reads(root, stub_run, predictions, t
     assert code == 0 and (copy / "m.json").is_file(), err   # not a predictions file: a summary may go next to them
 
 
+def test_evaluate_never_replaces_a_link_of_what_it_reads(root, stub_run, predictions, tmp_path, capsys):
+    """An output at the name of a link in the run folder or among the predictions of the folder PATH is refused,
+    also where the link leads out of the folder: an atomic replace would put the output in the input's place."""
+    run, scores = tmp_path / "run", tmp_path / "scores"
+    shutil.copytree(stub_run, run)
+    shutil.copytree(predictions, scores)
+    links = [next(run.rglob("answers.jsonl")), scores / "amazon_x.parquet"]
+    for n, link in enumerate(links):
+        link.rename(tmp_path / f"moved-{n}")
+        link.symlink_to(tmp_path / f"moved-{n}")
+    before = [link.read_bytes() for link in links]
+    for argv, message in [([run, "--save", links[0]], "inside the run folder"),
+                          ([run, "--per-user", links[0]], "inside the run folder"),
+                          ([scores, "--save", links[1]], "inside the predictions folder")]:
+        code, _, err = textprefbench(capsys, "evaluate", *argv, "--data", root)
+        assert code == 2 and message in err, (argv, err)
+    assert all(link.is_symlink() for link in links) and [link.read_bytes() for link in links] == before
+    code, _, err = textprefbench(capsys, "evaluate", run, "--data", root)
+    assert code == 0, err
+
+
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 def test_evaluate_outputs_that_name_users_go_where_git_ignores(root, stub_run, predictions, tmp_path, capsys):
     """In a clone of the repository, --per-user and --export (user ids: source ids in a dataset directory) go only to

@@ -99,6 +99,13 @@ def _label(flag: str, path: Path) -> str:
     return f"{flag} {path}" if flag else str(path)
 
 
+def destinations(path: Path, flag: str = "") -> list[Path]:
+    """Where a write of the file `path` may land, resolved (`resolved`): where a write through a final symbolic link
+    lands, and the link's own name, which an atomic replace turns into a file (one place without such a link)."""
+    path = Path(path)
+    return list(dict.fromkeys([resolved(path, flag), resolved(path.parent, flag) / path.name]))
+
+
 def source_clone(path: Path) -> Path | None:
     """The git work tree that `path` lies in if it is a clone of the textprefbench repository (it holds
     `textprefbench/pyproject.toml`), else None."""
@@ -137,7 +144,7 @@ def check_private(path: Path, flag: str = "--out", fix: str = "choose a folder o
     writes it (`write_private`, `open_private`)."""
     path = Path(path)
     real = resolved(path, flag)
-    places = dict.fromkeys([real, resolved(path.parent, flag) / path.name] if file else [real])
+    places = destinations(path, flag) if file else [real]
     if within is not None and not all(place.is_relative_to(resolved(within)) for place in places):
         raise InputError(f"{_label(flag, path)} leads out of {within} through a symbolic link: remove the link")
     if not file and real.exists() and not real.is_dir():
