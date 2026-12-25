@@ -32,8 +32,9 @@ def test_selection_directories_of_the_pipeline_docs(tmp_path, capsys):
 
 
 def test_cf_train_interactions_of_a_capped_run(tmp_path):
-    """A selected CF run with a train cap reports its own training pool, plus the profile interactions of the split;
-    a run on the whole pool, the pool of the step-0 log; a capped run that did not record its pool, no count."""
+    """A selected CF run with a train cap reports its own training pool, plus the profile interactions it folded in
+    (an estimate from the step-0 log when it did not record them: step 1.1 may have filtered users out since); a run
+    on the whole pool, the pool of the step-0 log; a capped run that did not record its pool, no count."""
     splits = {"train": {"interactions_total": 416}, "test": {"interactions_profile": 12},
               "validation": {"interactions_profile": 10, "interactions_total": 30}}
     (tmp_path / "step0").mkdir()
@@ -48,9 +49,13 @@ def test_cf_train_interactions_of_a_capped_run(tmp_path):
             details = {"n_eval_samples": 50, **details}
             (folder / "r" / "x_eval_stats.json").write_text(json.dumps({"data_details": details}))
         found = stats._extract_dataset(tmp_path, "user_wise_ndcg_at_10", variant)
+        line = stats._render_line(found)
+        assert ("(estimate" in line) == found.get("cf_train_test_estimated", False), line
         return found.get("cf_train_test"), found.get("cf_train_val")
 
     capped = {"n_train_interactions": 60, "n_train_interactions_actual": 63}
     assert extract("all-selected-models-cf-train-interactions-60", capped, {}) == (63 + 12, 416 + 10)
+    assert extract("all-selected-models-cf-train-interactions-61", capped | {"n_profile_interactions_actual": 9},
+                   {"n_profile_interactions_actual": 8}) == (63 + 9, 416 + 8)
     assert extract("all-selected-models-cf-train-users-30", {"n_train_users": 30},
                    {"n_train_users": None, "n_train_interactions": None}) == (None, 416 + 10)

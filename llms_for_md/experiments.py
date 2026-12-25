@@ -256,7 +256,8 @@ CF_DEFAULTS = MappingProxyType({"factors": 100, "regularization": 0.01, "iterati
 
 def fit_paper_cf(bench: Benchmark, dataset: str, split: str, params: Mapping | None = None
                  ) -> tuple[als.ALSModel, dict, dict]:
-    """(ALS fitted on the training users and folded in for the split's users, model_kwargs, data_details).
+    """(ALS fitted on the training users and folded in for the split's users, model_kwargs, data_details: those of
+    `training_pool` and n_profile_interactions_actual, the split's profile interactions, rated or not).
 
     As the paper: users and items of the matrix in sorted id order, items = every item of the training users, a
     cell 1 where the user rated the item; every user of the split (of profile_interactions, in split order, also
@@ -284,6 +285,7 @@ def fit_paper_cf(bench: Benchmark, dataset: str, split: str, params: Mapping | N
                     factors=kwargs["factors"], regularization=kwargs["regularization"], alpha=kwargs["alpha"],
                     iterations=kwargs["iterations"], seed=kwargs["random_state"], threads=threads)
     profile = bench.profile_interactions(dataset, split)
+    data = {**data, "n_profile_interactions_actual": len(profile)}
     users = pd.Index(pd.unique(profile.user_id.to_numpy(dtype=object)), dtype=object)
     model = als.fold_in(model, rated(profile)[["user_id", "item_id"]], threads=threads)
     if len(without := users.difference(model.users, sort=False)):   # no rated profile item: zero factors

@@ -11,11 +11,12 @@ Numbers collected per dataset:
 
 * **test / val eval interactions** — ``data_details.n_eval_samples`` in any
   ``*_eval_stats.json`` under the best-config run dirs.
-* **CF train interactions** (test split) —
-  ``splits.train.interactions_total + splits.test.interactions_profile`` from the
-  step-0 log JSON (produced by ``scripts/print_split_stats.py``); for a selected CF run
-  with a train cap, its ``data_details.n_train_interactions_actual`` in place of the first term, and no count
-  when the run did not record it.
+* **CF train interactions** (test split) — the selected CF run's pool, ``splits.train.interactions_total`` from
+  the step-0 log JSON (produced by ``scripts/print_split_stats.py``) or, with a train cap, its
+  ``data_details.n_train_interactions_actual`` (no count when the run did not record it), plus the profile
+  interactions it folded in, ``data_details.n_profile_interactions_actual``. Older runs did not record the latter:
+  ``splits.test.interactions_profile`` of the step-0 log stands in, marked as an estimate (it also counts the users
+  that step 1.1 filtered out for lack of a profile).
 * **SupTab (interaction_mlp) train interactions** —
   ``classifier_details.training_stats.n_positive`` from the best SupTab test run.
 * **LLM test cost** — ``api_stats.total_cost`` from the best LLM test run; for runs of the package, which
@@ -150,16 +151,21 @@ def _load_json(path: Path) -> dict[str, Any]:
         return json.load(f)
 
 
-def _cf_train_pool(root: Path, runs: dict[str, str], whole: int) -> int | None:
-    """The pool interactions of the selected CF run's training users: `whole` for a run without a train cap (or no
-    selected CF run with eval stats), its ``data_details.n_train_interactions_actual`` under a cap; None (unknown)
-    for a capped run that did not record it, as the paper's runs capped by n_train_users."""
+def _cf_train_total(root: Path, runs: dict[str, str], train: dict, split: dict) -> tuple[int, bool] | None:
+    """(the training interactions of the selected CF run, whether they are an estimate), or None (unknown): its pool
+    (``train.interactions_total`` of the step-0 log for a run without a train cap, else its
+    ``data_details.n_train_interactions_actual``) plus the profile interactions it folded in
+    (``n_profile_interactions_actual``). A run that did not record the latter takes ``interactions_profile`` of the
+    step-0 log, an estimate: it counts the users without a profile that step 1.1 filtered out."""
     key = next((k for k in runs if k.startswith("Collaborative Filtering")), None)
     stats = None if key is None else _first_json_eval_stats(root / runs[key])
     details = {} if stats is None else _load_json(stats).get("data_details", {})
-    if details.get("n_train_users") is None and details.get("n_train_interactions") is None:
-        return whole
-    return details.get("n_train_interactions_actual")
+    capped = details.get("n_train_users") is not None or details.get("n_train_interactions") is not None
+    pool = details.get("n_train_interactions_actual") if capped else train.get("interactions_total")
+    profile = details.get("n_profile_interactions_actual")
+    estimated = profile is None
+    profile = split.get("interactions_profile") if estimated else profile
+    return None if pool is None or profile is None else (pool + profile, estimated)
 
 
 def _model_label(model_name: str) -> str:
@@ -264,25 +270,24 @@ def _extract_dataset(dataset_root: Path, selection_metric: str = "user_wise_auc"
             out["llm_val_tokens"] = (api.get("total_prompt_tokens"), api.get("total_completion_tokens"))
             break
 
-    # -- CF train interactions: the selected CF run's training pool, from the step-0 log JSON ---------------
+    # -- CF train interactions: the selected CF run's, with the step-0 log JSON for what it did not record ---------
     log = _find_step0_log(dataset_root)
+    data = None
     if log is not None:
         try:
             data = _load_json(log)
         except json.JSONDecodeError:
-            data = None
-        if data is not None:
-            splits = data.get("eval_split", {}).get("splits", {})
-            train = splits.get("train", {})
-            test = splits.get("test", {})
-            val = splits.get("validation", {})
-            for key, split, root, runs in (("cf_train_test", test, test_root, test_runs),
-                                           ("cf_train_val", val, val_root, val_runs)):
-                if train and split and (pool := _cf_train_pool(root, runs, train["interactions_total"])) is not None:
-                    out[key] = pool + split["interactions_profile"]
-            out["_val_total"] = val.get("interactions_total")
-            out["_test_profile"] = test.get("interactions_profile")
-            out["_step0_log"] = str(log.relative_to(dataset_root.parent))
+            pass
+    splits = {} if data is None else data.get("eval_split", {}).get("splits", {})
+    train, test, val = (splits.get(name, {}) for name in ("train", "test", "validation"))
+    for key, split, root, runs in (("cf_train_test", test, test_root, test_runs),
+                                   ("cf_train_val", val, val_root, val_runs)):
+        if (total := _cf_train_total(root, runs, train, split)) is not None:
+            out[key], out[f"{key}_estimated"] = total
+    if data is not None:
+        out["_val_total"] = val.get("interactions_total")
+        out["_test_profile"] = test.get("interactions_profile")
+        out["_step0_log"] = str(log.relative_to(dataset_root.parent))
 
     # -- Sanity check: SupTab n_positive should not EXCEED val_total + test_profile.
     # Downward deviations are legitimate (some configs use user_source=validation only,
@@ -346,7 +351,8 @@ def _render_line(stats: dict[str, Any]) -> str:
 
     cf = stats.get("cf_train_test")
     if cf:
-        parts.append(f"CF train interactions {_fmt_int(cf)}")
+        estimate = " (estimate: with the users step 1.1 filtered out)" if stats.get("cf_train_test_estimated") else ""
+        parts.append(f"CF train interactions {_fmt_int(cf)}{estimate}")
 
     n_pos = stats.get("suptab_n_positive")
     n_neg = stats.get("suptab_n_negative")

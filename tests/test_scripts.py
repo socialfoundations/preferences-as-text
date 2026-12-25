@@ -328,6 +328,11 @@ def test_profiles_from_rebuilds_for_the_profiled_users(built, tmp_path, capsys):
         drawn = set(again.table(DATASET, "candidates", split).user_id)
         assert drawn <= profiled
         assert again.table(DATASET, "profiles", split).equals(first.table(DATASET, "profiles", split))
+    # A CF run records the profile interactions it folded in: those of the profiled users only.
+    cf = evaluate({"out": tmp_path / "again"}, tmp_path, "cf", "--split", "test", "--model",
+                  "collaborative_filtering_baseline", *CF_PARAMS)
+    folded = cf["data_details"]["n_profile_interactions_actual"]
+    assert folded == len(again.profile_interactions(DATASET, "test")) < len(first.profile_interactions(DATASET, "test"))
     assert build(built["db"], built["out"], "--profiles-from", str(built["out"])) == 2
 
 

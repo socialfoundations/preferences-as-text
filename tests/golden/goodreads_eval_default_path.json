@@ -79,7 +79,8 @@
     "n_pool_users": 42,
     "n_train_interactions": 150,
     "n_train_interactions_actual": 150,
-    "n_train_users_actual": 15
+    "n_train_users_actual": 15,
+    "n_profile_interactions_actual": 12
    },
    "results_dir": "<ROOT>/cf_val_cap150",
    "results_file_prefix": "<TS>_collaborative_filtering_baseline_validation",
@@ -664,7 +665,8 @@
     "n_users": 50,
     "n_test_users": 4,
     "n_validation_users": 4,
-    "n_pool_users": 42
+    "n_pool_users": 42,
+    "n_profile_interactions_actual": 12
    },
    "results_dir": "<ROOT>/cf_val_full",
    "results_file_prefix": "<TS>_collaborative_filtering_baseline_validation",
@@ -1830,7 +1832,8 @@
     "n_pool_users": 42,
     "n_train_interactions": 60,
     "n_train_interactions_actual": 63,
-    "n_train_users_actual": 6
+    "n_train_users_actual": 6,
+    "n_profile_interactions_actual": 12
    },
    "results_dir": "<ROOT>/cf_test_cap60",
    "results_file_prefix": "<TS>_collaborative_filtering_baseline_test",
