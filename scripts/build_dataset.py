@@ -33,11 +33,12 @@ import argparse
 import logging
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from textprefbench import datasets, fileio
+from textprefbench import datasets
 from textprefbench.errors import InputError, TextPrefBenchError, counted
 
 from llms_for_md import protocol
@@ -197,6 +198,16 @@ def train_cap_tables(source, split: protocol.Split, state: tuple, caps: list[tup
     return tables
 
 
+def planned_keys(args: argparse.Namespace, profiles: Mapping[str, pd.DataFrame]) -> list[tuple[str, str]]:
+    """The (table, split) keys of the tables `main` writes (`protocol.dataset_tables`, heldout, train caps and the
+    copied `profiles`), for the destination checks before the source loads."""
+    per_split = ("candidates", "history", "profile_interactions", "profiler_inputs", "heldout")
+    return [*((table, which) for which in protocol.WHICH for table in per_split), ("interactions", "pool"),
+            *((table, "items") for table in ("items", "item_text", "item_metadata", "catalogue")),
+            *(("train_caps", protocol.cap_table(kind, value)) for kind, value in dict.fromkeys(args.train_cap)),
+            *(("profiles", which) for which in profiles)]
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=getattr(logging, args.log_level), format="%(asctime)s %(levelname)s %(message)s")
@@ -209,9 +220,9 @@ def main(argv: list[str] | None = None) -> int:
             raise InputError("--allow-missing-split applies to --profiles-from only")
         if args.out.resolve() == (args.profiles_from.resolve() if args.profiles_from else None):
             raise InputError("--profiles-from needs another directory than --out: build into a new one")
-        fileio.check_private(args.out, "--out", "write it elsewhere")  # before the source loads
         profiles = (earlier_profiles(args.profiles_from, args.dataset, allow_missing_split=args.allow_missing_split)
                     if args.profiles_from else {})
+        datasets.check_destination(args.out, args.dataset, planned_keys(args, profiles), flag="--out")  # before loading
         source = load_source(args)
         rng = np.random.RandomState(config.seed)
         split = protocol.split_users(source, config, rng)

@@ -163,6 +163,23 @@ def test_build_dataset_is_the_protocol(built, tmp_path):
         assert set(map(tuple, hits[["user_id", "item_id"]].to_numpy())) <= set(map(tuple, heldout.to_numpy()))
 
 
+def test_build_dataset_checks_its_files_before_the_source_loads(built, tmp_path, monkeypatch, capsys):
+    """`planned_keys` names every table the build writes, so that a link inside --out that leads out of it is
+    refused before the source loads."""
+    caps = ("--train-cap", "n_train_interactions=60")
+    assert build(built["db"], tmp_path / "built", *caps) == 0
+    written = {rel for rel in Benchmark(tmp_path / "built").manifest["files"] if rel.endswith(".parquet")}
+    args = build_dataset.build_parser().parse_args(["--db-path", "x", "--category", fx.GENRE, "--dataset", DATASET,
+                                                    "--out", "x", *SPLIT_ARGS, *caps])
+    assert {datasets.table_path(DATASET, *key) for key in build_dataset.planned_keys(args, {})} == written
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "nested").mkdir()
+    (tmp_path / "nested" / "data").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    monkeypatch.setattr(build_dataset, "load_source", lambda args: pytest.fail("the source was loaded"))
+    assert build(built["db"], tmp_path / "nested") == 2 and "through a symbolic link" in capsys.readouterr().err
+    assert not os.listdir(tmp_path / "elsewhere")
+
+
 def test_build_dataset_adds_heldout_to_an_older_directory(built, tmp_path, capsys):
     """A directory without the heldout tables is refused by the pairs script;
     the same build command again adds them and keeps the other tables."""
