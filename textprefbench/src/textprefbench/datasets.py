@@ -169,10 +169,8 @@ def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.
     """
     import numpy as np
 
-    source_of(dataset)
     root = Path(root)
-    fileio.check_private(root, "the dataset directory", "write it elsewhere")
-    _read_manifest(root / "MANIFEST.json")  # a foreign MANIFEST.json is refused before any work
+    check_destination(root, dataset, tables)  # before any work
     orders = dict(user_order or {})
     if unknown := sorted(set(orders) - {split for table, split in tables if table == "profiles"}):
         raise InputError(f"user_order for {', '.join(unknown)} needs the profiles table of that split in the same call")
@@ -181,7 +179,6 @@ def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.
               for (table, split), frame in sorted(tables.items())}
     checked = {split: _check_order(orders.get(split), arrows[table, split].num_rows, dataset, split)
                for table, split in arrows if table == "profiles"}
-    _check_files(root, [table_path(dataset, *key) for key in arrows] + [user_order_path(dataset, s) for s in checked])
     written: dict[str, tuple[Path, dict, object]] = {}  # rel: (temporary file, MANIFEST entry, content)
     temporaries: list[Path] = []  # each one before it is written, so that a failed write leaves none
     try:
@@ -220,6 +217,22 @@ def write_dataset(root: Path, dataset: str, tables: Mapping[tuple[str, str], pd.
         for temporary in temporaries:
             temporary.unlink(missing_ok=True)
     return root
+
+
+def check_destination(root: Path, dataset: str, tables: Iterable[tuple[str, str]]) -> None:
+    """The checks `write_dataset` makes before it writes the (table, split) keys `tables` into `root`: a known
+    dataset, the directory and each file it would write (also the user_order of a profiles table) private
+    (`fileio.check_private`, with no link out of `root`), and no foreign MANIFEST.json. A script that runs paid or
+    long work before its write calls it first, so that a destination it cannot use costs nothing."""
+    source_of(dataset)
+    root = Path(root)
+    fileio.check_private(root, "the dataset directory", "write it elsewhere")
+    _read_manifest(root / "MANIFEST.json")
+    keys = list(tables)
+    rels = [table_path(dataset, *key) for key in keys]
+    rels += [user_order_path(dataset, split) for table, split in keys if table == "profiles"]
+    for rel in rels:
+        fileio.check_private(root / rel, "", "write it elsewhere", file=True, within=root)
 
 
 def register_files(root: Path, rels: Iterable[str]) -> None:
@@ -345,12 +358,6 @@ def _read_manifest(path: Path) -> dict:
             or fileio.outside_paths(manifest["files"])):
         raise InputError(f"{path} is not a benchmark MANIFEST.json: write the dataset to another directory")
     return manifest
-
-
-def _check_files(root: Path, rels: Iterable[str]) -> None:
-    """`fileio.check_private` of each file of a write, before the first is written: they hold source ids or text."""
-    for rel in rels:
-        fileio.check_private(root / rel, "", "write it elsewhere", file=True, within=root)
 
 
 def _partial(root: Path, rel: str) -> Path:

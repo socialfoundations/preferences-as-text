@@ -137,6 +137,8 @@ def main(argv: list[str] | None = None) -> int:
             load_dotenv()
             bench = Benchmark(args.dataset_dir)
             fileio.check_private(args.dataset_dir, "--dataset-dir", "write it elsewhere")  # before any request
+            if args.max_users is None:  # and the files of the table, also before any request
+                datasets.check_destination(args.dataset_dir, args.dataset, [("profiles", args.split)])
             table, n_fitted = run_profiles(bench, args)
             n_inputs = len(bench.profiler_inputs(args.dataset, args.split))
             n_inputs = n_inputs if args.max_users is None else min(n_inputs, args.max_users)

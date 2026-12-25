@@ -287,6 +287,35 @@ def test_item_tags_written_once_refused_before_the_model(built, monkeypatch, cap
     assert "already holds the item tags" in capsys.readouterr().err
 
 
+def test_an_unusable_table_destination_is_refused_before_the_requests_and_the_model(built, monkeypatch, tmp_path,
+                                                                                    capsys):
+    """The files a full run would write are checked first: a link out of the dataset directory where the profiles or
+    item tags go costs no request and no model load."""
+    out = tmp_path / "dataset"
+    assert build(built["db"], out) == 0
+    (tmp_path / "elsewhere").mkdir()
+
+    def link(table: str, split: str) -> Path:
+        folder = (out / datasets.table_path(DATASET, table, split)).parent
+        folder.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+        return folder
+
+    profiles = link("profiles", "test")
+    requests = fake_api(monkeypatch, profile_replies())
+    assert profile(out, tmp_path / "run") == 2 and requests == []
+    profiles.unlink()
+    for split in ("train", "test"):
+        fake_api(monkeypatch, profile_replies())
+        assert profile(out, tmp_path / f"run_{split}", split=split) == 0
+    link("item_tags", "items")
+
+    def load(*args, **kwargs):
+        raise AssertionError("the model was loaded")
+    monkeypatch.setattr(generate_item_tags.tags, "load_embedder", load)
+    assert generate_item_tags.main(["--dataset-dir", str(out), "--dataset", DATASET, "--log-level", "WARNING"]) == 2
+    assert capsys.readouterr().err.count("through a symbolic link") == 2
+
+
 def test_profiles_from_rebuilds_for_the_profiled_users(built, tmp_path, capsys):
     """A user with candidates and no profile: the script names the rebuild; --profiles-from draws candidates only
     for the profiled users (the paper's filter) and copies the profiles over."""

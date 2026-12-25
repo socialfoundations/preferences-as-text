@@ -115,6 +115,20 @@ def test_dataset_directories_are_private(tmp_path):
     assert os.listdir(clone / "visible") == []
 
 
+def test_check_destination_covers_every_file_of_the_write(tmp_path):
+    """The checks of a write without its data (for scripts that send requests first): the user_order of a profiles
+    table is one of its files."""
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "out" / "linking").mkdir(parents=True)
+    (tmp_path / "out" / "linking" / "keys").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    datasets.check_destination(tmp_path / "out", "amazon_x", [("candidates", "test")])
+    with pytest.raises(InputError, match="user_order_test.npy leads out of .* through a symbolic link"):
+        datasets.check_destination(tmp_path / "out", "amazon_x", [("profiles", "test")])
+    with pytest.raises(InputError, match="unknown dataset"):
+        datasets.check_destination(tmp_path / "out", "amazn_x", [])
+    assert os.listdir(tmp_path / "elsewhere") == []
+
+
 def test_conversion_errors_name_no_value():
     """Values may be source ids or private text: a column of mixed types is named with its types and the first row
     of another type, never with a value."""
