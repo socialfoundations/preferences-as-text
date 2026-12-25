@@ -271,13 +271,14 @@ def test_clicks_1m_needs_only_the_pool_of_the_link_output(fake_benchmark, fake_l
     bench = Benchmark(fake_benchmark)
     linked = shutil.copytree(fake_linked, tmp_path / "linked")
     monkeypatch.setattr(baselines, "CLICKS_1M", {**baselines.CLICKS_1M, "amazon_x": {}})
+    monkeypatch.setattr(baselines, "require", lambda module, extra: None)  # the [baselines] extra is not tested here
 
     def missing() -> str:
         return baselines._missing_fit(bench, baselines.METHODS["clicks_1m"], "amazon_x", "test",
                                       baselines.Options(linked=linked)) or ""
 
     (linked / datasets.table_path("amazon_x", "users", "test")).unlink()  # clicks_1m reads the core history
-    assert "interactions" not in missing()  # None, or the [baselines] extra
+    assert missing() == ""
     (linked / datasets.table_path("amazon_x", "interactions", "pool")).unlink()
     assert "has no data/core/amazon_x/interactions/pool.parquet: run" in missing()
 

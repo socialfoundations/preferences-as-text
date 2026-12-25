@@ -194,6 +194,16 @@ def test_derive_files_skip_and_refusals(linked_bench, tmp_path, capsys):
         tags.derive(linked_bench, "goodreads_x", out, embedder(), batch_size=9)  # the published profiles
 
 
+def test_k_is_checked_before_embedding(linked_bench, tmp_path):
+    for k in (0, True):
+        for run in (lambda model: tags.item_tag_table(linked_bench, "goodreads_x", model, k=k),
+                    lambda model: tags.derive(linked_bench, "goodreads_x", tmp_path / "out", model, k=k)):
+            model = embedder()
+            with pytest.raises(InputError, match="k must be"):
+                run(model)
+            assert model.model.calls == []
+
+
 def test_derive_never_writes_into_a_protected_folder_inside_out(linked_bench, tmp_path):
     """A dataset folder of `out` that is the link output, or a link into the download, is refused before the
     embedder runs, although `out` itself is outside both."""
