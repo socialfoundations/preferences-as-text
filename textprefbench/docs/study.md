@@ -110,8 +110,9 @@ tie mode of the results. A later `tune select` replaces the selection of the gri
 ### Running a grid
 
 - `tune grid` prints one `textprefbench tune fit` command per config, or with `--parts N` one per part of each grid
-  and dataset; `--json` adds the config to each command. It checks `--out` as `tune fit` does and the inputs of every
-  grid first (the cf grids need `--linked` with the pool).
+  and dataset. `--json` prints each as a JSON object with its `dataset`, `grid` and `argv`: a config's adds its
+  `config_id` and `config`; a part covers several configs and adds only its `part`. It checks `--out` as `tune fit`
+  does and the inputs of every grid first (the cf grids need `--linked` with the pool).
 - Each `tune fit` command writes its own result files and can run anywhere, in any order; a rerun keeps finished
   results. A result file it cannot write (a folder in its place, or in a folder you cannot write) stops `tune fit`
   and `tune grid` before the first fit or command.

@@ -144,6 +144,7 @@ def test_tune_flow(root, tmp_path, capsys, fake_embedder, small_grids, baselines
     assert "cf-120: 4 commands" in err and "mlp: 4 commands" in err
     code, parts, _ = textprefbench(capsys, "tune", "grid", *inputs, *grids, "--parts", "2", "--json")
     rows = [json.loads(line) for line in parts.splitlines()]
+    assert all(set(row) == {"dataset", "grid", "part", "argv"} for row in rows)  # as docs/study.md: no config
     assert {row["part"] for row in rows if row["grid"] == "cf-120"} == {"0/2", "1/2"}
     assert {row["part"] for row in rows if row["grid"] == "popularity"} == {"0/1"}  # never more parts than configs
     for line in lines:  # each line runs as printed (a cluster job each)
