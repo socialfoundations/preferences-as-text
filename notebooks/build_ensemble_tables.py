@@ -1,9 +1,6 @@
-"""Build the main and supplementary results tables from selected predictions.
+"""Build the paper's two results tables (Table 1 and the full appendix table) from selected test predictions.
 
-For the paper's two results tables and the ensembles-only summary, use
-
-    python notebooks/build_ensemble_tables.py --cf-variants all \
-        --results-root <results dir> --output-dir <table dir>
+    python notebooks/build_ensemble_tables.py --results-root <results dir> --output-dir <table dir>
 
 Each file contains the tabular environment. Captions and labels are in the manuscript.
 """
@@ -31,11 +28,7 @@ if str(_THIS_DIR) not in sys.path:
 
 from llms_for_md.figures import plotting  # noqa: E402
 from llms_for_md.utils.user_wise_metrics import find_predictions_csv  # noqa: E402
-from main_paper_plots import (  # noqa: E402
-    _apply_variant,
-    _auto_suffix_variants,
-    _multi_dataset_images_dir,
-)
+from main_paper_plots import _apply_variant, _auto_suffix_variants  # noqa: E402
 
 
 # Two dataset groups, AZ on top (matches the paper's combined-table layout).
@@ -76,31 +69,19 @@ BASE_ROWS: list[str] = [
     "Interactions",
     "Popularity",
 ]
-ENSEMBLE_ROWS: list[str] = [
-    "Text + Interactions + Categorical",
-    "Interactions + Categorical",
-    "Text + Categorical",
-    "Text + Interactions",
-    "Text",
-]
-# Combined table: ensembles on top, base models below (full reversal of the
-# previous base-then-ensembles order).
+# Combined table: ensembles on top, base models below.
 COMBINED_ROWS: list[str] = [
     "Text + Interactions + Categorical",
     "Interactions + Categorical",
     "Text + Categorical",
     "Text + Interactions",
 ] + BASE_ROWS
-
-# Single-CF runs use one label column. The paper separates models and settings.
-COMBINED_ROW_LABELS = list(COMBINED_ROWS)
-BASE_ROW_LABELS = list(BASE_ROWS)
-ENSEMBLE_ROW_LABELS = list(ENSEMBLE_ROWS)
+# Predictions of every row but the CF ones: the val-best models at 1M CF training interactions.
+VARIANT = "all-selected-models-cf-train-interactions-1M"
 
 
 # ── CF (Interactions) variant expansion ──────────────────────────────────────
-# With ``--cf-variants all`` the single "Interactions" row is replaced by four
-# CF rows: {100K, 1M} train interactions x {tuned, default HP}. The TUNED rows
+# The single "Interactions" row is replaced by four CF rows: {100K, 1M} train interactions x {tuned, default HP}. The TUNED rows
 # are the val-best CF config (selected on the table's --selection-metric, i.e.
 # validation NDCG@10 by default) loaded from the dedicated
 # ``all-selected-models-cf-train-interactions-<cap>_sel-<slug>`` variant dirs.
@@ -249,10 +230,11 @@ def _load_cf_predictions(
             return None
         return bundle.model_predictions[key]
 
-    res = _apply_variant(dataset_key + "_test", "__cf_probe__")
-    if not isinstance(res, Path):
+    subdir = plotting.DATASET_RESULTS_SUBDIRS.get(dataset_key)
+    if subdir is None:
         return None
-    return _find_default_cf_predictions(res.parent, spec.cap_int)
+    test_dir = plotting.resolve_results_base_dir() / subdir.parts[0] / "test"
+    return _find_default_cf_predictions(test_dir, spec.cap_int)
 
 
 def _row_predictions(
@@ -287,55 +269,31 @@ def _row_predictions(
     return row_to_pred, missing
 
 
-def _expand_cf_rows(
-    rows: Sequence[str],
-    row_labels: Sequence[str],
-    *,
-    cf_variants: bool,
-) -> tuple[list[str], list[str]]:
-    """Expand the single "Interactions" row into the four CF-variant rows.
-
-    No-op when ``cf_variants`` is False or "Interactions" is absent (e.g. the
-    ensembles-only table).
-    """
-    if not cf_variants or "Interactions" not in rows:
-        return list(rows), list(row_labels)
+def _expand_cf_rows(rows: Sequence[str]) -> list[str]:
+    """Replace the single "Interactions" row by the four CF-variant rows."""
     new_rows: list[str] = []
-    new_labels: list[str] = []
-    for row, label in zip(rows, row_labels):
+    for row in rows:
         if row == "Interactions":
-            for spec in CF_VARIANTS:
-                new_rows.append(spec.key)
-                new_labels.append(spec.label)
+            new_rows.extend(spec.key for spec in CF_VARIANTS)
         else:
             new_rows.append(row)
-            new_labels.append(label)
-    return new_rows, new_labels
+    return new_rows
 
 
 def _per_user_table(
     row_to_pred: Mapping[str, pd.DataFrame],
     rows: Sequence[str],
     metric_name: str,
-) -> tuple[pd.DataFrame, list[str]]:
-    """Build a DataFrame of per-user metric scores: index=user_id, columns=rows.
-
-    Consumes a precomputed ``{row_key: predictions_df}`` mapping (see
-    ``_row_predictions``). Returns (per_user_df, missing_rows); rows absent
-    from the mapping are skipped and reported.
-    """
+) -> pd.DataFrame:
+    """Per-user metric scores (index user_id, one column per row with predictions)."""
     columns: dict[str, pd.Series] = {}
-    missing: list[str] = []
     for row in rows:
         df = row_to_pred.get(row)
-        if df is None:
-            missing.append(row)
-            continue
-        columns[row] = plotting.per_user_metric(df, metric_name)
+        if df is not None:
+            columns[row] = plotting.per_user_metric(df, metric_name)
     if not columns:
-        return pd.DataFrame(), missing
-    df = pd.concat(columns, axis=1)
-    return df, missing
+        return pd.DataFrame()
+    return pd.concat(columns, axis=1)
 
 
 def _tied_with_anchor(
@@ -367,33 +325,15 @@ def _tied_with_anchor(
     return tied
 
 
-def _bold_set_for_column(
-    per_user_df: pd.DataFrame, *, alpha: float
-) -> tuple[set[str], dict[str, float]]:
-    """Best-mean row + paired-Wilcoxon ties (p > alpha)."""
-    aligned = per_user_df.dropna(how="any")
-    if aligned.empty:
-        return set(), {row: float("nan") for row in per_user_df.columns}
-    means = aligned.mean(axis=0).to_dict()
-    best_row = max(means, key=lambda r: means[r])
-    bold = _tied_with_anchor(
-        aligned, best_row, list(aligned.columns), alpha=alpha
-    )
-    return bold, means
-
-
 def _bold_and_underline_for_column(
     per_user_df: pd.DataFrame,
-    base_rows: Sequence[str],
+    base_rows: Sequence[str] | None = None,
     *,
     alpha: float,
 ) -> tuple[set[str], set[str], dict[str, float]]:
-    """For the combined (base + ensemble) table.
-
-    - ``bold_set`` = best-mean row overall + paired-Wilcoxon ties with it.
-    - ``underline_set`` = best-mean *base* row + paired-Wilcoxon ties
-      (restricted to the base rows), minus anything already bolded.
-    """
+    """(bold, underline, means): bold = best-mean row + paired-Wilcoxon ties
+    (p > alpha); with `base_rows` (the combined table), underline = best-mean
+    base row + its ties among the base rows, minus anything already bold."""
     aligned = per_user_df.dropna(how="any")
     if aligned.empty:
         return set(), set(), {row: float("nan") for row in per_user_df.columns}
@@ -403,6 +343,8 @@ def _bold_and_underline_for_column(
     bold = _tied_with_anchor(
         aligned, best_row, list(aligned.columns), alpha=alpha
     )
+    if base_rows is None:
+        return bold, set(), means
 
     base_present = [r for r in base_rows if r in aligned.columns]
     if not base_present:
@@ -415,12 +357,10 @@ def _bold_and_underline_for_column(
     return bold, underline, means
 
 
-def _fmt_cell(
-    value: float, *, bold: bool, underline: bool = False, precision: int = 3
-) -> str:
+def _fmt_cell(value: float, *, bold: bool, underline: bool = False) -> str:
     if value is None or (isinstance(value, float) and np.isnan(value)):
         return "--"
-    txt = f"{value:.{precision}f}"
+    txt = f"{value:.3f}"
     if bold:
         return f"\\textbf{{{txt}}}"
     if underline:
@@ -447,14 +387,12 @@ def _paper_label(row: str, combined: bool) -> str:
 def _render_table(
     *,
     rows: Sequence[str],
-    row_labels: Sequence[str],
     dataset_groups: Sequence[Sequence[tuple[str, str]]],
     metrics: Sequence[tuple[str, str]],
     cell_values: dict[tuple[str, str, str], float],
     bold_set: set[tuple[str, str, str]],
     underline_set: set[tuple[str, str, str]] | None,
     row_break_after: int | None,
-    header_comment_lines: Sequence[str],
 ) -> str:
     """Render a multi-block booktabs ``tabular`` (no surrounding ``table*``).
 
@@ -476,22 +414,18 @@ def _render_table(
         )
     n_datasets_per_group = sizes.pop()
     n_data_cols = n_metrics * n_datasets_per_group
-    paper_layout = CF_VARIANTS[0].key in rows
-    label_cols = 2 if paper_layout else 1
+    label_cols = 2  # model and setting
     col_spec = "l" * label_cols + "c" * n_data_cols
 
     underline_set = underline_set or set()
 
-    lines: list[str] = []
-    for comment in header_comment_lines:
-        lines.append("% " + comment)
-    lines.append("\\begin{tabular}{" + col_spec + "}")
+    lines: list[str] = ["\\begin{tabular}{" + col_spec + "}"]
     lines.append("\\toprule")
 
     for block_idx, datasets in enumerate(dataset_groups):
         # Dataset header row + cmidrules.
         title = r"\multicolumn{2}{l}{\multirow{2}{*}{Preference representation (model)}}"
-        header_cells = [title if paper_layout else ""]
+        header_cells = [title]
         cmid_parts: list[str] = []
         for d_idx, (_, pretty) in enumerate(datasets):
             first_col = label_cols + 1 + d_idx * n_metrics
@@ -504,7 +438,7 @@ def _render_table(
         lines.append(" ".join(cmid_parts))
 
         # Metric sub-header.
-        metric_cells = [" &" if paper_layout else ""]
+        metric_cells = [" &"]
         for _ in datasets:
             for _, m_label in metrics:
                 metric_cells.append(m_label)
@@ -512,12 +446,10 @@ def _render_table(
         lines.append("\\midrule")
 
         # Body rows.
-        for r_idx, (row_key, row_display) in enumerate(zip(rows, row_labels)):
-            if paper_layout:
-                if row_key in (CF_VARIANTS[0].key, "Popularity"):
-                    lines.append(r"\addlinespace[2pt]")
-                row_display = _paper_label(row_key, combined=row_break_after is not None)
-            body_cells = [row_display]
+        for r_idx, row_key in enumerate(rows):
+            if row_key in (CF_VARIANTS[0].key, "Popularity"):
+                lines.append(r"\addlinespace[2pt]")
+            body_cells = [_paper_label(row_key, combined=row_break_after is not None)]
             for dataset_key, _ in datasets:
                 for metric_name, _ in metrics:
                     key = (row_key, dataset_key, metric_name)
@@ -548,24 +480,19 @@ def _render_table(
 def _score_predictions(datasets, rows, variant, selection_metric):
     """Compute each user score once, then align users separately for each table."""
     scores = {}
-    first_bundle = None
     for dataset_key, _ in datasets:
         print(f"Scoring {dataset_key}", flush=True)
         bundle, pretty_to_key = _load_dataset(
             dataset_key + "_test", variant=variant, selection_metric=selection_metric
         )
-        if first_bundle is None:
-            first_bundle = bundle
         predictions, missing = _row_predictions(
             dataset_key, rows, bundle, pretty_to_key, selection_metric=selection_metric
         )
         if missing:
             print(f"  [{dataset_key}] skipping missing rows: {missing}")
         for metric_name, _ in METRICS:
-            scores[dataset_key, metric_name], _ = _per_user_table(predictions, rows, metric_name)
-    if first_bundle is None:
-        raise RuntimeError("Could not load any bundle.")
-    return scores, first_bundle
+            scores[dataset_key, metric_name] = _per_user_table(predictions, rows, metric_name)
+    return scores
 
 
 def _summarize(scores, rows, alpha, base_rows=None):
@@ -575,11 +502,7 @@ def _summarize(scores, rows, alpha, base_rows=None):
         subset = frame[[row for row in rows if row in frame]]
         if subset.empty:
             continue
-        if base_rows is None:
-            winners, means = _bold_set_for_column(subset, alpha=alpha)
-            best_base = set()
-        else:
-            winners, best_base, means = _bold_and_underline_for_column(subset, base_rows, alpha=alpha)
+        winners, best_base, means = _bold_and_underline_for_column(subset, base_rows, alpha=alpha)
         values.update({(row, dataset, metric): value for row, value in means.items()})
         bold.update((row, dataset, metric) for row in winners)
         underline.update((row, dataset, metric) for row in best_base)
@@ -588,20 +511,10 @@ def _summarize(scores, rows, alpha, base_rows=None):
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate LaTeX tables for ensemble and base-model comparisons.",
+        description="Generate the LaTeX results tables of base models and ensembles.",
     )
     parser.add_argument(
-        "--results-only", action="store_true", help="Omit the additional ensembles-only summary."
-    )
-    parser.add_argument(
-        "--variant",
-        default="all-selected-models-cf-train-interactions-1M",
-        help=(
-            "Selection-variant subdirectory base name. The "
-            "--selection-metric value is auto-appended as _sel-<slug>. "
-            "Default fixes CF training at 1M interactions, matching the "
-            "paper section."
-        ),
+        "--results-only", action="store_true", help="Accepted for compatibility: only the results tables are written."
     )
     parser.add_argument(
         "--selection-metric",
@@ -618,40 +531,21 @@ def main() -> None:
         default=0.05,
         help="Paired-Wilcoxon significance threshold for tie detection.",
     )
-    parser.add_argument(
-        "--output-dir",
-        default=None,
-        help=(
-            "Output directory. Default mirrors the combined paper plots: "
-            "imgs/amazon_and_goodreads_all/test/<variant>_sel-<slug>/"
-        ),
-    )
+    parser.add_argument("--output-dir", required=True, help="Output directory.")
     parser.add_argument(
         "--cf-variants",
-        choices=["single", "all"],
-        default="single",
+        choices=["all"],
+        default="all",
         help=(
-            "How to render the Interactions (CF) row. 'single' (default) shows "
-            "one CF row from --variant (backward-compatible). 'all' expands it "
-            "into four rows -- {100K, 1M} train interactions x {tuned, default "
-            "HP} -- in the base and combined tables. Tuned rows are val-best on "
-            "--selection-metric; default-HP rows use out-of-the-box ALS "
-            "(factors=100, reg=0.01, alpha=1.0, iters=15). Output filenames get "
-            "a '_cf-variants' suffix so the standard tables are not overwritten."
+            "The Interactions (CF) rows: four rows -- {100K, 1M} train interactions x {tuned, default "
+            "HP}. Tuned rows are val-best on --selection-metric; default-HP rows use out-of-the-box ALS "
+            "(factors=100, reg=0.01, alpha=1.0, iters=15)."
         ),
     )
     parser.add_argument(
         "--results-root",
         default=None,
         help="Results base directory (default: the repo's results/).",
-    )
-    parser.add_argument(
-        "--imgs-root",
-        default=None,
-        help=(
-            "Images base directory used for the default --output-dir "
-            "(default: the repo's imgs/)."
-        ),
     )
     parser.add_argument(
         "--model-suffix",
@@ -661,122 +555,51 @@ def main() -> None:
             "(default: gpt-5). E.g. gpt-6 for the trees of another LLM."
         ),
     )
-    parser.add_argument(
-        "--datasets",
-        nargs="+",
-        default=None,
-        choices=[k for k, _ in ALL_DATASETS],
-        help=(
-            "Subset of dataset keys to tabulate (default: all six, AZ block "
-            "over GR block). A subset is rendered as a single block."
-        ),
-    )
     args = parser.parse_args()
 
-    plotting.configure_results_layout(
-        results_root=args.results_root, imgs_root=args.imgs_root,
-        model_suffix=args.model_suffix,
-    )
-    if args.datasets is None:
-        datasets, dataset_groups = ALL_DATASETS, DATASET_GROUPS
-    else:
-        datasets = [d for d in ALL_DATASETS if d[0] in args.datasets]
-        dataset_groups = [datasets]
-
+    plotting.configure_results_layout(results_root=args.results_root, model_suffix=args.model_suffix)
     timestamp = datetime.now().isoformat(timespec="seconds")
-
-    cf_mode = args.cf_variants == "all"
-
     print(
-        f"[{timestamp}] Generating tables: variant={args.variant!r}, "
+        f"[{timestamp}] Generating tables: variant={VARIANT!r}, "
         f"selection_metric={args.selection_metric!r}, alpha={args.alpha}, "
         f"cf_variants={args.cf_variants!r}"
     )
-    if cf_mode:
-        print(
-            "  CF-variant mode: 'Interactions' expanded into "
-            + ", ".join(spec.label for spec in CF_VARIANTS)
-        )
-
-    base_rows_eff, base_labels_eff = _expand_cf_rows(
-        BASE_ROWS, BASE_ROW_LABELS, cf_variants=cf_mode
-    )
-    combined_rows_eff, combined_labels_eff = _expand_cf_rows(
-        COMBINED_ROWS, COMBINED_ROW_LABELS, cf_variants=cf_mode
-    )
-    scores, first_bundle = _score_predictions(
-        datasets, combined_rows_eff, args.variant, args.selection_metric
-    )
-    base_values, base_bold, _ = _summarize(scores, base_rows_eff, args.alpha)
-    all_values, all_bold, all_under = _summarize(
-        scores, combined_rows_eff, args.alpha, base_rows=base_rows_eff
+    print(
+        "  CF-variant mode: 'Interactions' expanded into "
+        + ", ".join(spec.label for spec in CF_VARIANTS)
     )
 
-    # Output directory. Default mirrors combined paper plots.
-    if args.output_dir is None:
-        out_dir = _multi_dataset_images_dir(
-            first_bundle, "amazon_and_goodreads_all"
-        )
-    else:
-        out_dir = Path(args.output_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
+    base_rows = _expand_cf_rows(BASE_ROWS)
+    combined_rows = _expand_cf_rows(COMBINED_ROWS)
+    scores = _score_predictions(ALL_DATASETS, combined_rows, VARIANT, args.selection_metric)
+    base_values, base_bold, _ = _summarize(scores, base_rows, args.alpha)
+    all_values, all_bold, all_under = _summarize(scores, combined_rows, args.alpha, base_rows=base_rows)
 
-    provenance = (
-        f"Generated by notebooks/build_ensemble_tables.py at {timestamp} "
-        f"(variant={args.variant}, selection_metric={args.selection_metric}, "
-        f"alpha={args.alpha}, test=paired_wilcoxon)."
-    )
-    if args.model_suffix != "gpt-5":
-        provenance += f" Model suffix {args.model_suffix}."
-    tabular_only_note = "The manuscript supplies the table environment, caption and label."
-
-    suffix = "_cf-variants" if cf_mode else ""
-    if not args.results_only:
-        ens_values, ens_bold, _ = _summarize(scores, ENSEMBLE_ROWS, args.alpha)
-        tex_ens = _render_table(
-            rows=ENSEMBLE_ROWS,
-            row_labels=ENSEMBLE_ROW_LABELS,
-            dataset_groups=dataset_groups,
-            metrics=METRICS,
-            cell_values=ens_values,
-            bold_set=ens_bold,
-            underline_set=None,
-            row_break_after=None,
-            header_comment_lines=[provenance, tabular_only_note],
-        )
-        ens_path = out_dir / f"table_ensembles{suffix}.tex"
-        ens_path.write_text(tex_ens)
-        print(f"Wrote {ens_path}")
-
-    comments = [] if cf_mode else [provenance, tabular_only_note]
+    out_dir = Path(args.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
     tex_base = _render_table(
-        rows=base_rows_eff,
-        row_labels=base_labels_eff,
-        dataset_groups=dataset_groups,
+        rows=base_rows,
+        dataset_groups=DATASET_GROUPS,
         metrics=METRICS,
         cell_values=base_values,
         bold_set=base_bold,
         underline_set=None,
         row_break_after=None,
-        header_comment_lines=comments,
     )
-
     tex_all = _render_table(
-        rows=combined_rows_eff,
-        row_labels=combined_labels_eff,
-        dataset_groups=dataset_groups,
+        rows=combined_rows,
+        dataset_groups=DATASET_GROUPS,
         metrics=METRICS,
         cell_values=all_values,
         bold_set=all_bold,
         underline_set=all_under,
         # Ensembles are rendered on top and base models below, so the
         # base/ensemble midrule falls after the ensemble rows.
-        row_break_after=len(combined_rows_eff) - len(base_rows_eff),
-        header_comment_lines=comments,
+        row_break_after=len(combined_rows) - len(base_rows),
     )
 
-    base_path = out_dir / f"table_base_models{suffix}.tex"
-    all_path = out_dir / f"table_all_models{suffix}.tex"
+    base_path = out_dir / "table_base_models_cf-variants.tex"
+    all_path = out_dir / "table_all_models_cf-variants.tex"
     base_path.write_text(tex_base)
     all_path.write_text(tex_all)
     print(f"Wrote {base_path}")

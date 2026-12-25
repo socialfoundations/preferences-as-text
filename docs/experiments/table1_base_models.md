@@ -22,7 +22,7 @@ Follow the [pipeline](../pipeline.md) on all six datasets.
 The tables require only those two CF training sizes. [Figs. 1 and 4](fig1_fig4_cf_scaling.md) use the full sweep.
 
 ```bash
-python notebooks/build_ensemble_tables.py --cf-variants all --results-only \
+python notebooks/build_ensemble_tables.py \
     --results-root "$LLMS_FOR_MD_RESULTS_DIR" --output-dir out-tables/tables
 ```
 
