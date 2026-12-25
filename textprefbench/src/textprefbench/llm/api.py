@@ -339,7 +339,8 @@ class ChatAPIBackend:
                  max_tpm: int = 2_000_000, workers: int = 16, timeout_s: float = 600,
                  max_requests: int | None = None, max_consecutive_failures: int = 20) -> None:
         if not isinstance(model, str) or not model.strip():
-            raise InputError("the api backend needs --model, a LiteLLM model id such as openai/<name>")
+            raise InputError("the api backend needs --model: openai/<name> (OpenAI, or an OpenAI-compatible server "
+                             "with --base-url) or azure/<deployment>")
         self.provider = model.partition("/")[0] if "/" in model else ""
         if self.provider not in PROVIDERS:
             raise InputError(f"--model {model}: use an OpenAI-compatible endpoint (most providers offer one) as "

@@ -165,8 +165,8 @@ def _start(args: argparse.Namespace, task: str) -> tuple[Benchmark, Settings]:
         data.refuse_offline(args, "--backend api sends requests to an endpoint")
     if args.model is None:
         if args.backend != "stub":
-            raise InputError(f"--backend {args.backend} needs --model: a Hugging Face id or folder (vllm), or a "
-                             "LiteLLM model id such as openai/<name> (api)")
+            raise InputError(f"--backend {args.backend} needs --model: a Hugging Face id or folder (vllm), or "
+                             "openai/<name> or azure/<deployment> (api)")
         args.model = STUB_MODEL
     settings = llm_settings.load(args.model, args.backend, args.settings, args.overrides, task=task)
     source = args.settings or llm_settings.find_file(args.model, args.backend) or "default.toml only"

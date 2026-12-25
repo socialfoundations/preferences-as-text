@@ -43,7 +43,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dataset", required=True, help="dataset name, e.g. goodreads_fantasy_paranormal")
     parser.add_argument("--split", required=True, choices=("train", "test"),
                         help="train: the paper's validation users; test: its test users")
-    parser.add_argument("--model", required=True, help=f"one of {', '.join(experiments.MODELS)}, or provider/model")
+    parser.add_argument("--model", required=True, help=f"one of {', '.join(experiments.MODELS)}, or an API model: "
+                        "openai/<model>, azure/<deployment> or bifrost/<model>")
     parser.add_argument("--param", action=KeyValueAction, default=None, metavar="KEY=VALUE",
                         help="a model parameter (repeatable)")
     parser.add_argument("--results-dir", type=Path, required=True, help="folder of the result files")

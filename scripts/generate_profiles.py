@@ -51,7 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dataset", required=True, help="dataset name, e.g. goodreads_fantasy_paranormal")
     parser.add_argument("--split", required=True, choices=("train", "test"),
                         help="train: the paper's validation users; test: its test users")
-    parser.add_argument("--model", required=True, help="provider/model, e.g. azure/gpt-5 or bifrost/<model>")
+    parser.add_argument("--model", required=True, help="openai/<model>, azure/<deployment> or bifrost/<model>")
     parser.add_argument("--run-dir", type=Path, required=True, help="folder of the replies; reuse it to resume")
     parser.add_argument("--max-users", type=int, default=None,
                         help="profile only the first N users and write no table (a test run; the full run then "

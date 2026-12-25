@@ -94,7 +94,8 @@ def add_settings(group: argparse._ArgumentGroup) -> None:
     """--backend, --model, --settings, --set."""
     group.add_argument("--backend", choices=llm_settings.BACKENDS, default="vllm",
                        help="vllm (local GPUs), api (a Chat Completions endpoint) or stub (offline test replies)")
-    group.add_argument("--model", metavar="ID", help="Hugging Face id or local folder (vllm), LiteLLM model id (api)")
+    group.add_argument("--model", metavar="ID", help="Hugging Face id or local folder (vllm); openai/<name> (OpenAI, "
+                       "or any OpenAI-compatible server with --base-url) or azure/<deployment> (api)")
     group.add_argument("--settings", type=Path, metavar="FILE",
                        help="settings file (default: the package's file that fits the model name)")
     group.add_argument("--set", action="append", default=[], type=key_value, metavar="KEY=VALUE", dest="overrides",
