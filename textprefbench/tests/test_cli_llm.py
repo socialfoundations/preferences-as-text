@@ -11,6 +11,7 @@ import zipfile
 from pathlib import Path
 
 import fakes
+import llm_fakes
 import pandas as pd
 import pytest
 from api_fakes import URL, install_api
@@ -50,10 +51,9 @@ def stub_run(root, tmp_path_factory):
 
 def stub_scores(bench, dataset, split="test", max_users=5):
     """The stub's scores of the sampled candidates (benchmark --stub rule), as a predictions table."""
-    from textprefbench.llm import tasks
     from textprefbench.text import parse
 
-    task = tasks.score_task(bench, dataset, split, max_users=max_users, shard=(0, 1), linked=False, own_profiles=None)
+    task = llm_fakes.task(bench, dataset, split, max_users=max_users)
     keys = task.keys()
     return pd.DataFrame(keys, columns=PAIR).assign(
         score=[parse.parse_score(backends.stub_answer(task.chat(key))) for key in keys])

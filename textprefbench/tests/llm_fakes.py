@@ -14,6 +14,11 @@ PAIRS = [("u1", "a"), ("u1", "b"), ("u2", "a")]
 SETTINGS = Settings(answer_after="</think>")
 
 
+def task(bench, dataset, split, *, shard=(0, 1), linked=False, own_profiles=None, **kw) -> tasks.Task:
+    """tasks.score_task over one shard of the published profiles and item texts, unless told otherwise."""
+    return tasks.score_task(bench, dataset, split, shard=shard, linked=linked, own_profiles=own_profiles, **kw)
+
+
 def chat_of(key: tuple) -> list[dict]:
     return [{"role": "user", "content": " ".join(key)}]
 

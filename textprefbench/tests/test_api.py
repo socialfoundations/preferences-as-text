@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import fakes
+import llm_fakes
 import numpy as np
 import pytest
 from api_fakes import CLIENT, KEY, URL, install_api, run_script, run_task, script_env, user_text
@@ -46,6 +47,30 @@ def drain(backend):
     while backend.pending():
         found += backend.poll()
     return found
+
+
+def ask(monkeypatch, replies, requests, **kw):
+    """(every reply, the record) of a backend `started` with these arguments and sent `requests`; closed in any
+    case, so that a stop reaches the caller as it is."""
+    backend, record, _ = started(monkeypatch, replies, **kw)
+    try:
+        backend.submit(requests)
+        return drain(backend), record
+    finally:
+        backend.close()
+
+
+def score_task(bench, max_users):
+    return llm_fakes.task(bench, DS, "test", max_users=max_users)
+
+
+def score_run(bench, tmp_path, task, max_users, *, model=MODEL, found=None, factory=None, attempts=5, **backend_kw):
+    """Run `task` on DS, test with the api backend: by default ChatAPIBackend(model, found, base_url=URL,
+    **backend_kw), `found` being the settings (`settings.load(model, "api")` if None)."""
+    found = found or settings.load(model, "api")
+    factory = factory or (lambda: ChatAPIBackend(model, found, **{"base_url": URL, **backend_kw}))
+    return run_task(bench, tmp_path, DS, "test", task, factory, backend="api", model=model, options=found,
+                    max_users=max_users, attempts=attempts)
 
 
 def request(name, attempt=1):
@@ -93,9 +118,7 @@ def test_the_settings_sent_are_a_copy(monkeypatch):
 
 def test_payload_and_retry_request(monkeypatch):
     found = options("request.max_completion_tokens=1024", "retry_request.max_completion_tokens=4096")
-    backend, record, _ = started(monkeypatch, ok(), settings=found)
-    backend.submit([request("a"), request("b", attempt=2)])
-    drain(backend)
+    _, record = ask(monkeypatch, ok(), [request("a"), request("b", attempt=2)], settings=found)
     client = record.clients[0]
     sent = {user_text(kwargs): kwargs for kwargs in client.requests}
     assert sent["a"] == {"model": MODEL, "messages": request("a").chat, "temperature": 1.0,
@@ -104,20 +127,16 @@ def test_payload_and_retry_request(monkeypatch):
     assert [call["n"] for call in client.calls] == [1, 1]
     assert {call["sanitize"] for call in client.calls} == {False}
     assert client.history == []
-    backend.close()
 
 
 def test_reply_fields(monkeypatch):
     reply = ok("[[3]]", reasoning="thought", finish_reason="length", prompt_tokens=11, cached_tokens=4,
                completion_tokens=8, reasoning_tokens=5, model="provider/model-2026")
-    backend, _, _ = started(monkeypatch, reply)
-    backend.submit([request("a", attempt=3)])
-    (found,) = drain(backend)
+    (found,), _ = ask(monkeypatch, reply, [request("a", attempt=3)])
     assert (found.key, found.attempt, found.text, found.reasoning, found.finish_reason) == (
         ("a", "item"), 3, "[[3]]", "thought", "length")
     assert (found.prompt_tokens, found.cached_tokens, found.output_tokens, found.reasoning_tokens, found.model) == (
         11, 4, 8, 5, "provider/model-2026")
-    backend.close()
 
 
 def test_missing_usage_details_are_none(monkeypatch):
@@ -139,27 +158,19 @@ def test_reasoning_apart_is_not_split(monkeypatch):
     backend.close()
 
 
-def test_endpoint_and_key_are_bound_to_the_call(monkeypatch):
+@pytest.mark.parametrize("key_env, key, sent", [("MY_KEY", KEY, KEY), (api.API_KEY_ENV, None, "EMPTY")])
+def test_endpoint_and_key_are_bound_to_the_call(monkeypatch, key_env, key, sent):
+    """An unset key is sent as a placeholder."""
     seen = []
-    monkeypatch.setenv("MY_KEY", KEY)
-    backend, record, _ = started(monkeypatch, lambda kwargs: seen.append(kwargs) or testing.fake_completion("[[1]]"),
-                                 api_key_env="MY_KEY", timeout_s=7)
-    backend.submit([request("a")])
-    drain(backend)
-    assert {key: seen[0][key] for key in ("api_base", "api_key", "timeout")} == {"api_base": URL, "api_key": KEY,
-                                                                                 "timeout": 7}
+    if key is None:
+        monkeypatch.delenv(key_env, raising=False)
+    else:
+        monkeypatch.setenv(key_env, key)
+    _, record = ask(monkeypatch, lambda kwargs: seen.append(kwargs) or testing.fake_completion("[[1]]"),
+                    [request("a")], api_key_env=key_env, timeout_s=7)
+    assert {name: seen[0][name] for name in ("api_base", "api_key", "timeout")} == {"api_base": URL, "api_key": sent,
+                                                                                    "timeout": 7}
     assert "api_key" not in record.clients[0].requests[0]
-    backend.close()
-
-
-def test_unset_key_is_a_placeholder(monkeypatch):
-    seen = []
-    monkeypatch.delenv("TEXTPREFBENCH_API_KEY", raising=False)
-    backend, _, _ = started(monkeypatch, lambda kwargs: seen.append(kwargs) or testing.fake_completion("[[1]]"))
-    backend.submit([request("a")])
-    drain(backend)
-    assert seen[0]["api_key"] == "EMPTY"
-    backend.close()
 
 
 @pytest.mark.parametrize("model, endpoint, key_env", [
@@ -253,13 +264,10 @@ def test_a_run_resumes_only_on_its_endpoint(monkeypatch, bench, tmp_path, model,
     monkeypatch.setenv("AZURE_API_BASE", "https://resource.example.org")
     monkeypatch.setenv("AZURE_API_VERSION", "2025-01-01-preview")
     record = install_api(monkeypatch, ok())
-    task = tasks.score_task(bench, DS, "test", max_users=2, shard=(0, 1), linked=False, own_profiles=None)
+    task = score_task(bench, 2)
 
     def run(base_url, **kw):
-        options = settings.load(model, "api")
-        return run_task(bench, tmp_path, DS, "test", task, lambda: ChatAPIBackend(
-            model, options, base_url=base_url, workers=1, **kw), backend="api", model=model, options=options,
-            max_users=2)
+        return score_run(bench, tmp_path, task, 2, model=model, base_url=base_url, workers=1, **kw)
 
     for base_url in spellings:  # the same root, spelled otherwise
         with pytest.raises(RunStopped, match="--max-requests reached"):
@@ -282,13 +290,10 @@ def test_a_run_without_its_api_root_does_not_resume(monkeypatch, bench, tmp_path
     monkeypatch.setenv("AZURE_API_BASE", "https://resource.example.org")
     monkeypatch.setenv("AZURE_API_VERSION", "2025-01-01-preview")
     record = install_api(monkeypatch, ok())
-    task = tasks.score_task(bench, DS, "test", max_users=2, shard=(0, 1), linked=False, own_profiles=None)
+    task = score_task(bench, 2)
 
     def run(**kw):
-        options = settings.load("azure/deployment", "api")
-        return run_task(bench, tmp_path, DS, "test", task, lambda: ChatAPIBackend(
-            "azure/deployment", options, workers=1, **kw), backend="api", model="azure/deployment", options=options,
-            max_users=2)
+        return score_run(bench, tmp_path, task, 2, model="azure/deployment", base_url=None, workers=1, **kw)
 
     with pytest.raises(RunStopped, match="--max-requests reached"):
         run(max_requests=1)
@@ -309,7 +314,7 @@ def test_python_sequences_are_checked_and_saved_as_lists(monkeypatch, bench, tmp
     run with a tuple of stop strings is saved with a list, and resumes."""
     secret = options()
     secret.update({"request": {"extra_body": {"routes": ({"api_key": "MARKER"},)}}})
-    task = tasks.score_task(bench, DS, "test", max_users=1, shard=(0, 1), linked=False, own_profiles=None)
+    task = score_task(bench, 1)
     with pytest.raises(InputError, match=re.escape("request.extra_body.routes[0].api_key: settings are saved")):
         runner.description(bench, DS, "test", model=MODEL, backend="api", settings=secret, max_users=1,
                            shard=(0, 1), attempts=1)
@@ -319,26 +324,25 @@ def test_python_sequences_are_checked_and_saved_as_lists(monkeypatch, bench, tmp
     stops.update({"request": {"stop": ("END", "STOP")}})
     install_api(monkeypatch, ok())
     for _ in range(2):  # the second run finds the shard complete
-        folder = run_task(bench, tmp_path, DS, "test", task, lambda: ChatAPIBackend(MODEL, stops, base_url=URL),
-                          backend="api", model=MODEL, options=stops, max_users=1)
+        folder = score_run(bench, tmp_path, task, 1, found=stops)
     assert json.loads((folder.folder / "run.json").read_text())["request"]["stop"] == ["END", "STOP"]
     assert not any("MARKER" in path.read_text() for path in tmp_path.rglob("*.json"))
 
 
-@pytest.mark.parametrize("url", ["https://api.example.org/v1", "http://localhost:8000/v1", "http://127.0.0.1/v1",
-                                 "http://[::1]:9000/v1"])
-def test_base_urls_allowed(url):
-    assert ChatAPIBackend(MODEL, options(), base_url=url).endpoint == url.rsplit("/", 1)[0]
-
-
 @pytest.mark.parametrize("url, message", [
+    ("https://api.example.org/v1", None), ("http://localhost:8000/v1", None), ("http://127.0.0.1/v1", None),
+    ("http://[::1]:9000/v1", None),
     ("http://api.example.org/v1", "use HTTPS"), ("ftp://localhost/v1", "use HTTPS"),
     ("https://user:pw@api.example.org/v1", "without credentials"), ("https://api.example.org/v1?key=1", "query"),
     ("https://api.example.org/v1#x", "fragment"), ("/v1", "without credentials"),
     ("https://api.example.org:99999/v1", "give the API root")])
-def test_base_urls_refused(url, message):
-    with pytest.raises(InputError, match=message):
-        ChatAPIBackend(MODEL, options(), base_url=url)
+def test_base_urls(url, message):
+    """HTTPS, or HTTP to this host; refused (message) otherwise."""
+    if message is None:
+        assert ChatAPIBackend(MODEL, options(), base_url=url).endpoint == url.rsplit("/", 1)[0]
+    else:
+        with pytest.raises(InputError, match=message):
+            ChatAPIBackend(MODEL, options(), base_url=url)
 
 
 @pytest.mark.parametrize("change, message", [
@@ -384,10 +388,8 @@ def test_transport_failure_writes_no_row(monkeypatch, bench, tmp_path):
         return testing.fake_completion("[[1]]").__class__(choices=[]) if empty else None
 
     install_api(monkeypatch, reply)
-    task = tasks.score_task(bench, DS, "test", max_users=3, shard=(0, 1), linked=False, own_profiles=None)
-    folder = run_task(bench, tmp_path, DS, "test", task,
-                      lambda: ChatAPIBackend(MODEL, options(), base_url=URL, max_consecutive_failures=1000),
-                      backend="api", model=MODEL, options=options(), max_users=3)
+    task = score_task(bench, 3)
+    folder = score_run(bench, tmp_path, task, 3, max_consecutive_failures=1000)
     rows = list(fileio.iter_jsonl(folder.folder / store.ANSWERS))
     assert sorted((row["user_id"], row["item_id"]) for row in rows) == sorted(task.keys())
     assert {row["attempt"] for row in rows} == {1} and {row["score"] for row in rows} == {0.6}
@@ -397,23 +399,21 @@ def test_transport_failure_writes_no_row(monkeypatch, bench, tmp_path):
 
 def test_a_backend_for_another_model_is_refused(monkeypatch, bench, tmp_path):
     """The session saves the model the run folder plans: a backend made for another model sends nothing."""
-    task = tasks.score_task(bench, DS, "test", max_users=1, shard=(0, 1), linked=False, own_profiles=None)
+    task = score_task(bench, 1)
     record = install_api(monkeypatch, ok())
     with pytest.raises(InputError, match="^the model of the backend and of the run folder differ"):
-        run_task(bench, tmp_path, DS, "test", task, lambda: ChatAPIBackend("openai/other", options(), base_url=URL),
-                 backend="api", model=MODEL, options=options(), max_users=1)
+        score_run(bench, tmp_path, task, 1, factory=lambda: ChatAPIBackend("openai/other", options(), base_url=URL))
     assert record.clients == [] and not (tmp_path / DS / "test" / "part-0-of-1" / "run.json").exists()
 
 
 def test_stop_after_second_failure(monkeypatch, bench, tmp_path):
     """A request that fails twice stops the run; the replies in hand are saved, and a rerun resumes."""
-    task = tasks.score_task(bench, DS, "test", max_users=2, shard=(0, 1), linked=False, own_profiles=None)
+    task = score_task(bench, 2)
     bad = task.chat(task.keys()[3])[1]["content"]
     install_api(monkeypatch, lambda kwargs: None if user_text(kwargs) == bad else testing.fake_completion("[[4]]"))
 
     def run():
-        return run_task(bench, tmp_path, DS, "test", task, lambda: ChatAPIBackend(MODEL, options(), base_url=URL),
-                        backend="api", model=MODEL, options=options(), max_users=2)
+        return score_run(bench, tmp_path, task, 2)
 
     with pytest.raises(RunStopped, match=r"^1 request failed \(no response\): check --base-url, --model and "
                                          r"\$TEXTPREFBENCH_API_KEY; rerun to resume$"):
@@ -481,7 +481,7 @@ def test_key_never_in_payload_history_logs_runjson(monkeypatch, bench, tmp_path,
         return testing.fake_completion("[[5]]") if len(seen) > 1 else None
 
     record = install_api(monkeypatch, reply)
-    task = tasks.score_task(bench, DS, "test", max_users=2, shard=(0, 1), linked=False, own_profiles=None)
+    task = score_task(bench, 2)
 
     class Watching(ChatAPIBackend):
         def _send(self, request):
@@ -490,8 +490,7 @@ def test_key_never_in_payload_history_logs_runjson(monkeypatch, bench, tmp_path,
             return response
 
     caplog.set_level(logging.DEBUG)
-    run_task(bench, tmp_path, DS, "test", task, lambda: Watching(MODEL, options(), base_url=URL), backend="api",
-             model=MODEL, options=options(), max_users=2)
+    score_run(bench, tmp_path, task, 2, factory=lambda: Watching(MODEL, options(), base_url=URL))
     assert set(seen) == {KEY}
     assert KEY not in repr(record.clients[0].requests) and histories and not any(histories)
     assert redaction.WITHHELD in caplog.messages and KEY not in caplog.text  # LiteLLM's records of the calls
@@ -582,13 +581,12 @@ def raising(errors: dict, text="[[7]]"):
 def test_refused_prompt_settles_without_stopping(monkeypatch, bench, tmp_path):
     """A prompt the endpoint always refuses (over the context) uses its attempts and gets no score; the run ends,
     a rerun has nothing left to ask, and evaluation counts the pair as unscored."""
-    task = tasks.score_task(bench, DS, "test", max_users=2, shard=(0, 1), linked=False, own_profiles=None)
+    task = score_task(bench, 2)
     long = task.chat(task.keys()[0])[1]["content"]
     install_api(monkeypatch, raising({long: ContextWindowExceededError}, "[[4]]"))
 
     def run():
-        return run_task(bench, tmp_path, DS, "test", task, lambda: ChatAPIBackend(MODEL, options(), base_url=URL),
-                        backend="api", model=MODEL, options=options(), max_users=2, attempts=2)
+        return score_run(bench, tmp_path, task, 2, attempts=2)
 
     folder = run()
     rows = list(fileio.iter_jsonl(folder.folder / store.ANSWERS))
@@ -613,11 +611,9 @@ def test_refusal_that_may_come_from_the_settings_waits_for_a_reply(monkeypatch):
 
 
 def test_refusals_alone_settle_once_nothing_else_is_left(monkeypatch):
-    backend, _, _ = started(monkeypatch, raising({"a": BadRequestError, "b": BadRequestError}), workers=1)
-    backend.submit([request("a"), request("b")])
-    assert sorted((reply.key[0], reply.finish_reason) for reply in drain(backend)) == [("a", "error"),
-                                                                                       ("b", "error")]
-    backend.close()
+    found, _ = ask(monkeypatch, raising({"a": BadRequestError, "b": BadRequestError}), [request("a"), request("b")],
+                   workers=1)
+    assert sorted((reply.key[0], reply.finish_reason) for reply in found) == [("a", "error"), ("b", "error")]
 
 
 def test_refusals_of_every_request_stop_and_return_nothing(monkeypatch):
@@ -658,12 +654,10 @@ def test_endpoint_refusing_everything_after_a_reply_stops(monkeypatch, bench, tm
         return testing.fake_completion("[[7]]")
 
     install_api(monkeypatch, reply)
-    task = tasks.score_task(bench, DS, "test", max_users=2, shard=(0, 1), linked=False, own_profiles=None)
+    task = score_task(bench, 2)
     assert len(task.keys()) > 4
     with pytest.raises(RunStopped, match=r"^the endpoint refused 3 requests and answered none"):
-        run_task(bench, tmp_path, DS, "test", task,
-                 lambda: ChatAPIBackend(MODEL, options(), base_url=URL, workers=1, max_consecutive_failures=3),
-                 backend="api", model=MODEL, options=options(), max_users=2)
+        score_run(bench, tmp_path, task, 2, workers=1, max_consecutive_failures=3)
     rows = list(fileio.iter_jsonl(next(tmp_path.rglob(store.ANSWERS))))
     assert [row["finish_reason"] for row in rows] == ["stop"]
 
@@ -699,13 +693,11 @@ def test_held_refusals_never_fill_the_queue(monkeypatch, bench, tmp_path):
     so the stop comes before any refused retry is written."""
     found = options("retry_request.max_completion_tokens=999999")
     install_api(monkeypatch, refusing_retries("no score"))  # every first attempt needs a retry
-    task = tasks.score_task(bench, DS, "test", max_users=2, shard=(0, 1), linked=False, own_profiles=None)
+    task = score_task(bench, 2)
     failures = 6  # held refusals would fill a queue of 4 x workers
     assert len(task.keys()) >= failures
     with pytest.raises(RunStopped, match="retry_request attempts and answered none"):
-        run_task(bench, tmp_path, DS, "test", task,
-                 lambda: ChatAPIBackend(MODEL, found, base_url=URL, workers=1, max_consecutive_failures=failures),
-                 backend="api", model=MODEL, options=found, max_users=2)
+        score_run(bench, tmp_path, task, 2, found=found, workers=1, max_consecutive_failures=failures)
     rows = list(fileio.iter_jsonl(next(tmp_path.rglob(store.ANSWERS))))
     assert rows and all(row["attempt"] == 1 for row in rows)
 
@@ -767,42 +759,30 @@ def test_key_with_white_space_or_control_characters_is_refused(monkeypatch, key)
         ChatAPIBackend(MODEL, options()).start()
 
 
-def test_stop_names_the_error_class_and_status_but_not_its_message(monkeypatch):
-    monkeypatch.setenv("TEXTPREFBENCH_API_KEY", KEY)
-    backend, record, _ = started(monkeypatch, raising({"a": AuthenticationError}))
-    backend.submit([request("a")])
-    with pytest.raises(RunStopped) as stopped:
-        drain(backend)
-    assert str(stopped.value) == ("1 request failed (AuthenticationError, HTTP 401): check --base-url, --model and "
-                                  "$TEXTPREFBENCH_API_KEY; rerun to resume")
-    assert len(record.clients[0].requests) == 2  # a transport failure: sent once more, no attempt used
-    backend.close()
-
-
 class RateLimitError(Exception):
     status_code = 429
 
 
-def test_a_rate_limit_stop_names_the_rate_options(monkeypatch):
-    backend, _, _ = started(monkeypatch, raising({"a": RateLimitError}))
+@pytest.mark.parametrize("error, change, message", [
+    (AuthenticationError, {}, "1 request failed (AuthenticationError, HTTP 401): check --base-url, --model and "
+                              "$TEXTPREFBENCH_API_KEY; rerun to resume"),
+    (RateLimitError, {}, "1 request failed (RateLimitError, HTTP 429): lower --max-rpm, --max-tpm or --workers to "
+                         "the endpoint's rate limit, or check --base-url, --model and $TEXTPREFBENCH_API_KEY; rerun to "
+                         "resume"),
+    (None, {"base_url": None}, "1 request failed (no response): check --model and $OPENAI_API_KEY; rerun to resume"),
+    (None, {"api_key_env": "MY_KEY"}, "1 request failed (no response): check --base-url, --model and $MY_KEY; rerun "
+                                      "to resume")])
+def test_stop_names_the_error_class_status_and_endpoint_but_not_its_message(monkeypatch, error, change, message):
+    """The error's message holds the key: the stop names its class and HTTP status only, the rate options for a
+    rate limit, and the key variable (and --base-url) of the endpoint."""
+    monkeypatch.setenv("TEXTPREFBENCH_API_KEY", KEY)
+    backend, record, _ = started(monkeypatch, raising({"a": error}) if error else lambda kwargs: None, **change)
     backend.submit([request("a")])
-    with pytest.raises(RunStopped, match=re.escape("1 request failed (RateLimitError, HTTP 429): lower --max-rpm, "
-                                                   "--max-tpm or --workers to the endpoint's rate limit, or check "
-                                                   "--base-url, --model and $TEXTPREFBENCH_API_KEY; rerun to resume")):
+    with pytest.raises(RunStopped) as stopped:
         drain(backend)
     backend.close()
-
-
-@pytest.mark.parametrize("change, hint", [
-    ({"base_url": None}, "check --model and $OPENAI_API_KEY; rerun"),
-    ({"api_key_env": "MY_KEY"}, "check --base-url, --model and $MY_KEY;")])
-def test_stop_hint_by_endpoint(monkeypatch, change, hint):
-    monkeypatch.setenv("OPENAI_API_KEY", KEY)
-    backend, _, _ = started(monkeypatch, lambda kwargs: None, **change)
-    backend.submit([request("a")])
-    with pytest.raises(RunStopped, match=re.escape(hint)):
-        drain(backend)
-    backend.close()
+    assert str(stopped.value) == message
+    assert len(record.clients[0].requests) == 2  # a transport failure: sent once more, no attempt used
 
 
 def test_client_refusal_without_a_call(monkeypatch):
@@ -842,10 +822,8 @@ def test_a_reply_resets_the_failures_in_a_row(monkeypatch):
             return None
         return testing.fake_completion("[[7]]")
 
-    backend, _, _ = started(monkeypatch, reply, workers=1, max_consecutive_failures=2)
-    backend.submit([request(name) for name in "abcdef"])
-    assert sorted(reply.key[0] for reply in drain(backend)) == list("abcdef")
-    backend.close()
+    found, _ = ask(monkeypatch, reply, [request(name) for name in "abcdef"], workers=1, max_consecutive_failures=2)
+    assert sorted(reply.key[0] for reply in found) == list("abcdef")
 
 
 def test_redaction_covers_child_loggers_tracebacks_and_stacks(caplog):
@@ -1369,11 +1347,8 @@ def test_another_http_client_does_not_send_within_a_call(monkeypatch):
             client.post("https://elsewhere.example.org/v1/responses")
         return testing.fake_completion("[[6]]")
 
-    backend, _, _ = started(monkeypatch, elsewhere, workers=1)
-    backend.submit([request("a")])
     with pytest.raises(RunStopped, match="^LiteLLM would send the call through an HTTP client of its own"):
-        drain(backend)
-    backend.close()
+        ask(monkeypatch, elsewhere, [request("a")], workers=1)
     assert sent == []
 
 
@@ -1387,13 +1362,10 @@ def test_a_call_that_sent_nothing_through_the_backend_client_stops(monkeypatch, 
             raise raised("unreachable")
         return testing.fake_completion("[[6]]")
 
-    backend, _, _ = started(monkeypatch, elsewhere, workers=1)
-    backend.submit([request("a")])
     what = "returned" if raised is None else "failed (RuntimeError)"
     with pytest.raises(RunStopped, match=re.escape(f"a call {what} without sending its request through the "
                                                    "backend's HTTP client")):
-        drain(backend)
-    backend.close()
+        ask(monkeypatch, elsewhere, [request("a")], workers=1)
 
 
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])

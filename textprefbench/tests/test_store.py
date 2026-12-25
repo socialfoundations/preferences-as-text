@@ -13,13 +13,14 @@ import time
 from pathlib import Path
 
 import fakes
+import llm_fakes
 import pytest
 from llm_fakes import new_run, part, planned_run
 
 from textprefbench import fileio
 from textprefbench.data import Benchmark
 from textprefbench.errors import InputError
-from textprefbench.llm import runner, settings, store, tasks
+from textprefbench.llm import runner, settings, store
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -333,14 +334,13 @@ def test_legacy_runs_are_compared_by_their_inputs(tmp_path):
     root = fakes.make_dataset_dir(tmp_path / "bench", datasets=("amazon_x",), n_users=3, baselines=False,
                                   linking=False)
     bench, out, options = Benchmark(root), tmp_path / "out", settings.load("", "stub")
-    task = tasks.score_task(bench, "amazon_x", "test", max_users=None, shard=(0, 2), linked=False,
-                            own_profiles=None)
+    task = llm_fakes.task(bench, "amazon_x", "test", max_users=None, shard=(0, 2))
     found = runner.description(bench, "amazon_x", "test", model="m", backend="stub", settings=options,
                                max_users=None, shard=(0, 2), attempts=5)
     legacy = {key: value for key, value in found.items() if key not in store.PER_DATASET}
     legacy["benchmark_manifest_sha256"] = bench.manifest_sha256()
     store.RunFolder(out, legacy, {"model_path": "m"}, task.keys(), task, bench=bench).add_session({"model_path": "m"})
-    other = tasks.score_task(bench, "amazon_x", "test", max_users=None, shard=(1, 2), linked=False, own_profiles=None)
+    other = llm_fakes.task(bench, "amazon_x", "test", max_users=None, shard=(1, 2))
     second = {**found, "shard": "1/2"}
     store.RunFolder(out, second, {"model_path": "m"}, other.keys(), other, bench=bench)
     changed = {**second, "inputs": {**second["inputs"], "prompt": "sha256:0"}}

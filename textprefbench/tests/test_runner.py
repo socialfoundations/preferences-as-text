@@ -6,6 +6,7 @@ import shutil
 import stat
 
 import fakes
+import llm_fakes
 import numpy as np
 import pandas as pd
 import pytest
@@ -376,7 +377,7 @@ def test_replies_never_leave_the_run_folder(tmp_path):
     root = fakes.make_dataset_dir(tmp_path / "bench", n_users=2, baselines=False, linked=True)
     bench = Benchmark(root, linked=fakes.linked_dir(root))
     options = settings.load("", "stub")
-    task = tasks.score_task(bench, "amazon_x", "test", max_users=1, shard=(0, 1), linked=False, own_profiles=None)
+    task = llm_fakes.task(bench, "amazon_x", "test", max_users=1)
     for out, what in ((root / "run", "the benchmark download"), (fakes.linked_dir(root) / "run", "the link output")):
         work = [(task, shard_folder(bench, out, "amazon_x", "test", task, backend="stub", model="stub",
                                     options=options, max_users=1))]
@@ -391,7 +392,7 @@ def test_a_finished_shard_is_unlocked_at_once(tmp_path):
     bench = Benchmark(fakes.make_dataset_dir(tmp_path / "bench", n_users=3, baselines=False, linking=False))
     out, options, work = tmp_path / "out", settings.load("", "stub"), []
     for dataset in bench.datasets:
-        task = tasks.score_task(bench, dataset, "test", max_users=2, shard=(0, 1), linked=False, own_profiles=None)
+        task = llm_fakes.task(bench, dataset, "test", max_users=2)
         work.append((task, shard_folder(bench, out, dataset, "test", task, backend="stub", model="stub",
                                         options=options, max_users=2)))
     seen = []
@@ -414,8 +415,7 @@ def test_numpy_counts_are_saved_as_python_numbers(tmp_path):
     """attempts and max_users as NumPy integers (which check_int takes) end up in run.json as numbers."""
     bench = Benchmark(fakes.make_dataset_dir(tmp_path / "bench", n_users=3, baselines=False, linking=False))
     options, dataset = settings.load("", "stub"), bench.datasets[0]
-    task = tasks.score_task(bench, dataset, "test", max_users=np.int64(2), shard=(0, 1), linked=False,
-                            own_profiles=None)
+    task = llm_fakes.task(bench, dataset, "test", max_users=np.int64(2))
     folder = shard_folder(bench, tmp_path / "out", dataset, "test", task, backend="stub", model="stub",
                           options=options, max_users=np.int64(2), attempts=np.int64(3))
     runner.run([(task, folder)], StubBackend, options)
@@ -432,8 +432,7 @@ def stub_run(tmp_path_factory):
     for index in range(2):
         work = []
         for dataset in bench.datasets:
-            task = tasks.score_task(bench, dataset, "test", max_users=5, shard=(index, 2), linked=False,
-                                    own_profiles=None)
+            task = llm_fakes.task(bench, dataset, "test", max_users=5, shard=(index, 2))
             work.append((task, shard_folder(bench, out, dataset, "test", task, backend="stub", model="stub",
                                             options=options, max_users=5, shard=(index, 2))))
         runner.run(work, StubBackend, options)

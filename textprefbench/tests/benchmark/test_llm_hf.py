@@ -6,11 +6,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import llm_fakes
 import pytest
 
 from textprefbench import data, datasets
 from textprefbench.errors import InputError
-from textprefbench.llm import results, runner, settings, store, tasks
+from textprefbench.llm import results, runner, settings, store
 
 pytestmark = pytest.mark.benchmark
 USERS = 100  # the first 100 sampled test users (the leaderboard's GPT-6 rows)
@@ -77,9 +78,8 @@ def test_published_rows_are_reproduced(bench, tmp_path):
 
 def test_shards_cover_every_pair_once_without_labels(bench):
     dataset = bench.datasets[0]
-    whole = tasks.score_task(bench, dataset, "test", max_users=None, shard=(0, 1), linked=False, own_profiles=None)
-    parts = [tasks.score_task(bench, dataset, "test", max_users=None, shard=(n, 3), linked=False,
-                              own_profiles=None).keys() for n in range(3)]
+    whole = llm_fakes.task(bench, dataset, "test", max_users=None)
+    parts = [llm_fakes.task(bench, dataset, "test", max_users=None, shard=(n, 3)).keys() for n in range(3)]
     candidates = bench.candidates(dataset, "test")
     assert whole.keys() == list(zip(candidates.user_id, candidates.item_id))
     assert sorted(sum(parts, [])) == sorted(whole.keys()) and all(len(key) == 2 for key in whole.keys())
@@ -98,7 +98,7 @@ def test_prompts_equal_the_published_script(bench):
                            capture_output=True, text=True, timeout=1200)
     sent = json.loads(found.stdout.strip().splitlines()[-1])
     for dataset, n in cases:
-        task = tasks.score_task(bench, dataset, "test", max_users=n, shard=(0, 1), linked=False, own_profiles=None)
+        task = llm_fakes.task(bench, dataset, "test", max_users=n)
         digest = hashlib.sha256()
         for system, user in dict.fromkeys((chat[0]["content"], chat[1]["content"])
                                           for chat in map(task.chat, task.keys())):
@@ -116,8 +116,7 @@ def test_a_prefs_bench_run_resumes(bench, tmp_path):
     (out / dataset / "test" / "part-0-of-2" / "run.json").write_text(json.dumps(legacy))
     options = settings.load(model, "vllm")
     for index in (0, 1):
-        task = tasks.score_task(bench, dataset, "test", max_users=None, shard=(index, 2), linked=False,
-                                own_profiles=None)
+        task = llm_fakes.task(bench, dataset, "test", max_users=None, shard=(index, 2))
         found = runner.description(bench, dataset, "test", model=model, backend="vllm", settings=options,
                                    max_users=None, shard=(index, 2), attempts=5)
         folder = store.RunFolder(out, found, runner.planned_session("vllm", model, options), task.keys(), task,

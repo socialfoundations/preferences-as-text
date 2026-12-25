@@ -2,12 +2,13 @@
 import json
 
 import fakes
+import llm_fakes
 import pandas as pd
 import pytest
 
 from textprefbench import data, datasets, fileio, identity
 from textprefbench.errors import InputError
-from textprefbench.llm import runner, settings, tasks
+from textprefbench.llm import runner, settings
 from textprefbench.text import prompts
 
 DS = "amazon_x"
@@ -19,9 +20,8 @@ def bench(fake_benchmark):
 
 
 def test_keys_follow_the_shards_of_the_sample(bench):
-    whole = tasks.score_task(bench, DS, "test", max_users=5, shard=(0, 1), linked=False, own_profiles=None)
-    parts = [tasks.score_task(bench, DS, "test", max_users=5, shard=(n, 3), linked=False, own_profiles=None).keys()
-             for n in range(3)]
+    whole = llm_fakes.task(bench, DS, "test", max_users=5)
+    parts = [llm_fakes.task(bench, DS, "test", max_users=5, shard=(n, 3)).keys() for n in range(3)]
     pairs = bench.pairs(DS, "test", max_users=5, shards=3)
     assert whole.keys() == list(zip(pairs.user_id, pairs.item_id))
     for n, keys in enumerate(parts):
@@ -32,7 +32,7 @@ def test_keys_follow_the_shards_of_the_sample(bench):
 
 
 def test_chats_are_the_scoring_prompts(bench):
-    task = tasks.score_task(bench, DS, "train", max_users=None, shard=(0, 1), linked=False, own_profiles=None)
+    task = llm_fakes.task(bench, DS, "train", max_users=None)
     profiles = bench.profiles(DS, "train").set_index("user_id").profile_text
     items = bench.item_descriptions(DS)
     for user, item in task.keys()[:20]:
@@ -48,9 +48,9 @@ def test_linked_item_text(fake_benchmark_copy):
     fileio.write_json_atomic(root / data.MANIFEST_IN, manifest_in)
     fakes.register_files(root, [data.MANIFEST_IN])
     with pytest.raises(InputError, match="needs --linked DIR"):
-        tasks.score_task(data.Benchmark(root), DS, "test", max_users=2, shard=(0, 1), linked=True, own_profiles=None)
+        llm_fakes.task(data.Benchmark(root), DS, "test", max_users=2, linked=True)
     bench = data.Benchmark(root, linked=linked)
-    task = tasks.score_task(bench, DS, "test", max_users=2, shard=(0, 1), linked=True, own_profiles=None)
+    task = llm_fakes.task(bench, DS, "test", max_users=2, linked=True)
     user, item = task.keys()[0]
     text = bench.item_text(DS)[item]
     assert task.chat((user, item))[1]["content"].split("\n\n")[1] == f"Product description:\n{text}"
@@ -67,17 +67,15 @@ def test_explicit_pairs_and_the_item_text_of_a_dataset_directory(fake_benchmark_
     bench = data.Benchmark(root)
     found = bench.pairs(DS, "test", max_users=2)
     pairs = list(zip(found.user_id, found.item_id))[::-1][:3]
-    task = tasks.score_task(bench, DS, "test", max_users=None, shard=(0, 1), linked=True, own_profiles=None,
-                            pairs=pairs)
+    task = llm_fakes.task(bench, DS, "test", max_users=None, linked=True, pairs=pairs)
     assert task.keys() == [tuple(pair) for pair in pairs]
     user, item = pairs[0]
     text = bench.item_text(DS)[item]
     assert task.chat((user, item))[1]["content"].split("\n\n")[1] == f"Product description:\n{text}"
     with pytest.raises(InputError, match="explicit pairs takes one shard and no max_users"):
-        tasks.score_task(bench, DS, "test", max_users=2, shard=(0, 1), linked=True, own_profiles=None, pairs=pairs)
+        llm_fakes.task(bench, DS, "test", max_users=2, linked=True, pairs=pairs)
     with pytest.raises(InputError, match="1 user without a profile in") as raised:  # counted, not named
-        tasks.score_task(bench, DS, "test", max_users=None, shard=(0, 1), linked=True, own_profiles=None,
-                         pairs=[("nobody", item)])
+        llm_fakes.task(bench, DS, "test", max_users=None, linked=True, pairs=[("nobody", item)])
     assert "nobody" not in str(raised.value)
 
 
@@ -101,7 +99,7 @@ class Own:
 def test_own_profiles(bench):
     sampled = bench.sample_users(DS, "test", 3)
     own = Own(bench, sampled)
-    task = tasks.score_task(bench, DS, "test", max_users=3, shard=(0, 1), linked=False, own_profiles=own)
+    task = llm_fakes.task(bench, DS, "test", max_users=3, own_profiles=own)
     assert {task.chat(key)[1]["content"].split("\n")[1] for key in task.keys()} == {"my own words"}
     found = runner.description(bench, DS, "test", model="org/m", backend="vllm", settings=settings.load("m", "vllm"),
                                max_users=3, shard=(0, 1), attempts=5, own_profiles=own)
@@ -109,16 +107,15 @@ def test_own_profiles(bench):
     assert found["inputs"]["profiles_writer"] == "me/writer"
     with pytest.raises(InputError, match="profiles for 2 of 3 sampled users: profile again with more --attempts "
                                          "into a new run folder, or lower --max-users"):
-        tasks.score_task(bench, DS, "test", max_users=3, shard=(0, 1), linked=False, own_profiles=Own(bench,
-                                                                                                      sampled[:2]))
+        llm_fakes.task(bench, DS, "test", max_users=3, own_profiles=Own(bench, sampled[:2]))
 
 
 def test_bad_shards_are_refused(bench):
     for shard in ((1, 1), (-1, 2)):
         with pytest.raises(InputError, match="0 <= i < n"):
-            tasks.score_task(bench, DS, "test", max_users=2, shard=shard, linked=False, own_profiles=None)
+            llm_fakes.task(bench, DS, "test", max_users=2, shard=shard)
     with pytest.raises(InputError, match="n can be at most the number of sampled users"):
-        tasks.score_task(bench, DS, "test", max_users=2, shard=(0, 3), linked=False, own_profiles=None)
+        llm_fakes.task(bench, DS, "test", max_users=2, shard=(0, 3))
 
 
 def test_description_keys(bench):

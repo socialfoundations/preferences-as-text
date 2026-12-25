@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 import fakes
+import llm_fakes
 import numpy as np
 import pandas as pd
 import pyarrow as pa
@@ -17,7 +18,7 @@ from test_fit import goodreads_user
 
 from textprefbench import data, datasets, fileio, identity, testing
 from textprefbench.errors import Incomplete, InputError
-from textprefbench.llm import profiles, results, runner, settings, store, tasks
+from textprefbench.llm import profiles, results, runner, settings, store
 from textprefbench.llm.api import ChatAPIBackend
 from textprefbench.llm.backends import TOKEN_ESTIMATE, Reply, StubBackend, estimate_tokens
 from textprefbench.llm.profiles import ProfileSet
@@ -274,7 +275,7 @@ def test_export(bench, out, monkeypatch):
     assert {row["reasoning"] for row in reasoning} == {"thinking"} and {row["model"] for row in reasoning} == {
         "fake/model"}
     with pytest.raises(InputError, match="profiles for 4 of 5 sampled users: profile again with more --attempts"):
-        tasks.score_task(bench, DS, SPLIT, max_users=5, shard=(0, 1), linked=False, own_profiles=ProfileSet(out))
+        llm_fakes.task(bench, DS, SPLIT, max_users=5, own_profiles=ProfileSet(out))
 
 
 def test_export_needs_a_complete_profile_run(bench, out, monkeypatch):
@@ -313,7 +314,7 @@ def test_export_writes_only_to_private_folders(bench, tmp_path, monkeypatch):
 
 def test_export_refuses_score_runs(bench, out):
     options = settings.load("stub", "stub")
-    task = tasks.score_task(bench, DS, SPLIT, max_users=2, shard=(0, 1), linked=False, own_profiles=None)
+    task = llm_fakes.task(bench, DS, SPLIT, max_users=2)
     run_task(bench, out, DS, SPLIT, task, StubBackend, backend="stub", model="stub", options=options,
              max_users=2)
     with pytest.raises(InputError, match="holds a score run: export takes profile runs"):
@@ -327,7 +328,7 @@ def test_own_profiles_end_to_end(bench, tmp_path, monkeypatch):
     profiles.export(tmp_path / "profiles", DS, SPLIT, bench=bench)
     own = ProfileSet(tmp_path / "profiles")
     options = settings.load("stub", "stub")
-    task = tasks.score_task(bench, DS, SPLIT, max_users=5, shard=(0, 1), linked=False, own_profiles=own)
+    task = llm_fakes.task(bench, DS, SPLIT, max_users=5, own_profiles=own)
     folder = run_task(bench, tmp_path / "scores", DS, SPLIT, task, StubBackend, backend="stub", model="stub",
                       options=options, max_users=5, own_profiles=own)
     text = dict(zip(own.table(DS, SPLIT).user_id, own.table(DS, SPLIT).profile_text))

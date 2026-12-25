@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import fakes
+import llm_fakes
 import pandas as pd
 import pytest
 from cli_fakes import make_download, textprefbench, write_profiler_inputs
@@ -14,7 +15,7 @@ from textprefbench.cli import data
 from textprefbench.data import Benchmark
 from textprefbench.datasets import table_path
 from textprefbench.errors import InputError
-from textprefbench.llm import tasks, vllm
+from textprefbench.llm import vllm
 from textprefbench.llm.backends import estimate_tokens
 from textprefbench.text import fit, prompts
 
@@ -50,7 +51,7 @@ def test_download_prints_the_parts(root, capsys, monkeypatch, tmp_path):
 def test_preview_shows_the_first_chat(root, capsys):
     bench = Benchmark(root)
     code, out, _ = textprefbench(capsys, "preview", "--data", root, "--dataset", "goodreads_x", "--max-users", 2)
-    task = tasks.score_task(bench, "goodreads_x", "test", max_users=2, shard=(0, 1), linked=False, own_profiles=None)
+    task = llm_fakes.task(bench, "goodreads_x", "test", max_users=2)
     system, user = task.chat(task.keys()[0])
     assert code == 0
     assert out == ("===== goodreads_x: prompt 1 of 20, from the first 2 sampled users\n\n"
