@@ -119,41 +119,31 @@ DEFAULT_MODEL_PALETTE: dict[str, str] = {
 DATASET_METRIC_YLIM: dict[tuple[str, str], tuple[float, float]] = {
     # Goodreads Fantasy
     ("goodreads_fantasy", "roc_auc"): (0.48, 0.84),
-    ("goodreads_fantasy", "precision_at_10"): (0.18, 0.55),
-    ("goodreads_fantasy", "balanced_accuracy"): (0.50, 0.75),
     ("goodreads_fantasy", "ndcg_at_10"): (0.18, 0.60),
     ("goodreads_fantasy", "mean_reciprocal_rank"): (0.18, 0.60),
     ("goodreads_fantasy", "recall_at_10"): (0.18, 0.60),
     # Goodreads History
     ("goodreads_history", "roc_auc"): (0.53, 0.87),
-    ("goodreads_history", "precision_at_10"): (0.20, 0.55),
-    ("goodreads_history", "balanced_accuracy"): (0.50, 0.75),
     ("goodreads_history", "ndcg_at_10"): (0.20, 0.55),
     ("goodreads_history", "mean_reciprocal_rank"): (0.20, 0.55),
     ("goodreads_history", "recall_at_10"): (0.20, 0.55),
     # Goodreads Mystery
     ("goodreads_mystery", "roc_auc"): (0.48, 0.80),
-    ("goodreads_mystery", "precision_at_10"): (0.18, 0.55),
-    ("goodreads_mystery", "balanced_accuracy"): (0.50, 0.75),
     ("goodreads_mystery", "ndcg_at_10"): (0.18, 0.58),
     ("goodreads_mystery", "mean_reciprocal_rank"): (0.18, 0.58),
     ("goodreads_mystery", "recall_at_10"): (0.18, 0.58),
     # Amazon (Movies & TV)
     ("amazon_movies_tv", "roc_auc"): (0.45, 0.90),
-    ("amazon_movies_tv", "precision_at_10"): (0.15, 0.70),
-    ("amazon_movies_tv", "balanced_accuracy"): (0.45, 0.80),
     ("amazon_movies_tv", "ndcg_at_10"): (0.15, 0.75),
     ("amazon_movies_tv", "mean_reciprocal_rank"): (0.50, 0.95),
     ("amazon_movies_tv", "recall_at_10"): (0.15, 0.75),
     # Amazon (Toys & Games)
     ("amazon_toys_games", "roc_auc"): (0.45, 0.85),
-    ("amazon_toys_games", "precision_at_10"): (0.15, 0.60),
     ("amazon_toys_games", "ndcg_at_10"): (0.15, 0.65),
     ("amazon_toys_games", "mean_reciprocal_rank"): (0.50, 0.90),
     ("amazon_toys_games", "recall_at_10"): (0.15, 0.65),
     # Amazon (Digital Music)
     ("amazon_digital_music", "roc_auc"): (0.50, 1.00),
-    ("amazon_digital_music", "precision_at_10"): (0.20, 0.75),
     ("amazon_digital_music", "ndcg_at_10"): (0.20, 0.85),
     ("amazon_digital_music", "mean_reciprocal_rank"): (0.50, 1.00),
     ("amazon_digital_music", "recall_at_10"): (0.20, 0.80),
@@ -162,8 +152,6 @@ DATASET_METRIC_YLIM: dict[tuple[str, str], tuple[float, float]] = {
 # Fallback defaults when dataset/metric pair is not found
 DEFAULT_METRIC_YLIM: dict[str, tuple[float, float]] = {
     "roc_auc": (0.50, 0.85),
-    "precision_at_10": (0.15, 0.60),
-    "balanced_accuracy": (0.45, 0.80),
     "ndcg_at_10": (0.15, 0.65),
     "mean_reciprocal_rank": (0.15, 0.65),
     "recall_at_10": (0.15, 0.65),
@@ -171,27 +159,6 @@ DEFAULT_METRIC_YLIM: dict[str, tuple[float, float]] = {
 
 # Additional y-axis headroom when ensemble models are plotted
 ENSEMBLE_YLIM_EXTENSION: float = 0.10
-
-
-def has_ensemble_models(model_names: Iterable[str] | None) -> bool:
-    """Check if any model names represent ensemble models.
-
-    Ensemble models are identified by having a "+" in their name
-    (e.g., "Text + Interactions", "Text + Interactions + Categorical").
-
-    Parameters
-    ----------
-    model_names : iterable of str or None
-        Model names to check.
-
-    Returns
-    -------
-    bool
-        True if any model name contains "+", indicating an ensemble.
-    """
-    if model_names is None:
-        return False
-    return any("+" in name for name in model_names)
 
 
 def get_dataset_metric_ylim(
@@ -1893,48 +1860,6 @@ def per_user_metric(df: pd.DataFrame, metric_name: str) -> pd.Series:
     return pd.Series(scores, name=metric_name)
 
 
-def setup_dominance_axes(
-    ax: plt.Axes,
-    aligned: pd.DataFrame,
-    ref_label: str,
-    cmp_label: str,
-    *,
-    title: str = "Per-user dominance plot (ROC AUC)",
-) -> list[float]:
-    """Configure axes for the dominance plot.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-        Axis to update.
-    aligned : pandas.DataFrame
-        DataFrame with `roc_ref` and `roc_cmp` columns.
-    ref_label : str
-        Label for the reference model.
-    cmp_label : str
-        Label for the comparison model.
-    title : str, default="Per-user dominance plot (ROC AUC)"
-        Plot title.
-
-    Returns
-    -------
-    list[float]
-        Axis limits [min, max].
-    """
-    lims = [
-        min(aligned["roc_ref"].min(), aligned["roc_cmp"].min()),
-        max(aligned["roc_ref"].max(), aligned["roc_cmp"].max()),
-    ]
-    ax.plot(lims, lims, color="gray", lw=1, linestyle="--")
-    ax.set_xlim(lims)
-    ax.set_ylim(lims)
-    ax.set_aspect("equal", "box")
-    ax.set_xlabel(ref_label)
-    ax.set_ylabel(cmp_label)
-    ax.set_title(title)
-    return lims
-
-
 def _order_model_preds(
     model_preds: Mapping[str, pd.DataFrame],
     pretty_model_names: Mapping[str, str],
@@ -1963,23 +1888,77 @@ def _order_model_preds(
     return list(reversed(ordered)) if reverse else ordered
 
 
-def plot_models_performance_by_number_of_interactions_moving_average(  # noqa: C901  (ported plotting code)
+def _moving_average_curve(df: pd.DataFrame, metric_fn, max_interactions: int, window_half: int) -> pd.DataFrame:
+    """Mean per-user metric of the users with a profile length within `window_half` of each length k."""
+    metric_list = []
+    for _, group in df.groupby("user_id"):
+        metric_list.append((group["num_profile_interactions"].iloc[0], metric_fn(group)))
+    if not metric_list:
+        raise RuntimeError("Empty metric list for model predictions.")
+    metric_df = pd.DataFrame(metric_list, columns=["num_profile_interactions", "metric_score"])
+
+    rows = []
+    for k in range(metric_df["num_profile_interactions"].min(), max_interactions + 1):
+        window_start = max(metric_df["num_profile_interactions"].min(), k - window_half)
+        window_end = min(max_interactions, k + window_half)
+        window_data = metric_df[
+            (metric_df["num_profile_interactions"] >= window_start)
+            & (metric_df["num_profile_interactions"] <= window_end)
+        ]
+        if len(window_data) > 0:
+            rows.append({
+                "num_profile_interactions": k,
+                "metric_score": window_data["metric_score"].mean(),
+                "weight": len(window_data),
+            })
+    return pd.DataFrame(rows)
+
+
+def _shade_between(ax: plt.Axes, curves: Mapping[str, pd.DataFrame], models: tuple[str, str]) -> None:
+    missing = [name for name in models if name not in curves]
+    if missing:
+        raise KeyError(f"Missing models required for shading: {missing}")
+    model_a, model_b = models
+    merged = pd.merge(
+        curves[model_a],
+        curves[model_b],
+        on="num_profile_interactions",
+        how="inner",
+        suffixes=("_a", "_b"),
+    ).dropna(subset=["metric_score_a", "metric_score_b"])
+    if not merged.empty:
+        ax.fill_between(
+            merged["num_profile_interactions"],
+            merged["metric_score_a"],
+            merged["metric_score_b"],
+            color="#f8d7da",
+            alpha=0.35,
+            label="_nolegend_",
+            zorder=0,
+        )
+
+
+# Y-axis label and default limits of the moving-average plot per metric.
+_MOVING_AVERAGE_AXES: dict[str, tuple[str, tuple[float, float]]] = {
+    "roc_auc": ("ROC AUC", (0.60, 0.83)),
+    "precision_at_10": ("Precision @10", (0.20, 0.55)),
+    "balanced_accuracy": ("Balanced Accuracy", (0.50, 0.75)),
+    "ndcg_at_10": ("NDCG @10", (0.20, 0.60)),
+    "mean_reciprocal_rank": ("MRR", (0.15, 0.65)),
+    "recall_at_10": ("Recall @10", (0.15, 0.65)),
+}
+
+
+def plot_models_performance_by_number_of_interactions_moving_average(
     model_preds: Mapping[str, pd.DataFrame],
     *,
     metric_name: str = "roc_auc",
     max_interactions: int = 50,
-    plot_user_counts: bool = False,
     savefig: bool = True,
     fig_ax: tuple[plt.Figure, plt.Axes] | None = None,
-    legend_loc: str = "lower right",
     window_size: int = 5,
-    plot_scatter_line: bool = True,
     plot_scatter: bool = True,
     shade_between_models: tuple[str, str] | None = None,
-    shade_color: str = "#f8d7da",
-    shade_alpha: float = 0.35,
-    shade_label: str | None = None,
-    shade_zorder: int = 0,
     ylim: tuple[float, float] | None = None,
     figsize: tuple[float, float] | None = None,
     title: str | None = "Preference Predictability vs. User Profile Length",
@@ -1987,89 +1966,13 @@ def plot_models_performance_by_number_of_interactions_moving_average(  # noqa: C
     model_color: Mapping[str, tuple] | None = None,
     model_line_style: Mapping[str, str] | None = None,
     model_marker: Mapping[str, str] | None = None,
-    tick_value_to_color: Mapping[float, tuple] | None = None,
     images_dir: Path | None = None,
     eval_split: str | None = None,
 ) -> tuple[plt.Axes, ...]:
-    """Plot metric vs. number of interactions using a moving average.
-
-    Parameters
-    ----------
-    model_preds : mapping
-        Mapping from model names to prediction DataFrames.
-    metric_name : str, default="roc_auc"
-        Metric name to compute.
-    max_interactions : int, default=50
-        Maximum number of interactions to plot.
-    plot_user_counts : bool, default=False
-        Whether to plot user counts on a secondary axis.
-    savefig : bool, default=True
-        Whether to save the figure.
-    fig_ax : tuple or None, default=None
-        Existing (fig, ax) tuple to plot on.
-    legend_loc : str, default="upper left"
-        Legend location.
-    window_size : int, default=5
-        Size of the moving average window.
-    plot_scatter_line : bool, default=True
-        Whether to draw a line through scatter points.
-    plot_scatter : bool, default=True
-        Whether to draw scatter points.
-    shade_between_models : tuple[str, str] or None, default=None
-        Pair of model names to shade between using their moving-average
-        curves. Uses model keys as provided in ``model_preds``.
-    shade_color : str, default="#f8d7da"
-        Fill color used for shading.
-    shade_alpha : float, default=0.35
-        Alpha value for the shaded region.
-    shade_label : str or None, default=None
-        Optional label for the shaded region. If None, the region is not
-        added to the legend.
-    shade_zorder : int, default=0
-        Matplotlib z-order for the shaded region.
-    ylim : tuple of float or None, default=None
-        Y-axis limits.
-    figsize : tuple of float or None, default=None
-        Figure size.
-    title : str, default="Preference Predictability vs. User Profile Length"
-        Plot title. Use ``None`` to omit the title.
-    pretty_model_names : mapping or None, default=None
-        Mapping from model key to label.
-    model_color : mapping or None, default=None
-        Mapping from model key to color.
-    model_line_style : mapping or None, default=None
-        Mapping from model key to line style.
-    model_marker : mapping or None, default=None
-        Mapping from model key to marker.
-    tick_value_to_color : mapping or None, default=None
-        Mapping from tick values to colors.
-    images_dir : pathlib.Path or None, default=None
-        Directory for saving plots when savefig is True.
-    eval_split : str or None, default=None
-        Optional eval split suffix for saved plots.
-
-    Returns
-    -------
-    tuple
-        Axis objects (ax1,) or (ax1, ax2) if plot_user_counts is True.
-    """
+    """Per-user metric against profile length, as a moving average over `window_size` lengths, one line per model
+    (optionally with the windows' means as dots). `shade_between_models` fills between two models' curves; `ylim`
+    defaults to the metric's `_MOVING_AVERAGE_AXES` range. Returns ``(ax,)``."""
     metric_fn = get_metric_fn(metric_name)
-
-    window_user_count_df = pd.concat(model_preds.values(), ignore_index=True)
-    window_user_count_df = window_user_count_df.drop_duplicates(subset=["user_id", "num_profile_interactions"])
-
-    window_half = window_size // 2
-    unique_users_moving_avg = []
-    for k in range(1, max_interactions + 1):
-        window_start = max(1, k - window_half)
-        window_end = min(max_interactions, k + window_half)
-        window_users = window_user_count_df[
-            (window_user_count_df["num_profile_interactions"] >= window_start)
-            & (window_user_count_df["num_profile_interactions"] <= window_end)
-        ]["user_id"].nunique()
-        unique_users_moving_avg.append({"num_profile_interactions": k, "window_users": window_users})
-
-    unique_users_df = pd.DataFrame(unique_users_moving_avg)
 
     if figsize is None:
         figsize = (6, 3.5) if len(model_preds) <= 8 else (7.5, 4)
@@ -2091,35 +1994,7 @@ def plot_models_performance_by_number_of_interactions_moving_average(  # noqa: C
     model_curve_data: dict[str, pd.DataFrame] = {}
 
     for model_name, df in model_preds_list:
-        metric_list = []
-        for _, group in df.groupby("user_id"):
-            num_interactions = group["num_profile_interactions"].iloc[0]
-            metric_value = metric_fn(group)
-            metric_list.append((num_interactions, metric_value))
-
-        if not metric_list:
-            raise RuntimeError("Empty metric list for model predictions.")
-
-        metric_df = pd.DataFrame(metric_list, columns=["num_profile_interactions", "metric_score"])
-
-        scatter_agg_data = []
-        for k in range(metric_df["num_profile_interactions"].min(), max_interactions + 1):
-            window_start = max(metric_df["num_profile_interactions"].min(), k - window_half)
-            window_end = min(max_interactions, k + window_half)
-            window_data = metric_df[
-                (metric_df["num_profile_interactions"] >= window_start)
-                & (metric_df["num_profile_interactions"] <= window_end)
-            ]
-            if len(window_data) > 0:
-                scatter_agg_data.append(
-                    {
-                        "num_profile_interactions": k,
-                        "metric_score": window_data["metric_score"].mean(),
-                        "weight": len(window_data),
-                    }
-                )
-
-        scatter_agg_data = pd.DataFrame(scatter_agg_data)
+        scatter_agg_data = _moving_average_curve(df, metric_fn, max_interactions, window_size // 2)
         pretty_model_name = pretty_model_names.get(model_name, model_name)
         model_curve_data[model_name] = scatter_agg_data[["num_profile_interactions", "metric_score"]].copy()
 
@@ -2130,150 +2005,54 @@ def plot_models_performance_by_number_of_interactions_moving_average(  # noqa: C
                 color=model_color[model_name],
                 marker=model_marker[model_name],
                 alpha=0.3,
-                s=10 if plot_scatter_line else 30,
+                s=10,
                 label="_nolegend_",
             )
 
-        if plot_scatter_line:
-            ax1.plot(
-                scatter_agg_data["num_profile_interactions"],
-                scatter_agg_data["metric_score"],
-                color=model_color[model_name],
-                linestyle=model_line_style[model_name],
-                label=pretty_model_name,
-                linewidth=1 if plot_scatter else 2,
-                alpha=0.8,
-            )
+        ax1.plot(
+            scatter_agg_data["num_profile_interactions"],
+            scatter_agg_data["metric_score"],
+            color=model_color[model_name],
+            linestyle=model_line_style[model_name],
+            label=pretty_model_name,
+            linewidth=1 if plot_scatter else 2,
+            alpha=0.8,
+        )
 
     if shade_between_models is not None:
-        missing = [name for name in shade_between_models if name not in model_curve_data]
-        if missing:
-            raise KeyError(f"Missing models required for shading: {missing}")
+        _shade_between(ax1, model_curve_data, shade_between_models)
 
-        model_a, model_b = shade_between_models
-        curve_a = model_curve_data[model_a]
-        curve_b = model_curve_data[model_b]
-        merged = pd.merge(
-            curve_a,
-            curve_b,
-            on="num_profile_interactions",
-            how="inner",
-            suffixes=("_a", "_b"),
-        ).dropna(subset=["metric_score_a", "metric_score_b"])
-        if not merged.empty:
-            ax1.fill_between(
-                merged["num_profile_interactions"],
-                merged["metric_score_a"],
-                merged["metric_score_b"],
-                color=shade_color,
-                alpha=shade_alpha,
-                label=shade_label or "_nolegend_",
-                zorder=shade_zorder,
-            )
-
+    ylabel, default_ylim = _MOVING_AVERAGE_AXES.get(metric_name, (metric_name.replace("_", " ").title(), None))
     ax1.set_xlabel("Profile interactions")
-    ax1.set_ylabel(metric_name.replace("_", " ").title())
+    ax1.set_ylabel(ylabel)
     if title is not None:
         ax1.set_title(title, y=1.00)
 
-    if plot_user_counts:
-        ax2 = ax1.twinx()
-        ax2.bar(
-            unique_users_df["num_profile_interactions"],
-            unique_users_df["window_users"],
-            color="gray",
-            alpha=0.1,
-            label="Users in window",
-            width=0.4,
-        )
-        ax2.set_ylabel("# Users in Window")
-        ax2.set_yscale("log")
-        ax2.set_ylim(
-            max(1, unique_users_df["window_users"].min() / 10),
-            unique_users_df["window_users"].max(),
-        )
-        ax2.grid(False)
-
     ax1.set_xlim(5 - 0.5, max_interactions + 0.5)
-
-    if metric_name == "roc_auc":
-        ax1.set_ylabel("ROC AUC")
-        ylim = ylim or (0.60, 0.83)
-    elif metric_name == "precision_at_10":
-        ax1.set_ylabel("Precision @10")
-        ylim = ylim or (0.20, 0.55)
-    elif metric_name == "balanced_accuracy":
-        ax1.set_ylabel("Balanced Accuracy")
-        ylim = ylim or (0.50, 0.75)
-    elif metric_name == "ndcg_at_10":
-        ax1.set_ylabel("NDCG @10")
-        ylim = ylim or (0.20, 0.60)
-    elif metric_name == "mean_reciprocal_rank":
-        ax1.set_ylabel("MRR")
-        ylim = ylim or (0.15, 0.65)
-    elif metric_name == "recall_at_10":
-        ax1.set_ylabel("Recall @10")
-        ylim = ylim or (0.15, 0.65)
-
+    ylim = ylim or default_ylim
     if ylim is not None:
         ax1.set_ylim(*ylim)
 
     legend_handles = []
     legend_labels = []
     for model_name, _ in model_preds_list:
-        color = model_color[model_name]
-        linestyle = model_line_style[model_name]
         pretty_name = pretty_model_names.get(model_name, model_name)
-
-        if plot_scatter_line:
-            legend_handles.append(
-                Line2D(
-                    [0],
-                    [0],
-                    color=color,
-                    linestyle=linestyle,
-                    marker=model_marker[model_name],
-                    markersize=5,
-                    lw=2,
-                    label=pretty_name,
-                )
+        legend_handles.append(
+            Line2D(
+                [0],
+                [0],
+                color=model_color[model_name],
+                linestyle=model_line_style[model_name],
+                marker=model_marker[model_name],
+                markersize=5,
+                lw=2,
+                label=pretty_name,
             )
-        else:
-            legend_handles.append(
-                Line2D(
-                    [0],
-                    [0],
-                    color=color,
-                    marker=model_marker[model_name],
-                    markersize=6,
-                    linestyle="None",
-                    label=pretty_name,
-                )
-            )
+        )
         legend_labels.append(pretty_name)
 
-    if len(model_preds_list) > 6:
-        plt.legend(
-            handles=legend_handles,
-            labels=legend_labels,
-            loc="upper left",
-            bbox_to_anchor=(1.15, 1.0),
-            framealpha=0.8,
-            borderaxespad=0,
-        )
-        if plot_user_counts:
-            handles2, labels2 = ax2.get_legend_handles_labels()
-            ax1.legend(
-                handles2,
-                labels2,
-                loc="lower left",
-                bbox_to_anchor=(1.15, 0.0),
-                framealpha=0.8,
-                borderaxespad=0,
-            )
-        plt.tight_layout()
-    else:
-        plt.legend(handles=legend_handles, labels=legend_labels, loc=legend_loc, framealpha=0.8)
+    # The current axes' legend; a multi-panel caller removes it before its own layout.
+    plt.legend(handles=legend_handles, labels=legend_labels, loc="lower right", framealpha=0.8)
 
     if savefig and images_dir is not None:
         sanitized_metric = metric_name.replace("_", "-")
@@ -2283,298 +2062,4 @@ def plot_models_performance_by_number_of_interactions_moving_average(  # noqa: C
         )
         save_fig(fig, plot_name, images_dir=images_dir, eval_split=eval_split)
 
-    return (ax1,) if not plot_user_counts else (ax1, ax2)
-
-
-def plot_models_performance_in_interaction_windows_barplots(  # noqa: C901  (ported plotting code)
-    model_preds: Mapping[str, pd.DataFrame],
-    *,
-    metric_name: str = "roc_auc",
-    windows: list[tuple[str, int, int | float]] | None = None,
-    savefig: bool = True,
-    fig_ax: tuple[plt.Figure, np.ndarray] | None = None,
-    sort_bars: bool = True,
-    annotate: bool = False,
-    sharey: bool = True,
-    ci: int | None = None,
-    ylim: tuple[float, float] | None = None,
-    figsize: tuple[float, float] | None = None,
-    title: str | None = None,
-    pretty_model_names: Mapping[str, str] | None = None,
-    model_color: Mapping[str, tuple] | None = None,
-    images_dir: Path | None = None,
-    eval_split: str | None = None,
-) -> tuple[plt.Figure, np.ndarray]:
-    """Plot barplots of model performance across interaction windows.
-
-    Parameters
-    ----------
-    model_preds : mapping
-        Mapping from model names to prediction DataFrames.
-    metric_name : str, default="roc_auc"
-        Metric name to compute.
-    windows : list of tuple or None, default=None
-        List of windows as (label, k_start, k_end). k_end can be np.inf.
-    savefig : bool, default=True
-        Whether to save the figure.
-    fig_ax : tuple or None, default=None
-        Existing (fig, axes) tuple to plot on.
-    sort_bars : bool, default=True
-        Whether to sort bars by performance in the first window.
-    annotate : bool, default=False
-        Whether to annotate bars with values.
-    sharey : bool, default=True
-        Whether subplots share the same y-axis.
-    ci : int or None, default=None
-        Confidence interval percentage for seaborn error bars.
-    ylim : tuple of float or None, default=None
-        Y-axis limits.
-    figsize : tuple of float or None, default=None
-        Figure size.
-    title : str or None, default=None
-        Optional figure title.
-    pretty_model_names : mapping or None, default=None
-        Mapping from model key to label.
-    model_color : mapping or None, default=None
-        Mapping from model key to color.
-    images_dir : pathlib.Path or None, default=None
-        Directory for saving plots when savefig is True.
-    eval_split : str or None, default=None
-        Optional eval split suffix for saved plots.
-
-    Returns
-    -------
-    tuple
-        (fig, axes) where axes is a 1D array of Axes, one per window.
-    """
-    if windows is None:
-        raise ValueError("windows must be provided")
-
-    metric_fn = get_metric_fn(metric_name)
-    pretty_model_names = normalize_pretty_model_names(model_preds.keys(), pretty_names=pretty_model_names)
-    ordered_model_preds = _order_model_preds(model_preds, pretty_model_names, reverse=True)
-    model_color, _, _ = ensure_style_maps(
-        model_preds.keys(),
-        pretty_model_names=pretty_model_names,
-        model_color=model_color,
-    )
-
-    per_model_user_metrics = {}
-    for model_name, df in ordered_model_preds:
-        rows = []
-        for user_id, group in df.groupby("user_id"):
-            k = group["num_profile_interactions"].iloc[0]
-            score = metric_fn(group)
-            rows.append((user_id, k, score))
-        if rows:
-            per_model_user_metrics[model_name] = pd.DataFrame(rows, columns=["user_id", "k", "metric_score"])
-
-    long_rows = []
-    for model_name, user_df in per_model_user_metrics.items():
-        pretty_label = pretty_model_names.get(model_name, model_name)
-        tmp = user_df.copy()
-        tmp["model"] = model_name
-        tmp["pretty_label"] = pretty_label
-        long_rows.append(tmp)
-
-    if not long_rows:
-        raise RuntimeError("No per-user metrics available to plot.")
-    long_df = pd.concat(long_rows, ignore_index=True)
-
-    model_by_pretty = {pretty_model_names.get(m, m): m for m, _ in ordered_model_preds}
-
-    if sort_bars and len(windows) > 0:
-        _, k0_start, k0_end = windows[0]
-        if np.isfinite(k0_end):
-            first_msk = (long_df["k"] >= k0_start) & (long_df["k"] <= k0_end)
-        else:
-            first_msk = long_df["k"] >= k0_start
-        first_win = long_df.loc[first_msk & long_df["metric_score"].notna(), ["pretty_label", "metric_score"]]
-
-        means_first = first_win.groupby("pretty_label")["metric_score"].mean().sort_values(ascending=True)
-        all_labels = long_df["pretty_label"].drop_duplicates().tolist()
-
-        baseline_labels = [lbl for lbl in means_first.index if "baseline" in lbl.lower()]
-        non_baseline_labels = [lbl for lbl in means_first.index if "baseline" not in lbl.lower()]
-        global_order = baseline_labels + non_baseline_labels + [
-            lbl for lbl in all_labels if lbl not in means_first.index
-        ]
-    else:
-        all_labels = long_df["pretty_label"].drop_duplicates().tolist()
-        baseline_labels = [lbl for lbl in all_labels if "baseline" in lbl.lower()]
-        non_baseline_labels = [lbl for lbl in all_labels if "baseline" not in lbl.lower()]
-        global_order = baseline_labels + non_baseline_labels
-
-    if fig_ax is None:
-        if figsize is None:
-            figsize = (9, 3) if len(ordered_model_preds) <= 7 else (12, 3.5)
-        fig, axes = plt.subplots(1, len(windows), figsize=figsize, dpi=300, sharey=sharey)
-    else:
-        fig, axes = fig_ax
-    if len(windows) == 1:
-        axes = np.array([axes])
-
-    ymin, ymax = (0.0, 1.0)
-    if ylim is not None:
-        ymin, ymax = ylim
-    elif metric_name == "roc_auc":
-        ymin, ymax = (0.66, 0.75)
-
-    for ax, (window_label, k_start, k_end) in zip(axes, windows):
-        if np.isfinite(k_end):
-            msk = (long_df["k"] >= k_start) & (long_df["k"] <= k_end)
-        else:
-            msk = long_df["k"] >= k_start
-        win_sub = long_df.loc[msk & long_df["metric_score"].notna()].copy()
-
-        if win_sub.empty:
-            ax.set_title(f"{window_label} (no data)")
-            ax.set_axis_off()
-            continue
-
-        if sort_bars:
-            present = set(win_sub["pretty_label"].unique())
-            order = [lbl for lbl in global_order if lbl in present]
-        else:
-            original_order = [m for m, _ in ordered_model_preds]
-            label_by_model = (
-                win_sub[["model", "pretty_label"]].drop_duplicates().set_index("model")["pretty_label"]
-            )
-            order = [label_by_model[m] for m in original_order if m in label_by_model.index]
-
-        first_model_for_label = (
-            win_sub[["pretty_label", "model"]].drop_duplicates("pretty_label").set_index("pretty_label")["model"]
-        )
-        palette = {
-            lbl: model_color.get(first_model_for_label.get(lbl, model_by_pretty.get(lbl, None)), "C0")
-            for lbl in order
-        }
-
-        # Visual styling for bars
-        bar_kws = {
-            "edgecolor": "0.3",
-            "linewidth": 0.8,
-            "alpha": 0.9,
-        }
-        err_kws = {
-            "linewidth": 1.5,
-            "color": "0.2",
-        }
-
-        try:
-            sns.barplot(
-                data=win_sub,
-                x="pretty_label",
-                y="metric_score",
-                hue="pretty_label",
-                hue_order=order,
-                order=order,
-                palette=palette,
-                estimator=np.mean,
-                errorbar=("ci", ci) if ci is not None else None,
-                dodge=False,
-                ax=ax,
-                capsize=0.2,
-                err_kws=err_kws,
-                **bar_kws,
-            )
-        except TypeError:
-            sns.barplot(
-                data=win_sub,
-                x="pretty_label",
-                y="metric_score",
-                hue="pretty_label",
-                hue_order=order,
-                order=order,
-                palette=palette,
-                estimator=np.mean,
-                ci=ci,
-                dodge=False,
-                ax=ax,
-                capsize=0.2,
-                err_kws=err_kws,
-                **bar_kws,
-            )
-
-        leg = ax.get_legend()
-        if leg is not None:
-            leg.remove()
-
-        ax.set_xticklabels([])
-        ax.tick_params(axis="x", length=0)
-        ax.set_ylim(ymin, ymax)
-        ax.grid(axis="y", alpha=0.4, linestyle="--", linewidth=0.8)
-        ax.set_axisbelow(True)  # Grid behind bars
-        ax.set_title(window_label, fontsize=11, fontweight="medium")
-        ax.set_xlabel("")
-
-        if metric_name == "roc_auc":
-            ax.set_ylabel("ROC AUC")
-        elif metric_name == "balanced_accuracy":
-            ax.set_ylabel("Balanced Accuracy")
-        elif metric_name == "precision_at_10":
-            ax.set_ylabel("Precision @ 10")
-        elif metric_name == "ndcg_at_10":
-            ax.set_ylabel("NDCG @ 10")
-        elif metric_name == "mean_reciprocal_rank":
-            ax.set_ylabel("MRR")
-        elif metric_name == "recall_at_10":
-            ax.set_ylabel("Recall @ 10")
-
-        if annotate:
-            means = win_sub.groupby("pretty_label")["metric_score"].mean().reindex(order)
-            for idx, (lbl, val) in enumerate(means.items()):
-                ax.text(idx, val + 0.001, f"{val:.3f}", ha="center", va="bottom", fontsize=7)
-
-    profile_lengths = []
-    for _, lo, hi in windows:
-        if np.isfinite(hi):
-            profile_lengths.append((lo + hi) // 2)
-        else:
-            profile_lengths.append(float(lo))
-    if title is None:
-        fig.suptitle(
-            "Predictability of User Preferences by Profile Length",
-            y=0.98,
-            fontsize=12,
-            fontweight="semibold",
-        )
-    else:
-        fig.suptitle(title, y=0.98, fontsize=12, fontweight="semibold")
-
-    legend_handles = []
-    legend_labels = []
-    for lbl in reversed([lbl for lbl in global_order if lbl in model_by_pretty]):
-        model_name = model_by_pretty[lbl]
-        col = (model_color or {}).get(model_name, "C0")
-        legend_handles.append(mpatches.Patch(facecolor=col, edgecolor="0.3", linewidth=0.8, label=lbl))
-        legend_labels.append(lbl)
-
-    fig.tight_layout(rect=[0, 0, 0.82, 0.94])  # Leave space for legend and title
-    fig.legend(
-        handles=legend_handles,
-        labels=legend_labels,
-        ncol=1,
-        bbox_to_anchor=(0.99, 0.5),
-        loc="center left",
-        frameon=True,
-        framealpha=0.9,
-        edgecolor="0.8",
-        fontsize=9,
-    )
-
-    if savefig and images_dir is not None:
-        labels = []
-        for _, s, e in windows:
-            if np.isfinite(e):
-                labels.append(f"{int(s)}-{int(e)}")
-            else:
-                labels.append(f"{int(s)}-plus")
-        plot_name = (
-            f"barplots_{len(ordered_model_preds)}-models_metric-"
-            f"{metric_name.replace('_', '-')}_windows_"
-            + "_".join(labels)
-        )
-        save_fig(fig, plot_name, images_dir=images_dir, eval_split=eval_split)
-
-    return fig, axes
+    return (ax1,)
