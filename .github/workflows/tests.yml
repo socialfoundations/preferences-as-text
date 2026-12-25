@@ -133,6 +133,10 @@ jobs:
       run: python -m pip install -r requirements/light.txt -r requirements/tests.txt
     - name: Paper tests
       run: python -m pytest -q tests
+    - name: Paper gateway tests with the API extra (they skip without it)
+      run: |
+        python -m pip install "./textprefbench[api]"
+        python -m pytest -q tests/test_llm_providers.py -rs
     - name: Frozen equivalence checks of the package that need the paper layer
       working-directory: textprefbench
       run: |
