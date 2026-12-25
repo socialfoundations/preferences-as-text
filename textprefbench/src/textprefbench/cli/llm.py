@@ -28,7 +28,6 @@ if TYPE_CHECKING:
     from textprefbench.llm.store import RunFolder
     from textprefbench.llm.tasks import Task
 
-PAIR = ["user_id", "item_id"]
 # backend: (flag, dest) of the options that only it reads
 BACKEND_OPTIONS = {"vllm": (("--gpus", "gpus"), ("--seed", "seed"), ("--trust-remote-code", "trust_remote_code")),
                    "api": (("--base-url", "base_url"), ("--api-key-env", "api_key_env"), ("--max-rpm", "max_rpm"),
@@ -428,16 +427,16 @@ def _evaluate_run(args: argparse.Namespace, bench: Benchmark) -> int | None:
             return 1
         print(results.show(found, len(names)))
         if args.per_user is not None:
-            from textprefbench.metrics import read_predictions
+            from textprefbench.metrics import KEYS, read_predictions
 
             tables = {}
             for dataset in found:
                 scores = read_predictions(export / f"{dataset}.parquet")
-                candidates = bench.candidates(dataset, args.split).merge(scores[PAIR], on=PAIR)
+                candidates = bench.candidates(dataset, args.split).merge(scores[KEYS], on=KEYS)
                 tables[dataset] = (candidates, scores)
             _write_per_user(args, tables)
     if args.save is not None:
-        results.save(found, args.save)
+        fileio.write_json_atomic(args.save, found)
     return None
 
 
@@ -461,7 +460,7 @@ def _evaluate_predictions(args: argparse.Namespace, bench: Benchmark) -> int | N
     if args.per_user is not None:
         _write_per_user(args, tables)
     if args.save is not None:
-        results.save(found, args.save)
+        fileio.write_json_atomic(args.save, found)
     return None
 
 
@@ -503,8 +502,10 @@ def _covered(candidates: pd.DataFrame, scores: pd.DataFrame, what: str, *, parti
     those of the users whose candidates all have one (printing how many); else InputError naming `hint`."""
     import pandas as pd
 
-    scored = scores.loc[scores.score.notna(), PAIR].drop_duplicates()
-    found = candidates[PAIR].merge(scored, on=PAIR, how="left", indicator=True)["_merge"].eq("both").to_numpy()
+    from textprefbench.metrics import KEYS
+
+    scored = scores.loc[scores.score.notna(), KEYS].drop_duplicates()
+    found = candidates[KEYS].merge(scored, on=KEYS, how="left", indicator=True)["_merge"].eq("both").to_numpy()
     complete = pd.Series(found, index=candidates.user_id.to_numpy(dtype=object)).groupby(level=0, sort=False).all()
     n_complete, n_users = int(complete.sum()), len(complete)
     if n_complete == n_users:
@@ -523,7 +524,6 @@ def _covered(candidates: pd.DataFrame, scores: pd.DataFrame, what: str, *, parti
 def _evaluate_candidates(args: argparse.Namespace) -> None:
     """The benchmark's evaluate.py: a predictions file against a candidates file, nothing else read. Prints the means
     as evaluate.py does; --save writes the summary with 95% intervals, as the other inputs of `evaluate`."""
-    from textprefbench.llm import results
     from textprefbench.metrics import evaluate as metrics_evaluate
     from textprefbench.metrics import read_predictions, summarise
 
@@ -542,7 +542,7 @@ def _evaluate_candidates(args: argparse.Namespace) -> None:
     for name, value in means.items():
         print(f"{name}: {value:.6f}" if name != "n_users" else f"{name}: {value}")
     if args.save is not None:
-        results.save(summarise(candidates, scores, metrics=args.metrics, ties=args.ties), args.save)
+        fileio.write_json_atomic(args.save, summarise(candidates, scores, metrics=args.metrics, ties=args.ties))
 
 
 def _read_candidates(path: Path) -> pd.DataFrame:
@@ -550,7 +550,7 @@ def _read_candidates(path: Path) -> pd.DataFrame:
     import pandas as pd
     from pyarrow import ArrowException
 
-    from textprefbench.metrics import read_csv
+    from textprefbench.metrics import KEYS, read_csv
 
     if not path.is_file():
         raise InputError(f"--candidates {path}: no such file")
@@ -561,9 +561,9 @@ def _read_candidates(path: Path) -> pd.DataFrame:
         frame = pd.read_parquet(path) if parquet else read_csv(path, "label")
     except (ArrowException, ValueError, OSError, EOFError) as error:
         raise InputError(f"--candidates {path}: not a readable candidates file ({type(error).__name__})") from None
-    if missing := [column for column in (*PAIR, "label") if column not in frame.columns]:
+    if missing := [column for column in (*KEYS, "label") if column not in frame.columns]:
         raise InputError(f"--candidates {path} has no column {', '.join(missing)}: it needs user_id, item_id, label")
-    for key in PAIR:
+    for key in KEYS:
         if not pd.api.types.is_string_dtype(frame[key]):
             frame[key] = frame[key].map(str, na_action="ignore")
     return frame

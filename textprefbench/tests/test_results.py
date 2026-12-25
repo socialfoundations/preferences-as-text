@@ -253,11 +253,6 @@ def test_other_metrics_and_ties(bench, tmp_path):
     assert list(found)[:3] == ["n_users", "precision@1", "auc"]
 
 
-def test_save_writes_json(tmp_path):
-    results.save({"d": {"n_users": 1}}, tmp_path / "a" / "b.json")
-    assert json.loads((tmp_path / "a" / "b.json").read_text()) == {"d": {"n_users": 1}}
-
-
 # --- leaderboard entries -------------------------------------------------------------------------------------
 
 

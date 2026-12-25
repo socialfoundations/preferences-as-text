@@ -16,17 +16,16 @@ import pandas as pd
 
 from textprefbench import identity
 from textprefbench.errors import Incomplete, InputError, counted
-from textprefbench.fileio import iter_jsonl, write_json_atomic, write_private
+from textprefbench.fileio import iter_jsonl, write_private
 from textprefbench.llm.settings import HUB_ID
 from textprefbench.llm.store import ANSWERS, REASONING, Attempts, load_runs
-from textprefbench.metrics import DEFAULT_METRICS, TieMode, summarise
+from textprefbench.metrics import DEFAULT_METRICS, KEYS, TieMode, summarise
 
 if TYPE_CHECKING:
     from textprefbench.data import Benchmark
 
 UNSCORED = 0.5  # the benchmark's neutral score for a pair that never got one
-PAIR = ["user_id", "item_id"]
-COLUMNS = [*PAIR, "attempt", "shard", "score", "finish_reason", "prompt_tokens", "output_tokens", "reasoning_tokens"]
+COLUMNS = [*KEYS, "attempt", "shard", "score", "finish_reason", "prompt_tokens", "output_tokens", "reasoning_tokens"]
 COUNTS = ("n_pairs", "unscored_pairs", "requests", "truncated_requests", "mean_output_tokens")
 LABELS = {"auc": "AUC", "mrr": "MRR", "ndcg": "NDCG", "precision": "P", "recall": "R"}
 ITEM_TEXT = {"public descriptions": "Hub descriptions derived from tags and TF-IDF terms, without community reviews.",
@@ -82,7 +81,7 @@ def check_pairs(bench: Benchmark, folder: Path, answers: pd.DataFrame, run: dict
     folder = Path(folder)
     count = int(run["shard"].partition("/")[2])
     asked = bench.pairs(folder.parent.name, folder.name, max_users=run.get("max_users"), shards=count)
-    if foreign := len(answers) - len(answers[[*PAIR, "shard"]].merge(asked, on=[*PAIR, "shard"])):
+    if foreign := len(answers) - len(answers[[*KEYS, "shard"]].merge(asked, on=[*KEYS, "shard"])):
         raise InputError(f"{folder}: {foreign} answers are for pairs outside their shard, the run's --max-users or "
                          "the benchmark")
 
@@ -91,8 +90,8 @@ def final_scores(candidates: pd.DataFrame, answers: pd.DataFrame, attempts: int)
     """One score per candidate row, in order; NaN where all `attempts` requests failed to give one. Incomplete
     while some pair has attempts left."""
     scored = answers.dropna(subset=["score"])
-    tries = answers.groupby(PAIR, sort=False).size().rename("tries").reset_index()
-    pairs = candidates[PAIR].merge(scored[[*PAIR, "score"]], on=PAIR, how="left").merge(tries, on=PAIR, how="left")
+    tries = answers.groupby(KEYS, sort=False).size().rename("tries").reset_index()
+    pairs = candidates[KEYS].merge(scored[[*KEYS, "score"]], on=KEYS, how="left").merge(tries, on=KEYS, how="left")
     unfinished = int((pairs.score.isna() & ~(pairs.tries >= attempts)).sum())
     if unfinished:
         raise Incomplete(f"incomplete: {unfinished} of {counted(len(candidates), 'pair')} still need an answer")
@@ -132,7 +131,7 @@ def _dataset(bench: Benchmark, out: Path, split: str, dataset: str, run: dict, m
     check_pairs(bench, folder, answers, run)
     candidates = bench.candidates(dataset, split, max_users=max_users)
     scores = final_scores(candidates, answers, attempts)
-    used = answers.merge(candidates[PAIR], on=PAIR)
+    used = answers.merge(candidates[KEYS], on=KEYS)
     tokens = used.output_tokens.dropna()
     row = {**summarise(candidates, scores.fillna(UNSCORED).to_numpy(), metrics=names, ties=ties),
            "n_pairs": len(candidates), "unscored_pairs": int(scores.isna().sum()), "requests": len(used),
@@ -171,7 +170,7 @@ def evaluate(bench: Benchmark, out: Path, split: str, datasets: Sequence[str], *
             continue
         results[dataset] = row
         if export is not None:  # through a temporary file: a failed write keeps the file that was there
-            frame = candidates[PAIR].assign(score=scores.fillna(UNSCORED).to_numpy())
+            frame = candidates[KEYS].assign(score=scores.fillna(UNSCORED).to_numpy())
             write_private(Path(export) / f"{dataset}.parquet", lambda path: frame.to_parquet(path, index=False),
                           within=export)
     return results
@@ -222,11 +221,6 @@ def show(results: dict, total: int, *, run_columns: bool = True) -> str:
         label = f"Mean of {total}" if len(results) == total else f"Partial mean, {len(results)} of {total}"
         lines.append(f"| {label} | | {means} |" + blank)
     return "\n".join(lines)
-
-
-def save(results: dict, path: Path) -> None:
-    """Write `results` as JSON (indent 1), through a temporary file: a failed write keeps the file that was there."""
-    write_json_atomic(path, results)
 
 
 def model_id(run: dict, sessions: Sequence[dict]) -> str:

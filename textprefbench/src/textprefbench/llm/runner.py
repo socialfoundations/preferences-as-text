@@ -10,7 +10,6 @@ import contextlib
 import time
 from collections import Counter
 from collections.abc import Callable, Sequence
-from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING
 
 from textprefbench import fileio
@@ -103,16 +102,14 @@ def preflight(task: Task, folder: RunFolder, backend: Backend, todo: list[tuple]
     task.prepare(todo)
 
 
-def execute(task: Task, folder: RunFolder, backend: Backend, settings: Settings, *, checked: bool = False) -> None:
-    """Ask the backend for every open key of one shard and save each reply as it arrives. The backend has started;
-    `checked`: `preflight` has passed for this shard's open keys."""
+def execute(task: Task, folder: RunFolder, backend: Backend, settings: Settings) -> None:
+    """Ask the backend for every open key of one shard and save each reply as it arrives. The backend has started,
+    and the caller has run `preflight` for this shard (which includes `task.prepare`), as `run` does."""
     label = folder.description["dataset"]
     with folder.writer() as write:
         todo = [key for key in task.keys() if folder.open(key)]
         if not todo:
             return
-        if not checked:
-            preflight(task, folder, backend, todo)
         progress = Progress(label, len(todo), task.name)
         waiting = iter(todo)
 
@@ -200,15 +197,15 @@ def run(work: Sequence[tuple[Task, RunFolder]], backend_factory: Callable[[], Ba
         stack.callback(backend.close)
         settings = _sent_settings(backend, settings, [folder for _, folder, _ in locked])
         loaded = backend.start()
+        versions = {"textprefbench": __version__, **fileio.package_versions(VERSIONS.get(backend.name, ()))}
         session = {"started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)), "backend": backend.name,
-                   **locked[0][1].planned, **loaded, "load_s": round(time.time() - started),
-                   "versions": versions(backend.name)}
+                   **locked[0][1].planned, **loaded, "load_s": round(time.time() - started), "versions": versions}
         print(_started(session), flush=True)
         for task, folder, _ in locked:
             preflight(task, folder, backend)
         for task, folder, lock in locked:
             folder.add_session(session)
-            execute(task, folder, backend, settings, checked=True)
+            execute(task, folder, backend, settings)
             lock.close()
 
 
@@ -237,18 +234,6 @@ def _complete(task: Task, folder: RunFolder) -> bool:
         return False
     print(f"{folder.description['dataset']}: already complete ({counted(len(keys), NOUNS[task.name])})", flush=True)
     return True
-
-
-def versions(backend: str) -> dict:
-    """{package: installed version or None} of textprefbench and the backend's libraries."""
-    return {"textprefbench": __version__, **{name: _installed(name) for name in VERSIONS.get(backend, ())}}
-
-
-def _installed(name: str) -> str | None:
-    try:
-        return version(name)
-    except PackageNotFoundError:
-        return None
 
 
 def _started(session: dict) -> str:

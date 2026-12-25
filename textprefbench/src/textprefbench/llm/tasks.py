@@ -109,15 +109,21 @@ def split_answer(reply: Reply, settings: Settings) -> tuple[str, str | None]:
     return parse.split_reply(reply.text, settings.answer_after)
 
 
-def read_score(reply: Reply, settings: Settings, backend: Backend) -> tuple[dict, str | None]:
-    """(answers.jsonl row without key and attempt, reasoning text) of a scoring reply (`split_answer`).
+def reader(field: str, parse_answer: Callable[[str | None], object]) -> Callable[..., tuple[dict, str | None]]:
+    """A task's reply reader: (answers.jsonl row without key and attempt, reasoning text) of a reply (`split_answer`).
 
-    Only a reply that stopped on its own is scored (rule 2). Reasoning tokens: the provider's count, else output
-    tokens minus the answer's tokens.
+    `field` is `parse_answer(answer)` only for a reply that stopped on its own (rule 2), else None. Reasoning tokens:
+    the provider's count, else output tokens minus the answer's tokens.
     """
-    reasoning, answer = split_answer(reply, settings)
-    score = parse.parse_score(answer) if reply.finish_reason == "stop" else None
-    return {"score": score, "answer": answer, **usage(reply, answer, backend)}, reasoning
+    def read(reply: Reply, settings: Settings, backend: Backend) -> tuple[dict, str | None]:
+        reasoning, answer = split_answer(reply, settings)
+        value = parse_answer(answer) if reply.finish_reason == "stop" else None
+        return {field: value, "answer": answer, **usage(reply, answer, backend)}, reasoning
+
+    return read
+
+
+read_score = reader("score", parse.parse_score)
 
 
 def usage(reply: Reply, answer: str | None, backend: Backend) -> dict:

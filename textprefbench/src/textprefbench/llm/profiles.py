@@ -18,7 +18,7 @@ from textprefbench._version import __version__
 from textprefbench.errors import Incomplete, InputError, IntegrityError, check_int, counted
 from textprefbench.fileio import iter_jsonl, write_json_atomic, write_table_private
 from textprefbench.llm.store import ANSWERS, Attempts
-from textprefbench.llm.tasks import Task, check_shard, split_answer, usage
+from textprefbench.llm.tasks import Task, check_shard, reader
 from textprefbench.text import fit, parse, prompts
 
 if TYPE_CHECKING:
@@ -133,15 +133,7 @@ def _profile_users(bench: Benchmark, dataset: str, split: str, max_users: int | 
     return found
 
 
-def read_profile(reply: Reply, settings: Settings, backend: Backend) -> tuple[dict, str | None]:
-    """(answers.jsonl row without key and attempt, reasoning text) of a profile reply (`split_answer`).
-
-    Its tags are the released rule (`parse.profile_tags`), only for a reply that stopped on its own; None when the
-    answer has no list.
-    """
-    reasoning, answer = split_answer(reply, settings)
-    tags = parse.profile_tags(answer) if reply.finish_reason == "stop" else None
-    return {"tags": tags, "answer": answer, **usage(reply, answer, backend)}, reasoning
+read_profile = reader("tags", parse.profile_tags)  # the released rule; None when the answer has no list
 
 
 def profiles_path(root: Path, dataset: str, split: str) -> Path:

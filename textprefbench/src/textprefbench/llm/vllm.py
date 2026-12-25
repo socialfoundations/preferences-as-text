@@ -132,12 +132,6 @@ def open_tokenizer(model: str, settings: Settings, trust_remote_code: bool = Fal
                          "needs --trust-remote-code, and the network or the Hugging Face cache") from error
 
 
-def _refused_setting(error: Exception) -> bool:
-    """Whether an error of vllm.LLM(...) is about the settings: a ValueError (pydantic's ValidationError is one), or a
-    TypeError about a keyword argument (an engine option vLLM does not know). Other TypeErrors are bugs, kept whole."""
-    return not isinstance(error, TypeError) or "keyword argument" in str(error)
-
-
 class VLLMBackend:
     """Scores with a vLLM engine; `start()` loads the model (slow), everything before it is cheap."""
 
@@ -184,9 +178,9 @@ class VLLMBackend:
         device = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
         try:
             llm = vllm.LLM(model=self.model, tensor_parallel_size=gpus, seed=self.seed, **self.engine)  # a copy
-        except (TypeError, ValueError) as error:
-            if not _refused_setting(error):
-                raise
+        except (TypeError, ValueError) as error:  # ValueError: pydantic's ValidationError is one
+            if isinstance(error, TypeError) and "keyword argument" not in str(error):
+                raise  # not an engine option vLLM does not know: a bug, kept whole
             raise InputError(f"vLLM cannot start {self.model} with these settings ({_one_line(error)}): "
                              "check --model and the engine settings (--set engine.<name>=<value>)") from error
         except RuntimeError as error:

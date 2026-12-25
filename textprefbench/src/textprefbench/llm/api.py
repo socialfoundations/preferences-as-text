@@ -104,10 +104,12 @@ _SILENT = logging.Logger("textprefbench.llm.api.client")  # the client's logger:
 _SILENT.disabled = True
 
 
-def check_base_url(base_url: str, name: str = "--base-url") -> str:
-    """The endpoint "scheme://host[:port]" of an API root such as https://host/v1 (given as `name`). The root must
-    name a host, hold no credentials, query or fragment, and use https unless the host is local (the checks of the
-    benchmark's text_llm.py)."""
+def check_base_url(base_url: str, name: str = "--base-url") -> tuple[str, str]:
+    """(the endpoint "scheme://host[:port]", the API root to send to) of an API root such as https://host/v1 (given
+    as `name`). The root must name a host, hold no credentials, query or fragment, and use https unless the host is
+    local (the checks of the benchmark's text_llm.py). The returned root is one text for any spelling (case of the
+    scheme and host, the default port, final /s): the client gets it and run.json records it, so one recorded root
+    means one request path."""
     try:
         url = urlsplit(base_url)
         url.port  # a malformed port raises here
@@ -117,17 +119,10 @@ def check_base_url(base_url: str, name: str = "--base-url") -> str:
         raise InputError(f"{name}: provide the API base URL without credentials, query or fragment")
     if url.scheme != "https" and not (url.scheme == "http" and url.hostname in LOCAL_HOSTS):
         raise InputError(f"{name}: use HTTPS, or HTTP on a local server (localhost, 127.0.0.1, ::1)")
-    return f"{url.scheme}://{url.netloc}"
-
-
-def _api_root(base_url: str) -> str:
-    """An API root as the backend sends to it and a run records it: the same root in any spelling (case of the scheme
-    and host, the default port, final /s) gives the same text, and the client is given this text, so one recorded root
-    means one request path."""
-    url = urlsplit(base_url)
     scheme, host, port = _origin(url)
     host = f"[{host}]" if ":" in host else host
-    return f"{scheme}://{host}{'' if port == _PORTS.get(scheme) else f':{port}'}{url.path.rstrip('/')}"
+    root = f"{scheme}://{host}{'' if port == _PORTS.get(scheme) else f':{port}'}{url.path.rstrip('/')}"
+    return f"{url.scheme}://{url.netloc}", root
 
 
 def _origin(url) -> tuple:
@@ -452,8 +447,8 @@ class ChatAPIBackend:
         if root is None:
             raise InputError(f"--model {model}: set ${AZURE_BASE_ENV} to the endpoint of the Azure resource, or give "
                              "it as --base-url")
-        self.endpoint = check_base_url(root, flag["base_url"] if base_url is not None else f"${AZURE_BASE_ENV}")
-        self._root = _api_root(root)  # the client's root, as run.json records it
+        self.endpoint, self._root = check_base_url(root, flag["base_url"] if base_url is not None
+                                                   else f"${AZURE_BASE_ENV}")
         self._destination = _origin(urlsplit(self._root))  # requests go to it only
         self.key_env = api_key_env if base_url is not None else PROVIDERS[self.provider][1]
         self._settings = checked(settings, "api")  # what is sent: a later change of `settings` changes nothing
