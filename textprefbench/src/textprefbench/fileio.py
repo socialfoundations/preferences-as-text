@@ -7,6 +7,7 @@ process ever sees a partial file, also on file systems without locks.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -80,10 +81,17 @@ def _temporary(path: Path) -> Path:
 
 
 def resolved(path: Path, flag: str = "") -> Path:
-    """`path` resolved; InputError if it is not a valid path (a loop of symbolic links)."""
+    """`path` resolved; InputError if it is not a valid path (a loop of symbolic links: `stat` of the resolved path
+    fails with ELOOP, since `resolve` raises RuntimeError for a loop only before Python 3.13)."""
     try:
-        return Path(path).resolve()
-    except (RuntimeError, OSError) as error:  # a loop: RuntimeError before Python 3.13
+        real = Path(path).resolve()
+        try:
+            real.stat()
+        except OSError as error:
+            if error.errno == errno.ELOOP:
+                raise
+        return real
+    except (RuntimeError, OSError) as error:
         raise InputError(f"{_label(flag, path)} is not a valid path ({error}): write it elsewhere") from None
 
 
