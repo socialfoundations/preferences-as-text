@@ -13,6 +13,8 @@ textprefbench run --model M --profiles profiles --out scores --dataset goodreads
 textprefbench evaluate scores --split train
 ```
 
+`M` is a model id, such as `Qwen/Qwen3-0.6B`. The first command downloads the upstream files of that dataset (about
+6 GB, 25 GB on disk; `textprefbench link sources` prints the sizes) and rebuilds the profiler inputs.
 The prompts of these 20 users reach 21,073 tokens (Qwen3 tokenizer), so `profile` needs a model with a context of at
 least 37,457 tokens with the default `sampling.max_tokens` of 16,384, such as Qwen3 (40,960). Other datasets and
 more users need more ([prompt length](#prompt-length)); prompts over 100,000 tokens are shortened ([long profiler
@@ -40,18 +42,20 @@ prompt with the Qwen3 tokenizer (chat template included), train / test users:
 | goodreads_history_biography | 992 / 986 | 7,491 / 6,777 | 190,040 / 179,578 | 93 / 63 | 11 / 3 |
 | goodreads_mystery_thriller_crime | 999 / 999 | 6,831 / 6,480 | 211,897 / 195,407 | 66 / 80 | 4 / 8 |
 
-`profile` therefore loads the vLLM engine with `max_model_len = -1`: the model's own context, or the longest that
-fits in GPU memory (the `[profile.engine]` table of `default.toml`, applied over the package's settings file of the
-model; `run` keeps the engine length of the settings, 32768 in `default.toml`). Sampling is the same for both
-tasks. Before the first request, `profile` refuses prompts (once shortened) longer than the engine's length minus
-`sampling.max_tokens` and names the `--set max_prompt_tokens=N` and `--set engine.max_model_len=N` that fit;
-`max_prompt_tokens` plus `sampling.max_tokens` holds every prompt. Until a shard's first session is saved, the same
-`--out` takes such new settings. After that they are fixed for it: with `max_model_len = -1` the context depends on
-the GPUs (and `gpu_memory_utilization`), so resume on GPUs that give at least the context of the earlier sessions, or
-start again in a new `--out`. A file given with `--settings` replaces the package's file for the model (`default.toml`
-still applies first) and applies over these defaults for both tasks, so its `[engine] max_model_len` also sets the
-length for `profile`; it may hold its own `[profile.*]` tables for `profile` only.
-`--set profile.engine.max_model_len=N` sets a value for `profile` only and keeps the package's file.
+- Engine length: `profile` loads the vLLM engine with `max_model_len = -1`, the model's own context or the longest
+  that fits in GPU memory (the `[profile.engine]` table of `default.toml`, applied over the package's settings file
+  of the model). `run` keeps the engine length of the settings, 32768 in `default.toml`. Sampling is the same for
+  both tasks.
+- Refusal: before the first request, `profile` refuses prompts (once shortened) longer than the engine's length minus
+  `sampling.max_tokens` and names the `--set max_prompt_tokens=N` and `--set engine.max_model_len=N` that fit;
+  `max_prompt_tokens` plus `sampling.max_tokens` holds every prompt.
+- Fixed settings: until a shard's first session is saved, the same `--out` takes such new settings; after that they
+  are fixed for it. With `max_model_len = -1` the context depends on the GPUs (and `gpu_memory_utilization`), so
+  resume on GPUs that give at least the context of the earlier sessions, or start again in a new `--out`.
+- Precedence: a file given with `--settings` replaces the package's file for the model (`default.toml` still applies
+  first) and applies over these defaults for both tasks, so its `[engine] max_model_len` also sets the length for
+  `profile`; it may hold its own `[profile.*]` tables for `profile` only. `--set profile.engine.max_model_len=N` sets
+  a value for `profile` only and keeps the package's file.
 
 ## Long profiler inputs
 
@@ -59,11 +63,12 @@ A prompt over `max_prompt_tokens` (100,000 by default; 0: no limit) has its prof
 On the benchmark this concerns 110 of the 11,907 users of both splits with the Qwen3 tokenizer (0.9%; at most 15 of
 the about 990 users of a split). The input is cut in this order:
 
-1. the user's review texts, down to 500 characters (the paper's profiles used reviews of at least 500 characters);
-2. the item details after title and author or brand (genres and summary; categories, price, features and
-   description), down to nothing;
-3. the review texts, down to nothing;
-4. the reviews' likes and comments, or helpful votes and "Verified purchase".
+| Step | Cut | Down to |
+|---|---|---|
+| 1 | the user's review texts | 500 characters |
+| 2 | the item details after title and author or brand (genres and summary; categories, price, features and description) | nothing |
+| 3 | the review texts | nothing |
+| 4 | the reviews' likes and comments, or helpful votes and "Verified purchase" | nothing |
 
 Each step cuts every text of its kind to one common length, the largest that fits, so only the longest texts are
 shortened; a cut ends at a word (inside a first word longer than the cap), with "...". The item details keep their
@@ -75,19 +80,17 @@ left out (the text, the short fields of step 4), and otherwise "..." comes befor
 | User rating: 4 (out of 5)`).
 The summary statistics and the line of every reviewed item, in order, with its title, author or brand and the
 user's rating, always stay; nothing is cut from the end. If even the last form is too long, `profile` refuses the
-command before any request (no dataset is profiled) and names the user and the limit it needs. In that form the longest benchmark prompt (a user
-of amazon_movies_tv train with 1,830 items) has 95,164 tokens with the Qwen3 tokenizer, and 94,693 to 97,243 with
-those of DeepSeek V4.1, Llama 3.3 and Gemma 4; a model whose tokenizer needs more than the limit needs `--set
-max_prompt_tokens=N` for that split.
+command before any request (no dataset is profiled) and names the user and the limit it needs. In that form the
+longest benchmark prompt (a user of amazon_movies_tv train with 1,830 items) has 95,164 tokens with the Qwen3
+tokenizer, and 94,693 to 97,243 with those of DeepSeek V4.1, Llama 3.3 and Gemma 4; a model whose tokenizer needs more
+than the limit needs `--set max_prompt_tokens=N` for that split.
 
 The vllm backend counts tokens with the model's tokenizer. The api and stub backends estimate them as UTF-8 bytes
 / 4.4, the median bytes per Qwen3 token of the benchmark's longest profiler prompts (`token_estimate` in `run.json`;
 112 users shortened), so for them the limit is approximate: the shortened prompts have 92,686 to 126,403 Qwen3
-tokens. The limit is part of the run's settings, and the answer rows of a
-shortened input hold `fitted` ([runs](runs.md)). `preview --profiler` shows the shortened chat (counted with the
-model's Hugging Face tokenizer for vllm with `--model`, else estimated). Own profiles of these users are written from
-shortened inputs, the published ones from inputs not shortened this way (the paper's API client cut the end of the
-few prompts over the model's input limit).
+tokens. The limit is part of the run's settings, and the answer rows of a shortened input hold `fitted`
+([runs](runs.md)). `preview --profiler` shows the shortened chat (counted with the model's Hugging Face tokenizer for
+vllm with `--model`, else estimated). The published profiles were written from inputs not shortened this way.
 
 ## Profile runs
 
@@ -116,8 +119,4 @@ repeats), as in the published and exported profiles; other lists are refused. Ev
 the same `--split` and a `--max-users` no larger than the profile run's. The run records the table's content digest
 and the writer, so a run with other profiles needs another `--out`.
 
-## Tags and tuning
-
-`textprefbench tags` and `textprefbench tune` need profiles of every user of both splits: each split's tag
-vocabulary comes from its users' tags. They refuse a profile set that misses users; `--allow-missing-profiles` keeps
-those users without tags and records it. See [full study](study.md).
+Tags and tuning need own profiles of every user of both splits: see [full study](study.md#profiles-of-both-splits).

@@ -15,17 +15,15 @@ The benchmark is the Hugging Face dataset [`acruz/TextPrefBench`](https://huggin
 (`textprefbench --version`); `--revision` takes another branch, tag or commit and warns that it is untested. Files of
 a part that is not on disk are fetched when a command first reads them, unless you are offline.
 
-The benchmark folder is found in this order: `--data DIR`, then `$TEXTPREFBENCH_DATA`, then the Hugging Face cache at
-the pinned revision, then a fresh download. With a folder, a `--revision` must be the one the folder holds.
-`--local-dir DIR` downloads into a folder of your choice. Online, `MANIFEST.json` is fetched from the Hub every time,
-so a folder is recorded as a revision only once the Hub has served that revision; without the Hub, the download stops
-rather than take the files already there. Offline, it checks the files already there, and a `--revision` must be the
-commit the folder was downloaded at (for a copy, one that served its `MANIFEST.json`). A folder whose `MANIFEST.json`
-changed after its download is refused until that revision is downloaded into it again. Online downloads into one
-folder run one after the other (a second one waits up to an hour), and one stops if another program changes
-`MANIFEST.json` meanwhile, so the record names the revision of the file the download checked. With
-`--offline` or `HF_HUB_OFFLINE=1` no command uses the network; a missing file is then an error that names the command to run, and the commands that need the network
-(`link --download`, `run` and `profile` with `--backend api`) refuse to start.
+| Situation | Behaviour |
+|---|---|
+| Finding the benchmark folder | `--data DIR`, then `$TEXTPREFBENCH_DATA`, then the Hugging Face cache at the pinned revision, then a fresh download; `--local-dir DIR` downloads into a folder of your choice |
+| `--revision` with a folder | must be the revision the folder holds |
+| Online | `MANIFEST.json` is fetched from the Hub every time, so a folder is recorded as a revision only once the Hub has served that revision; without the Hub, the download stops rather than take the files already there |
+| Online downloads into one folder | they run one after the other (a second one waits up to an hour), and one stops if another program changes `MANIFEST.json` meanwhile, so the record names the revision of the file the download checked |
+| Offline | the files already there are checked, and a `--revision` must be the commit the folder was downloaded at (for a copy, one that served its `MANIFEST.json`) |
+| `MANIFEST.json` changed after the download | the folder is refused until that revision is downloaded into it again |
+| `--offline` or `HF_HUB_OFFLINE=1` | no command uses the network; a missing file is an error that names the command to run, and the commands that need the network (`link --download`, `run` and `profile` with `--backend api`) refuse to start |
 
 Every file is checked against `MANIFEST.json` before it is read: its size each time, its SHA-256 once per process.
 Nothing is imported or run from a download.
@@ -53,21 +51,9 @@ Each dataset has the tables `data/core/<dataset>/<table>/<split>.parquet`:
 | `goodreads_history_biography` | 986 |
 | `goodreads_mystery_thriller_crime` | 999 |
 
-Each candidate list holds 3 to 10 held-out items and 40 sampled items. The `train` split is the paper's validation
-users; the pool users (the paper's training users) are never evaluated. Fit and tune on `train`, evaluate each
-dataset separately: users can appear in more than one.
-
-```python
-import textprefbench
-
-bench = textprefbench.load()                      # the same search order as the commands
-bench.datasets                                    # the six names
-bench.candidates("goodreads_history_biography", "test")
-bench.profiles("goodreads_history_biography", "test")
-bench.item_tags("goodreads_history_biography", "test")   # item_id -> five tags of the test vocabulary
-```
-
-Tables are returned as new DataFrames in file order; list columns hold Python lists of strings.
+Each candidate list holds 3 to 10 held-out items and 40 sampled items. The pool users are never evaluated. Fit and
+tune on `train`, evaluate each dataset separately: users can appear in more than one. The
+[Python API](python-api.md#data) reads these tables.
 
 ## Sampling order
 
@@ -78,15 +64,13 @@ users in the order of `linking/keys/<dataset>/user_order_<split>.npy`, then
 
 ## Run inputs
 
-A run records, per dataset and split, the digests of what it read: candidates, sampling order (with `--max-users`,
-and always in profile runs, whose users and profiler inputs it orders), profiles, item texts and prompts (`inputs` in
-`run.json`). A score run also records the ids of the users in sampling order (`public_users`): they decide every
-sample, also with own profiles, since the order is that of the published profile rows. A new revision that only adds
-results or prediction files leaves these unchanged, so the run can resume and evaluate on it. `evaluate` compares
-only the candidates and the sampling order with the download, and for a sample (`--max-users`, the run's or fewer
-users of a full run) the users in that order. Runs of
-`prefs-bench` 0.1 to 0.3, which recorded the SHA-256 of `MANIFEST.json` only, are resolved through the list of
-published manifests that ships with the package. See [runs](runs.md).
+A run records, per dataset and split, the digests of what it read (`inputs` in `run.json`): candidates, sampling order
+(with `--max-users`, and always in profile runs, whose users and profiler inputs it orders), profiles, item texts and
+prompts. A score run also records the ids of the users in sampling order (`public_users`): they decide every sample,
+also with own profiles, since the order is that of the published profile rows. A new revision that only adds results
+or prediction files leaves these unchanged, so the run can resume and evaluate on it. `evaluate` compares only the
+candidates and the sampling order with the download, and for a sample (`--max-users`, the run's or fewer users of a
+full run) the users in that order. Runs of `prefs-bench`: see [runs](runs.md#runs-of-prefs-bench).
 
 ## Linked tables and own tags
 
@@ -100,5 +84,4 @@ items table.
 ## Dataset directories
 
 Any folder with a `MANIFEST.json` and tables in this layout opens as a benchmark (`--data DIR`), with any dataset
-names; `datasets.write_dataset` writes one. The paper code builds its datasets this way. Such a folder has no
-pinned revision and fetches nothing.
+names; `datasets.write_dataset` writes one. Such a folder has no pinned revision and fetches nothing.

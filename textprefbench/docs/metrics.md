@@ -21,13 +21,13 @@ any k from 1 up works.
 - `average` (default): every metric is its expected value over all orders of the tied items, each equally likely,
   so the result does not depend on the row order. AUC, NDCG@k and MRR equal the benchmark's former `evaluate.py`
   bit for bit. A tie group that straddles rank k adds its share of positives to precision@k and recall@k.
-- `numpy-2.3.5`: the paper's tables. Items are ranked by replaying the order of NumPy 2.3.5 (AVX2), with any NumPy
-  on any CPU, for lists of up to 256 items. Longer lists use `numpy.argsort`, whose tie order depends on the NumPy
-  version and the CPU. Precision@k divides by min(k, n) here, as the paper's notebook did.
-- `numpy-2.3.5-negated`: the paper's per-user metric files, which ranked every metric on the negated scores.
+- `numpy-2.3.5`: replays the tie order of `numpy.argsort` in NumPy 2.3.5 (AVX2), with any NumPy on any CPU, for
+  lists of up to 256 items. Longer lists use `numpy.argsort`, whose tie order depends on the NumPy version and the
+  CPU. Precision@k divides by min(k, n).
+- `numpy-2.3.5-negated`: every metric ranked by NumPy 2.3.5's order of the negated scores; precision@k divided by k.
 
 AUC is the same in every mode. The two `numpy-2.3.5` modes depend on the row order of each user's candidates, which
-is the order of the candidates file. The repository's `docs/paper_reproduction.md` explains when you need them.
+is the order of the candidates file.
 
 `evaluate` and the other metric functions cast scores to float64 before ranking. Called directly,
 `metrics.paper_argsort` replays NumPy 2.3.5 only for float32, float64, int32, int64, uint32 and uint64 arrays (NumPy
