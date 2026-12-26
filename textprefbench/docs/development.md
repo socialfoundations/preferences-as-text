@@ -78,10 +78,10 @@ mkdocs build --strict -f textprefbench/mkdocs.yml -d /tmp/docs-site     # or `mk
 1. Set `hub.TESTED_REVISION` to the benchmark commit the release was tested with, and refresh both resources with
    the tools above.
 2. Bump `_version.py` and add the changes to `CHANGELOG.md`. For the first release, make `errors.install_hint` and
-   the install commands of the README and `docs/study.md` name the package on PyPI, remove
-   `tests/test_readme.py::test_no_install_command_takes_the_name_from_pypi`, which refuses such commands, and update
-   the other lines that say it is not on PyPI (`git grep -n -i "on PyPI"`: the root README, `pyproject.toml` and
-   `requirements/*.txt`, the example notebooks, `errors.py`).
+   every install command of the README and the docs name the package on PyPI (`git grep -n "\./textprefbench"`),
+   remove `tests/test_readme.py::test_no_install_command_takes_the_name_from_pypi`, which refuses such commands, and
+   update the other lines that say it is not on PyPI (`git grep -n -i "on PyPI"`: the root README, `pyproject.toml`
+   and `requirements/*.txt`, the example notebooks, `errors.py`).
 3. Tag the commit `textprefbench-v<version>`; the publish workflow builds the package and uploads it to PyPI
    through trusted publishing, once the PyPI project is configured for it.
 

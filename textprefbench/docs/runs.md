@@ -2,12 +2,12 @@
 
 `textprefbench run` asks a model for a score from 0 to 10 for every candidate pair of the sampled users: the user's
 text profile and the item's description go into the benchmark's scoring prompt (`textprefbench preview` prints it).
-`answer_after` is the model's end-of-reasoning marker ([models](models.md)).
+`answer_after` is the model's end-of-reasoning marker ([models and settings](models.md)).
 
 ```mermaid
 flowchart LR
     prompt["prompt"] --> ended{"reply ended<br/>on its own?"}
-    ended -->|yes| marker{"answer_after in the reply?<br/>(always, if it is empty)"}
+    ended -->|yes| marker{"answer_after<br/>in the reply?"}
     marker -->|yes| answer["answer: the text after the last marker<br/>(the whole reply if answer_after is empty)"]
     answer --> number{"an [[n]] in the answer?"}
     number -->|yes| score["score: the first [[n]] / 10"]
@@ -28,14 +28,11 @@ no attempts left are not asked again. A command that differs from the saved run 
 |---|---|
 | model, seed, sampling, template, request fields, inputs, `--max-users`, `--attempts`, number of shards | must match |
 | revision | must match by the commit it loads, for a model given by Hub id: pin it from the first session with `--set engine.revision=<commit>`, or, if the branch moved during a run, pin the `model_commit` of its sessions to finish it |
-| API root and version: `--base-url`, or `$AZURE_API_BASE` and `$AZURE_API_VERSION` | must match, compared when a command starts a session for that split (below) |
+| API root and version: `--base-url`, or `$AZURE_API_BASE` and `$AZURE_API_VERSION` | must match, after normalising a final slash, the default port and the case of scheme and host; compared when a command asks pairs, so train and test may differ |
 | the GPUs, and the engine options that fit a model to them: `max_num_seqs`, `max_num_batched_tokens`, `gpu_memory_utilization`, `kv_cache_memory_bytes`, `cpu_offload_gb`, `pipeline_parallel_size` | may change |
 
-A model or deployment name means a model at that API root only; final slashes, the default port and the case of the
-scheme and host do not count. The root is recorded when the backend starts and compared when a command starts a
-session to ask the pairs left: a command that finds its shards complete says so without reaching the endpoint, and the
-train and test splits of one `--out` may use different roots. An API run whose sessions do not record their API root
-(an earlier version of the package wrote them) is refused: start it again in another folder.
+A model or deployment name means a model at that API root only. An API run whose sessions do not record their API
+root (an earlier version of the package wrote them) is refused: start it again in another folder.
 
 Run datasets in parallel as separate jobs with `--dataset`, and split one further with `--shard i/n`; give all of them
 the same `--out`. A shard holds whole users: numbered from 0 in the order they first appear in the candidates, user
@@ -69,28 +66,21 @@ For every command:
     reasoning.jsonl the reasoning of each request
 ```
 
-The two reply files are plain files of your own with a single name, created readable by you alone: a symbolic link, a
-hard link, a special file or another user's file in their place is refused before either file is changed. A named pipe
-or another special file in place of any file of the run, its lock included, is refused before it is read, as is a
-symbolic link to nothing in place of the lock; a lock that cannot be read is reported as such, not as another
-writer.
+| `run.json` of a shard | Holds |
+|---|---|
+| description | model, dataset, split, `max_users`, shard, attempts, item text, the scoring rule, the benchmark revision |
+| settings | `answer_after`, `template`, `sampling`; for API runs `request` and `retry_request` |
+| inputs | the input digests (`inputs`, `inputs_sha256`) |
+| profile runs | `task` instead of the item text; the prompt limit `max_prompt_tokens` (API runs: `token_estimate`, how tokens were counted) |
+| each session | start time, model path, engine options and seed (vLLM), GPUs, the engine's context length (`max_model_len`), the effective sampling, the weights' commit (`model_commit`, for a Hub id), the endpoint host, API root and Azure API version (API), package versions |
 
-`run.json` holds the model, dataset, split, `max_users`, shard, attempts, item text, settings (`answer_after`,
-`template`, `sampling`, and for API runs `request` and `retry_request`), the scoring rule, the input digests (`inputs`,
-`inputs_sha256`) and the benchmark revision. A profile run records `task` instead of the item text, and its prompt limit
-`max_prompt_tokens` (for API runs with `token_estimate`, how tokens were counted). Each session adds when it started,
-the model path, the engine options and seed (vLLM), the GPUs, the context length the engine used (`max_model_len`: with
-`engine.max_model_len = -1`, the model's own or what fits in GPU memory), the effective sampling, the weights' commit
-(`model_commit`, for a model given by Hub id), the endpoint host, API root and Azure API version (API) and the
-package versions.
+| Row of `answers.jsonl` | Holds |
+|---|---|
+| every row | `user_id`, `attempt`, `answer`, `finish_reason`, `prompt_tokens` (of which `cached_tokens`), `output_tokens` (of which `reasoning_tokens`) |
+| a score run | `item_id`, `score` (0 to 1, or null) |
+| a profile run | `tags` (the parsed tag list, or null) |
+| a shortened profiler input ([long profiler inputs](profiles.md#long-profiler-inputs)) | `fitted`: `tokens` and `fitted_tokens` (before and after), `stage` (reviews, details, short_reviews or ratings_only), `review_chars` and `detail_chars` (the lengths cut to; null if none of that kind was cut) |
 
-A row of `answers.jsonl` holds `user_id`, `item_id`, `attempt`, `score` (0 to 1, or null), `answer`, `finish_reason`
-and the token counts `prompt_tokens` (of which `cached_tokens`) and `output_tokens` (of which `reasoning_tokens`).
-A profile run's row holds `tags` (the parsed tag list, or null) instead of `item_id` and `score`. For a user whose
-profiler input was shortened ([long profiler inputs](profiles.md#long-profiler-inputs)) it also holds `fitted`: the
-prompt's tokens before and after (`tokens`, `fitted_tokens`), the last step reached (`stage`: reviews, details,
-short_reviews or ratings_only) and the lengths the review texts and item details were cut to (`review_chars`,
-`detail_chars`; null if none of that kind was cut).
 `reasoning.jsonl` holds the reasoning of the same request, written first; an API run adds the model the endpoint
 named. Both files only grow: a line cut off by a killed job is removed by the next writer and ignored by readers.
 
@@ -99,7 +89,7 @@ named. Both files only grow: a line cut off by a killed job is removed by the ne
 ```bash
 textprefbench evaluate runs/my-model                       # test split, every dataset of the run
 textprefbench evaluate runs/my-model --max-users 100       # the first 100 of the run's users
-textprefbench evaluate runs/my-model --save metrics.json --export scores/ --per-user scores/users.csv
+textprefbench evaluate runs/my-model --save runs/metrics.json --export scores/ --per-user scores/users.csv
 ```
 
 `evaluate` prints NDCG@10, AUC, MRR, the unscored pairs and the mean output tokens per dataset, then their mean. It
@@ -111,7 +101,7 @@ of the run it cannot read (exit 74) and at a run made with other candidates or a
 `--save` writes the metrics with 95% intervals and the counts, `--export DIR` writes `<dataset>.parquet` with the
 scores used (unscored pairs as 0.5), and `--per-user` writes one CSV row per dataset and user. `--ties`, `--metrics`:
 see [metrics](metrics.md). `evaluate FILE --candidates CANDIDATES` reads only these two files, prints the means as the
-benchmark's former `evaluate.py` did, and saves the same summary with `--save`. Outputs are written through a
+benchmark's own `evaluate.py` does, and saves the same summary with `--save`. Outputs are written through a
 temporary file, and one that is an input (also through a link), inside the run folder (also where a link in it
 leads) or a predictions file of the folder evaluated, or a file that `--export` writes, is refused. `--export` and
 `--per-user` name users: they are [private outputs](#private-outputs). `--per-user users.csv.gz` is compressed as
@@ -126,15 +116,16 @@ writes:
 - never inside the benchmark download, its link output, a Hugging Face cache or the installed package;
 - in a clone of the repository, only in a folder git ignores (as the README's are);
 - no link inside it that leads out of it;
-- new folders are readable by you alone (0700), and so are new files (0600).
+- new folders are readable by you alone (0700), and so are new files (0600);
+- links, special files and other users' files in place of a run file are refused.
 
 | Output | Holds | May go |
 |---|---|---|
-| run folder: `run --out`, `profile --out` (`store.RunFolder`), with the export `profiles-<split>.parquet` (`profiles.export`) | replies, reasoning, own profiles | by the rules above, also each folder the run writes in it: a dataset folder of `--out` that is the link output, or a link to it, is refused |
+| run folder: `run --out`, `profile --out` (`store.RunFolder`), with the export `profiles-<split>.parquet` (`profiles.export`) | replies, reasoning, your own profiles | by the rules above, also each folder the run writes in it: a dataset folder of `--out` that is the link output, or a link to it, is refused |
 | `evaluate --export`, `--per-user` (`results.evaluate(export=...)`) | scores and user ids | by the rules above; each file is checked, and a link out of `--export` is refused |
 | `baselines --export` | scores and user ids | by the rules above; two of its files that a link makes one are refused before scoring |
-| `tags --out` (`tags.derive`) | item tags, which may quote own profiles | by the rules above ([full study](study.md#item-tags)) |
-| `tune --out` (`tune.fit`, `tune.select`) | results; predictions with `--save-predictions` and always on the test split | outside the download, its link output, a Hugging Face cache and the package; with predictions, by all the rules above |
+| `tags --out` (`tags.derive`) | item tags, which may quote your own profiles | by the rules above ([run the full study](study.md#item-tags)) |
+| `tune --out` (`tune.fit`, `tune.select`) | results; predictions with `--save-predictions` and always on the test split | by the rules above (`tune grid` and `tune fit` check them too, for `tune select`); `tune.fit` without predictions: outside the download, its link output, a Hugging Face cache and the package |
 | `link --out` | linked tables with reviews and source ids | by the rules above; empty or an earlier link output |
 | `link --raw` downloads and extractions | upstream reviews and source user ids | where `--out` may go, never through a link out of `DIR` ([upstream files](linking.md#upstream-files)) |
 | `datasets.write_dataset` | dataset tables with source ids and text | by the rules above but the first: it takes no benchmark |
@@ -152,4 +143,4 @@ unpublished one of the leaderboard's open-weight runs. Runs scored by the first 
 `reference_results.json`: results per dataset, and the settings the leaderboard shows (model and revision, sampling,
 reasoning, attempts, requests, truncated requests, unscored pairs, token counts). For a vLLM run on a local folder,
 pass the weights' commit as `revision`. To add the row to the leaderboard, see the repository's
-`docs/leaderboard.md`.
+[docs/leaderboard.md](https://github.com/socialfoundations/preferences-as-text/blob/main/docs/leaderboard.md).

@@ -42,8 +42,9 @@ against `MANIFEST.json`; every later command finds them there. `run` (vLLM, one 
 candidate pairs of the first five sampled test users of each dataset, and resumes when you repeat it. On one A100
 this took about three minutes, including the model download. `evaluate` prints NDCG@10, AUC and MRR per dataset.
 
-The whole test split, jobs per dataset or shard, and the comparison with the leaderboard: [score a local
-model](https://socialfoundations.github.io/preferences-as-text/textprefbench/score-local/). A model behind an OpenAI-compatible endpoint: [score a web API model](https://socialfoundations.github.io/preferences-as-text/textprefbench/score-api/).
+The whole test split, jobs per dataset or shard, and the comparison with the leaderboard:
+[score a local model](https://socialfoundations.github.io/preferences-as-text/textprefbench/score-local/). A model behind an OpenAI-compatible endpoint:
+[score a web API model](https://socialfoundations.github.io/preferences-as-text/textprefbench/score-api/).
 
 ## Evaluate your own scores
 
@@ -67,24 +68,26 @@ textprefbench evaluate predictions.parquet --dataset amazon_movies_tv
 textprefbench evaluate predictions/          # a folder of <dataset>.parquet
 ```
 
-Metrics are averaged over users. Tied scores count as their expected value over all orders. A file that scores only
-some users is refused unless you pass `--max-users N` (the first N sampled users) or `--partial`. Fit and tune on the
-`train` split; keep test labels out of training and ranking. See [metrics](https://socialfoundations.github.io/preferences-as-text/textprefbench/metrics/) and the
-[Python API](https://socialfoundations.github.io/preferences-as-text/textprefbench/python-api/).
+- Metrics are averaged over users; tied scores count as their expected value over all orders
+  ([metrics](https://socialfoundations.github.io/preferences-as-text/textprefbench/metrics/)). A file that scores only
+  some users is refused unless you pass `--max-users N` (the first N sampled users) or `--partial`.
+- Fit and tune on the `train` split; keep test labels out of training and ranking
+  ([Python API](https://socialfoundations.github.io/preferences-as-text/textprefbench/python-api/)).
 
 ## More tasks
 
 | Task | Command | Guide |
 |---|---|---|
-| Score an open-weight model on local GPUs and compare it with the reference methods | `run`, `evaluate`, `baselines --runs` | [Score a local model](https://socialfoundations.github.io/preferences-as-text/textprefbench/score-local/) |
-| Score a model behind an OpenAI-compatible endpoint (a provider, a gateway or `vllm serve`) | `run --backend api` | [Score a web API model](https://socialfoundations.github.io/preferences-as-text/textprefbench/score-api/) |
-| Write profiles with your own model from the users' reviews, then score with them | `link profiler-inputs`, `profile`, `run --profiles` | [Own profiles](https://socialfoundations.github.io/preferences-as-text/textprefbench/profiles/) |
-| Run the whole study with one open-weight model: profiles of both splits, the Text row, item tags, CF and the categorical MLP tuned on train and reported on test | `link rebuild`, `profile`, `run`, `tags`, `tune` | [Full study](https://socialfoundations.github.io/preferences-as-text/textprefbench/study/) |
-| Score the reference baselines and compare them with `reference_results.json` | `download --include baselines`, then `baselines --check` (exit 1 on a difference) | [Baselines](https://socialfoundations.github.io/preferences-as-text/textprefbench/baselines/) |
-| Use another benchmark revision, a download outside the cache, or no network | `--revision REV`; `--data DIR` or `TEXTPREFBENCH_DATA`; `--offline` or `HF_HUB_OFFLINE=1` (`link --download` and `--backend api` refuse) | [Data](https://socialfoundations.github.io/preferences-as-text/textprefbench/data/) |
-| Rebuild the original item text, the reviews behind each profile or the full benchmark from the upstream files | `link items`, `link reviews`, `link rebuild` | [Linking](https://socialfoundations.github.io/preferences-as-text/textprefbench/linking/) |
-| Pick metrics and tie modes | `evaluate runs/my-model --metrics auc,ndcg@5 --ties average` | [Metrics](https://socialfoundations.github.io/preferences-as-text/textprefbench/metrics/) |
-| Run folders, resuming, exit codes, private outputs; model settings and reasoning markers | `run`, `evaluate` | [Runs](https://socialfoundations.github.io/preferences-as-text/textprefbench/runs/), [Models](https://socialfoundations.github.io/preferences-as-text/textprefbench/models/) |
+| Score an open-weight model on local GPUs | `run`, `evaluate`, `baselines --runs` | [Score a local model](https://socialfoundations.github.io/preferences-as-text/textprefbench/score-local/) |
+| Score a model behind an OpenAI-compatible endpoint | `run --backend api` | [Score a web API model](https://socialfoundations.github.io/preferences-as-text/textprefbench/score-api/) |
+| Write profiles with your own model, then score with them | `link profiler-inputs`, `profile`, `run --profiles` | [Write your own profiles](https://socialfoundations.github.io/preferences-as-text/textprefbench/profiles/) |
+| Run the whole study with one open-weight model | `link rebuild`, `profile`, `run`, `tags`, `tune` | [Run the full study](https://socialfoundations.github.io/preferences-as-text/textprefbench/study/) |
+| Score the reference baselines and check them | `download --include baselines`, `baselines --check` | [Score the baselines](https://socialfoundations.github.io/preferences-as-text/textprefbench/baselines/) |
+| Another benchmark revision, a download outside the cache, no network | `--revision REV`, `--data DIR`, `--offline` | [Data](https://socialfoundations.github.io/preferences-as-text/textprefbench/data/) |
+| Rebuild the original item text, reviews or the full benchmark | `link items`, `link reviews`, `link rebuild` | [Rebuild from upstream files](https://socialfoundations.github.io/preferences-as-text/textprefbench/linking/) |
+| Pick metrics and tie modes | `evaluate --metrics auc,ndcg@5 --ties average` | [Metrics](https://socialfoundations.github.io/preferences-as-text/textprefbench/metrics/) |
+| Run folders, resuming, exit codes, private outputs | `run`, `evaluate` | [Runs](https://socialfoundations.github.io/preferences-as-text/textprefbench/runs/) |
+| Model settings and reasoning markers | `run --set`, `--settings` | [Models and settings](https://socialfoundations.github.io/preferences-as-text/textprefbench/models/) |
 | Load tables, score and evaluate in Python | `textprefbench.load()` | [Python API](https://socialfoundations.github.io/preferences-as-text/textprefbench/python-api/) |
 | Run the tests and make a release | `pytest textprefbench/tests` | [Development](https://socialfoundations.github.io/preferences-as-text/textprefbench/development/) |
 
@@ -93,9 +96,11 @@ some users is refused unless you pass `--max-users N` (the first N sampled users
 | vLLM | torch | transformers | Checks |
 |---|---|---|---|
 | 0.22.1 | 2.11.0 | 4.57.6 | the GPU tests and a stopped and resumed run; one A100, Python 3.12 (the oldest tested; the extra allows 0.22.0) |
-| 0.35.0 | 2.14.0 | 5.25.1 | the GPU tests, the quick start and a stopped and resumed run; one A100, Python 3.12 (the latest release on 2026-12-23) |
+| 0.35.0 | 2.14.0 | 5.25.1 | the GPU tests, the quick start and a stopped and resumed run; one A100, Python 3.12 |
+| 0.36.0 | 2.14.0 | 5.27.1 | the quick start and the guides for local and web API models (`vllm serve`); one A100, Python 3.12 (the latest release on 2026-12-26) |
 
-[Models](https://socialfoundations.github.io/preferences-as-text/textprefbench/models/#vllm) lists the builds of the leaderboard's open-weight runs.
+[Models and settings](https://socialfoundations.github.io/preferences-as-text/textprefbench/models/#vllm) lists the
+builds of the leaderboard's open-weight runs.
 
 ## Citation
 
@@ -115,6 +120,7 @@ some users is refused unless you pass `--max-users N` (the first N sampled users
 
 ## Licence
 
-The code is [MIT](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/LICENSE). The benchmark data has its own terms, stated on the
-[dataset card](https://huggingface.co/datasets/acruz/TextPrefBench): our contributions are CC BY 4.0, and source
-material keeps its original terms (Goodreads: academic use only, no redistribution).
+The code is [MIT](https://github.com/socialfoundations/preferences-as-text/blob/main/textprefbench/LICENSE). The
+benchmark data has its own terms, stated on the [dataset card](https://huggingface.co/datasets/acruz/TextPrefBench): our
+contributions are CC BY 4.0, and source material keeps its original terms (Goodreads: academic use only, no
+redistribution).

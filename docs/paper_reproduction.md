@@ -90,19 +90,21 @@ the paper's. For one dataset:
 
 ```bash
 python scripts/build_dataset.py --db-path DB --category history_biography --dataset goodreads_history_biography \
-    --out data/datasets/profiling/goodreads_history_biography
+    --out data/datasets/profiling/goodreads_history_biography --use-tmp-dir
 textprefbench link profiler-inputs goodreads_history_biography --raw sources --out linked --download
 python scripts/import_paper_profiles.py --dataset-dir data/datasets/profiling/goodreads_history_biography \
     --dataset goodreads_history_biography --published linked
 python scripts/build_dataset.py --db-path DB --category history_biography --dataset goodreads_history_biography \
     --profiles-from data/datasets/profiling/goodreads_history_biography --catalogue-texts \
-    --train-cap n_train_interactions=100000,1000000 --out data/datasets/goodreads_history_biography
+    --train-cap n_train_interactions=100000,1000000 --out data/datasets/goodreads_history_biography --use-tmp-dir
 ```
 
-The first and last commands are the jobs `0-build-dataset.json` and `1.1-build-dataset-profiled-users.json` of
-`scripts/jobs/<dataset>/` (with `--category` as there; the job adds the other caps of the CF ablation). The import
-takes the place of step 1: `--published` writes the benchmark's profiles under the source's user ids, through the
-users table of the link output. `data/datasets/goodreads_history_biography` is the folder `D` of that page.
+The first and last commands are the jobs `0-build-dataset.json` and `1.1-build-dataset-profiled-users.json` of the
+dataset's folder in `scripts/jobs/` (here `goodreads_history-and-biography_gpt-5/`; with `--category` as there; the
+job adds the other caps of the CF ablation). `--use-tmp-dir` copies the database to the temporary folder (`TMPDIR`)
+first, for file systems without locks. The import takes the place of step 1: `--published` writes the benchmark's
+profiles under the source's user ids, through the users table of the link output.
+`data/datasets/goodreads_history_biography` is the folder `D` of that page.
 
 ## Differences from the tag
 

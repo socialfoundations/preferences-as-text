@@ -17,6 +17,8 @@ flowchart LR
 
 ## Install and point at the endpoint
 
+From the root of a clone of the repository ([install](../README.md#install)):
+
 ```bash
 pip install "./textprefbench[api]"
 ```
@@ -28,13 +30,21 @@ names. OpenAI's and Azure's own endpoints, other providers and the request setti
 
 ## Example: a local server
 
-Serve Qwen3-0.6B with vLLM (in an environment where it is installed). `--reasoning-parser` makes the server return
-the model's reasoning apart from its answer, since the api settings read the whole reply as the answer:
+Serve Qwen3-0.6B with vLLM in a second terminal (in an environment where vLLM is installed). `--reasoning-parser`
+makes the server return the model's reasoning apart from its answer, since the api settings read the whole reply as
+the answer:
 
 ```bash
 export MY_KEY=...          # any secret; the server checks it
 vllm serve Qwen/Qwen3-0.6B --port 8000 --served-model-name qwen3-0.6b --reasoning-parser qwen3 --api-key "$MY_KEY"
-export no_proxy=localhost,127.0.0.1    # if http_proxy is set: requests to localhost go through it otherwise
+```
+
+In the first terminal, wait until the server answers (about a minute on one A100), then score:
+
+```bash
+export MY_KEY=...                       # the same secret
+export no_proxy=localhost,127.0.0.1     # if http_proxy is set: requests to localhost go through it otherwise
+until curl -sf -H "Authorization: Bearer $MY_KEY" http://localhost:8000/v1/models > /dev/null; do sleep 5; done
 textprefbench run --backend api --model openai/qwen3-0.6b --base-url http://localhost:8000/v1 --api-key-env MY_KEY \
     --dataset amazon_movies_tv --dataset goodreads_history_biography --max-users 5 --out runs/qwen3-0.6b-api
 ```
@@ -49,6 +59,12 @@ is sent once more) to http://localhost:8000; the endpoint may charge for each re
 
 Without a terminal (a batch job), pass `--yes`. With the default 16 workers this server scored 9 to 10 pairs per
 second on one A100. A stopped run resumes as a local one does.
+
+The scores differ from a [local run](score-local.md) of the same model: the api settings send temperature 1.0 and
+no token limit, while the vllm backend samples with the model's generation config (for Qwen3: temperature 0.6, top_p
+0.95, top_k 20) and at most 16,384 tokens. `vllm serve` takes top_p and top_k from that config but the temperature
+from the request: add `--set request.temperature=0.6 --set request.max_completion_tokens=16384` to sample as the
+local run does.
 
 ## Spend and rate
 
@@ -68,7 +84,8 @@ no seed or token limit: add `--set request.seed=N` or `--set request.max_complet
 
 | Message | Fix |
 |---|---|
-| `1 request failed (AuthenticationError, HTTP 401)`, or `--max-requests reached (... the last one failed (...))` | check the key variable, `--model` and `--base-url`; for a local server behind `http_proxy`, set `no_proxy` |
+| `1 request failed (AuthenticationError, HTTP 401)`, or `--max-requests reached (... the last one failed (...))` | check the key variable, `--model` and `--base-url` |
+| `(PermissionDeniedError, HTTP 403)` for a local server, with the advice `set no_proxy=localhost,127.0.0.1` | `http_proxy` is set and sends the requests to the proxy: `export no_proxy=localhost,127.0.0.1` |
 | `--api-key-env NAME: $NAME is not set` | export the key in that variable, or leave `--api-key-env` out for a server without a key |
 | `--base-url: use HTTPS, or HTTP on a local server` | an `https://` address, or `http://localhost` |
 | `--api-key-env applies with --base-url` | without `--base-url` the provider's own variable holds the key (`OPENAI_API_KEY`) |

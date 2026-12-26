@@ -1,4 +1,4 @@
-# Models
+# Models and settings
 
 ## Settings
 
@@ -17,7 +17,7 @@ used and the resulting settings.
 | `request` | Chat Completions fields of every request, such as `seed` or `max_completion_tokens` | api |
 | `retry_request` | fields merged over `request` from the second attempt on | api |
 | `max_prompt_tokens` | `profile` only: longer prompts are shortened ([long inputs](profiles.md#long-profiler-inputs)); 0: no limit; in a file `run` also reads, set it under `[profile]` | all |
-| `profile` | tables of the sections above that apply to `textprefbench profile` only ([own profiles](profiles.md#prompt-length)) | all |
+| `profile` | tables of the sections above that apply to `textprefbench profile` only ([prompt length](profiles.md#prompt-length)) | all |
 
 Change single values with `--set`, or put them in a file and pass `--settings my-model.toml`:
 
@@ -49,15 +49,17 @@ API endpoint with `--base-url` and the name of its key variable with `--api-key-
 ## vLLM
 
 `--backend vllm` (the default) needs the extra `vllm` ([install](../README.md#install)): vLLM 0.22 or later, which
-pins torch and transformers itself. The model is split over all visible GPUs, or `--gpus N`; `--seed` seeds the engine
-(0). Runs are not exactly reproducible across sessions even with the same seed, because they sample with the model's
-generation config and vLLM's batching is not batch-invariant (two runs of the quick start: mean NDCG@10 0.2906 and
-0.2846). The options of the other backend are refused (`--workers` with `--backend vllm`, `--seed` with `--backend api`);
-an API request takes its seed from `--set request.seed=N`. Before the first request, prompts longer than
-`engine.max_model_len` minus `sampling.max_tokens` are refused with their count and the `engine.max_model_len` they
-need (`profile` checks its prompts once shortened to `max_prompt_tokens`). Settings vLLM refuses when it builds the
-engine (such as a `max_model_len` above the model's) stop the command with vLLM's message. Replies are saved as they
-finish.
+pins torch and transformers itself.
+
+| Topic | Rule |
+|---|---|
+| GPUs | the model is split over all visible GPUs, or `--gpus N` |
+| Seed | `--seed` seeds the engine (0); an API request takes its seed from `--set request.seed=N`, and each backend refuses the other's options (`--workers` with vllm, `--seed` with api) |
+| Reproducibility | not exact across sessions even with the same seed: sampling follows the model's generation config and vLLM's batching is not batch-invariant (two runs of the quick start: mean NDCG@10 0.2906 and 0.2846) |
+| Length check | before the first request, prompts longer than `engine.max_model_len` minus `sampling.max_tokens` are refused with their count and the `engine.max_model_len` they need (`profile`: once shortened to `max_prompt_tokens`) |
+| Engine errors | settings vLLM refuses when it builds the engine (such as a `max_model_len` above the model's) stop the command with vLLM's message |
+
+Replies are saved as they finish.
 
 The open-weight rows of `reference_results.json` ran on these builds:
 
@@ -68,10 +70,6 @@ The open-weight rows of `reference_results.json` ran on these builds:
 | Qwen3.8-Flash-Next | 0.34.0 with the fix [#66461](https://github.com/vllm-project/vllm/pull/66461) applied | 2.14.0 | 5.22.2 |
 | Mistral-5-Nano, Mistral-5-Flash (`mistralai/NemoChonk-*-Preview`), Inkling-2-Small, Muse-Spark-Open, Hy4, Ergo | 0.36.0rc1.dev322+g254f5daec with [#75326](https://github.com/vllm-project/vllm/pull/75326) applied | 2.14.0+cu132 | 5.27.1 |
 | ERNIE-5.5-Flash-Preview | 0.32.0 with Baidu's plugin [vLLM-ERNIE](https://github.com/baidu/vLLM-ERNIE) at `ba322a56` and its fix [#28](https://github.com/baidu/vLLM-ERNIE/pull/28) | 2.13.0 | 5.19.0 |
-
-MiMo-V2.6-Pro, whose settings file ships too, ran on 0.34.0 as well but has no row there.
-
-A 119B model on one 180 GB GPU took 1 to 2 hours per dataset, at about 1,000 output tokens per request.
 
 ## API endpoints
 
@@ -85,17 +83,16 @@ A 119B model on one 180 GB GPU took 1 to 2 hours per dataset, at about 1,000 out
 | Models | `openai/<name>` (OpenAI, or any OpenAI-compatible server or gateway with `--base-url`) or `azure/<deployment>`. Other providers are refused; most offer an OpenAI-compatible endpoint, which `openai/<name> --base-url URL` reaches. |
 | Key | with `--base-url`: `$TEXTPREFBENCH_API_KEY`, or the variable `--api-key-env NAME`. Without it: the provider's own endpoint and key variable (`OPENAI_API_KEY`, `AZURE_API_KEY` with `AZURE_API_BASE` and `AZURE_API_VERSION`), and `--api-key-env` is refused. |
 | URL | https, or http on localhost; the endpoint is verified with the CA certificates of `$SSL_CERT_FILE`, if set. Requests to a local server go through `http_proxy` too, unless `no_proxy` lists it (`no_proxy=localhost,127.0.0.1`). |
-| Transport | requests go to that endpoint only, through an HTTP client of the package. A redirect is not followed. A request LiteLLM would send again within a call (it does after some errors of the endpoint) is not sent, and neither is a call LiteLLM would send through an HTTP client of its own (it does through OpenAI's Responses API, for some models and request settings). Each of these stops the run, as does a call that sent no request through the package's client. |
+| Transport | requests go to `--base-url` only. Settings or models that would retry, redirect, reroute, mock or stream are refused (such as `num_retries`, `fallbacks`, `mock_response`, `custom_llm_provider`, `stream`, or a model LiteLLM sends through the Responses API), and so are replies whose fields have non-OpenAI types. |
 | Privacy | the key never enters `run.json` or the logs. What LiteLLM and the HTTP libraries log during a request is withheld, since an endpoint's error may quote the prompt. LiteLLM's logging and success callbacks do not run for these requests. |
-| Reply types | pydantic's warnings about serializing a response quote the start of the reply (with some versions). LiteLLM serializes each response within the call, and pydantic warns about a field of another type than the OpenAI format gives it (content as a list of parts, tool arguments as an object), so such a reply stops the run with a message naming the field and its JSON type, without quoting the reply. |
-| Scored replies | only a reply whose finish reason, as the endpoint wrote it in the response (`finish_reason`), is a natural end (`stop`, or an equivalent such as `end_turn`) is scored or gives tags; `length`, `error`, or a missing or null reason is not, even though LiteLLM reports some of these as `stop`. |
-| Limits | `--workers` (16) requests at once, within `--max-rpm` (500) and `--max-tpm` (2,000,000; prompt tokens estimated as UTF-8 bytes / 4.4; a longer prompt is refused before the run). `--timeout` (600 s) bounds one request; `--max-requests` the requests sent, resends included (a request the client holds back for the rate limits is not sent). |
-| Resends | a request that fails in transport is sent again once after 10 s; two failures of one request or 20 in a row stop the run. A rerun resumes. LiteLLM and the OpenAI client make no retries or fallbacks of their own. |
-| Refused settings | those that would add retries or fallbacks (`max_retries`, `num_retries`, `fallbacks`, ...); LiteLLM's `mock_*` options, which answer without sending the request; options that send it to another model or provider than `--model` (`deployment_id`, `custom_llm_provider`); `stream`. Models that LiteLLM sends through the Responses API whatever the request (such as `o1-pro`, or `openai/responses/<name>`) are refused before the run. |
+| Scored replies | only a reply whose finish reason, as the endpoint wrote it in the response (`finish_reason`), is a natural end (`stop`, or an equivalent such as `end_turn`) is scored or gives tags; `length`, `error`, or a missing or null reason is not. |
+| Limits | [spend and rate](score-api.md#spend-and-rate); prompt tokens are estimated as UTF-8 bytes / 4.4, and a prompt over `--max-tpm` is refused before the run |
+| Resends | a request that fails in transport is sent again once after 10 s; two failures of one request or 20 in a row stop the run. A rerun resumes. |
 | Prompts | sent as configured: the client drops no parameter and cuts no prompt (`profile` shortens profiler inputs over `max_prompt_tokens` before they reach it: [long profiler inputs](profiles.md#long-profiler-inputs)). |
-| Confirmation | before the first request, `run` and `profile` print the most requests they can send (open pairs or users times the attempts left, and at most twice as many calls with the resends after transport failures, or `--max-requests`) and the endpoint (scheme, host and port), and say when the prompts hold community reviews or the users' own reviews. On a terminal they ask before sending; otherwise they need `--yes`. The endpoint may charge for every request, including those cut off when a run stops. |
+| Confirmation | before the first request, `run` and `profile` print the most requests they can send and the endpoint, and say when the prompts hold community reviews or the users' own reviews; on a terminal they ask, otherwise they need `--yes`. The endpoint may charge for every request, including those cut off when a run stops. |
 
-The published GPT-6 rows used these settings:
+The published GPT-6 rows used these settings. `<luna id>` and `<astra id>` stand for the two models' names at your
+endpoint (`openai/<name>` or `azure/<deployment>`); `gpt-6-luna.toml` applies to a name that contains `gpt-6-luna`.
 
 | Row | Command options |
 |---|---|
@@ -104,10 +101,10 @@ The published GPT-6 rows used these settings:
 | GPT-6.3 Astra, Hub descriptions | `--model <astra id> --set request.seed=0 --set request.max_completion_tokens=1024 --set retry_request.max_completion_tokens=4096 --attempts 8` |
 
 All three rows sent seed 0 (`gpt-6-luna.toml` sets it for Luna), temperature 1 and the provider's default reasoning, on
-the first 100 test users (`--max-users 100`). Fresh outputs can vary; `textprefbench baselines --check` checks the
-saved ones.
+the [first 100 test users](data.md#sampling-order) (`--max-users 100`). Fresh outputs can vary; `textprefbench baselines
+--check` checks the saved ones.
 
 ## Stub
 
 `--backend stub` answers every request offline with a score derived from the SHA-256 of its prompt, the rule of the
-benchmark's former `text_llm.py --stub`. Use it to try the commands and the run folder without a model.
+benchmark's own `baselines/text_llm.py --stub`. Use it to try the commands and the run folder without a model.

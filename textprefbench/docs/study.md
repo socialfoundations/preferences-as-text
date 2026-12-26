@@ -1,4 +1,4 @@
-# Full study
+# Run the full study
 
 The study compares three user representations: text (an LLM scores items from a profile), interactions (CF) and
 categorical tags (an MLP), with popularity as a reference. With one open-weight model, the package runs it on
@@ -17,34 +17,37 @@ flowchart LR
     run --> collect
 ```
 
+From the root of a clone ([install](../README.md#install)), with folders that git ignores:
+
 ```bash
-pip install "./textprefbench[vllm,link,tags,baselines]"                # in a clone: scoring, rebuild, tags, fits
-textprefbench link rebuild all --raw R --out L --download
-textprefbench profile --model M --linked L --out P --split train
-textprefbench profile --model M --linked L --out P --split test
-textprefbench run --model M --linked L --profiles P --out S
-textprefbench tags --linked L --profiles P --out T --dataset D                          # one GPU job per dataset
-textprefbench tune grid --linked L --profiles P --tags T --out O --parts 20 > fits.txt
-sh fits.txt                                                                             # tune fit: or one job per line
-textprefbench tune select --linked L --profiles P --tags T --out O
-textprefbench tune collect --linked L --out O --runs text_M=S --save study.json
+pip install "./textprefbench[vllm,link,tags,baselines]"                # scoring, rebuild, tags, fits
+textprefbench link rebuild all --raw sources --out full --download
+textprefbench profile --model M --linked full --out profiles --split train
+textprefbench profile --model M --linked full --out profiles --split test
+textprefbench run --model M --linked full --profiles profiles --out runs/text
+textprefbench tags --linked full --profiles profiles --out runs/tags --dataset NAME     # one GPU job per dataset
+textprefbench tune grid --linked full --profiles profiles --tags runs/tags --out runs/study --parts 20 > runs/fits.txt
+sh runs/fits.txt                                                                        # or one job per line
+textprefbench tune select --linked full --profiles profiles --tags runs/tags --out runs/study
+textprefbench tune collect --linked full --out runs/study --runs text_M=runs/text --save runs/study.json
 ```
 
-`--download` fetches the upstream files that `R` does not hold yet (about 165 GB with archives; [linking](linking.md)).
-Each profiler prompt must fit the model's context ([prompt length](profiles.md#prompt-length)); with a shorter
-context, `profile` refuses a dataset before any request. Lower `--set max_prompt_tokens=N` then, which shortens more
-users ([long profiler inputs](profiles.md#long-profiler-inputs); 6.6% of the users have prompts over 32,768 tokens).
+`--download` fetches the upstream files that `sources` does not hold yet (about 165 GB with archives;
+[linking](linking.md)). Each profiler prompt must fit the model's context ([prompt length](profiles.md#prompt-length)).
 
-The Text row scores with the items' original text and up to five community reviews (`run --linked`); without
-`--linked` it would use the Hub descriptions (the leaderboard's "Hub only" rows). `evaluate S` summarises the run on
-its own.
+The Text row scores with the items' original text and up to five community reviews (`run --linked`); without `--linked`
+it would use the Hub descriptions (the leaderboard's "Hub only" rows). `evaluate runs/text` summarises the run on its
+own.
 
 ## Profiles of both splits
 
-`tags` and `tune` need an own profile for every user of both splits: each split's vocabulary comes from its users'
-tags, and the MLP of the test split reads both. Train tuning needs the train split only: `tags --split train`, then
-`tune grid` and `tune fit`, can run before the test profiles exist; `tune select` needs both. `run --profiles` needs
-a profile for every user it samples.
+Each split's tag vocabulary comes from its users' tags, and the MLP of the test split reads the profiles of both:
+
+| Step | Needs your own profiles of |
+|---|---|
+| `tags --split train`, `tune grid`, `tune fit` | every train user (train tuning can start before the test profiles exist) |
+| `tags`, `tune select` | every user of both splits |
+| `run --profiles` | the users it samples, in its split |
 
 `tags` and `tune` refuse a profile set that misses users and name the fix. A user whose reply never yields a tag list
 (cut at the token limit, a refusal, no bracketed list) usually needs more `--attempts` or a larger `--set
@@ -69,18 +72,19 @@ Items are embedded as queries with the source's instruction prompt (`textprefben
 blocks of `--batch-size` (50) items in item id order. Output, per dataset and split:
 
 ```
-T/<dataset>/item_tags-<split>.parquet    item_id, vocabulary, tags: the benchmark's item_tags columns
-T/<dataset>/item_tags-<split>.json       profiles digest and writer, embedder, revision and snapshot commit, k,
-                                         batch size, item text digests, vocabulary size and digest, the Parquet's
-                                         table digest, device, dtype
+<out>/<dataset>/item_tags-<split>.parquet    item_id, vocabulary, tags: the benchmark's item_tags columns
+<out>/<dataset>/item_tags-<split>.json       profiles digest and writer, embedder, revision and snapshot commit, k,
+                                             batch size, item text digests, vocabulary size and digest, the Parquet's
+                                             table digest, device, dtype
 ```
 
-`T` is a [private output](runs.md#private-outputs): tags of own profiles may quote their text. Where every dataset
-writes (its files, lock and `.work` checkpoint folder) is checked before the embedder loads, and a dataset with
-nothing left to write is not touched.
+`--out` is a [private output](runs.md#private-outputs): tags of your own profiles may quote their text. Where every
+dataset writes (its files, lock and `.work` checkpoint folder) is checked before the embedder loads, and a dataset
+with nothing left to write is not touched.
 
 - `--split` derives one vocabulary at a time.
-- Item embeddings are checkpointed in `T/<dataset>/.work`, which the run that writes the last vocabulary removes
+- After every 8,150 items embedded (163 blocks of 50), `tags` prints how many are done and the hours left.
+- Item embeddings are checkpointed in `<out>/<dataset>/.work`, which the run that writes the last vocabulary removes
   (one left by a job stopped just after that write can be deleted).
 - A stopped job resumes, and a rerun with the same inputs keeps the files. A Parquet that is not the table its .json
   names is derived again, and refused by `--tags` and `TagSet`; one that cannot be read stops the command and is kept.
@@ -88,11 +92,11 @@ nothing left to write is not touched.
   `--items`).
 - `--items catalogue` tags every item of a dataset directory's `catalogue` table (its item text must cover them), as
   `tune --negatives-from catalogue` needs.
-- The package reads own tags through `--tags T` (`TagSet` in Python); `TagSet(T).table(dataset)` gives both
+- The package reads your own tags through `--tags DIR` (`TagSet` in Python); `TagSet(DIR).table(dataset)` gives both
   vocabularies in the layout of the benchmark's `item_tags` table.
 
 Without `--profiles`, `tags` derives the published vocabularies again, not the published item tags, which came from
-an earlier text rendering and tag rule (GPU numerics differ too): compare own tags with own tags.
+an earlier text rendering and tag rule (GPU numerics differ too): compare your own tags with your own tags.
 
 ## Tuning
 
@@ -106,16 +110,20 @@ an earlier text rendering and tag rule (GPU numerics differ too): compare own ta
 | `popularity`, `tag_overlap` | 1 | no settings |
 
 The cap is the number of pool interactions CF trains on: 100,000 and 1,000,000 by default (`--max-interactions`,
-repeatable; `none` for the whole pool). `tune fit` fits one cap (1,000,000 by default). With the default caps,
-`tune select` skips (with a note) a cap without results when the other cap has them. CF is the `clicks_1m` path of the baselines: whole pool users in
-a seeded random order up to the cap, the evaluated users' history folded in. The MLP is the benchmark's categorical
-MLP (learning rate 1e-3, at most 500 epochs, early stopping on 10%, both classes weighted equally, one thread). Every
-fit uses `--seed` (0).
+repeatable; `none` for the whole pool). `tune fit` fits one cap (1,000,000 by default). With the default caps, `tune
+select` skips (with a note) a cap without results when the other cap has them. CF is the `clicks_1m` path of the
+baselines: whole pool users in a seeded random order up to the cap, the evaluated users' history folded in. The MLP is
+the benchmark's categorical MLP (learning rate 1e-3, at most 500 epochs, early stopping on 10%, both classes weighted
+equally, one thread). Every fit uses `--seed` (0).
 
-MLP training pairs: on the train split, the train users' history items are the positives, and their candidates are
-never drawn as negatives. On the test split, the positives are the history items of train and test users plus the
-train users' positive candidates. The negatives are drawn from the benchmark's items. This is the benchmark's rule by
-design (the other held-out items are not part of it): the published rows of `categorical_mlp` use it.
+MLP training pairs, per user of the fit; the negatives are drawn from the items table (or the catalogue, with
+`--negatives-from catalogue`), never from the user's history or candidates:
+
+| Fit on | Users | Positives |
+|---|---|---|
+| train | train | history |
+| test | train | history and positive candidates (with `--heldout-positives`: held-out interactions instead) |
+| test | test | history (test labels are never read) |
 
 ### Options for a dataset directory
 
@@ -129,22 +137,22 @@ train results. Results with other options need another `--out`.
 | `--cap-users table` | cf | trains on the pool users of the table instead of the seeded draw up to the cap | `train_caps/n_train_interactions-<cap>` |
 | `--matrix-order sorted` | cf | matrix rows and columns sorted by id instead of first appearance (the order sets the random initialisation) | nothing |
 | `--negatives-from catalogue` | mlp | draws negatives from the catalogue, weighted by its `popularity`; the item tags must tag it (`tags --items catalogue`) | `catalogue` |
-| `--heldout-positives` | mlp | each split's held-out interactions are never negatives, and the train users' are positives of the test fit (instead of their positive candidates) | `heldout/<split>` |
+| `--heldout-positives` | mlp | each split's held-out interactions are never negatives, and the train users' are positives of the test fit ([training pairs](#tuning)) | `heldout/<split>` |
 
 ### Selection
 
 Per dataset and grid, the config with the highest mean NDCG@10 over all train users (per-user metrics, ties
 averaged), ties to the first config in grid order; CF is selected separately per cap. `--metric` picks another
-column. `tune grid` and `tune fit` take `--ties numpy-2.3.5`, which applies NumPy 2.3.5's tie order to the
-candidates' row order (in the benchmark: sorted by item id); `tune select` and `tune collect` use the tie mode of the
-results. A later `tune select` replaces the selection of the grid and dataset.
+column. `tune grid` and `tune fit` take `--ties` ([tie modes](metrics.md#ties)); `tune select` and `tune collect`
+use the tie mode of the results. A later `tune select` replaces the selection of the grid and dataset.
 
 ### Running a grid
 
 - `tune grid` prints one `textprefbench tune fit` command per config, or with `--parts N` one per part of each grid
   and dataset. `--json` prints each as a JSON object with its `dataset`, `grid` and `argv`: a config's adds its
   `config_id`, `grid_index` and `config`; a part covers several configs and adds only its `part`. It checks `--out`
-  as `tune fit` does and the inputs of every grid first (the cf grids need `--linked` with the pool).
+  as `tune select` does and the inputs of every grid first (the cf grids need the pool: a rebuild as `--linked`, or a
+  dataset directory that holds it).
 - Each `tune fit` command writes its own result files and can run anywhere, in any order; a rerun keeps finished
   results (with `--save-predictions`, those whose predictions file is there unchanged). A result file it must write
   but cannot (a folder in its place, or in a folder you cannot write) stops `tune fit` and `tune grid` before the
@@ -157,20 +165,27 @@ results. A later `tune select` replaces the selection of the grid and dataset.
   folder under `--out` or `--runs` that cannot be read stops it (exit 74) before anything is saved.
 
 ```
-O/<grid>/<dataset>/train/<config id>.json   one per config (--save-predictions: also <config id>.parquet)
-O/<grid>/<dataset>/selected.json            the ranking on train and the chosen config
-O/<grid>/<dataset>/test/<config id>.json    the chosen config on the test split, with its .parquet
+<out>/<grid>/<dataset>/train/<config id>.json   one per config (--save-predictions: also <config id>.parquet)
+<out>/<grid>/<dataset>/selected.json            the ranking on train and the chosen config
+<out>/<grid>/<dataset>/test/<config id>.json    the chosen config on the test split, with its .parquet
 ```
 
-`<grid>` is the method, the training cap for CF (`cf-1000000`, `cf-all`) and a `--seed` other than 0
-(`mlp-seed123`), so that the grids of each seed keep their own selection in one `--out`. The predictions name users:
-with them (`--save-predictions`, `select`), `O` is a [private output](runs.md#private-outputs).
+`<grid>` is the method, plus `-<cap>` for CF (`cf-1000000`, `cf-all`) and `-seed<N>` for a `--seed` other than 0
+(`mlp-seed123`), so that the grids of each seed keep their own selection in one `--out`. The test predictions name
+users: `--out` is a [private output](runs.md#private-outputs), and `tune grid` and `tune fit` refuse a place that
+`tune select` would refuse.
 
-A result file names its grid point (`config`, `config_id`, `grid_index`) and its grid (`grid_sha256`: the method, the
-fixed values and the axes in their order, which sets the grid indices and so breaks ties), the digest of every table
-it read (`inputs`, own profiles and tags as `own:` digests), the profiles' writer model and the tags' embedder, the
-tie mode, unrounded means and the summary (AUC, NDCG@10, MRR, Recall@10, with 95% intervals), and the software and
-CPU of the fit. Results with other inputs refuse to mix: `select` names the inputs that differ.
+| Field of a result file | Holds |
+|---|---|
+| `config`, `config_id`, `grid_index` | the grid point |
+| `grid_sha256` | the grid: the method, the fixed values and the axes in their order (which set the grid indices and so break ties) |
+| `inputs` | the digest of every table read; your own profiles and tags as `own:` digests |
+| writer, embedder | the profiles' writer model and the tags' embedder |
+| `ties` | the tie mode |
+| `means`, `summary` | unrounded means; AUC, NDCG@10, MRR and Recall@10 with 95% intervals |
+| software, CPU | of the fit |
+
+Results with other inputs refuse to mix: `select` names the inputs that differ.
 
 ## Costs
 
@@ -180,7 +195,7 @@ CPU of the fit. Results with other inputs refuse to mix: `select` names the inpu
 | `profile` | about 12,000 users (six datasets, two splits) | GPU |
 | `run` | 297,434 pairs (six test splits) | GPU |
 | `tags` | 42,000 to 104,000 items per dataset with an 8B embedder (Digital Music: about 80 minutes) | GPU, one job per dataset |
+| `tags --items catalogue` | every catalogue item of a dataset directory (166,869 in goodreads_history_biography: 2.4 hours on one A100 with a 0.6B embedder), with a progress line every 8,150 items | GPU, one job per dataset |
 | `tune fit` | CF 154 x 2 caps x 6 datasets = 1,848 fits; MLP 160 x 6 = 960 one-thread fits; 24 more (CF defaults, popularity, tag overlap) | CPU |
+| `tune fit`, nine caps (`--max-interactions` 1,000 to 10,000,000) | 154 x 9 x 6 = 8,316 CF fits | CPU |
 | `tune select` | one test fit per dataset and grid: 42 | CPU |
-
-Nine caps (1,000 to 10,000,000) are 8,316 CF fits.

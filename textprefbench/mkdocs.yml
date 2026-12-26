@@ -18,12 +18,11 @@ theme:
     - navigation.indexes
     - content.code.copy
 nav:
-  - Get started:
-      - Home: index.md
+  - Home: index.md
   - How-to guides:
       - Score a local model: score-local.md
       - Score a web API model: score-api.md
-      - Write own profiles: profiles.md
+      - Write your own profiles: profiles.md
       - Run the full study: study.md
       - Score the baselines: baselines.md
       - Rebuild from upstream files: linking.md

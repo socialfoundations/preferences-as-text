@@ -19,8 +19,8 @@ a part that is not on disk are fetched when a command first reads them, unless y
 |---|---|
 | Finding the benchmark folder | `--data DIR`, then `$TEXTPREFBENCH_DATA`, then the Hugging Face cache at the pinned revision, then a fresh download; `--local-dir DIR` downloads into a folder of your choice |
 | `--revision` with a folder | must be the revision the folder holds |
-| Online | `MANIFEST.json` is fetched from the Hub every time, so a folder is recorded as a revision only once the Hub has served that revision; without the Hub, the download stops rather than take the files already there |
-| Online downloads into one folder | they run one after the other (a second one waits up to an hour), and one stops if another program changes `MANIFEST.json` meanwhile, so the record names the revision of the file the download checked |
+| Online | `MANIFEST.json` is fetched from the Hub each time; if the Hub cannot be reached, `download` stops instead of using the local files |
+| Two downloads into one folder | the second waits for the first (up to an hour); a download stops if another program changes `MANIFEST.json` meanwhile |
 | Offline | the files already there are checked, and a `--revision` must be the commit the folder was downloaded at (for a copy, one that served its `MANIFEST.json`) |
 | `MANIFEST.json` changed after the download | the folder is refused until that revision is downloaded into it again |
 | `--offline` or `HF_HUB_OFFLINE=1` | no command uses the network; a missing file is an error that names the command to run, and the commands that need the network (`link --download`, `run` and `profile` with `--backend api`) refuse to start |
@@ -59,33 +59,46 @@ tune on `train`, evaluate each dataset separately: users can appear in more than
 
 `--max-users N` and `Benchmark.sample_users` take the first N users of the benchmark's sample: the split's profile
 users in the order of `linking/keys/<dataset>/user_order_<split>.npy`, then
-`numpy.random.RandomState(0).permutation(...)`. A sample of N users is the first N of any larger sample, and the first
-100 sampled test users are those of the leaderboard's GPT-6 rows. The candidate pairs of a sample keep the file order.
+`numpy.random.RandomState(0).permutation(...)`. A sample of N users is the first N of any larger sample. The
+candidate pairs of a sample keep the file order.
+
+The leaderboard's GPT-6 rows are means over the first 100 sampled test users, the other rows over the whole split;
+`baselines --matched` scores the reference methods on those 100 users, and `run --max-users 100` scores a model on
+them.
 
 ## Run inputs
 
-A run records, per dataset and split, the digests of what it read (`inputs` in `run.json`): candidates, sampling order
-(with `--max-users`, and always in profile runs, whose users and profiler inputs it orders), profiles, item texts and
-prompts. A score run also records the ids of the users in sampling order (`public_users`): they decide every sample,
-also with own profiles, since the order is that of the published profile rows. A new revision that only adds results
-or prediction files leaves these unchanged, so the run can resume and evaluate on it. `evaluate` compares only the
-candidates and the sampling order with the download, and for a sample (`--max-users`, the run's or fewer users of a
-full run) the users in that order. Runs of `prefs-bench`: see [runs](runs.md#runs-of-prefs-bench).
+A run records, per dataset and split, the digests of what it read (`inputs` in `run.json`); a score run also records
+the ids of its users in sampling order (`public_users`):
 
-## Linked tables and own tags
+| Recorded | Checked by `run` when it resumes | Checked by `evaluate` |
+|---|---|---|
+| candidates | yes | yes |
+| sampling order (with `--max-users`, and always in profile runs) | yes | yes |
+| `public_users` (they decide every sample, also with your own profiles) | yes | for a sample: the users in that order |
+| profiles, item texts, prompts | yes | no |
+
+A new revision that only adds results or prediction files leaves these unchanged, so the run can resume and evaluate
+on it. Runs of `prefs-bench`: see [runs](runs.md#runs-of-prefs-bench).
+
+## Linked tables and your own tags
 
 A link output (`--linked`, or `load(linked=...)`) adds the tables `item_text` (original text with up to five community
 reviews), `item_metadata` (the item fields of the full benchmark, among them `text_concise`), `profiler_inputs`,
-`profile_interactions` and, after `link rebuild`, `pool`; each is checked by content ([linking](linking.md)).
-`bench.profiles(ds, split, own=ProfileSet(P))` and `bench.item_tags(ds, vocabulary, own=TagSet(T))` read own profiles
-and own item tags (`textprefbench tags`) instead of the published ones; own item tags must tag at least every item of
-the items table.
+`profile_interactions` and, after `link rebuild`, `pool`; each is checked by content
+([rebuild from upstream files](linking.md)).
+
+`bench.profiles(ds, split, own=ProfileSet(P))` and `bench.item_tags(ds, vocabulary, own=TagSet(T))` read your own
+profiles and item tags (`textprefbench tags`) instead of the published ones; your own item tags must tag at least every
+item of the items table.
 
 ## Dataset directories
 
 Any folder with a `MANIFEST.json` and tables in this layout opens as a benchmark (`--data DIR`), with any dataset
-names; `datasets.write_dataset` writes one. Such a folder has no pinned revision and fetches nothing. When it also
-holds the tables of a link output (`item_text`, `item_metadata`, `profiler_inputs`, `interactions/pool`), pass it as
-`--linked DIR` too (`load(DIR, linked=DIR)`): they are then read from the folder and checked by its `MANIFEST.json`.
+names; `datasets.write_dataset` writes one. Such a folder has no pinned revision and fetches nothing. The tables of a
+link output that it holds (`item_text`, `item_metadata`, `profiler_inputs`, `interactions/pool`) are read from it and
+checked by its `MANIFEST.json`. Where a command asks for them with `--linked` (`run` for the original item text,
+`tags`), pass the same folder (`--data DIR --linked DIR`); the others, such as the cf grids of `tune`, read them with
+`--data DIR` alone.
 A folder built from source data can hold tables the benchmark does not publish, which some options read:
 `tags --items catalogue` and the [tuning options](study.md#options-for-a-dataset-directory).

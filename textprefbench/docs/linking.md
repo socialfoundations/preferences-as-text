@@ -1,4 +1,4 @@
-# Linking
+# Rebuild from upstream files
 
 The download holds keys that link benchmark records to the upstream
 [Goodreads](https://cseweb.ucsd.edu/~jmcauley/datasets/goodreads.html) and
@@ -12,7 +12,7 @@ the profiler inputs, and the full local benchmark with source ids. The outputs a
 | Task | Writes | Used by |
 |---|---|---|
 | `link items DATASET` | `item_metadata`, `item_text` (up to five community reviews per item) | `run --linked` |
-| `link reviews DATASET` | `<out>/<dataset>-<split\|both>-reviews.parquet` | your own analyses |
+| `link reviews DATASET` | `<out>/<dataset>-<split>-reviews.parquet` (`<split>`: train, test or both) | your own analyses |
 | `link profiler-inputs DATASET` | `users`, `profile_interactions`, `profiler_inputs`, plus the items | `profile` |
 | `link rebuild DATASET` | all 16 tables of the dataset, with source ids | `baselines clicks_1m --linked` |
 | `link verify [DATASET]` | nothing: checks an output | |
@@ -39,24 +39,29 @@ information out of model features.
 
 ## Upstream files
 
-`--raw DIR` holds the upstream files in `DIR/amazon/` and `DIR/goodreads/`, uncompressed with the names in the
-download's `linking/sources.json`, or as the publishers' gzip archives. `--download` fetches the missing files a task
-reads, and only those; an interrupted transfer resumes when the host supports ranges. `--mirror hub` takes the Amazon
-files uncompressed from the [Hugging Face mirror](https://huggingface.co/datasets/McAuley-Lab/Amazon-Reviews-2023),
-at the commit whose files match `sources.json`; Goodreads files always come from their publisher. Every file is
-checked by size and SHA-256 before use; the results are kept in `DIR/.textprefbench-verified.json` so that a later
-task does not hash the same file again, and `--recheck` hashes it anyway. The files hold reviews and source user ids:
-downloads and extractions are [private outputs](runs.md#private-outputs). A partial download is resumed only if it is
-a file of yours with no other name (no link). Complete files already there may be links to anywhere. Categories span several files: 40,253 of the 41,091
-Digital Music profile reviews come from CDs_and_Vinyl.
+- Location: `--raw DIR` holds the upstream files in `DIR/amazon/` and `DIR/goodreads/`, uncompressed with the names
+  in the download's `linking/sources.json`, or as the publishers' gzip archives.
+- `--download` fetches the missing files a task reads, and only those; an interrupted transfer resumes when the host
+  supports ranges. A partial download is resumed only if it is a file of yours with no other name (no link); complete
+  files already there may be links to anywhere.
+- `--mirror hub` takes the Amazon files uncompressed from the
+  [Hugging Face mirror](https://huggingface.co/datasets/McAuley-Lab/Amazon-Reviews-2023), at the commit whose files
+  match `sources.json`; Goodreads files always come from their publisher.
+- Verification: every file is checked by size and SHA-256 before use; the results are kept in
+  `DIR/.textprefbench-verified.json` so that a later task does not hash the same file again, and `--recheck` hashes
+  it anyway.
+- Privacy: the files hold reviews and source user ids: downloads and extractions are
+  [private outputs](runs.md#private-outputs).
 
 | Output | Disk, archives included |
 |---|---:|
 | `link items` or `link profiler-inputs` for one dataset | 22 to 29 GB; 80 GB for amazon_toys_games (Amazon Books) |
 | `link rebuild all` | about 165 GB (128.5 GB of uncompressed JSON Lines) |
 
-`textprefbench link sources DATASET --task TASK` prints the exact sizes for one task. A killed job leaves these
-files, each up to the size of the file it writes (20 GB for Amazon Books):
+A dataset can need files of other categories: 40,253 of the 41,091 Digital Music profile reviews come from
+CDs_and_Vinyl. `textprefbench link sources DATASET --task TASK` prints the URLs and exact sizes for one task.
+
+A killed job leaves these files, each up to the size of the file it writes (20 GB for Amazon Books):
 
 | File | Left by | Next run |
 |---|---|---|

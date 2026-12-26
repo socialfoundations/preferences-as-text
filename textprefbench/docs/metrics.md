@@ -18,17 +18,17 @@ any k from 1 up works.
 
 `--ties` (and the `ties` argument in Python) sets how tied scores are ranked:
 
-- `average` (default): every metric is its expected value over all orders of the tied items, each equally likely,
-  so the result does not depend on the row order. AUC, NDCG@k and MRR equal the benchmark's former `evaluate.py`
-  bit for bit. A tie group that straddles rank k adds its share of positives to precision@k and recall@k.
-- `numpy-2.3.5`: replays the tie order of `numpy.argsort` in NumPy 2.3.5 (AVX2), with any NumPy on any CPU, for
-  lists of up to 256 items: NDCG on the replayed order of the negated scores, precision@k and recall@k on the last k
-  of the replayed ascending order (precision divided by min(k, n)), MRR on the reversed ascending order. Longer lists
-  use `numpy.argsort`, whose tie order depends on the NumPy version and the CPU.
-- `numpy-2.3.5-negated`: every metric on the replayed order of the negated scores; precision@k divided by k.
+| Mode | NDCG@k | MRR | precision@k, recall@k | Depends on row order |
+|---|---|---|---|---|
+| `average` (default) | expected value over all orders of the tied items | the same | the same: a tie group across rank k adds its share of positives | no |
+| `numpy-2.3.5` | replayed order of the negated scores | reversed ascending order | last k of the ascending order; precision divided by min(k, n) | yes |
+| `numpy-2.3.5-negated` | replayed order of the negated scores | the same | top k of that order; precision divided by k | yes |
 
-AUC is the same in every mode. The two `numpy-2.3.5` modes depend on the row order of each user's candidates, which
-is the order of the candidates file (in the benchmark: sorted by item id).
+AUC is the same in every mode, and in `average` AUC, NDCG@k and MRR equal the benchmark's own `evaluate.py` bit for
+bit. The `numpy-2.3.5` modes match scores ranked with `numpy.argsort` in NumPy 2.3.5 (AVX2): they replay its tie
+order, with any NumPy on any CPU, for lists of up to 256 items, and use `numpy.argsort` for longer lists, whose tie
+order depends on the NumPy version and the CPU. The row order is that of each user's candidates in the candidates
+file (in the benchmark: sorted by item id).
 
 `evaluate` and the other metric functions cast scores to float64 before ranking. Called directly,
 `metrics.argsort_numpy_2_3_5` replays NumPy 2.3.5 only for float32, float64, int32, int64, uint32 and uint64 arrays
