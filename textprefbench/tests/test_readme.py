@@ -39,3 +39,27 @@ def test_no_install_command_takes_the_name_from_pypi():
     found = [f"{path.relative_to(package)}:{number}" for path in files
              for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1) if bare.search(line)]
     assert not found, found
+
+
+def test_docs_name_the_paper_on_one_page_only(monkeypatch):
+    """The package's docs describe the package: the paper is named only in the README's citation line, on the page
+    "Reproduce the paper's results" and in the test setup of development.md (the tag the equivalence tests compare
+    with), never in another page or in the help of a command (the generated command-line reference)."""
+    import argparse
+
+    from textprefbench.cli import COMMANDS, build_parser
+
+    allowed = {"reproduce-paper.md", "development.md"}
+    found = [f"{path.name}:{number}" for path in [README, *sorted((README.parent / "docs").glob("*.md"))]
+             if path.name not in allowed
+             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+             if "paper" in line.lower() and not (path == README and line.startswith("[Paper](https://arxiv.org/"))]
+    monkeypatch.setenv("COLUMNS", "100")  # as the command-line reference is generated
+    for name in COMMANDS:
+        top = next(a for a in build_parser(name)._actions if isinstance(a, argparse._SubParsersAction))
+        command = top.choices[name]
+        parsers = [(name, command)] + [(f"{name} {task}", parser) for action in command._actions
+                                       if isinstance(action, argparse._SubParsersAction)
+                                       for task, parser in action.choices.items()]
+        found += [f"{label} --help" for label, parser in parsers if "paper" in parser.format_help().lower()]
+    assert not found, found
