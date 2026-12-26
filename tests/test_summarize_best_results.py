@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from llms_for_md.utils.user_wise_metrics import selected_models_dirname
+from llms_for_md.utils.user_wise_metrics import selected_eval_stats, selected_models_dirname
 from summarize_best_results import (
+    Unselectable,
     _annotate_results,
     _apply_config_filters,
     _best_from_split,
@@ -37,6 +39,7 @@ from summarize_best_results import (
     collect_metrics,
     compute_stratified_auc,
     detect_eval_split,
+    discover_results,
     drop_other_candidate_sets,
     find_best_results,
     format_csv,
@@ -46,6 +49,7 @@ from summarize_best_results import (
     get_data_fingerprint,
     get_model_type_key,
     parse_config_filters,
+    update_symlinks,
 )
 
 CF, SUPTAB = "CollaborativeFilteringClassifier", "SupervisedTabularClassifier"
@@ -731,13 +735,49 @@ def test_dedup_and_group(results, expected):
 
 @pytest.mark.parametrize("values, best", [
     pytest.param([0.70, 0.80], 0.80, id="picks_highest"),
-    pytest.param([None, 0.60], 0.60, id="skips_none_metric"),
+    pytest.param([None, 0.60], Unselectable, id="refuses_to_rank_without_the_metric"),
     pytest.param([None], None, id="all_none_returns_none"),
 ])
 def test_best_from_split(values, best):
     configs = {(f"fp{i}",): {"metric_value": v, "config_description": "-", "result": {}} for i, v in enumerate(values)}
+    if best is Unselectable:
+        with pytest.raises(Unselectable, match="1 of the 2 val configurations of Test have no user_wise_auc"):
+            _best_from_split(configs, "user_wise_auc", "Test", "val", False)
+        return
     _, entry = _best_from_split(configs, "user_wise_auc", "Test", "val", False)
     assert (None if entry is None else entry["metric_value"]) == best
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+@pytest.mark.parametrize("damage", ["file", "folder", "json"])
+def test_results_it_cannot_read_stop_the_selection(tmp_path, damage):
+    """A results file or folder that cannot be read, or holds no JSON object, is an error: left out, it would look
+    like an experiment that was not run, and the next best configuration would be selected in its place."""
+    for name in ("a", "b"):
+        (tmp_path / "validation" / name).mkdir(parents=True)
+        (tmp_path / "validation" / name / "x_eval_stats.json").write_text(json.dumps(_make_eval_stats(CF, V, 0.5)))
+    stats = tmp_path / "validation" / "a" / "x_eval_stats.json"
+    if damage == "json":
+        stats.write_text("[]")
+    else:
+        (stats if damage == "file" else stats.parent).chmod(0)
+    try:
+        with pytest.raises(Unselectable, match="cannot read 1 results"):
+            discover_results(tmp_path)
+    finally:
+        stats.parent.chmod(0o700)
+        stats.chmod(0o600)
+    stats.unlink()
+    assert len(discover_results(tmp_path)) == 1
+
+
+def test_test_scores_never_choose_among_configurations():
+    """One test-only configuration is shown (selected on test); of several, none is chosen by its test score."""
+    one = [_make_eval_stats(CF, T, 0.5, {"model_kwargs": {"factors": 2}})]
+    assert [row["selected_on"] for row in find_best_results(copy.deepcopy(one), "user_wise_auc")] == ["test"]
+    two = one + [_make_eval_stats(CF, T, 0.6, {"model_kwargs": {"factors": 3}}, prefix="2026-01-02")]
+    with pytest.raises(Unselectable, match="2 test configurations and no validation results"):
+        find_best_results(two, "user_wise_auc")
 
 
 class TestCollectMetrics:
@@ -812,3 +852,19 @@ def test_results_of_the_tag_read_their_training_pairs_key():
            "train_pairs": "/new/val_pairs_random_5x_profile-only.pkl"}
     assert get_config_fingerprint(old) == get_config_fingerprint(new)
     assert _supervised_tabular_cross_split_fp(old, set()) == _supervised_tabular_cross_split_fp(new, set())
+
+
+def test_a_selection_lists_its_links(tmp_path):
+    """SUMMARY.md names each selected run folder by its link, a stale-DB one with its suffix, so that a reader finds
+    every run it lists (`selected_eval_stats`, which leaves the stale ones out)."""
+    row = _make_output_row("Collaborative Filtering")
+    for split, key in ((V, "val_result"), (T, "test_result")):
+        (tmp_path / split / "cf").mkdir(parents=True)
+        result = _make_eval_stats(CF, split, 0.5)
+        result["_file_path"] = str(tmp_path / split / "cf" / "x_eval_stats.json")
+        Path(result["_file_path"]).write_text(json.dumps(result))
+        row[key] = result
+    row.update(val_stale_db_hash=None, test_stale_db_hash="old")
+    update_symlinks([row], tmp_path, symlinks_dir="sel")
+    assert [path.parent.name for path in selected_eval_stats(tmp_path / V / "sel")] == ["cf"]
+    assert selected_eval_stats(tmp_path / T / "sel") == [] and (tmp_path / T / "sel" / "cf_STALE-DB-old").is_dir()

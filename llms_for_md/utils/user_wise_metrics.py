@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -244,11 +245,11 @@ class SeveralRuns(ValueError):
 
 
 def run_eval_stats(run_dir: Path) -> Path | None:
-    """The eval stats of the run in a selected run folder (None if it has none). A selection
-    (`summarize_best_results.py`) links run folders, not files: a folder with several runs' eval stats (one
-    --results-dir reused for several configurations) is a SeveralRuns error, since nothing says which run it
+    """The eval stats of the run in a selected run folder (None if it has none; OSError for a folder it cannot read).
+    A selection (`summarize_best_results.py`) links run folders, not files: a folder with several runs' eval stats
+    (one --results-dir reused for several configurations) is a SeveralRuns error, since nothing says which run it
     selected."""
-    files = sorted(Path(run_dir).glob("*eval_stats.json"))
+    files = sorted(Path(run_dir) / name for name in os.listdir(run_dir) if name.endswith("eval_stats.json"))
     if len(files) > 1:
         raise SeveralRuns(f"{run_dir} holds the results of {len(files)} runs ({files[0].name}, {files[1].name}, ...) "
                           "and a selection links folders: give each configuration its own --results-dir")
@@ -256,15 +257,28 @@ def run_eval_stats(run_dir: Path) -> Path | None:
 
 
 def selected_eval_stats(folder: Path) -> list[Path] | None:
-    """The eval stats of the runs a selection folder (of `summarize_best_results.py`: SUMMARY.md and a link per
-    selected run folder) selects: of each folder in it but the _STALE-DB- ones, the run it holds directly
-    (`run_eval_stats`), never one in a folder below it. None for a folder that is no selection."""
+    """The eval stats of the runs a selection folder (of `summarize_best_results.py`, in validation/ or test/:
+    SUMMARY.md and a link per selected run folder) selects: of each run folder its SUMMARY.md lists for the folder's
+    split, but the _STALE-DB- ones, the run it holds directly (`run_eval_stats`), never one in a folder below it. A
+    ValueError when the folder and its SUMMARY.md disagree (a listed run folder missing, or without a run, or of
+    another split; one not listed), an OSError for one it cannot read. None for a folder that is no selection."""
     folder = Path(folder)
     if not (folder / "SUMMARY.md").is_file():
         return None
-    runs = (run_eval_stats(entry) for entry in sorted(folder.iterdir())
-            if entry.is_dir() and "_STALE-DB-" not in entry.name)
-    return [stats for stats in runs if stats is not None]
+    split = folder.parent.name
+    if split not in ("validation", "test"):
+        raise ValueError(f"{folder} is a selection outside a validation/ or test/ folder: select again")
+    listed = {run for row in summary_rows(folder / "SUMMARY.md", RUN_DIRECTORIES)
+              if (run := row.get(split.title())) and "_STALE-DB-" not in run}
+    found = {entry.name for entry in folder.iterdir() if entry.is_dir() and "_STALE-DB-" not in entry.name}
+    if listed != found:
+        raise ValueError(f"{folder} does not hold the run folders its SUMMARY.md lists (missing: "
+                         f"{sorted(listed - found)}, not listed: {sorted(found - listed)}): select again")
+    runs = [run_eval_stats(folder / name) for name in sorted(listed)]
+    for name, stats in zip(sorted(listed), runs):
+        if stats is None or json.loads(stats.read_text()).get("eval_split", split) != split:
+            raise ValueError(f"{folder / name} holds no {split} run: select again")
+    return runs
 
 
 def find_predictions_csv(eval_stats_path: Path) -> Path | None:

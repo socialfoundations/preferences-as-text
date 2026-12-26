@@ -344,9 +344,14 @@ def resolve_images_dir(
     return imgs_dir
 
 
+def _raise(error: OSError) -> None:
+    raise error
+
+
 def find_and_parse_result_files(root_dir: Path) -> list[dict]:
     """Find and load all eval stats files under a directory: of a selection folder, the run each of its run folders
-    holds directly (`selected_eval_stats`); of any other, every one below it.
+    holds directly (`selected_eval_stats`); of any other, every one below it. An OSError for a folder or file it
+    cannot read.
     """
     results: list[dict] = []
     import fnmatch
@@ -354,7 +359,7 @@ def find_and_parse_result_files(root_dir: Path) -> list[dict]:
     eval_stats_paths = selected_eval_stats(root_dir)
     if eval_stats_paths is None:  # no selection: os.walk with followlinks=True traverses symlinked subdirectories
         eval_stats_paths = []
-        for dirpath, _dirnames, filenames in os.walk(root_dir, followlinks=True):
+        for dirpath, _dirnames, filenames in os.walk(root_dir, followlinks=True, onerror=_raise):
             # Skip stale-DB symlinks: summarize_best_results.py tags run dirs with
             # an older db_hash via a "_STALE-DB-<hash>" suffix; those entries stay
             # listed in SUMMARY.md but must not feed plots when a fresh sibling run

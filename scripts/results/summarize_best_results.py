@@ -78,11 +78,16 @@ MAX_PROFILE_INTERACTIONS = 80
 
 # ── Discovery ────────────────────────────────────────────────────────────────
 
+class Unselectable(ValueError):
+    """Results that a selection cannot rank: unreadable, or competing configurations without validation scores."""
+
+
 def discover_results(results_dir, verbose=False):
     """The parsed *eval_stats.json files under `results_dir` (links followed, selection folders skipped), with
-    ``_file_path``, ``_file_mtime`` and ``_predictions_path``."""
-    results = []
-    for dirpath, dirnames, filenames in os.walk(results_dir, followlinks=True):
+    ``_file_path``, ``_file_mtime`` and ``_predictions_path``. Unselectable for a folder or file it cannot read: a
+    result left out would look like an experiment that was not run."""
+    results, failed = [], []
+    for dirpath, dirnames, filenames in os.walk(results_dir, followlinks=True, onerror=failed.append):
         # Skip symlink directories created by --update-symlinks to avoid
         # discovering the same results via symlinked paths.
         dirnames[:] = [
@@ -99,9 +104,11 @@ def discover_results(results_dir, verbose=False):
                 predictions = find_predictions_csv(fpath)
                 data["_predictions_path"] = str(predictions) if predictions is not None else None
                 results.append(data)
-            except (json.JSONDecodeError, OSError, KeyError) as exc:
-                if verbose:
-                    print(f"  WARNING: Skipping {fpath}: {exc}", file=sys.stderr)
+            except (ValueError, OSError, TypeError) as exc:  # TypeError: JSON that is no object
+                failed.append(f"{fpath}: {exc}")
+    if failed:
+        raise Unselectable(f"cannot read {len(failed)} results ({failed[0]}{', ...' if len(failed) > 1 else ''}): "
+                           "make them readable, or move them out of the results folder")
     return results
 
 
@@ -774,12 +781,17 @@ def _dedup_and_group(annotated):
 
 
 def _best_from_split(configs, metric, mtk, split_name, verbose):
-    """Pick the config with the highest metric value from *configs*."""
+    """Pick the config with the highest metric value from *configs*; Unselectable if one of several lacks it, and for
+    several test configs (of a model without validation results: test scores never choose)."""
+    if split_name == "test" and len(configs) > 1:
+        raise Unselectable(f"{mtk} has {len(configs)} test configurations and no validation results: evaluate them "
+                           "on validation, or filter all but one out")
     valid = {fp: e for fp, e in configs.items() if e["metric_value"] is not None}
+    if len(configs) > 1 and len(valid) < len(configs):
+        raise Unselectable(f"{len(configs) - len(valid)} of the {len(configs)} {split_name} configurations of {mtk} "
+                           f"have no {metric} (no predictions CSV) to rank them by")
     if not valid:
-        if verbose:
-            print(f"  WARNING: {mtk}: {len(configs)} {split_name} configs "
-                  f"all lack {metric}", file=sys.stderr)
+        print(f"  WARNING: {mtk}: its {split_name} config lacks {metric}", file=sys.stderr)
         return None, None
     best_fp = max(valid, key=lambda fp: valid[fp]["metric_value"])
     return best_fp, valid[best_fp]
@@ -1064,9 +1076,10 @@ def _write_summary_file(asm_dir, rows, metric, results_dir, symlinks_dir, config
     lines.append("")
     lines.append("| Model | Validation | Test |")
     lines.append("| ----- | ---------- | ---- |")
-    for row in _sorted(rows, metric, "val"):
-        cells = [f"`{run.name}`" if (run := _get_run_dir(row.get(key))) and run.name else "-"
-                 for key in ("val_result", "test_result")]
+    for row in _sorted(rows, metric, "val"):  # the names of the links (`_collect_desired_symlinks`)
+        cells = [f"`{run.name}{f'_STALE-DB-{stale}' if (stale := row.get(stale_key)) else ''}`"
+                 if (run := _get_run_dir(row.get(key))) and run.name else "-"
+                 for key, stale_key in (("val_result", "val_stale_db_hash"), ("test_result", "test_stale_db_hash"))]
         lines.append(f"| {_model_label(row)} | {cells[0]} | {cells[1]} |")
     lines.append("")
 
@@ -1266,7 +1279,14 @@ def main():
         print(f"Error: {args.results_dir} is not a directory", file=sys.stderr)
         sys.exit(1)
 
-    # Discover
+    try:
+        _summarize(args)
+    except Unselectable as error:
+        print(f"error: {error}; no link was changed", file=sys.stderr)
+        sys.exit(1)
+
+
+def _summarize(args):
     print(f"Scanning {args.results_dir} ...", file=sys.stderr)
     all_results = discover_results(args.results_dir, verbose=args.verbose)
     if not all_results:

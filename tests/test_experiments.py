@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -336,8 +337,9 @@ def test_llm_results_are_the_text_row_of_the_figures(fixture_bench, tmp_path, ca
 
 def test_test_results_never_choose_among_variants(tmp_path):
     """Of two LLM variants that rank in opposite orders on validation and test, a test selection shows the
-    validation winner. A validation selection it cannot read (a folder of several runs), one without a variant or
-    none (test results outside a `test` folder) is an error, never a choice by the test metric."""
+    validation winner. A selection whose folder does not hold what its SUMMARY.md lists (a link missing, one to a run
+    of the other split, a run folder it cannot read or one of several runs), a validation selection without a
+    variant, or none (test results outside a `test` folder) is an error, never a choice by the test metric."""
     root = tmp_path / "goodreads_history-and-biography_gpt-5"
     rows = pd.DataFrame({"user_id": ["u"] * 4, "item_id": list("abcd"), "label": [1, 1, 0, 0]})
 
@@ -362,12 +364,29 @@ def test_test_results_never_choose_among_variants(tmp_path):
 
     assert winner() == "openai/first"
     shutil.copytree(root / "test", root / "test-sel", symlinks=True)  # test results in a folder of no split
-    with pytest.raises(ValueError, match="no validation user_wise_auc for the .* variant"):
+    with pytest.raises(ValueError, match="a selection outside a validation/ or test/ folder"):
         winner("test-sel")
+    for split, other in (("test", "validation"), ("validation", "test")):  # what SUMMARY.md lists, or an error
+        link = root / split / "sel" / "first"
+        link.unlink()
+        with pytest.raises(ValueError, match=r"missing: \['first'\]"):
+            winner()
+        link.symlink_to(root / other / "first", target_is_directory=True)
+        with pytest.raises(ValueError, match=f"holds no {split} run"):
+            winner()
+        link.unlink()
+        link.symlink_to(root / split / "first", target_is_directory=True)
+        if os.geteuid() != 0:
+            (root / split / "first").chmod(0)
+            with pytest.raises(PermissionError):
+                winner()
+            (root / split / "first").chmod(0o700)
+    assert winner() == "openai/first"
     save("validation", "first", False, "another")
     with pytest.raises(SeveralRuns):
         winner()
     (root / "validation" / "sel" / "first").unlink()
+    write_selection(root / "validation" / "sel", [("LLM (first)", None, "first"), ("LLM (second)", "second", "second")])
     with pytest.raises(ValueError, match="no validation user_wise_auc for the .* variant"):
         winner()
 
