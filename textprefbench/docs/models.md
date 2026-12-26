@@ -54,7 +54,7 @@ pins torch and transformers itself.
 | Topic | Rule |
 |---|---|
 | GPUs | the model is split over all visible GPUs, or `--gpus N` |
-| Seed | `--seed` seeds the engine (0); an API request takes its seed from `--set request.seed=N`, and each backend refuses the other's options (`--workers` with vllm, `--seed` with api) |
+| Seed | `--seed` seeds the engine (0); an API request takes its seed from `--set request.seed=N`, and each backend refuses the other's options, also given with their default (`--workers` with vllm, `--seed 0` with api) |
 | Reproducibility | not exact across sessions even with the same seed: sampling follows the model's generation config and vLLM's batching is not batch-invariant (two runs of the quick start: mean NDCG@10 0.2906 and 0.2846) |
 | Length check | before the first request, prompts longer than `engine.max_model_len` minus `sampling.max_tokens` are refused with their count and the `engine.max_model_len` they need (`profile`: once shortened to `max_prompt_tokens`) |
 | Engine errors | settings vLLM refuses when it builds the engine (such as a `max_model_len` above the model's) stop the command with vLLM's message |
@@ -81,7 +81,7 @@ The open-weight rows of `reference_results.json` ran on these builds:
 | Behaviour | Rule |
 |---|---|
 | Models | `openai/<name>` (OpenAI, or any OpenAI-compatible server or gateway with `--base-url`) or `azure/<deployment>`. Other providers are refused; most offer an OpenAI-compatible endpoint, which `openai/<name> --base-url URL` reaches. |
-| Key | with `--base-url`: `$TEXTPREFBENCH_API_KEY`, or the variable `--api-key-env NAME`. Without it: the provider's own endpoint and key variable (`OPENAI_API_KEY`, `AZURE_API_KEY` with `AZURE_API_BASE` and `AZURE_API_VERSION`), and `--api-key-env` is refused. |
+| Key | with `--base-url`: `$TEXTPREFBENCH_API_KEY` (unset: the placeholder `EMPTY`), or the variable `--api-key-env NAME`, which must be set. Without it: the provider's own endpoint and key variable (`OPENAI_API_KEY`, `AZURE_API_KEY` with `AZURE_API_BASE` and `AZURE_API_VERSION`), and `--api-key-env` is refused. |
 | URL | https, or http on localhost; the endpoint is verified with the CA certificates of `$SSL_CERT_FILE`, if set. Requests to a local server go through `http_proxy` too, unless `no_proxy` lists it (`no_proxy=localhost,127.0.0.1`). |
 | Transport | requests go to `--base-url` only. Settings or models that would retry, redirect, reroute, mock or stream are refused (such as `num_retries`, `fallbacks`, `mock_response`, `custom_llm_provider`, `stream`, or a model LiteLLM sends through the Responses API), and so are replies whose fields have non-OpenAI types. |
 | Privacy | the key never enters `run.json` or the logs. What LiteLLM and the HTTP libraries log during a request is withheld, since an endpoint's error may quote the prompt. LiteLLM's logging and success callbacks do not run for these requests. |

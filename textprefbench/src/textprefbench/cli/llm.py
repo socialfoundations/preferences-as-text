@@ -133,7 +133,8 @@ def _start(args: argparse.Namespace, task: str) -> tuple[Benchmark, llm_settings
 
 
 def _check_backend_options(args: argparse.Namespace) -> None:
-    """Refuse options of another backend than --backend: those given a value other than their default."""
+    """Refuse options of another backend than --backend: those given (any value, also the default's); then set
+    --seed's default."""
     from textprefbench.llm.api import check_api_key_env
 
     for backend, actions in args.backend_options.items():
@@ -146,7 +147,9 @@ def _check_backend_options(args: argparse.Namespace) -> None:
             raise InputError(f"{', '.join(flags)} {'applies' if len(flags) == 1 else 'apply'} to --backend "
                              f"{backend}{hint}")
     if args.backend == "api":
-        check_api_key_env(args.base_url, args.api_key_env, given=True)
+        check_api_key_env(args.base_url, args.api_key_env, is_set=True)
+    if args.seed is None:
+        args.seed = 0
 
 
 def _execute(args: argparse.Namespace, bench: Benchmark, settings: llm_settings.Settings,

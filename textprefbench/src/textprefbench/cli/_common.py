@@ -136,7 +136,7 @@ def add_settings(group: argparse._ArgumentGroup) -> None:
 
 def add_backend(parser: argparse.ArgumentParser) -> argparse._ArgumentGroup:
     """The backend and its options (vllm, api, stub). The default `backend_options`: {backend: the Actions of the
-    options that only it reads}."""
+    options that only it reads}; those without a default of their own are None (or False) unless given."""
     group = parser.add_argument_group("backend")
     add_settings(group)
     group.add_argument("--attempts", type=positive, default=5, metavar="N",
@@ -149,13 +149,13 @@ def add_backend(parser: argparse.ArgumentParser) -> argparse._ArgumentGroup:
     only = {  # the options that only one backend reads
         "vllm": [vllm.add_argument("--gpus", type=positive, metavar="N",
                                    help="GPUs to split the model over (default: all visible)"),
-                 vllm.add_argument("--seed", type=int, default=0, metavar="N",
+                 vllm.add_argument("--seed", type=int, metavar="N",
                                    help="seed of the vLLM engine (default: 0)"),
                  vllm.add_argument("--trust-remote-code", action="store_true",
                                    help="let the model's repository run its own Python code on this machine")],
         "api": [api.add_argument("--base-url", metavar="URL",
                                  help="OpenAI-compatible endpoint (https, or http on localhost)"),
-                api.add_argument("--api-key-env", default=API_KEY_ENV, metavar="NAME",
+                api.add_argument("--api-key-env", metavar="NAME",
                                  help=f"environment variable holding the API key (default: {API_KEY_ENV})"),
                 api.add_argument("--max-rpm", type=positive, default=500, metavar="N",
                                  help="requests per minute (default: 500)"),

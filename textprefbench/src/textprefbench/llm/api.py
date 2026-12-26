@@ -154,16 +154,21 @@ def _guarded(send):
     return guarded
 
 
-def check_api_key_env(base_url: str | None, api_key_env: str, *, given: bool = False) -> None:
-    """Refuse --api-key-env without --base-url, where the key is in the provider's own variable (PROVIDERS). With
-    `given` (the command line names the variable), also a variable that is not set: the backend would send the key
-    "EMPTY", as for a server without a key (API_KEY_ENV unset)."""
-    if base_url is None and api_key_env != API_KEY_ENV:
+def check_api_key_env(base_url: str | None, api_key_env: str | None, *, is_set: bool = False) -> None:
+    """Refuse an --api-key-env (None: left out) that is not a variable name, or that is given without --base-url,
+    where the key is in the provider's own variable (PROVIDERS); with `is_set`, also one that is not set: only
+    without --api-key-env is an unset key sent as "EMPTY", for a server without a key. The messages never quote the
+    value: it may be a key given in place of its variable's name."""
+    if api_key_env is None:
+        return
+    if not isinstance(api_key_env, str) or not _ENV_NAME.fullmatch(api_key_env):
+        raise InputError("--api-key-env must name an environment variable (letters, digits and _), not hold the key")
+    if base_url is None:
         raise InputError("--api-key-env applies with --base-url; without it the key is read from the provider's own "
                          "variable (e.g. OPENAI_API_KEY)")
-    if given and base_url is not None and api_key_env != API_KEY_ENV and not os.environ.get(api_key_env):
-        raise InputError(f"--api-key-env {api_key_env}: ${api_key_env} is not set: export the endpoint's key in it, "
-                         f"or leave --api-key-env out for a server that needs no key")
+    if is_set and not os.environ.get(api_key_env):
+        raise InputError("the variable that --api-key-env names is not set: export the endpoint's key in it, or leave "
+                         "--api-key-env out for a server that needs no key")
 
 
 def to_reply(request: Request, response, answer_after: str = "", raw_finish=_UNREAD) -> Reply | None:
@@ -394,8 +399,9 @@ def _error(error: BaseException) -> _Failure:
 class ChatAPIBackend:
     """Asks a Chat Completions endpoint (docs/models.md); `start()` makes the client and its worker threads.
 
-    With `base_url`, the key is read from `$<api_key_env>`, "EMPTY" if unset, so that LiteLLM never sends another
-    provider's key from the environment to that host. `endpoint` is the only one requests go to. `flags`:
+    With `base_url`, the key is read from `$<api_key_env>`, which must be set when the backend starts, or if None
+    from `$API_KEY_ENV`, "EMPTY" if unset, so that LiteLLM never sends another provider's key from the environment to
+    that host. `endpoint` is the only one requests go to. `flags`:
     {parameter: option} over FLAGS, for a caller whose options have other names. `queue_limit` leaves room for the
     refusals held back, so that they never fill the queue while the runner has requests to send.
     """
@@ -403,7 +409,7 @@ class ChatAPIBackend:
     name = "api"
 
     def __init__(self, model: str, settings: Settings, *, base_url: str | None = None,
-                 api_key_env: str = API_KEY_ENV, ca_bundle: str | None = None, max_rpm: int = 500,
+                 api_key_env: str | None = None, ca_bundle: str | None = None, max_rpm: int = 500,
                  max_tpm: int = 2_000_000, workers: int = 16, timeout_s: float = 600,
                  max_requests: int | None = None, max_consecutive_failures: int = 20,
                  flags: Mapping[str, str] | None = None) -> None:
@@ -414,8 +420,6 @@ class ChatAPIBackend:
         if self.provider not in PROVIDERS:
             raise InputError(f"--model {model}: use an OpenAI-compatible endpoint (most providers offer one) as "
                              "openai/<model> --base-url URL, or azure/<deployment>")
-        if not isinstance(api_key_env, str) or not _ENV_NAME.fullmatch(api_key_env):
-            raise InputError(f"--api-key-env must name an environment variable, not {api_key_env!r}")
         check_api_key_env(base_url, api_key_env)
         if unknown := set(flags or {}) - FLAGS.keys():
             raise ValueError(f"flags: unknown parameters {', '.join(sorted(unknown))}; use those of FLAGS")
@@ -434,7 +438,7 @@ class ChatAPIBackend:
         self.endpoint, self._root = check_base_url(root, flag["base_url"] if base_url is not None
                                                    else f"${AZURE_BASE_ENV}")
         self._destination = _origin(urlsplit(self._root))  # requests go to it only
-        self.key_env = api_key_env if base_url is not None else PROVIDERS[self.provider][1]
+        self.key_env = (api_key_env or API_KEY_ENV) if base_url is not None else PROVIDERS[self.provider][1]
         self._settings = checked(settings, "api")  # what is sent: a later change of `settings` changes nothing
         self.model, self.base_url, self.api_key_env = model, base_url, api_key_env
         self.ca_bundle = ca_bundle
@@ -617,6 +621,7 @@ class ChatAPIBackend:
 
     def _call_kwargs(self) -> dict:
         """The arguments bound to every call: the endpoint, the key, the timeout of one call, and no retries."""
+        check_api_key_env(self.base_url, self.api_key_env, is_set=True)
         key = os.environ.get(self.key_env) or ("EMPTY" if self.base_url is not None else None)
         if key is None:
             raise InputError(f"--model {self.model} reads its key from ${self.key_env}, which is not set")

@@ -249,14 +249,18 @@ API = "--backend api --model openai/m"
     refused(f"{API} --gpus 2", "--gpus applies to --backend vllm"),
     refused("--backend stub --trust-remote-code --max-requests 3", "--trust-remote-code applies to --backend vllm"),
     refused("--backend stub --seed 7", "--seed applies to --backend vllm"),
-    refused(f"{API} --seed 5", "--seed applies to --backend vllm; the API's seed is a request field: --set "
-                               "request.seed=N"),
+    *(refused(f"{API} --seed {seed}", "--seed applies to --backend vllm; the API's seed is a request field: --set "
+                                      "request.seed=N") for seed in (5, 0)),  # also the engine's default
     refused("--backend stub --yes --workers 3", "--workers, --yes apply to --backend api"),
     refused("--backend vllm --model m --timeout 5 --api-key-env K", "--api-key-env, --timeout apply to --backend api"),
     refused("--backend vllm --model m --max-rpm 5 --max-tpm 9", "--max-rpm, --max-tpm apply"),
-    refused(f"{API} --api-key-env FOO", "--api-key-env applies with --base-url; without it the key is read from the "),
-    refused(f"{API} --base-url {URL} --api-key-env TPB_UNSET_KEY --yes",  # before any confirmation
-            "--api-key-env TPB_UNSET_KEY: $TPB_UNSET_KEY is not set: export the endpoint's key in it"),
+    *(refused(f"{API} --api-key-env {name}", "--api-key-env applies with --base-url; without it the key is read from "
+              "the provider's own") for name in ("FOO", "TEXTPREFBENCH_API_KEY")),
+    # before any confirmation, never quoting the value: a key given in place of its variable's name
+    *(refused(f"{API} --base-url {URL} --api-key-env {name} --yes", message, env={"TEXTPREFBENCH_API_KEY": None})
+      for name, message in [("MARKER_UNSET", "the variable that --api-key-env names is not set: export the endpoint's"),
+                            ("TEXTPREFBENCH_API_KEY", "the variable that --api-key-env names is not set"),
+                            ("sk-MARKER", "--api-key-env must name an environment variable")]),
     refused(f"{API} --offline", "--backend api sends requests to an endpoint over the network: leave out --offline"),
     refused(f"{API} --base-url http://example.org/v1", "--base-url: use HTTPS"),
     refused("--backend stub --dataset amazon_y", "did you mean amazon_x?"),
@@ -282,7 +286,7 @@ def test_run_refusals(root, tmp_path, capsys, monkeypatch, command, argv, messag
     for name, value in modules.items():
         monkeypatch.setitem(sys.modules, name, value)  # not importable
     for name, value in env.items():
-        monkeypatch.setenv(name, value)
+        monkeypatch.delenv(name, raising=False) if value is None else monkeypatch.setenv(name, value)
     out = root / "runs" if out == "download" else tmp_path / "out"
     code, text, err = textprefbench(capsys, command, "--data", root, "--out", out,
                                     *(fakes.linked_dir(root) if arg == "LINKED" else arg for arg in argv.split()))

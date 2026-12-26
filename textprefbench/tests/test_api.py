@@ -166,12 +166,12 @@ def test_reply_fields(backends, reply, fields, scored):
     assert (row["score"], row["reasoning_tokens"], reasoning) == scored
 
 
-@pytest.mark.parametrize("key_env, key, sent", [("MY_KEY", KEY, KEY), (api.API_KEY_ENV, None, "EMPTY")])
+@pytest.mark.parametrize("key_env, key, sent", [("MY_KEY", KEY, KEY), (None, None, "EMPTY")])
 def test_endpoint_and_key_are_bound_to_the_call(backends, monkeypatch, key_env, key, sent):
-    """An unset key is sent as a placeholder."""
+    """An unset key is sent as a placeholder when api_key_env is left out (test_backend_refusals: given)."""
     seen = []
     if key is None:
-        monkeypatch.delenv(key_env, raising=False)
+        monkeypatch.delenv(api.API_KEY_ENV, raising=False)
     else:
         monkeypatch.setenv(key_env, key)
     _, record = backends.ask(lambda kwargs: seen.append(kwargs) or testing.fake_completion("[[1]]"),
@@ -226,9 +226,13 @@ LITELLM_VERBOSE = {"litellm": SimpleNamespace(set_verbose=True)}
     refusal("max-rpm", "--max-rpm", max_rpm=True),
     refusal("timeout", "--timeout must be a positive number", timeout_s=-1),
     refusal("max-requests", "--max-requests", max_requests=0),
-    refusal("key-env-name", "--api-key-env must name", api_key_env="1KEY"),
+    *(refusal(f"key-env-name-{n}", r"^--api-key-env must name an environment variable \(letters, digits and _\), "
+              r"not hold the key$", base_url=URL, api_key_env=name) for n, name in enumerate(("1KEY", "sk-MARKER"))),
     refusal("max-consecutive-failures", "max_consecutive", max_consecutive_failures=0),
-    refusal("key-env-without-base-url", "--api-key-env applies with --base-url", api_key_env="MY_KEY"),  # never read
+    *(refusal(f"key-env-without-base-url-{name}", "--api-key-env applies with --base-url", api_key_env=name)
+      for name in ("MY_KEY", api.API_KEY_ENV)),  # never read
+    refusal("key-env-unset", r"^the variable that --api-key-env names is not set: ", phase="start", base_url=URL,
+            api_key_env=api.API_KEY_ENV, env={api.API_KEY_ENV: None}),  # not sent as "EMPTY"
     # a misspelt parameter in `flags`, rather than left to the package's option name
     refusal("unknown-flag", "unknown parameters max_tpms", error=ValueError, base_url=URL,
             flags={"max_tpms": "--param max_api_tpm"}),

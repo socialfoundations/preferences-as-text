@@ -611,6 +611,7 @@ def test_run_llm_sends_the_paper_seed(fixture_bench, tmp_path, monkeypatch, mode
     """Like the paper's LLMClassifier (seed=<job seed> and temperature 1.0 in every request), by default."""
     bench, _ = fixture_bench
     clients = fake_gateway(monkeypatch, lambda kwargs: testing.fake_completion("Score [[6]]")).clients
+    monkeypatch.setenv("BIFROST_KEY", "fake-gateway-key")  # the gateway's key variable, which must be set
     experiments.run_llm(model, bench, FIXTURE, "test", tmp_path, params)
     requests = clients[0].requests
     assert requests and {r.get("seed") for r in requests} == {seed}

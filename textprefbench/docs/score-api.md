@@ -24,9 +24,9 @@ pip install "./textprefbench[api]"
 ```
 
 Give the model as `openai/<name>` and the endpoint as `--base-url https://host/v1` (or `http://localhost:PORT/v1`
-for a local server). The key is read from `$TEXTPREFBENCH_API_KEY`, or from the variable that `--api-key-env NAME`
-names. OpenAI's and Azure's own endpoints, other providers and the request settings:
-[API endpoints](models.md#api-endpoints).
+for a local server). The key is read from `$TEXTPREFBENCH_API_KEY` (if unset, the placeholder `EMPTY`, for a server
+without a key), or from the variable that `--api-key-env NAME` names, which must then be set. OpenAI's and Azure's
+own endpoints, other providers and the request settings: [API endpoints](models.md#api-endpoints).
 
 ## Example: a local server
 
@@ -86,7 +86,7 @@ no seed or token limit: add `--set request.seed=N` or `--set request.max_complet
 |---|---|
 | `1 request failed (AuthenticationError, HTTP 401)`, or `--max-requests reached (... the last one failed (...))` | check the key variable, `--model` and `--base-url` |
 | `(PermissionDeniedError, HTTP 403)` for a local server, with the advice `set no_proxy=localhost,127.0.0.1` | `http_proxy` is set and sends the requests to the proxy: `export no_proxy=localhost,127.0.0.1` |
-| `--api-key-env NAME: $NAME is not set` | export the key in that variable, or leave `--api-key-env` out for a server without a key |
+| `the variable that --api-key-env names is not set` | export the key in that variable, or leave `--api-key-env` out for a server without a key |
 | `--base-url: use HTTPS, or HTTP on a local server` | an `https://` address, or `http://localhost` |
 | `--api-key-env applies with --base-url` | without `--base-url` the provider's own variable holds the key (`OPENAI_API_KEY`) |
 | another provider than `openai/` or `azure/` | its OpenAI-compatible endpoint: `--model openai/<model> --base-url URL` |
