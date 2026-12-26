@@ -156,7 +156,7 @@ use the tie mode of the results. A later `tune select` replaces the selection of
   and dataset. `--json` prints each as a JSON object with its `dataset`, `grid` and `argv`: a config's adds its
   `config_id`, `grid_index` and `config`; a part covers several configs and adds only its `part`. It checks `--out`
   as `tune select` does and the inputs of every grid first (the cf grids need the pool: a rebuild as `--linked`, or a
-  dataset directory that holds it).
+  dataset directory that holds it; mlp with `--negatives-from catalogue` needs item tags of the whole catalogue).
 - Each `tune fit` command writes its own result files and can run anywhere, in any order; a rerun keeps finished
   results (with `--save-predictions`, those whose predictions file is there unchanged). A result file it must write
   but cannot (a folder in its place, or in a folder you cannot write) stops `tune fit` and `tune grid` before the

@@ -19,7 +19,7 @@ from textprefbench.cli import _common, data
 from textprefbench.datasets import SPLITS
 from textprefbench.errors import InputError
 from textprefbench.llm import profiles as llm_profiles
-from textprefbench.models import tag_features
+from textprefbench.models import mlp, tag_features
 
 if TYPE_CHECKING:
     from textprefbench.data import Benchmark
@@ -424,7 +424,8 @@ def _check_method_inputs(bench: Benchmark, names: list[str], grid: tune.Grid,
     """Refuse a grid whose inputs are missing or do not belong together, before any command or fit: the tables of
     its options; for the tag methods, own profiles that miss users and item tags of other profiles, in `splits`
     (train for `tune grid` and `tune fit`, so that train tuning can start before the test profiles exist; both for
-    `tune select`, which fits on test); for cf, the pool interactions (not read)."""
+    `tune select`, which fits on test), and for mlp the tags of the items negatives are drawn from; for cf, the pool
+    interactions (not read)."""
     method = grid.method
     for dataset, split in itertools.product(names, splits):
         tune.option_inputs(bench, grid.configs()[0], dataset, split)
@@ -432,11 +433,13 @@ def _check_method_inputs(bench: Benchmark, names: list[str], grid: tune.Grid,
         if profiles is not None and tags is None:
             raise InputError(f"{method} with own profiles needs own item tags from them: run `textprefbench tags "
                              "--profiles DIR --out TAGS` and pass --tags TAGS")
-        for dataset in names:
-            for split in splits:
-                if profiles is not None:
-                    llm_profiles.check_users(profiles, bench, dataset, split, allow_missing=allow_missing)
-                tag_features.check_item_tags(bench, dataset, split, profiles=profiles, tags=tags)
+        for dataset, split in itertools.product(names, splits):
+            if profiles is not None:
+                llm_profiles.check_users(profiles, bench, dataset, split, allow_missing=allow_missing)
+            tag_features.check_item_tags(bench, dataset, split, profiles=profiles, tags=tags)
+            if method == "mlp":
+                mlp.check_pool_tags(bench, dataset, split, grid.fixed.get("negatives_from", "items"),
+                                    bench.item_tags(dataset, split, own=tags).index)
     if method not in tune.CF_METHODS:
         return
     for dataset in names:

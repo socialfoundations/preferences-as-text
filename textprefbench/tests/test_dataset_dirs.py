@@ -182,9 +182,13 @@ def test_tune_commands_carry_the_options(source_dir, capsys, tmp_path, baselines
     assert code == 2 and "--cap-users, --matrix-order differ" in err
     code, out, err = textprefbench(capsys, "tune", "select", *data, "--method", "cf_default", *options)
     assert code == 0 and "cap_users table" in out, err
-    code, out, err = textprefbench(capsys, "tune", "grid", "--data", source_dir, "--dataset", "amazon_x", "--out",
-                                   tmp_path / "O2", "--method", "mlp", "--heldout-positives", "--negatives-from",
-                                   "catalogue", "--exclude-from-negatives", "interactions", "--shuffle-pairs")
+    mlp = ["tune", "grid", "--data", source_dir, "--dataset", "amazon_x", "--out", tmp_path / "O2", "--method", "mlp",
+           "--heldout-positives", "--negatives-from", "catalogue", "--exclude-from-negatives", "interactions",
+           "--shuffle-pairs"]
+    code, out, err = textprefbench(capsys, *mlp)  # the published item tags do not tag the whole catalogue
+    assert code == 2 and not out and "tags --items catalogue" in err
+    tags.derive(Benchmark(source_dir), "amazon_x", tmp_path / "T", embedder(), items="catalogue")
+    code, out, err = textprefbench(capsys, *mlp, "--tags", tmp_path / "T")
     assert code == 0, err
     flags = "--negatives-from catalogue --heldout-positives --exclude-from-negatives interactions --shuffle-pairs"
     assert out and all(flags in line for line in out.splitlines())

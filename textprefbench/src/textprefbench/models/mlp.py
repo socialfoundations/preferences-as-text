@@ -66,6 +66,18 @@ def predict(model: MLPClassifier, X: csr_matrix, *, threads: int = 1) -> np.ndar
         return model.predict_proba(X)[:, 1].astype(np.float64)
 
 
+def check_pool_tags(bench: Benchmark, dataset: str, split: str, negatives_from: str, tagged: pd.Index) -> None:
+    """InputError unless the items with tags of `split`, `tagged`, include every item negatives are drawn from (the
+    item tags tag the items table: only a catalogue pool can have untagged items)."""
+    if negatives_from == "items":
+        return
+    drawn = negative_pool(bench, dataset, negatives_from)[0]
+    if untagged := int((~drawn.isin(tagged)).sum()):
+        raise InputError(f"--negatives-from {negatives_from} draws negatives from {len(drawn)} items of {dataset}, "
+                         f"{untagged} of which the item tags of {split} do not tag: derive tags of those items "
+                         f"with `textprefbench tags --items {negatives_from}` and pass --tags")
+
+
 def benchmark_mlp(bench: Benchmark, dataset: str, split: str = "test", *, alpha: float | None = None,
                   negatives_per_positive: float | None = None, hidden: tuple[int, ...] = (128,),
                   seed: int = 0, sampling: Sampling = "popularity", profiles: ProfileSet | None = None,
@@ -87,12 +99,7 @@ def benchmark_mlp(bench: Benchmark, dataset: str, split: str = "test", *, alpha:
     hidden = tuple(hidden)
     space, users, items = tag_features.benchmark_features(bench, dataset, split, profiles=profiles, tags=tags,
                                                           allow_missing=allow_missing)
-    if negatives_from != "items":
-        drawn = negative_pool(bench, dataset, negatives_from)[0]
-        if untagged := int((~drawn.isin(items.ids)).sum()):
-            raise InputError(f"--negatives-from {negatives_from} draws negatives from {len(drawn)} items of {dataset}, "
-                             f"{untagged} of which the item tags of {split} do not tag: derive tags of those items "
-                             f"with `textprefbench tags --items {negatives_from}` and pass --tags")
+    check_pool_tags(bench, dataset, split, negatives_from, items.ids)
     pairs = benchmark_training_pairs(bench, dataset, split, negatives_per_positive, seed, sampling=sampling,
                                      negatives_from=negatives_from, heldout_positives=heldout_positives,
                                      exclude_from_negatives=exclude_from_negatives, shuffle_pairs=shuffle_pairs)
