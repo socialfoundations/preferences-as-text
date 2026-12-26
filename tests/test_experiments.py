@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -335,8 +336,8 @@ def test_llm_results_are_the_text_row_of_the_figures(fixture_bench, tmp_path, ca
 
 def test_test_results_never_choose_among_variants(tmp_path):
     """Of two LLM variants that rank in opposite orders on validation and test, a test selection shows the
-    validation winner. A validation selection it cannot read (a folder of several runs) or one without a variant
-    is an error, never a choice by the test metric."""
+    validation winner. A validation selection it cannot read (a folder of several runs), one without a variant or
+    none (test results outside a `test` folder) is an error, never a choice by the test metric."""
     root = tmp_path / "goodreads_history-and-biography_gpt-5"
     rows = pd.DataFrame({"user_id": ["u"] * 4, "item_id": list("abcd"), "label": [1, 1, 0, 0]})
 
@@ -354,12 +355,15 @@ def test_test_results_never_choose_among_variants(tmp_path):
             (root / split / "sel" / model).symlink_to(root / split / model, target_is_directory=True)
         write_selection(root / split / "sel", [("LLM (first)", "first", "first"), ("LLM (second)", "second", "second")])
 
-    def winner() -> str:
-        bundle = plotting.load_results_bundle(dataset_name=root / "test" / "sel", results_base_dir=root,
+    def winner(folder: str = "test") -> str:
+        bundle = plotting.load_results_bundle(dataset_name=root / folder / "sel", results_base_dir=root,
                                               create_images_dir=False)
         return bundle.model_results[experiments.LLM_CLASS_NAME]["classifier_details"]["model_name"]
 
     assert winner() == "openai/first"
+    shutil.copytree(root / "test", root / "test-sel", symlinks=True)  # test results in a folder of no split
+    with pytest.raises(ValueError, match="no validation user_wise_auc for the .* variant"):
+        winner("test-sel")
     save("validation", "first", False, "another")
     with pytest.raises(SeveralRuns):
         winner()

@@ -951,6 +951,8 @@ def load_results_bundle(
     results_root_dir = resolve_results_dir(dataset_name, results_base_dir=results_base_dir)
     results_list = find_and_parse_result_files(results_root_dir)
     val_results_list = _load_parallel_val_results(results_root_dir)
+    if val_results_list is None and any(r.get("eval_split", "validation") != "validation" for r in results_list):
+        val_results_list = []  # results of another split in a folder of no split: no validation selection
     for result in [*results_list, *(val_results_list or [])]:  # SeveralRuns: a selection links run folders
         run_eval_stats(Path(result["eval_stats_path"]).parent)
 
