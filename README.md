@@ -58,7 +58,7 @@ This rebuilds **Table 1 and the full appendix results table** from stored predic
 ## Data, tests and license
 
 - The [replication data](https://doi.org/10.5281/zenodo.25304576) on Zenodo holds the stored results and generated inputs. The [source datasets](docs/data.md) are Amazon Reviews 2023 and Goodreads.
-- Install both packages with `python -m pip install "./textprefbench[all]" . -r requirements/tests.txt`, then run the two test suites as separate calls, as CI does (they share test file names): `python -m pytest tests` and `(cd textprefbench && python -m pytest)`.
+- Install both packages with `python -m pip install "./textprefbench[all]" . -r requirements/tests.txt`, then run the two test suites as separate calls, as CI does (they share test file names): `python -m pytest tests` and `(cd textprefbench && python -m pytest)`. The tests against the tag `paper-reproduction` need [their setup](docs/development.md).
 - [MIT](LICENSE) covers the code and website. The website examples use CC BY 4.0. The source datasets retain their own terms.
 
 ## Citation

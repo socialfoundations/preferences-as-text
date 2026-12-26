@@ -19,14 +19,11 @@ missing:
 | Marker | Needs |
 |---|---|
 | `benchmark` | every part of a download (`--include all`): `TEXTPREFBENCH_DATA`, or the Hugging Face cache at the tested revision |
-| `equivalence` | `TEXTPREFBENCH_OLD_CODE`: a checkout of the tag `paper-reproduction` |
-| `paper` | the repository's `llms_for_md` layer (from the repository root: `pip install -r requirements/light.txt`); required with `equivalence` |
+| `equivalence` | the rest of the repository and its earlier code: [repository tests](https://github.com/socialfoundations/preferences-as-text/blob/main/docs/development.md) |
 | `private` | `TEXTPREFBENCH_V2`: the authors' private copy of the full benchmark (prints digests and counts only) |
 | `gpu` | `TEXTPREFBENCH_GPU=1`, a GPU and vLLM |
 
-`TEXTPREFBENCH_REQUIRE=benchmark,equivalence` (or `1` for both) turns those skips into failures, as in CI; with
-`equivalence` it also requires the `llms_for_md` layer (tests marked `paper`). The old code runs with
-`$TEXTPREFBENCH_OLD_PYTHON` (in CI, a venv of the tag's `requirements/paper.txt`), else with the current Python.
+`TEXTPREFBENCH_REQUIRE=benchmark,equivalence` (or `1` for both) turns those skips into failures, as in CI.
 Tests marked `benchmark` run offline; those that compare with the benchmark's own scripts (`evaluate.py`, `baselines/`)
 skip when the download does not hold them.
 

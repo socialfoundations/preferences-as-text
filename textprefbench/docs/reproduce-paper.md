@@ -35,3 +35,19 @@ NDCG@10, five tags per item and the embedder are the package's defaults. `azure/
 The outputs are not byte-identical to the paper's, because bugs were fixed since, such as the parsing that split
 Amazon list fields into characters. The code of the published numbers is the git tag `paper-reproduction`:
 [docs/paper_reproduction.md](https://github.com/socialfoundations/preferences-as-text/blob/main/docs/paper_reproduction.md).
+
+## Citation
+
+```bibtex
+@article{cruz2026description,
+  title         = {A Description is Worth a Million Clicks},
+  author        = {Cruz, Andr{\'e} F. and Bjerre-Nielsen, Andreas and Kleinberg, Jon and Abebe, Rediet},
+  journal       = {arXiv preprint arXiv:2612.27582},
+  year          = {2026},
+  eprint        = {2612.27582},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.IR},
+  doi           = {10.48550/arXiv.2612.27582},
+  url           = {https://arxiv.org/abs/2612.27582}
+}
+```

@@ -4,10 +4,11 @@ TextPrefBench asks a model to rank items for 12K users across six Amazon and Goo
 profile, categorical tags or past interactions. This package downloads the benchmark, scores language models with
 vLLM or a Chat Completions endpoint, evaluates runs and prediction files, and reproduces the reference baselines.
 
-[Paper](https://arxiv.org/abs/2612.27582) · [Documentation](https://socialfoundations.github.io/preferences-as-text/textprefbench/)
+[Documentation](https://socialfoundations.github.io/preferences-as-text/textprefbench/)
 · [Benchmark on Hugging Face](https://huggingface.co/datasets/acruz/TextPrefBench)
 · [Leaderboard](https://socialfoundations.github.io/preferences-as-text/benchmark.html)
 · [Code](https://github.com/socialfoundations/preferences-as-text)
+· [Citation](https://socialfoundations.github.io/preferences-as-text/textprefbench/reproduce-paper/#citation)
 
 ## Install
 
@@ -101,22 +102,6 @@ textprefbench evaluate predictions/          # a folder of <dataset>.parquet
 
 [Models and settings](https://socialfoundations.github.io/preferences-as-text/textprefbench/models/#vllm) lists the
 builds of the leaderboard's open-weight runs.
-
-## Citation
-
-```bibtex
-@article{cruz2026description,
-  title         = {A Description is Worth a Million Clicks},
-  author        = {Cruz, Andr{\'e} F. and Bjerre-Nielsen, Andreas and Kleinberg, Jon and Abebe, Rediet},
-  journal       = {arXiv preprint arXiv:2612.27582},
-  year          = {2026},
-  eprint        = {2612.27582},
-  archivePrefix = {arXiv},
-  primaryClass  = {cs.IR},
-  doi           = {10.48550/arXiv.2612.27582},
-  url           = {https://arxiv.org/abs/2612.27582}
-}
-```
 
 ## Licence
 
