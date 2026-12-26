@@ -255,6 +255,8 @@ API = "--backend api --model openai/m"
     refused("--backend vllm --model m --timeout 5 --api-key-env K", "--api-key-env, --timeout apply to --backend api"),
     refused("--backend vllm --model m --max-rpm 5 --max-tpm 9", "--max-rpm, --max-tpm apply"),
     refused(f"{API} --api-key-env FOO", "--api-key-env applies with --base-url; without it the key is read from the "),
+    refused(f"{API} --base-url {URL} --api-key-env TPB_UNSET_KEY --yes",  # before any confirmation
+            "--api-key-env TPB_UNSET_KEY: $TPB_UNSET_KEY is not set: export the endpoint's key in it"),
     refused(f"{API} --offline", "--backend api sends requests to an endpoint over the network: leave out --offline"),
     refused(f"{API} --base-url http://example.org/v1", "--base-url: use HTTPS"),
     refused("--backend stub --dataset amazon_y", "did you mean amazon_x?"),

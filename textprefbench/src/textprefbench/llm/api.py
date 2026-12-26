@@ -154,10 +154,14 @@ def _guarded(send):
 
 
 def check_api_key_env(base_url: str | None, api_key_env: str) -> None:
-    """Refuse --api-key-env without --base-url, where the key is in the provider's own variable (PROVIDERS)."""
+    """Refuse --api-key-env without --base-url, where the key is in the provider's own variable (PROVIDERS), and a
+    variable it names (other than API_KEY_ENV, which may be unset for a server without a key) that is not set."""
     if base_url is None and api_key_env != API_KEY_ENV:
         raise InputError("--api-key-env applies with --base-url; without it the key is read from the provider's own "
                          "variable (e.g. OPENAI_API_KEY)")
+    if base_url is not None and api_key_env != API_KEY_ENV and not os.environ.get(api_key_env):
+        raise InputError(f"--api-key-env {api_key_env}: ${api_key_env} is not set: export the endpoint's key in it, "
+                         f"or leave --api-key-env out for a server that needs no key")
 
 
 def to_reply(request: Request, response, answer_after: str = "", raw_finish=_UNREAD) -> Reply | None:
@@ -451,6 +455,7 @@ class ChatAPIBackend:
         self._threads: collections.Counter[threading.Thread] = collections.Counter()
         self._threads_lock = threading.Lock()
         self._stopped: str | None = None  # why no further request is sent
+        self._last_error: _Failure | None = None  # of the last call without a reply, cleared by a reply
         self._closed = False
 
     @property
@@ -749,8 +754,10 @@ class ChatAPIBackend:
                         self._in_flight += 1
                         return self._ready.popleft()
                     if not self._in_flight:
-                        self._stop(f"{self.flags['max_requests']} reached ({counted(self._sent, 'request')} sent); "
-                                   "rerun to resume")
+                        failed = ("" if self._last_error is None else f", the last one failed ({self._last_error}): "
+                                  f"{self._advice(self._last_error)}")
+                        self._stop(f"{self.flags['max_requests']} reached ({counted(self._sent, 'request')} sent"
+                                   f"{failed}); rerun to resume")
                 wait = self._delayed[0][0] - now if self._delayed and self._stopped is None else None
                 self._lock.wait(wait)
         return None
@@ -786,7 +793,7 @@ class ChatAPIBackend:
                                                           None, "failed")
         if reply is not None:
             self._failed.discard(ident)
-            self._in_a_row = 0
+            self._in_a_row, self._last_error = 0, None
             self._refused.pop(retry, None)
             self._release(retry)
             self._replies.append(reply)
@@ -799,6 +806,7 @@ class ChatAPIBackend:
         if error.outcome == "stop":
             self._stop(error.name)
             return
+        self._last_error = error
         if error.outcome != "failed":
             self._failed.discard(ident)
             self._refuse(request, retry, error)

@@ -515,6 +515,11 @@ def stop(replies, message, posts, *, id, names="a", once=False, returned=0, **kw
          id="unreadable response"),
     stop(ok(), exactly("--max-requests reached (2 requests sent); rerun to resume"), 2, names="abc", returned=2,
          max_requests=2, workers=1, id="max requests"),
+    # requests that fail until --max-requests: the stop names the last failure, never its message
+    stop(raising({"a": AuthenticationError}), exactly(
+        "--max-requests reached (1 request sent, the last one failed (AuthenticationError, HTTP 401): check "
+        "--base-url, --model and $TEXTPREFBENCH_API_KEY); rerun to resume"), 1, max_requests=1, workers=1,
+         id="max requests after a 401"),
     # LiteLLM may have sent it some other way: no reply
     *(stop(sent_elsewhere(raised), re.escape(f"a call {what} without sending its request through the backend's HTTP "
                                              "client"), None, workers=1, id=what)
@@ -522,6 +527,7 @@ def stop(replies, message, posts, *, id, names="a", once=False, returned=0, **kw
 ])
 def test_stops(backends, monkeypatch, replies, kw, names, once, message, posts, returned):
     monkeypatch.setenv("TEXTPREFBENCH_API_KEY", KEY)
+    monkeypatch.setenv("MY_KEY", KEY)
     backend, record, _ = backends.start(replies, **kw)
     backend.submit([request(name) for name in names])
     found = []
@@ -1150,7 +1156,8 @@ def test_real_client_sends_one_request_per_call(backends, monkeypatch, capsys, l
     monkeypatch.setattr(api, "RETRY_DELAY_S", 0.0)
     respond = lambda text: (status, completion() if status == 200 else failure(text), wait)  # noqa: E731
     with chat_server(respond) as (url, posts):
-        for limit, sent, stop in [(1, 1, "--max-requests reached (1 request sent)"), (None, 2, "1 request failed")]:
+        for limit, sent, stop in [(1, 1, "--max-requests reached (1 request sent, the last one failed ("),
+                                  (None, 2, "1 request failed")]:
             posts.clear()
             backend = backends.real(base_url=url, timeout_s=1, max_requests=limit)
             backend.submit([request("a")])
