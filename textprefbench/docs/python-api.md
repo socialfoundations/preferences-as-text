@@ -125,7 +125,7 @@ rows = tune.collect(bench, "out/study")                  # baselines.Scored rows
 [options for a dataset directory](study.md#options-for-a-dataset-directory) and those of the
 [MLP training pairs](study.md#tuning) as keywords (`tune.OPTIONS`: `cap_users="table"`, `matrix_order="sorted"`,
 `negatives_from="catalogue"`, `heldout_positives=True`, `exclude_from_negatives="interactions"`,
-`shuffle_pairs=True`), and
-`tags.derive(..., items="catalogue")` tags the catalogue.
+`shuffle_pairs=True`); a `tune.Grid` of your own takes them and `max_interactions` as fixed values only (they choose
+what the fits read: one grid per value). `tags.derive(..., items="catalogue")` tags the catalogue.
 
 Every writer of user ids, profiles, replies and tags follows the [rules for private outputs](runs.md#private-outputs).

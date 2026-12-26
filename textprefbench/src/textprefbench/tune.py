@@ -67,6 +67,7 @@ OPTIONS: Mapping[str, tuple[object, tuple, tuple[str, ...]]] = MappingProxyType(
     "heldout_positives": (False, (False, True), ("mlp",)),
     "exclude_from_negatives": ("candidates", sampling.EXCLUSIONS, ("mlp",)),
     "shuffle_pairs": (False, (False, True), ("mlp",))})
+INPUT_SETTINGS = ("max_interactions", *OPTIONS)  # fixed in a grid: they choose the training data
 SELECTION_METRIC = "ndcg@10"  # the paper's Table 1: user-wise NDCG@10 on the validation users
 REPORT_METRICS = ("auc", "ndcg@10", "mrr", "recall@10")  # the columns of Table 1
 ALL_USERS = "all"  # the grid name part of an uncapped CF grid
@@ -104,6 +105,9 @@ class Grid:
             raise InputError(f"grid {self.method}: {', '.join(shared)} is both an axis and fixed")
         if empty := [key for key, values in self.axes.items() if not values]:
             raise InputError(f"grid {self.method}: the axis {empty[0]} has no values")
+        if chosen := [key for key in self.axes if key in INPUT_SETTINGS]:  # one grid reads one set of tables
+            raise InputError(f"grid {self.method}: {chosen[0]} chooses what the fits read, so it cannot be an axis: "
+                             "give it as a fixed value, in one grid per value")
         if (expected := SETTINGS.get(self.method)) is not None:
             given = {*self.axes, *self.fixed}
             optional = {name for name, (_, _, methods) in OPTIONS.items() if self.method in methods}

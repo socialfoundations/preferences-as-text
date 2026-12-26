@@ -148,6 +148,11 @@ def test_cf_and_mlp_grids_set_exactly_the_method_settings():
         with pytest.raises(InputError, match=f"^grid {method}: the setting seed is missing"):
             tune.Grid(method, dict(base.axes), {key: value for key, value in base.fixed.items() if key != "seed"})
     assert tune.Grid("popularity", {"note": ("a", "b")}).configs()  # no settings to check
+    for base, axis, values in ((SMALL_CF, "max_interactions", (60, 150)), (SMALL_CF, "cap_users", ("table", "draw")),
+                               (SMALL_MLP, "shuffle_pairs", (False, True))):
+        fixed = {key: value for key, value in base.fixed.items() if key != axis}
+        with pytest.raises(InputError, match=f"^grid {base.method}: {axis} chooses what the fits read, so it cannot "):
+            tune.Grid(base.method, {**base.axes, axis: values}, fixed)  # selection compares one set of inputs
 
 
 def test_fit_records_the_grid_point(linked_bench, tmp_path):
