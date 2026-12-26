@@ -299,7 +299,8 @@ def test_outputs_are_refused_before_any_work(root, tmp_path, capsys, monkeypatch
 
 @GIT
 def test_outputs_in_a_clone_go_where_git_ignores(root, tmp_path, capsys, fake_embedder):
-    """New tag folders are 0700 and their files 0600; results without predictions name no user."""
+    """New tag folders are 0700 and their files 0600; `tune grid` and `tune fit` refuse a study folder that
+    `tune select`, which writes test predictions, would refuse."""
     clone = fakes.make_clone(tmp_path / "clone", ["/runs/"])
     profiles = fakes.write_own_profiles(Benchmark(root), tmp_path / "profiles")
     code, _, err = textprefbench(capsys, "tags", "--data", root, "--linked", fakes.linked_dir(root), "--profiles",
@@ -309,8 +310,12 @@ def test_outputs_in_a_clone_go_where_git_ignores(root, tmp_path, capsys, fake_em
     assert stat.S_IMODE(tags.tags_path(clone / "runs" / "T", "amazon_x", "test").stat().st_mode) == 0o600
     code, _, err = textprefbench(capsys, "baselines", "random", "--data", root, "--export", clone / "runs" / "scores")
     assert code == 0 and any((clone / "runs" / "scores").rglob("*.parquet")), err
-    code, _, err = textprefbench(capsys, "tune", "fit", "--all", "--data", root, "--method", "popularity",
-                                 "--dataset", "amazon_x", "--out", clone / "study")
+    fit = ["--data", root, "--method", "popularity", "--dataset", "amazon_x"]
+    for step in (["grid"], ["fit", "--all"], ["select"]):
+        code, out, err = textprefbench(capsys, "tune", *step, *fit, "--out", clone / "study")
+        assert code == 2 and out == "" and "not ignored by git" in err and "`tune select` writes" in err, err
+    assert not (clone / "study").exists()
+    code, _, err = textprefbench(capsys, "tune", "fit", "--all", *fit, "--out", clone / "runs" / "study")
     assert code == 0, err
 
 
@@ -393,6 +398,20 @@ def test_grid_checks_profiles_and_tags_before_printing(root, tmp_path, capsys, f
         assert code == 0 and all("--allow-missing-profiles" in line for line in out.splitlines()), err
     code, out, err = textprefbench(capsys, *base, "--tags", tmp_path / "fewer", "--method", "mlp")
     assert code == 2 and out == "" and "other profiles than the published profiles" in err
+
+
+def test_grid_refuses_a_dataset_directory_without_item_tags(root, tmp_path, capsys):
+    """A dataset directory may have no item_tags table: the tag methods need --tags before any command is printed."""
+    copy = shutil.copytree(root, tmp_path / "no-tags")
+    manifest = json.loads((copy / "MANIFEST.json").read_text())
+    rel = datasets.table_path("amazon_x", "item_tags", "items")
+    del manifest["files"][rel]
+    (copy / rel).unlink()
+    (copy / "MANIFEST.json").write_text(json.dumps(manifest))
+    for method in ("mlp", "tag_overlap"):
+        code, out, err = textprefbench(capsys, "tune", "grid", "--data", copy, "--dataset", "amazon_x", "--method",
+                                       method, "--out", tmp_path / "study")
+        assert code == 2 and out == "" and "has no item_tags table for amazon_x" in err and "--tags DIR" in err, err
 
 
 def test_train_tuning_needs_the_train_tags_only(root, tmp_path, capsys, fake_embedder):

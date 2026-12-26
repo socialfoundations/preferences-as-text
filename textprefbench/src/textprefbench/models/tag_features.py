@@ -115,12 +115,16 @@ def benchmark_tag_overlap(bench: Benchmark, dataset: str, split: str, candidates
 
 def check_item_tags(bench: Benchmark, dataset: str, split: str, *, profiles: ProfileSet | None = None,
                     tags: TagSet | None = None) -> None:
-    """The checks of `split_item_tags`: own profiles come with own tags, own tags were derived from the profiles in
-    use, and both vocabularies of the tag set with the same settings."""
+    """The checks of `split_item_tags`: own profiles come with own tags, the published ones need the item_tags
+    table (a dataset directory may have none), own tags were derived from the profiles in use, and both
+    vocabularies of the tag set with the same settings."""
     if tags is None:
         if profiles is not None:
             raise InputError("own profiles need own item tags, from their vocabulary: derive them with "
                              "`textprefbench tags --profiles DIR --out DIR` and pass --tags DIR")
+        if datasets.table_path(dataset, "item_tags", "items") not in bench.manifest["files"]:
+            raise InputError(f"{bench.root} has no item_tags table for {dataset}: derive item tags with "
+                             "`textprefbench tags --out DIR` and pass --tags DIR")
         return
     if tags.provenance(dataset, split).get("profiles") != profiles_digest(bench, dataset, split, profiles):
         what = f"own profiles in {profiles.root}" if profiles is not None else "the published profiles"

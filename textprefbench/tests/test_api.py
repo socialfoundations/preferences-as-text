@@ -29,6 +29,8 @@ from textprefbench.llm.backends import Request
 
 MODEL = "openai/test-model"
 DS = "amazon_x"
+PROXY_ENV = ("http_proxy", "https_proxy", "all_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+             "NO_PROXY")
 
 
 def options(*overrides):
@@ -526,6 +528,8 @@ def stop(replies, message, posts, *, id, names="a", once=False, returned=0, **kw
       for raised, what in [(None, "returned"), (RuntimeError, "failed (RuntimeError)")]),
 ])
 def test_stops(backends, monkeypatch, replies, kw, names, once, message, posts, returned):
+    for name in PROXY_ENV:  # a proxy would add its advice to the messages (test_a_proxied_local_server_...)
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TEXTPREFBENCH_API_KEY", KEY)
     monkeypatch.setenv("MY_KEY", KEY)
     backend, record, _ = backends.start(replies, **kw)
@@ -538,6 +542,28 @@ def test_stops(backends, monkeypatch, replies, kw, names, once, message, posts, 
     assert re.search(message, str(stopped.value)) and KEY not in str(stopped.value)
     assert posts is None or len(record.clients[0].requests) == posts
     assert len(found) == returned
+
+
+class PermissionDeniedError(Exception):
+    status_code = 403  # as a proxy answers a request it does not forward
+
+
+@pytest.mark.parametrize("no_proxy, advised", [("", True), ("localhost,127.0.0.1", False)])
+def test_a_proxied_local_server_is_named_in_the_advice(backends, monkeypatch, no_proxy, advised):
+    """Behind http_proxy, requests to a local server reach the proxy (HTTP 403) unless no_proxy lists it."""
+    for name in PROXY_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("http_proxy", "http://proxy.example:3128")
+    monkeypatch.setenv("no_proxy", no_proxy)
+    monkeypatch.setenv("TEXTPREFBENCH_API_KEY", KEY)
+    backend, _, _ = backends.start(raising({"a": PermissionDeniedError}))
+    backend.submit([request("a")])
+    with pytest.raises(RunStopped) as stopped:
+        while backend.pending():
+            backend.poll()
+    assert "(PermissionDeniedError, HTTP 403): check --base-url, --model and $TEXTPREFBENCH_API_KEY" in str(
+        stopped.value)
+    assert ("or set no_proxy=localhost,127.0.0.1" in str(stopped.value)) == advised
 
 
 def test_replies_in_flight_are_delivered_before_the_stop(backends):

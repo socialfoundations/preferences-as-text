@@ -198,7 +198,7 @@ def test_derive_never_writes_into_a_protected_folder_inside_out(linked_bench, tm
         assert model.model.calls == [] and not list(out.glob(f"{dataset}/item_tags-*"))
 
 
-def test_derive_resumes_from_its_chunks(linked_bench, tmp_path, monkeypatch):
+def test_derive_resumes_from_its_chunks(linked_bench, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(tags, "CHUNK", 20)  # chunks of two blocks of 10 items
     out = tmp_path / "tags"
     with pytest.raises(RuntimeError, match="fail_after"):
@@ -207,9 +207,13 @@ def test_derive_resumes_from_its_chunks(linked_bench, tmp_path, monkeypatch):
     assert len(list(work.glob("emb-*-*.npy"))) == 2  # chunks 0 and 1 (four blocks) were saved
     (work / "emb-0123456789abcdef-0.npy").write_bytes(b"stale")  # another key: removed
     resumed = embedder()
+    capsys.readouterr()
     tags.derive(linked_bench, "amazon_x", out, resumed, batch_size=10, splits=["train"])
     item_calls = [call for call in resumed.model.calls if call[1] is not None]
     assert len(item_calls) == 4  # the 40 items after the saved chunks
+    total = len(tags.tag_texts(linked_bench, "amazon_x"))
+    progress = [line.split(", ")[0] for line in capsys.readouterr().err.splitlines() if "item texts embedded" in line]
+    assert progress == [f"amazon_x: {n} of {total} item texts embedded" for n in (60, total)]  # one per new chunk
     assert not (work / "emb-0123456789abcdef-0.npy").exists() and work.is_dir()  # kept for the test split
     whole = tags.item_tag_table(linked_bench, "amazon_x", embedder(), batch_size=10, splits=["train"])["train"]
     assert tags.TagSet(out).item_tags("amazon_x", "train").tolist() == whole.tags.tolist()

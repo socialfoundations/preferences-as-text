@@ -219,11 +219,12 @@ def tag_texts(bench: Benchmark, dataset: str, items: Sequence[str] | None = None
 
 
 def embed_items(embedder: Embedder, texts: Sequence[str], *, prompt: str, batch_size: int = BATCH_SIZE,
-                work: Path | None = None) -> np.ndarray:
+                work: Path | None = None, label: str | None = None) -> np.ndarray:
     """Item embeddings (float32 rows, unit norm): one `encode` call per block of `batch_size` texts, ENCODE_BATCH
     per pass, as in the paper (whose database order gave other blocks). With `work`, whole blocks are checkpointed
     in `emb-<key>-<n>.npy` files (key: embedder, commit, device, dtype, prompt, sizes, texts), so a stopped job
-    resumes; chunk files of other keys are removed, no other file (`_CHECKPOINT`)."""
+    resumes; chunk files of other keys are removed, no other file (`_CHECKPOINT`). With `label`, each chunk embedded
+    says on stderr how many texts are done and the hours left at the rate so far."""
     texts = list(texts)
     batch_size = check_int(batch_size, "batch_size", minimum=1)
     per_chunk = max(1, CHUNK // batch_size) * batch_size
@@ -238,7 +239,7 @@ def embed_items(embedder: Embedder, texts: Sequence[str], *, prompt: str, batch_
         Path(work).mkdir(parents=True, exist_ok=True)
         for stale in _checkpoints(Path(work)) - set(files):
             stale.unlink(missing_ok=True)
-    out = []
+    out, started, embedded = [], time.monotonic(), 0
     for start, path in zip(starts, files):
         chunk = texts[start:start + per_chunk]
         if path is not None and (saved := _load_chunk(path, len(chunk))) is not None:
@@ -249,6 +250,10 @@ def embed_items(embedder: Embedder, texts: Sequence[str], *, prompt: str, batch_
         if path is not None:
             _save_chunk(path, vectors)
         out.append(vectors)
+        embedded += len(chunk)
+        if label is not None:
+            left = (len(texts) - start - len(chunk)) * (time.monotonic() - started) / embedded / 3600
+            say(f"{label}: {start + len(chunk):,} of {len(texts):,} item texts embedded, {left:.1f} h left")
     return np.concatenate(out) if out else np.zeros((0, 0), dtype=np.float32)
 
 
@@ -269,7 +274,7 @@ def _match(dataset: str, embedder: Embedder, texts: pd.Series, words: dict[str, 
            batch_size: int, work: Path | None) -> dict[str, pd.DataFrame]:
     """`item_tag_table` of checked inputs: the tag texts sorted by item_id and split -> its vocabulary."""
     prompt = prompts.TAG_QUERY[datasets.source_of(dataset)]
-    items = embed_items(embedder, texts.tolist(), prompt=prompt, batch_size=batch_size, work=work)
+    items = embed_items(embedder, texts.tolist(), prompt=prompt, batch_size=batch_size, work=work, label=dataset)
     out = {}
     for split, vocab in words.items():
         matched = match_tags(items, vocab, embed(embedder.model, vocab, batch_size=batch_size), k=k)

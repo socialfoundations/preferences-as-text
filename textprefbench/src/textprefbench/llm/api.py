@@ -30,6 +30,7 @@ import ssl
 import sys
 import threading
 import time
+import urllib.request
 import weakref
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -712,7 +713,16 @@ class ChatAPIBackend:
         if error.status == 429 or "RateLimit" in error.name:
             return (f"lower {flag['max_rpm']}, {flag['max_tpm']} or {flag['workers']} to the endpoint's rate limit, "
                     f"or check {self._hint()}")
-        return f"check {self._hint()}"
+        return f"check {self._hint()}" + (", or set no_proxy=localhost,127.0.0.1: the requests to this local server "
+                                          "go through the HTTP proxy of the environment" if self._proxied() else "")
+
+    def _proxied(self) -> bool:
+        """Whether the proxy variables send the requests to a local --base-url through a proxy (no_proxy unset)."""
+        if self.base_url is None or (url := urlsplit(self.base_url)).hostname not in LOCAL_HOSTS:
+            return False
+        proxies = urllib.request.getproxies_environment()
+        return bool(proxies.get(url.scheme) or proxies.get("all")) and not urllib.request.proxy_bypass_environment(
+            url.hostname, proxies)
 
     def _hint(self) -> str:
         """What to check when calls fail, by how the endpoint is given."""

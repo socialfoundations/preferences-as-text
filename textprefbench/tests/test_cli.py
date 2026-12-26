@@ -142,7 +142,9 @@ def test_version_names_the_tested_revision(capsys, monkeypatch):
 
 def documented_commands() -> list[tuple[str, list[str]]]:
     """(file, argv) of every `textprefbench ...` line in the bash blocks of the README and docs, without the lines
-    that hold placeholders (...) and without a shell redirection or pipe at the end."""
+    that hold placeholders (...) and without a shell redirection or pipe at the end; `$NAME` stands for the words of
+    a `NAME="..."` line before it in the block."""
+    import re
     import shlex
 
     root = Path(__file__).resolve().parents[1]
@@ -151,8 +153,12 @@ def documented_commands() -> list[tuple[str, list[str]]]:
         blocks = path.read_text(encoding="utf-8").split("```bash\n")[1:]
         for block in blocks:
             text = block.split("```", 1)[0].replace("\\\n", " ")
+            variables: dict[str, str] = {}
             for line in text.splitlines():
                 command = line.split("#", 1)[0].strip()
+                if assigned := re.fullmatch(r"([A-Z_]+)=(.*)", command):
+                    variables[assigned[1]] = " ".join(shlex.split(assigned[2]))
+                command = re.sub(r"\$([A-Z_]+)", lambda name: variables.get(name[1], name[0]), command)
                 if command.startswith("textprefbench ") and "..." not in command:
                     words = shlex.split(command)[1:]
                     shell = [k for k, word in enumerate(words) if word in (">", ">>", "|")]  # output redirection

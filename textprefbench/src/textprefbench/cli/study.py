@@ -233,6 +233,7 @@ def _configure_collect(parser: argparse.ArgumentParser) -> None:
 def grid_command(args: argparse.Namespace) -> None:
     """Print the `tune fit` commands of every dataset and grid; counts per grid on stderr."""
     bench, profiles, tags = _open(args)
+    _check_study_out(args.out)
     names = data.datasets(bench, args.dataset)
     counts: Counter[str] = Counter()
     grids = _grids(args)
@@ -259,6 +260,7 @@ def grid_command(args: argparse.Namespace) -> None:
 def fit_command(args: argparse.Namespace) -> None:
     """Fit the chosen configs of the grid on split train, per dataset."""
     bench, profiles, tags = _open(args)
+    _check_study_out(args.out)
     names = data.datasets(bench, args.dataset)
     found = tune.grid(args.method, max_interactions=args.max_interactions, seed=args.seed, **_options(args))
     configs = found.configs()
@@ -278,6 +280,12 @@ def fit_command(args: argparse.Namespace) -> None:
             print(f"{dataset} {found.name} {config.id}: ndcg@10 {means['ndcg@10']:.4f} ({path})")
 
 
+def _check_study_out(out: Path) -> None:
+    """`tune select` writes test predictions, which name users, under --out: `tune grid` and `tune fit` refuse the
+    places it would refuse, before the first fit."""
+    fileio.check_private(out, fix="`tune select` writes predictions that name users there: choose a folder outside it")
+
+
 def _check_results(args: argparse.Namespace, bench: Benchmark, names: Sequence[str],
                    fits: Sequence[tuple[tune.Grid, Sequence[tune.Config]]]) -> None:
     """`tune.check_out` of every train result of `fits` on the datasets `names`, before the first fit."""
@@ -289,7 +297,7 @@ def _check_results(args: argparse.Namespace, bench: Benchmark, names: Sequence[s
 def select_command(args: argparse.Namespace) -> None:
     """Select per dataset and grid; print the chosen config and its train and test means."""
     bench, profiles, tags = _open(args)
-    fileio.check_private(args.out)  # the test predictions name users
+    _check_study_out(args.out)
     names = data.datasets(bench, args.dataset)
     grids = _grids(args)
     for found in grids:
