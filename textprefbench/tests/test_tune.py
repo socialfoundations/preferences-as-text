@@ -151,7 +151,7 @@ def test_cf_and_mlp_grids_set_exactly_the_method_settings():
     for base, axis, values in ((SMALL_CF, "max_interactions", (60, 150)), (SMALL_CF, "cap_users", ("table", "draw")),
                                (SMALL_MLP, "shuffle_pairs", (False, True))):
         fixed = {key: value for key, value in base.fixed.items() if key != axis}
-        with pytest.raises(InputError, match=f"^grid {base.method}: {axis} chooses what the fits read, so it cannot "):
+        with pytest.raises(InputError, match=f"^grid {base.method}: {axis} cannot be an axis "):
             tune.Grid(base.method, {**base.axes, axis: values}, fixed)  # selection compares one set of inputs
 
 
