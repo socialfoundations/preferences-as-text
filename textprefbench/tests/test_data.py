@@ -154,6 +154,20 @@ def test_manifest_columns_are_checked(fake_benchmark_copy):
         data.Benchmark(fake_benchmark_copy).items("amazon_x")
 
 
+@pytest.mark.parametrize("table, split", [("profiles", "test"), ("item_tags", "items")])
+@pytest.mark.parametrize("tags", [["MARKER x"] * 9, [[["MARKER"]]] * 9], ids=["text", "nested lists"])
+def test_text_columns_are_checked_by_type_before_reading(fake_benchmark_copy, table, split, tags):
+    """A table whose MANIFEST.json entry lists no columns (a dataset directory of your own): by type, never quoting a
+    value (tags may hold private text)."""
+    rel = datasets.table_path("amazon_x", table, split)
+    frame = pd.read_parquet(fake_benchmark_copy / rel)
+    frame.assign(tags=(tags * len(frame))[:len(frame)]).to_parquet(fake_benchmark_copy / rel, index=False)
+    fakes.register_files(fake_benchmark_copy, [rel])
+    with pytest.raises(InputError, match=f"{re.escape(rel)}: tags must be lists of text, not ") as error:
+        data.Benchmark(fake_benchmark_copy).table("amazon_x", table, split)
+    assert "MARKER" not in str(error.value)
+
+
 # --- candidates checks ----------------------------------------------------------------------------------------
 
 

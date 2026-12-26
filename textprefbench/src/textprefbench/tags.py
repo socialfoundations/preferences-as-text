@@ -184,12 +184,13 @@ def vocabulary(profiles: pd.DataFrame, *, where: str | None = None) -> list[str]
     if not isinstance(profiles, pd.DataFrame) or "tags" not in profiles.columns:
         raise InputError(f"vocabulary needs a profiles table with a tags column{of}")
     found: set[str] = set()
-    for tags in profiles.tags.tolist():
+    for row, tags in enumerate(profiles.tags.tolist()):  # rows and types, never a tag: it may be private text
         if isinstance(tags, str) or not isinstance(tags, (list, tuple, np.ndarray)):
-            raise InputError(f"profile tags{of} must be lists of text, not {type(tags).__name__}")
+            raise InputError(f"profile tags{of} must be lists of text, not {type(tags).__name__} (row {row})")
         for tag in tags:
             if not isinstance(tag, str) or not tag.strip():
-                raise InputError(f"a profile tag{of} is empty or not text ({tag!r}): export the profiles again")
+                raise InputError(f"a profile tag{of} in row {row} is empty or not text ({type(tag).__name__}): "
+                                 "export the profiles again")
             found.add(tag)
     if not found:
         raise InputError(f"the profiles{of} have no tags: write profiles with tag lists first")

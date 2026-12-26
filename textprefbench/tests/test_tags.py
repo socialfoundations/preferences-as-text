@@ -100,9 +100,12 @@ def described(commit: str | None = "c" * 40) -> tags.Embedder:
 def test_vocabulary_is_sorted_and_checked():
     frame = pd.DataFrame({"tags": [["b", "a"], ["a", "c"], []]})
     assert tags.vocabulary(frame) == ["a", "b", "c"]
-    for bad, match in (([["a", ""]], "empty"), ([["a", 3]], "not text"), ([[]], "no tags"), (["ab"], "lists")):
-        with pytest.raises(InputError, match=match):
+    for bad, match in (([["a", "MARKER"], ["a", " "]], r"in row 1 is empty or not text \(str\)"),
+                       ([["a", ["MARKER"]]], r"in row 0 is empty or not text \(list\)"), ([[]], "no tags"),
+                       ([["a"], "MARKER"], r"must be lists of text, not str \(row 1\)")):
+        with pytest.raises(InputError, match=match) as error:  # the row, never a tag: tags may hold private text
             tags.vocabulary(pd.DataFrame({"tags": bad}))
+        assert "MARKER" not in str(error.value)
     with pytest.raises(InputError, match=r"the profiles of goodreads_x \(train\) have no tags"):
         tags.vocabulary(pd.DataFrame({"tags": [[]]}), where="goodreads_x (train)")
 

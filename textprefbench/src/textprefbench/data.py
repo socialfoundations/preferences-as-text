@@ -401,6 +401,7 @@ class Benchmark:
         if isinstance(expected, dict) and sorted(arrow.column_names) != sorted(expected):
             raise IntegrityError(f"{rel} has columns {', '.join(arrow.column_names)}, MANIFEST.json lists "
                                  f"{', '.join(sorted(expected))}: download it again")
+        datasets.check_text_types(arrow, rel, required)  # a table of your own may list no columns
         self._tables[rel] = arrow
         if len(self._tables) > CACHED_TABLES:
             self._tables.popitem(last=False)

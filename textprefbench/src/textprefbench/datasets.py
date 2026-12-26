@@ -157,19 +157,25 @@ def check_own(arrow: pa.Table, path: Path, table: str, *, what: str, empty: str)
         raise InputError(f"{path} lacks the column {', '.join(missing)}: {what} has {', '.join(columns)}")
     if not arrow.num_rows:
         raise InputError(f"{path} has no {empty}")
+    check_text_types(arrow, path, columns)
     lists = [name for name, kind in columns.items() if kind.startswith("list")]
-    for name in sorted(columns, key=lists.__contains__):  # text columns first
-        kind = arrow.schema.field(name).type
-        if name not in lists and not is_string_type(kind):
-            raise InputError(f"{path}: {name} must be text, not {kind}")
-        if name in lists and not (is_list_type(kind) and is_string_type(kind.value_type)):
-            raise InputError(f"{path}: {name} must be lists of text, not {kind}")
     key = next(iter(columns))
     if arrow.column(key).null_count or pc.count_distinct(arrow.column(key)).as_py() != arrow.num_rows:
         raise InputError(f"{path}: every row needs its own {key}")
     for name in lists:
         if arrow.column(name).null_count or pc.list_flatten(arrow.column(name)).null_count:
             raise InputError(f"{path}: {name} must be lists of text, without missing values")
+
+
+def check_text_types(arrow: pa.Table, where: object, columns: Mapping[str, str]) -> None:
+    """InputError unless the text and text-list columns of `columns` (COLUMNS kinds) that `arrow` has are of those
+    types: named by type, never by a value (it may be private text)."""
+    for name in sorted(set(columns) & set(arrow.column_names), key=lambda name: (columns[name] != "string", name)):
+        kind = arrow.schema.field(name).type  # text columns first
+        if columns[name] == "string" and not is_string_type(kind):
+            raise InputError(f"{where}: {name} must be text, not {kind}")
+        if columns[name].startswith("list") and not (is_list_type(kind) and is_string_type(kind.value_type)):
+            raise InputError(f"{where}: {name} must be lists of text, not {kind}")
 
 
 class TableFolder:

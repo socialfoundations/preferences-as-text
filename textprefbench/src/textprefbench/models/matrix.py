@@ -70,7 +70,7 @@ def tag_list(values) -> list[str]:
     if values is None or (np.ndim(values) == 0 and not isinstance(values, str) and pd.isna(values)):
         return []
     if isinstance(values, str):
-        raise InputError(f"tags must be lists of strings, not the string {values[:40]!r}")
+        raise InputError("tags must be lists of strings, not a string")  # never its text: it may be private
     out = list(values)
     if not all(isinstance(tag, str) for tag in out):
         raise InputError("tags must be lists of strings")

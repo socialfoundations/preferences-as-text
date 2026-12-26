@@ -23,7 +23,7 @@ ITEM_TAGS = pd.Series([["y", "x", "z"], ["q"], ["x"]], index=["a", "b", "c"])
      "without user_id or item_id"),
     (lambda: simple.popularity_scores(CANDIDATES, pd.Series([1, None], index=["a", "b"])), "numeric"),
     (lambda: simple.tag_overlap_scores(CANDIDATES, pd.Series(["x y", "z"], index=["u1", "u2"]), ITEM_TAGS),
-     "lists of strings"),
+     "^tags must be lists of strings, not a string$"),  # never the string: tags may hold private text
     (lambda: matrix.index(["a", 1]), "strings"),
     (lambda: matrix.positions(pd.Index(["a", "a"]), ["a"], "item"), "not unique")])
 def test_refusals(call, match):
