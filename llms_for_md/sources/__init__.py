@@ -162,9 +162,10 @@ def _private(path, flags: int) -> int:
 
 @contextlib.contextmanager
 def new_database(db_path: Path | str, flag: str = "--db-path") -> Iterator[Path]:
-    """A new source database at `db_path` (`_private_path`; an existing one is refused, before and after): the block
-    writes it at the path it gets, in a new folder next to `db_path` that only the owner can open, as do its side
-    files; when the block ends without an error, the database (0600) takes the name `db_path` and the folder goes."""
+    """A new source database at `db_path` resolved (`_private_path`, so a link names the file it points to; a file
+    there is refused, before and after): the block writes it at the path it gets, in a new folder next to it that
+    only the owner can open, as do its side files; when the block ends without an error, the database (0600) takes
+    the name, never replacing a file (`textprefbench.fileio.link_new`), and the folder goes."""
     path = _private_path(Path(db_path).expanduser(), flag)
     if os.path.lexists(path):
         raise InputError(f"{path} exists: write the database to a new path")
@@ -172,10 +173,8 @@ def new_database(db_path: Path | str, flag: str = "--db-path") -> Iterator[Path]
     try:
         yield folder / path.name
         os.chmod(folder / path.name, 0o600)
-        try:
-            os.link(folder / path.name, path)  # never replaces a database made there meanwhile
-        except FileExistsError:
-            raise InputError(f"{path} was made by another run meanwhile: write the database to a new path") from None
+        if not fileio.link_new(folder / path.name, path):
+            raise InputError(f"{path} was made by another run meanwhile: write the database to a new path")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 

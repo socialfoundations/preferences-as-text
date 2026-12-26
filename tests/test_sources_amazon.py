@@ -180,3 +180,15 @@ def test_ingest_writes_only_new_databases_and_keeps_the_umask(tmp_path, monkeypa
         with pytest.raises(InputError, match="exists: write the database to a new path"):
             write(FIXTURE_DIR, db)
     assert (tmp_path / "other.db").read_bytes() == written and list(db.parent.iterdir()) == [db]
+
+
+def test_ingest_publishes_the_database_where_hard_links_fail(tmp_path, monkeypatch):
+    """A file system without hard links (EPERM on SMB, exFAT, some FUSE mounts) still gets the built database."""
+    def no_link(*args, **kwargs):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "link", no_link)
+    db = tmp_path / "db" / "amazon.db"
+    ingest(FIXTURE_DIR, db)
+    assert list(db.parent.iterdir()) == [db] and stat.S_IMODE(db.stat().st_mode) == 0o600
+    assert duckdb.connect(str(db), read_only=True).execute("SELECT count(*) FROM review").fetchone()[0] > 0
