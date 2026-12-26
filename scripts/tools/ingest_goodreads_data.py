@@ -9,6 +9,8 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from llms_for_md.sources import new_database
+
 GENRES = ("fantasy_paranormal", "history_biography", "mystery_thriller_crime")
 
 
@@ -58,14 +60,17 @@ def kept_interactions(directory, genre, books):
         if datetime.strptime(row["read_at"], fmt) - datetime.strptime(row["started_at"], fmt) <= timedelta(days=1):
             continue
         yield tuple(row[key] or None for key in ("user_id", "book_id", "review_id", "is_read", "rating",
-                                                "date_added", "date_updated", "read_at", "started_at"))
+                                                 "date_added", "date_updated", "read_at", "started_at"))
 
 
 def ingest(data_dir: Path, db_path: Path, genres=GENRES):
     if not genres or not set(genres).issubset(GENRES):
         raise ValueError(f"Choose one or more of {GENRES}")
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    db_path.touch(exist_ok=False)  # Never append to an existing database.
+    with new_database(db_path) as path:
+        _ingest(data_dir, path, genres)
+
+
+def _ingest(data_dir: Path, db_path: Path, genres) -> None:
     with closing(sqlite3.connect(db_path)) as db, db:
         db.execute("CREATE TABLE book_authors (author_id TEXT PRIMARY KEY, name TEXT, "
                    "average_rating REAL, ratings_count INTEGER)")

@@ -1,12 +1,7 @@
 # Table 1 and the full results table
 
-After [extracting the paper results](../../README.md#reproduce-the-tables-and-figures-from-stored-results), run
-
-```bash
-python notebooks/reproduce_paper.py --archive paper --output out-tables --tables
-```
-
-See the [PDF instructions](reproduce.md#results-tables) to view both tables on one page.
+For the published tables, follow the [reproduction guide](reproduce.md#results-tables), which also compiles both
+tables as a PDF.
 
 ## From new model fits
 
@@ -22,7 +17,7 @@ Follow the [pipeline](../pipeline.md) on all six datasets.
 The tables require only those two CF training sizes. [Figs. 1 and 4](fig1_fig4_cf_scaling.md) use the full sweep.
 
 ```bash
-python notebooks/build_ensemble_tables.py --cf-variants all --results-only \
+python notebooks/build_ensemble_tables.py \
     --results-root "$LLMS_FOR_MD_RESULTS_DIR" --output-dir out-tables/tables
 ```
 

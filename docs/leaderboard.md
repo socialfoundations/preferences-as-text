@@ -6,20 +6,24 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
 
 1. **Get its results** as JSON in the schema of the benchmark's [`reference_results.json`](https://huggingface.co/datasets/acruz/TextPrefBench/blob/main/reference_results.json), with `test` scores for all six datasets. If the run covers only part of the test set, include `settings.n_pairs`, the number of scored pairs per dataset. The cost per recommendation is worked out from it, and the hover card states the share of the test set. Also say so in a `footnote`.
 
-   [`benchmark_runner/`](../benchmark_runner/README.md) scores open-weight models on your own GPUs. After a run, write the file with:
+   The [`textprefbench`](../textprefbench/README.md) package scores open-weight models on your own GPUs
+   (`textprefbench run`). After a complete run, write the file with:
 
-   ```bash
-   prefs-bench evaluate --data benchmark --out runs/my-model --save metrics.json
-   python - <<'EOF'
+   ```python
    import json
-   metrics = json.load(open("metrics.json"))
-   entry = {"settings": {"n_pairs": {name: row["n_pairs"] for name, row in metrics.items()}},
-            "results": {name: {"test": row} for name, row in metrics.items()}}
-   json.dump({"text_my-model": entry}, open("new_model.json", "w"), indent=1)
-   EOF
+   from pathlib import Path
+
+   import textprefbench
+   from textprefbench.llm import results
+
+   entry = results.leaderboard_entry(textprefbench.load(), Path("runs/my-model"))
+   Path("new_model.json").write_text(json.dumps({"text_my-model": entry}, indent=1))
    ```
 
-   The token counts for `cost_usd` are in the `answers.jsonl` files of the run: `prompt_tokens` and `output_tokens`, which include reasoning and retries.
+   The entry holds the run's settings (model, revision, sampling, attempts, requests, token counts) and its `test`
+   scores. For a run on a local folder of weights, pass the weights' commit as `revision=`. For `cost_usd`, use the
+   entry's `settings.tokens` (`input` and `output`, summed over every request of the run's pairs, retries and
+   reasoning included).
 
 2. **Add an entry** to `methods` in [`textprefbench_methods.json`](../scripts/tools/textprefbench_methods.json). Use the same `key` as in the results file. One row per model.
 
@@ -58,13 +62,15 @@ The [leaderboard](https://socialfoundations.github.io/preferences-as-text/benchm
 
 ## Check by hand
 
-- [ ] **Logo.** A maker missing from `logos.js` gets a badge with its first letter. Add its logo and colour there, from the developer's own site if possible, and its source and terms to [`logos.md`](../site/js/logos.md).
-- [ ] **Footnotes.** Remove a model's `footnote` when its full run replaces a subsample, as for GPT-6 Luna.
-- [ ] **Retries.** Open **Leaderboard details** below the table and check that the retry policy for open-weight models holds for the new model.
-- [ ] **Scope.** The ranked models are state-of-the-art, open-weight and above 90B parameters. Check that this holds for a new model. The line above the table, set in `leaderboard.js`, leaves out the size limit to keep it simple.
-- [ ] **Rank correlation.** Read the sentence again. It covers the language models, proprietary ones included.
-- [ ] **Baseline text.** If a baseline is refitted, update its `description`, and the paragraph on baselines under **Leaderboard details** in `benchmark.html`.
-- [ ] **1M Clicks (CF).** Its scores are the `clicks_1m` entry of `reference_results.json`. Versions of that file without the entry stop the build with "No results for 'clicks_1m'". In that case, pass the results as one more `--results` file. To get them, run `python examples/interactions_als.py --max-interactions 1000000 --seed 0 --out clicks_1m.json` in a [full local copy](https://huggingface.co/datasets/acruz/TextPrefBench/blob/main/LINKING.md#rebuild-the-full-benchmark) of the benchmark, then move each dataset's `metrics` to `results` in the schema above.
-- [ ] **Datasets.** If the test set changes, update `test_pairs` in the methods file, and the dataset table and the line above it in `benchmark.html`.
-- [ ] **Hugging Face.** Keep `reference_results.json`, `BASELINES.md` and the dataset card in line with the page.
-- [ ] **Layout.** Look at the chart on a phone and in dark mode, especially with long model names.
+| Check | What to do |
+|---|---|
+| Logo | A maker missing from `logos.js` gets a badge with its first letter. Add its logo and colour there, from the developer's own site if possible, and its source and terms to [`logos.md`](../site/js/logos.md). |
+| Footnotes | Remove a model's `footnote` when its full run replaces a subsample, as for GPT-6 Luna. |
+| Retries | Open **Leaderboard details** below the table and check that the retry policy for open-weight models holds for the new model. |
+| Scope | The ranked models are state-of-the-art, open-weight and above 90B parameters. Check that this holds for a new model. The line above the table, set in `leaderboard.js`, leaves out the size limit to keep it simple. |
+| Rank correlation | Read the sentence again. It covers the language models, proprietary ones included. |
+| Baseline text | If a baseline is refitted, update its `description`, and the paragraph on baselines under **Leaderboard details** in `benchmark.html`. |
+| 1M Clicks (CF) | Its scores are the `clicks_1m` entry of `reference_results.json`. Versions of that file without the entry stop the build with "No results for 'clicks_1m'". In that case, pass the results as one more `--results` file. To get them, rebuild the pool interactions with `textprefbench link rebuild all --raw sources --out full --download` ([linking](../textprefbench/docs/linking.md)), then run `textprefbench baselines clicks_1m --linked full --save clicks_1m.json`, which writes the schema above. |
+| Datasets | If the test set changes, update `test_pairs` in the methods file, and the dataset table and the line above it in `benchmark.html`. |
+| Hugging Face | Keep `reference_results.json`, `BASELINES.md` and the dataset card in line with the page. |
+| Layout | Look at the chart on a phone and in dark mode, especially with long model names. |

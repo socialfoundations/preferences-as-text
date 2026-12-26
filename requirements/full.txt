@@ -1,13 +1,8 @@
-# Full install = requirements/light.txt plus this file: what the LLM steps need (profiles, item tags, text
-# model). `pip install -r requirements/light.txt -r requirements/full.txt`, or `pip install .[full]`.
-llm_api_client>=0.1.7
-litellm
+# Full install, from the repository root: `python -m pip install -r requirements/full.txt`. The light install plus
+# what the LLM steps need (profiles and scores through an API, item tags from embeddings).
+./textprefbench[api,baselines,link,tags]
+.
 openai>=2.0
-torch
-transformers
-sentence-transformers
 # Optional: HTCondor Python bindings, only to submit jobs with scripts/submit_htcondor_jobs.py (a dry run does
 # not need them). Install the version that matches your pool.
 # htcondor
-# Optional: Weights & Biases logging of the evaluation scripts (--wandb-project).
-# wandb

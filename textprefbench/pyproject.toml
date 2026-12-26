@@ -1,0 +1,79 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "textprefbench"
+dynamic = ["version"]
+description = "TextPrefBench: download the benchmark, score models of user preferences, and evaluate them"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "André F. Cruz" },
+    { name = "Andreas Bjerre-Nielsen" },
+    { name = "Jon Kleinberg" },
+    { name = "Rediet Abebe" },
+]
+keywords = ["benchmark", "recommender-systems", "llm", "user-profiles", "collaborative-filtering"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Natural Language :: English",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "pyarrow>=16",
+    "huggingface_hub>=0.25.2",  # 0.25.2: offline, snapshot_download returns an existing local_dir
+]
+
+[project.optional-dependencies]
+vllm = ["vllm>=0.22"]
+api = ["llm_api_client>=0.1.8", "pydantic>=2.11.5"]  # 2.11: LiteLLM uses ReadOnly; 2.11.0-2.11.4 stall parallel calls
+baselines = ["scipy>=1.11", "scikit-learn>=1.7", "implicit>=0.7.2", "threadpoolctl>=3.1"]
+link = ["duckdb>=1.1"]
+tags = ["sentence-transformers>=3.0", "transformers>=4.51.1"]  # 4.51.1: the first that loads Qwen3 embedders
+test = ["pytest>=7.4"]
+all = ["textprefbench[api,baselines,link,test]"]
+
+[project.scripts]
+textprefbench = "textprefbench.cli:main"
+
+[project.urls]
+Documentation = "https://socialfoundations.github.io/preferences-as-text/textprefbench/"
+Repository = "https://github.com/socialfoundations/preferences-as-text"
+TextPrefBench = "https://huggingface.co/datasets/acruz/TextPrefBench"
+Paper = "https://arxiv.org/abs/2612.27582"
+Website = "https://socialfoundations.github.io/preferences-as-text/"
+Leaderboard = "https://socialfoundations.github.io/preferences-as-text/benchmark.html"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["textprefbench*"]
+
+[tool.setuptools.package-data]
+textprefbench = ["resources/*.json", "llm/models/*.toml", "llm/models/api/*.toml"]
+
+[tool.setuptools.dynamic]
+version = { attr = "textprefbench._version.__version__" }
+
+[tool.pytest.ini_options]
+minversion = "7.4"
+testpaths = ["tests"]
+addopts = "--strict-markers"
+
+[tool.isort]
+profile = "hug"
+known_first_party = ["textprefbench"]
+
+[tool.flake8]
+max-line-length = 120
+max-complexity = 10
+per-file-ignores = ["__init__.py: F401"]

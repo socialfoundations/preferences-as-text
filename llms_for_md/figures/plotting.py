@@ -1,0 +1,1137 @@
+"""Helpers for loading results and producing paper plots."""
+from __future__ import annotations
+
+import json
+import re
+from collections import OrderedDict
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Mapping, Sequence
+
+import matplotlib.patches as mpatches
+import numpy as np
+import pandas as pd
+import seaborn as sns
+from matplotlib import pyplot as plt
+from matplotlib.colors import to_rgb
+
+from llms_for_md.figures.metrics import get_metric_fn
+from llms_for_md.pipeline import site_config
+from llms_for_md.utils.user_wise_metrics import find_predictions_csv, run_eval_stats, selected_eval_stats
+
+# Results and images roots; None = the site defaults (`default_results_root`, `default_imgs_root`), resolved on use,
+# so that an installed copy of the package never defaults into site-packages. `configure_results_layout` sets them.
+DEFAULT_RESULTS_ROOT: Path | None = None
+DEFAULT_IMGS_ROOT: Path | None = None
+
+
+def default_results_root() -> Path:
+    """`DEFAULT_RESULTS_ROOT` if set, else `site_config.results_dir()` (LLMS_FOR_MD_RESULTS_DIR, else
+    ``<checkout>/results``; an error outside a checkout)."""
+    return DEFAULT_RESULTS_ROOT if DEFAULT_RESULTS_ROOT is not None else site_config.results_dir()
+
+
+def default_imgs_root() -> Path:
+    """`DEFAULT_IMGS_ROOT` if set, else ``<checkout>/imgs`` (`site_config.repo_root()`; an error outside a
+    checkout)."""
+    return DEFAULT_IMGS_ROOT if DEFAULT_IMGS_ROOT is not None else site_config.repo_root() / "imgs"
+
+
+DEFAULT_LINESTYLES_LIST = ["-", "--", "-.", ":"]
+
+DATASET_RESULTS_SUBDIRS: dict[str, Path] = {
+    # The standalone defaults use AUC. Reproduce the paper with NDCG@10
+    # and the 1M or 100K interaction variants, specified
+    # via main_paper_plots.py's `--variants` / `--selection-metric` flags
+    # (`_auto_suffix_variants` rewrites the leaf to `_sel-<slug>`).
+
+    # Goodreads
+    "goodreads_fantasy": Path("goodreads_fantasy-and-paranormal_gpt-5/validation/all-selected-models_sel-auc"),
+    "goodreads_fantasy_test": Path("goodreads_fantasy-and-paranormal_gpt-5/test/all-selected-models_sel-auc"),
+    "goodreads_history": Path("goodreads_history-and-biography_gpt-5/validation/all-selected-models_sel-auc"),
+    "goodreads_history_test": Path("goodreads_history-and-biography_gpt-5/test/all-selected-models_sel-auc"),
+    "goodreads_mystery": Path("goodreads_mystery-thriller-crime_gpt-5/validation/all-selected-models_sel-auc"),
+    "goodreads_mystery_test": Path("goodreads_mystery-thriller-crime_gpt-5/test/all-selected-models_sel-auc"),
+
+    # Amazon (Toys & Games)
+    "amazon_toys_games": Path("amazon_Toys_Games_gpt-5/validation/all-selected-models_sel-auc"),
+    "amazon_toys_games_test": Path("amazon_Toys_Games_gpt-5/test/all-selected-models_sel-auc"),
+
+    # Amazon (Movies & TV)
+    "amazon_movies_tv": Path("amazon_Movies_TV_gpt-5/validation/all-selected-models_sel-auc"),
+    "amazon_movies_tv_test": Path("amazon_Movies_TV_gpt-5/test/all-selected-models_sel-auc"),
+
+    # Amazon (Digital Music)
+    "amazon_digital_music": Path("amazon_Digital_Music_gpt-5/validation/all-selected-models_sel-auc"),
+    "amazon_digital_music_test": Path("amazon_Digital_Music_gpt-5/test/all-selected-models_sel-auc"),
+}
+
+# Labels of the baseline classifiers, also in ensemble names and the palette.
+CLASS_LABELS: dict[str, str] = {
+    "CollaborativeFilteringClassifier": "Interactions",
+    "TabularClassifier": "Unsupervised Tabular",
+    "SupervisedTabularClassifier": "Categorical",
+}
+# Key of the LLM classifier in a bundle: runs of any class ending with it are mapped to it.
+LLM_KEY = "UserItemInteractionLLMClassifier"
+DEFAULT_PRETTY_MODEL_NAMES: dict[str, str] = {
+    "RandomClassifier": "Random",
+    "PopularityClassifier": "Popularity",
+    **CLASS_LABELS,
+}
+DEFAULT_MODEL_LINESTYLES: dict[str, str] = {
+    "Text": "-",
+    "Categorical": "--",
+    "Interactions": "-.",
+    "Popularity": ":",
+    "Random": ":",
+    "Text + Interactions": "-",
+    "Text + Categorical": "-",
+    "Unsupervised Tabular": "--",
+    "Interactions + Categorical": "-.",
+    "Text + Interactions + Categorical": "-",
+}
+# Link: https://coolors.co/808080-aa4a44-2f8c8c-d08a2e-7c6b73-b55f34-8a7054
+DEFAULT_MODEL_PALETTE: dict[str, str] = {
+    "Popularity": "#808080",
+    "Text": "#AA4A44",
+    "Interactions": "#2F8C8C",
+    "Categorical": "#D08A2E",
+    "Unsupervised Tabular": "#8B6914",
+    "Text + Interactions": "#7C6B73",
+    "Text + Categorical": "#B55F34",
+    "Interactions + Categorical": "#808B5D",
+    "Text + Interactions + Categorical": "#4D8B6A",
+}
+
+# ---------------------------------------------------------------------------
+# Dataset/Metric-specific y-axis limits
+# ---------------------------------------------------------------------------
+
+DATASET_METRIC_YLIM: dict[tuple[str, str], tuple[float, float]] = {
+    # Goodreads Fantasy
+    ("goodreads_fantasy", "roc_auc"): (0.48, 0.84),
+    ("goodreads_fantasy", "ndcg_at_10"): (0.18, 0.60),
+    ("goodreads_fantasy", "mean_reciprocal_rank"): (0.18, 0.60),
+    ("goodreads_fantasy", "recall_at_10"): (0.18, 0.60),
+    # Goodreads History
+    ("goodreads_history", "roc_auc"): (0.53, 0.87),
+    ("goodreads_history", "ndcg_at_10"): (0.20, 0.55),
+    ("goodreads_history", "mean_reciprocal_rank"): (0.20, 0.55),
+    ("goodreads_history", "recall_at_10"): (0.20, 0.55),
+    # Goodreads Mystery
+    ("goodreads_mystery", "roc_auc"): (0.48, 0.80),
+    ("goodreads_mystery", "ndcg_at_10"): (0.18, 0.58),
+    ("goodreads_mystery", "mean_reciprocal_rank"): (0.18, 0.58),
+    ("goodreads_mystery", "recall_at_10"): (0.18, 0.58),
+    # Amazon (Movies & TV)
+    ("amazon_movies_tv", "roc_auc"): (0.45, 0.90),
+    ("amazon_movies_tv", "ndcg_at_10"): (0.15, 0.75),
+    ("amazon_movies_tv", "mean_reciprocal_rank"): (0.50, 0.95),
+    ("amazon_movies_tv", "recall_at_10"): (0.15, 0.75),
+    # Amazon (Toys & Games)
+    ("amazon_toys_games", "roc_auc"): (0.45, 0.85),
+    ("amazon_toys_games", "ndcg_at_10"): (0.15, 0.65),
+    ("amazon_toys_games", "mean_reciprocal_rank"): (0.50, 0.90),
+    ("amazon_toys_games", "recall_at_10"): (0.15, 0.65),
+    # Amazon (Digital Music)
+    ("amazon_digital_music", "roc_auc"): (0.50, 1.00),
+    ("amazon_digital_music", "ndcg_at_10"): (0.20, 0.85),
+    ("amazon_digital_music", "mean_reciprocal_rank"): (0.50, 1.00),
+    ("amazon_digital_music", "recall_at_10"): (0.20, 0.80),
+}
+
+# Fallback defaults when dataset/metric pair is not found
+DEFAULT_METRIC_YLIM: dict[str, tuple[float, float]] = {
+    "roc_auc": (0.50, 0.85),
+    "ndcg_at_10": (0.15, 0.65),
+    "mean_reciprocal_rank": (0.15, 0.65),
+    "recall_at_10": (0.15, 0.65),
+}
+
+
+def get_dataset_metric_ylim(dataset_name: str | None, metric_name: str) -> tuple[float, float] | None:
+    """Recommended (ymin, ymax) of a dataset and metric, else the metric's default, else None. A ``_test`` suffix is
+    stripped (test plots reuse the validation ranges)."""
+    if dataset_name is not None:
+        canonical = dataset_name[:-5] if dataset_name.endswith("_test") else dataset_name
+        if (canonical, metric_name) in DATASET_METRIC_YLIM:
+            return DATASET_METRIC_YLIM[(canonical, metric_name)]
+    return DEFAULT_METRIC_YLIM.get(metric_name)
+
+
+def _visible_y_data(ax: plt.Axes) -> np.ndarray:
+    """Y values of bar tops and line vertices (incl. seaborn error bars) inside the x-range of ``ax``.
+
+    Only artists drawn in data coordinates count (``axhline`` and the like are skipped); bar bottoms are
+    ignored because truncated bar axes are intended.
+    """
+    xmin, xmax = sorted(ax.get_xlim())
+    values = []
+    for patch in ax.patches:
+        if not isinstance(patch, mpatches.Rectangle) or not patch.get_visible() or patch.get_height() == 0:
+            continue
+        if patch.get_data_transform() is ax.transData and xmin <= patch.get_x() + patch.get_width() / 2 <= xmax:
+            values.append(patch.get_y() + patch.get_height())
+    for line in ax.lines:
+        if line.get_visible() and line.get_transform() is ax.transData:
+            xy = np.asarray(line.get_xydata(), dtype=float).reshape(-1, 2)
+            in_range = np.isfinite(xy).all(axis=1) & (xy[:, 0] >= xmin) & (xy[:, 0] <= xmax)
+            values.extend(xy[in_range, 1].tolist())
+    return np.asarray(values, dtype=float)
+
+
+def widen_ylim_to_fit_data(
+    axes: Iterable[plt.Axes], *, edge_frac: float = 0.01, margin_frac: float = 0.04,
+) -> None:
+    """Widen, never narrow, y-limits so no bar top, curve or error bar is cut off by the frame.
+
+    Hand-picked y-limits (``DATASET_METRIC_YLIM`` and the paper figures' fixed ylims) can clip
+    error bars or curves once results change. Axes drawn with identical limits are widened
+    together, so panels that share a y-range keep sharing it. Only a side whose data falls
+    outside, or within ``edge_frac`` of the span from the frame (where a 1.5pt error-bar cap is
+    partly hidden), is moved: it gets a ``margin_frac`` pad and is rounded outwards to a
+    tick-friendly step, staying within [0, 1] when data and limits do. Limits that already fit
+    are left untouched.
+    """
+    groups: dict[tuple[float, float], list[plt.Axes]] = {}
+    for ax in axes:
+        groups.setdefault(tuple(ax.get_ylim()), []).append(ax)
+    for (ymin, ymax), group in groups.items():
+        values = np.concatenate([_visible_y_data(ax) for ax in group])
+        if values.size == 0:
+            continue
+        lo, hi = float(values.min()), float(values.max())
+        edge = edge_frac * (ymax - ymin)
+        widen_lo, widen_hi = lo < ymin + edge, hi > ymax - edge
+        if not (widen_lo or widen_hi):
+            continue
+        span = max(ymax, hi) - min(ymin, lo)
+        step = 10.0 ** np.floor(np.log10(span)) / 10
+        new_min = round(np.floor((lo - margin_frac * span) / step) * step, 10) if widen_lo else ymin
+        new_max = round(np.ceil((hi + margin_frac * span) / step) * step, 10) if widen_hi else ymax
+        if lo >= 0 and ymin >= 0:
+            new_min = max(new_min, 0.0)
+        if hi <= 1 and ymax <= 1:
+            new_max = min(new_max, 1.0)
+        print(f"Note: widened y-limits ({ymin:g}, {ymax:g}) -> ({new_min:g}, {new_max:g}) on "
+              f"{len(group)} panel(s); data spans {lo:.3f}-{hi:.3f}")
+        for ax in group:
+            ax.set_ylim(new_min, new_max)
+
+
+@dataclass(slots=True)
+class ResultsBundle:
+    """Parsed results of one results folder and their plot metadata, keyed by classifier class name."""
+
+    dataset_name: str
+    results_root_dir: Path
+    results_base_dir: Path
+    images_dir: Path
+    results_list: list[dict]
+    model_results: dict[str, dict]
+    model_predictions: dict[str, pd.DataFrame]
+    eval_split: str | None
+    llm_model_key: str | None
+    llm_model_name: str | None
+    pretty_model_names: OrderedDict[str, str]
+    model_color: dict[str, tuple]
+    model_line_style: dict[str, str]
+
+
+def resolve_results_base_dir(results_base_dir: str | Path | None = None) -> Path:
+    """Resolve the base directory that stores results."""
+    base_dir = default_results_root() if results_base_dir is None else Path(results_base_dir)
+    return base_dir.expanduser().resolve()
+
+
+def configure_results_layout(
+    *,
+    results_root: str | Path | None = None,
+    imgs_root: str | Path | None = None,
+    model_suffix: str | None = None,
+    base_model_suffix: str = "gpt-5",
+) -> None:
+    """Point the module-level results/imgs roots and dataset map elsewhere.
+
+    Used to run the paper tooling against another results tree (e.g. the
+    trees of another LLM, ``<results>/<dataset>_gpt-6/``). ``None`` keeps
+    the current value. `model_suffix` replaces ``_<base_model_suffix>`` in
+    the dataset dirs of ``DATASET_RESULTS_SUBDIRS`` that end with it
+    (``amazon_Movies_TV_gpt-5`` -> ``amazon_Movies_TV_gpt-6``), in place.
+    """
+    global DEFAULT_RESULTS_ROOT, DEFAULT_IMGS_ROOT
+    if results_root is not None:
+        DEFAULT_RESULTS_ROOT = Path(results_root).expanduser().resolve()
+    if imgs_root is not None:
+        DEFAULT_IMGS_ROOT = Path(imgs_root).expanduser().resolve()
+    if model_suffix is not None and model_suffix != base_model_suffix:
+        old_tail = f"_{base_model_suffix}"
+        for key, sub in list(DATASET_RESULTS_SUBDIRS.items()):
+            head, *rest = sub.parts
+            if head.endswith(old_tail):
+                new_head = head[: -len(old_tail)] + f"_{model_suffix}"
+                DATASET_RESULTS_SUBDIRS[key] = Path(new_head, *rest)
+
+
+def resolve_results_dir(dataset_name: str | Path, *, results_base_dir: str | Path | None = None) -> Path:
+    """Absolute results directory of a dataset key or a path (a relative path is taken under the base dir)."""
+    if isinstance(dataset_name, Path):
+        return dataset_name.expanduser().resolve()
+
+    dataset_name = str(dataset_name)
+    base_dir = resolve_results_base_dir(results_base_dir)
+
+    if "/" in dataset_name or dataset_name.startswith((".", "~")):
+        candidate = Path(dataset_name).expanduser()
+        if not candidate.is_absolute():
+            candidate = base_dir / candidate
+        return candidate.resolve()
+
+    if dataset_name not in DATASET_RESULTS_SUBDIRS:
+        available = ", ".join(sorted(DATASET_RESULTS_SUBDIRS.keys()))
+        raise ValueError(f"Unknown dataset '{dataset_name}'. Available keys: {available}")
+
+    return (base_dir / DATASET_RESULTS_SUBDIRS[dataset_name]).resolve()
+
+
+def infer_data_name_from_results_dir(results_root_dir: Path) -> str:
+    """Infer a high-level dataset name from a results path."""
+    path_lower = results_root_dir.as_posix().lower()
+    if "goodreads" in path_lower:
+        if "fantasy" in path_lower:
+            return "goodreads_fantasy"
+        if "history" in path_lower:
+            return "goodreads_history"
+        if "mystery" in path_lower or "thriller" in path_lower or "crime" in path_lower:
+            return "goodreads_mystery"
+    if "amazon" in path_lower:
+        if "toys" in path_lower and "games" in path_lower:
+            return "amazon_toys_games"
+        if "movies" in path_lower and "tv" in path_lower:
+            return "amazon_movies_tv"
+        if "digital" in path_lower and "music" in path_lower:
+            return "amazon_digital_music"
+        return "amazon"
+    raise ValueError(f"Could not infer dataset name from '{results_root_dir.as_posix()}'")
+
+
+def resolve_images_dir(
+    results_root_dir: Path,
+    *,
+    images_base_dir: str | Path | None = None,
+    results_base_dir: str | Path | None = None,
+    create: bool = True,
+) -> Path:
+    """Images folder of a results folder: its path relative to the results base under the images base
+    (``results/<dataset>/test/<variant>/`` -> ``imgs/<dataset>/test/<variant>/``), else ``imgs/<dataset name>/``."""
+    imgs_base = default_imgs_root() if images_base_dir is None else Path(images_base_dir)
+    imgs_base = imgs_base.expanduser().resolve()
+
+    res_base = resolve_results_base_dir(results_base_dir)
+    resolved = results_root_dir.resolve()
+
+    # Mirror the results directory structure under imgs/
+    try:
+        rel = resolved.relative_to(res_base)
+        imgs_dir = imgs_base / rel
+    except ValueError:
+        # results_root_dir is not under the results base — fall back
+        imgs_dir = imgs_base / infer_data_name_from_results_dir(results_root_dir)
+
+    if create:
+        imgs_dir.mkdir(parents=True, exist_ok=True)
+    return imgs_dir
+
+
+def _raise(error: OSError) -> None:
+    raise error
+
+
+def find_and_parse_result_files(root_dir: Path) -> list[dict]:
+    """Find and load all eval stats files under a directory: of a selection folder, the run each of its run folders
+    holds directly (`selected_eval_stats`); of any other, every one below it. An OSError for a folder or file it
+    cannot read.
+    """
+    results: list[dict] = []
+    import fnmatch
+    import os
+    eval_stats_paths = selected_eval_stats(root_dir)
+    if eval_stats_paths is None:  # no selection: os.walk with followlinks=True traverses symlinked subdirectories
+        eval_stats_paths = []
+        for dirpath, _dirnames, filenames in os.walk(root_dir, followlinks=True, onerror=_raise):
+            # Skip stale-DB symlinks: summarize_best_results.py tags run dirs with
+            # an older db_hash via a "_STALE-DB-<hash>" suffix; those entries stay
+            # listed in SUMMARY.md but must not feed plots when a fresh sibling run
+            # exists, otherwise the plot caption picks up the wrong model name.
+            if "_STALE-DB-" in Path(dirpath).name:
+                continue
+            for fname in filenames:
+                if fnmatch.fnmatch(fname, "*eval_stats.json"):
+                    eval_stats_paths.append(Path(dirpath) / fname)
+    for file_path in eval_stats_paths:
+        with file_path.open("r") as f:
+            result_dict = json.load(f)
+
+        try:
+            preds_path = find_predictions_csv(file_path)
+            result_dict["predictions_path"] = str(preds_path) if preds_path is not None else None
+        except FileNotFoundError:
+            result_dict["predictions_path"] = None
+        result_dict["eval_stats_path"] = str(file_path)
+        results.append(result_dict)
+
+    return results
+
+
+def _variant_id(classifier_details: Mapping) -> tuple:
+    """What tells apart the variants of one ``class_name`` that summarize_best_results.py keeps as separate rows:
+    ``scoring_function`` of the tag MLP, ``model_name`` of an LLM; other classes have one variant."""
+    cn = classifier_details.get("class_name", "")
+    if cn == "SupervisedTabularClassifier":
+        return (classifier_details.get("scoring_function"),)
+    if "LLM" in cn:
+        return (classifier_details.get("model_name"),)
+    return ()
+
+
+def _selection_metric(result: Mapping,
+                      selection_metric: str = "user_wise_auc") -> float:
+    """The selection metric of *result* (ranking metrics through `load_aggregate_metric`). A result without it
+    gets ``-inf``: it is never selected by another metric instead."""
+    if selection_metric == "user_wise_auc":
+        em = result.get("eval_metrics") or {}
+        metric = em.get("user_wise_auc")
+        if metric is None:
+            return float("-inf")
+        return float(metric)
+    es_path_str = result.get("eval_stats_path")
+    if not es_path_str:
+        return float("-inf")
+    from llms_for_md.utils.user_wise_metrics import load_aggregate_metric  # local to avoid cycle
+    value = load_aggregate_metric(Path(es_path_str), result, selection_metric)
+    return float("-inf") if value is None else float(value)
+
+
+def build_model_results(
+    results_list: Sequence[dict],
+    *,
+    val_results_list: Sequence[dict] | None = None,
+    selection_metric: str = "user_wise_auc",
+) -> dict[str, dict]:
+    """One result per classifier class name: of several variants (`_variant_id`), the one with the best
+    *validation* selection metric. A test bundle passes ``val_results_list`` (empty without validation results) so
+    that test results never select: a ValueError if a variant to choose from has no validation metric. Without it
+    (a validation bundle) the in-bundle metric is that validation metric."""
+    # Build val metric lookup: (class_name, variant_id) -> selection_metric
+    val_metric: dict[tuple[str, tuple], float] = {}
+    if val_results_list is not None:
+        for vr in val_results_list:
+            cd = vr.get("classifier_details") or {}
+            cn = cd.get("class_name")
+            if not cn:
+                continue
+            key = (cn, _variant_id(cd))
+            metric = _selection_metric(vr, selection_metric)
+            # Keep the best per (class_name, variant_id) — defends against
+            # duplicates if any are present in the val dir.
+            if key not in val_metric or metric > val_metric[key]:
+                val_metric[key] = metric
+
+    grouped: dict[str, list[dict]] = {}
+    for result in results_list:
+        class_name = result["classifier_details"]["class_name"]
+        grouped.setdefault(class_name, []).append(result)
+
+    def selection_key(result: dict) -> tuple[float, str]:
+        cd = result.get("classifier_details") or {}
+        if val_results_list is None:
+            metric = _selection_metric(result, selection_metric)
+        else:
+            metric = val_metric.get((cd.get("class_name", ""), _variant_id(cd)), float("-inf"))
+            if not np.isfinite(metric):
+                raise ValueError(f"no validation {selection_metric} for the {cd.get('class_name')} variant "
+                                 f"{_variant_id(cd)}: test results never select among variants")
+        # Tie-break with results_file_prefix for stability
+        return (metric, result.get("results_file_prefix", ""))
+
+    model_results: dict[str, dict] = {}
+    for class_name, candidates in grouped.items():
+        model_results[class_name] = max(candidates, key=selection_key) if len(candidates) > 1 else candidates[0]
+    return model_results
+
+
+def _build_synthetic_predictions(result: dict) -> pd.DataFrame | None:
+    """One row per user with the precomputed metrics of eval_stats.json (``user_wise_metrics``), for runs without
+    a predictions CSV; None without those fields."""
+    user_metrics = result.get("user_wise_metrics")
+    user_interactions = result.get("user_num_profile_interactions")
+    if not user_metrics or not user_interactions:
+        return None
+    if len(user_metrics) != len(user_interactions):
+        return None
+
+    # Map eval_stats metric names → plotting metric names
+    metric_mapping = {
+        "auc": "roc_auc",
+        "precision_at_10": "precision_at_10",
+        "accuracy": "accuracy",
+    }
+
+    rows = []
+    for i, (um, n_int) in enumerate(zip(user_metrics, user_interactions)):
+        row: dict = {
+            "user_id": f"_synthetic_user_{i}",
+            "num_profile_interactions": n_int,
+        }
+        for src_key, dst_metric in metric_mapping.items():
+            if src_key in um:
+                row[f"_precomputed_{dst_metric}"] = um[src_key]
+        rows.append(row)
+
+    return pd.DataFrame(rows)
+
+
+def load_model_predictions(model_results: Mapping[str, dict]) -> dict[str, pd.DataFrame]:
+    """Load predictions CSVs for each model.
+
+    When a predictions CSV is missing, falls back to constructing a
+    per-user DataFrame from ``user_wise_metrics`` in the eval stats.
+    """
+    model_preds: dict[str, pd.DataFrame] = {}
+    for model_name, result in model_results.items():
+        preds_path = result.get("predictions_path")
+        if preds_path is not None:
+            preds_path = Path(preds_path).expanduser()
+            if preds_path.exists():
+                model_preds[model_name] = pd.read_csv(preds_path, index_col=False)
+                continue
+
+        synthetic = _build_synthetic_predictions(result)
+        if synthetic is not None:
+            model_preds[model_name] = synthetic
+        else:
+            raise FileNotFoundError(
+                f"Missing predictions file for {model_name} and cannot build "
+                f"synthetic predictions from eval_stats.json"
+            )
+    return model_preds
+
+
+def infer_eval_split(model_results: Mapping[str, dict]) -> str | None:
+    """Infer the evaluation split from model results metadata."""
+    for result in model_results.values():
+        if "eval_split" in result:
+            return result["eval_split"]
+    return None
+
+
+def infer_llm_model_details(
+    model_results: Mapping[str, dict],
+    *,
+    llm_key_substring: str = LLM_KEY,
+) -> tuple[str | None, str | None]:
+    """Infer the LLM model key and label from model results."""
+    for key in model_results:
+        if llm_key_substring in key:
+            model_name = model_results[key]["classifier_details"].get("model_name", "")
+            if "/" in model_name:
+                model_name = model_name.split("/", maxsplit=1)[1]
+            return key, model_name or None
+    return None, None
+
+
+def normalize_llm_model_keys(
+    model_results: Mapping[str, dict],
+    model_preds: Mapping[str, pd.DataFrame],
+) -> tuple[dict[str, dict], dict[str, pd.DataFrame]]:
+    """Normalize LLM model keys to a canonical name."""
+    canonical_key = LLM_KEY
+    llm_candidates = [key for key in model_results if key.endswith(LLM_KEY)]
+    if not llm_candidates:
+        return dict(model_results), dict(model_preds)
+
+    # When several LLM classifier classes coexist (e.g. the base
+    # UserItemInteractionLLMClassifier + a dataset-specific subclass like
+    # GoodReadsUserItemInteractionLLMClassifier), prefer the run with the most
+    # recent results_file_prefix so selection is deterministic and favors
+    # fresher runs rather than depending on os.walk iteration order.
+    llm_candidates.sort(
+        key=lambda k: model_results[k].get("results_file_prefix", ""),
+        reverse=True,
+    )
+    canonical_source = llm_candidates[0]
+    updated_results = dict(model_results)
+    updated_preds = dict(model_preds)
+
+    # Dropping LLM runs would be silent otherwise: name what is kept and what is dropped.
+    if len(llm_candidates) > 1:
+        def _describe(key: str) -> str:
+            details = model_results[key].get("classifier_details") or {}
+            return (
+                f"{key} (model_name={details.get('model_name', '?')}, "
+                f"prefix={model_results[key].get('results_file_prefix', '')})"
+            )
+
+        dropped = "; ".join(_describe(key) for key in llm_candidates[1:])
+        print(
+            f"Warning: {len(llm_candidates)} LLM runs found; keeping "
+            f"{_describe(canonical_source)}; dropping {dropped}"
+        )
+
+    if canonical_source != canonical_key:
+        updated_results[canonical_key] = updated_results.pop(canonical_source)
+        updated_preds[canonical_key] = updated_preds.pop(canonical_source)
+
+    for extra_key in llm_candidates[1:]:
+        if extra_key == canonical_key:
+            continue
+        updated_results.pop(extra_key, None)
+        updated_preds.pop(extra_key, None)
+
+    return updated_results, updated_preds
+
+
+# ---------------------------------------------------------------------------
+# Ensemble construction helpers
+# ---------------------------------------------------------------------------
+
+DEFAULT_ENSEMBLE_KEY_COLS: tuple[str, ...] = ("user_id", "item_id", "num_profile_interactions")
+
+
+def _dedupe_for_merge(
+    df: pd.DataFrame,
+    *,
+    key_cols: Sequence[str],
+) -> pd.DataFrame:
+    """Deduplicate predictions to one row per key for 1:1 merges."""
+    df = df.sort_values(list(key_cols)).drop_duplicates(subset=list(key_cols), keep="last")
+    return df.reset_index(drop=True)
+
+
+def create_ensemble_predictions(
+    model_preds: Mapping[str, pd.DataFrame],
+    model_keys: Sequence[str],
+    *,
+    key_cols: Sequence[str] = DEFAULT_ENSEMBLE_KEY_COLS,
+) -> pd.DataFrame:
+    """Create ensemble predictions by averaging scores from multiple models."""
+    if len(model_keys) < 2:
+        raise ValueError("Ensemble requires at least 2 models.")
+
+    key_cols = list(key_cols)
+    n_models = len(model_keys)
+    weight = 1.0 / n_models
+
+    # Prepare first model
+    first_key = model_keys[0]
+    merged_df = _dedupe_for_merge(model_preds[first_key].copy(), key_cols=key_cols)
+    merged_df = merged_df.rename(columns={"score": f"score_{first_key.lower()}"})
+
+    # Merge remaining models
+    for model_key in model_keys[1:]:
+        other_df = _dedupe_for_merge(model_preds[model_key].copy(), key_cols=key_cols)
+        score_col = f"score_{model_key.lower()}"
+        other_df = other_df[key_cols + ["score"]].rename(columns={"score": score_col})
+
+        merged_df = pd.merge(
+            merged_df,
+            other_df,
+            on=key_cols,
+            how="outer",
+            validate="one_to_one",
+        )
+
+    # Compute averaged score
+    score_cols = [f"score_{mk.lower()}" for mk in model_keys]
+    merged_df["score"] = sum(weight * merged_df[col] for col in score_cols)
+    merged_df["class_pred"] = (merged_df["score"] >= 0.5).astype(int)
+
+    return merged_df
+
+
+def _get_short_model_label(
+    model_key: str,
+    llm_model_key: str | None,
+    pretty_model_names: Mapping[str, str] | None,
+) -> str:
+    """Get short label for a model key used in ensemble naming."""
+    if model_key in CLASS_LABELS:
+        return CLASS_LABELS[model_key]
+    if llm_model_key is not None and model_key == llm_model_key:
+        return "Text"
+    if pretty_model_names and model_key in pretty_model_names:
+        label = pretty_model_names[model_key]
+        # Strip parenthetical suffix like "Text (gpt-5)" -> "Text"
+        if " (" in label:
+            return label.split(" (")[0]
+        return label
+    return model_key
+
+
+# Canonical order for ensemble naming: Text first, then Interactions, then Categorical, then alphabetical
+ENSEMBLE_LABEL_ORDER: tuple[str, ...] = ("Text", "Interactions", "Categorical")
+
+
+def _canonicalize_ensemble_name(labels: Sequence[str]) -> str:
+    """Sort labels into canonical order for consistent ensemble naming."""
+    def sort_key(label: str) -> tuple[int, str]:
+        if label in ENSEMBLE_LABEL_ORDER:
+            return (ENSEMBLE_LABEL_ORDER.index(label), label)
+        return (len(ENSEMBLE_LABEL_ORDER), label)
+
+    sorted_labels = sorted(labels, key=sort_key)
+    return " + ".join(sorted_labels)
+
+
+def build_ensembles(
+    model_preds: Mapping[str, pd.DataFrame],
+    *,
+    llm_model_key: str | None = None,
+    exclude_models: Sequence[str] = ("RandomClassifier", "PopularityClassifier"),
+    key_cols: Sequence[str] = DEFAULT_ENSEMBLE_KEY_COLS,
+    pretty_model_names: Mapping[str, str] | None = None,
+) -> dict[str, pd.DataFrame]:
+    """Build all 2-way and 3-way ensembles from eligible base models."""
+    from itertools import combinations
+
+    # Filter eligible models (exclude Random, Popularity, and existing ensembles)
+    eligible_keys = [
+        key for key in model_preds
+        if key not in exclude_models and "+" not in key
+    ]
+
+    ensembles: dict[str, pd.DataFrame] = {}
+    for size in (2, 3):  # all pairs first, then all triples
+        for combo in combinations(eligible_keys, size):
+            ensemble_name = _canonicalize_ensemble_name(
+                [_get_short_model_label(key, llm_model_key, pretty_model_names) for key in combo])
+            try:
+                ensembles[ensemble_name] = create_ensemble_predictions(model_preds, list(combo), key_cols=key_cols)
+            except Exception as e:
+                print(f"Warning: failed to create ensemble {ensemble_name}: {e}")
+    return ensembles
+
+
+def augment_bundle_with_ensembles(
+    bundle: "ResultsBundle",
+    *,
+    exclude_models: Sequence[str] = ("RandomClassifier", "PopularityClassifier"),
+) -> "ResultsBundle":
+    """Augment a results bundle with ensemble predictions and styles."""
+    ensembles = build_ensembles(
+        bundle.model_predictions,
+        llm_model_key=bundle.llm_model_key,
+        exclude_models=exclude_models,
+        pretty_model_names=bundle.pretty_model_names,
+    )
+
+    # Merge ensemble predictions into model_predictions
+    for ensemble_name, ensemble_df in ensembles.items():
+        bundle.model_predictions[ensemble_name] = ensemble_df
+
+    # Update pretty_model_names for ensembles (ensemble name is already pretty)
+    for ensemble_name in ensembles:
+        bundle.pretty_model_names[ensemble_name] = ensemble_name
+
+    for ensemble_name in ensembles:
+        bundle.model_color[ensemble_name] = to_rgb(DEFAULT_MODEL_PALETTE.get(ensemble_name, "#888888"))
+        bundle.model_line_style[ensemble_name] = DEFAULT_MODEL_LINESTYLES.get(ensemble_name, "--")
+
+    return bundle
+
+
+def build_pretty_model_names(
+    *,
+    llm_model_key: str | None,
+    llm_model_name: str | None,
+    extra_names: Mapping[str, str] | None = None,
+) -> OrderedDict[str, str]:
+    """Build a pretty-label mapping for common classifiers."""
+    pretty_names = OrderedDict(DEFAULT_PRETTY_MODEL_NAMES)
+
+    if llm_model_key is not None:
+        llm_label = f"Text ({llm_model_name})" if llm_model_name else "Text"
+        pretty_names[llm_model_key] = llm_label
+
+    if extra_names:
+        for key, value in extra_names.items():
+            pretty_names[key] = value
+
+    return pretty_names
+
+
+def normalize_pretty_model_names(
+    model_names: Iterable[str],
+    *,
+    pretty_names: Mapping[str, str] | None = None,
+) -> OrderedDict[str, str]:
+    """Normalize pretty names to include all model keys."""
+    normalized: OrderedDict[str, str] = OrderedDict()
+    if pretty_names:
+        normalized.update(pretty_names)
+    for name in model_names:
+        if name not in normalized:
+            normalized[name] = name
+    return normalized
+
+
+def normalize_model_palette_label(
+    model_name: str,
+    *,
+    llm_model_key: str | None = None,
+) -> str | None:
+    """Normalize a model name into a default palette label."""
+    if model_name == "PopularityClassifier":
+        return "Popularity"
+    if model_name in CLASS_LABELS:
+        return CLASS_LABELS[model_name]
+    if llm_model_key is not None and model_name == llm_model_key:
+        return "Text"
+
+    if "+" not in model_name:
+        return None
+
+    tokens = [token for token in model_name.replace(" ", "").split("+") if token]
+    mapped_tokens: list[str] = []
+    for token in tokens:
+        if token in {"Interactions", "CF", "CollaborativeFilteringClassifier"}:
+            mapped_tokens.append("Interactions")
+        elif token in {"Categorical", "Tabular", "SupervisedTabularClassifier"}:
+            mapped_tokens.append("Categorical")
+        elif token in {"UnsupervisedTabular", "TabularClassifier"}:
+            mapped_tokens.append("Unsupervised Tabular")
+        elif token == "Text" or token == "LLM" or (llm_model_key is not None and token == llm_model_key):
+            mapped_tokens.append("Text")
+        else:
+            return None
+
+    label = " + ".join(mapped_tokens)
+    return label if label in DEFAULT_MODEL_PALETTE else None
+
+
+def resolve_model_style_label(
+    model_name: str,
+    *,
+    pretty_model_names: Mapping[str, str] | None = None,
+    llm_model_key: str | None = None,
+) -> str:
+    """Resolve a model name to the style label key."""
+    palette_label = normalize_model_palette_label(model_name, llm_model_key=llm_model_key)
+    if palette_label is not None:
+        return palette_label
+    if pretty_model_names is not None and model_name in pretty_model_names:
+        return pretty_model_names[model_name]
+    return model_name
+
+
+def filter_models_for_plotting(
+    model_preds: Mapping[str, pd.DataFrame],
+    model_results: Mapping[str, dict],
+    *,
+    llm_model_key: str | None = None,
+    include_models: Iterable[str] | None = None,
+) -> tuple[dict[str, pd.DataFrame], dict[str, dict]]:
+    """(preds, results) of `include_models`, or by default of the models with a palette entry."""
+    if include_models is not None:
+        selected = list(include_models)
+        missing = [name for name in selected if name not in model_preds]
+        if missing:
+            raise KeyError(f"Missing models in predictions: {missing}")
+    else:
+        selected = [
+            name
+            for name in model_preds
+            if normalize_model_palette_label(name, llm_model_key=llm_model_key) in DEFAULT_MODEL_PALETTE
+        ]
+
+    filtered_preds = {name: model_preds[name] for name in selected}
+    filtered_results = {name: model_results[name] for name in selected if name in model_results}
+    return filtered_preds, filtered_results
+
+
+def build_model_style_maps(
+    model_names: Iterable[str],
+    *,
+    pretty_model_names: Mapping[str, str] | None = None,
+    llm_model_key: str | None = None,
+) -> tuple[dict[str, tuple], dict[str, str]]:
+    """(model_color, model_line_style) of the models; the order of `pretty_model_names` decides who gets colors
+    first."""
+    ordered_names = list(
+        normalize_pretty_model_names(model_names, pretty_names=pretty_model_names).keys()
+    )
+
+    preferred_order = [
+        llm_model_key,
+        "CollaborativeFilteringClassifier",
+        "SupervisedTabularClassifier",
+        "RandomClassifier",
+        "PopularityClassifier",
+        "TabularClassifier",
+    ]
+    color_order = [name for name in preferred_order if name in ordered_names]
+    color_order += [name for name in ordered_names if name not in color_order]
+
+    model_color: dict[str, tuple] = {}
+    for name in color_order:
+        palette_label = normalize_model_palette_label(name, llm_model_key=llm_model_key)
+        if palette_label is not None:
+            model_color[name] = to_rgb(DEFAULT_MODEL_PALETTE[palette_label])
+
+    palette = sns.color_palette("tab10", n_colors=max(len(color_order), 5))
+    palette_idx = 0
+    for name in color_order:
+        if name not in model_color:
+            model_color[name] = palette[palette_idx % len(palette)]
+            palette_idx += 1
+
+    model_line_style: dict[str, str] = {}
+    for idx, name in enumerate(color_order):
+        style_label = resolve_model_style_label(
+            name, pretty_model_names=pretty_model_names, llm_model_key=llm_model_key
+        )
+        if style_label in DEFAULT_MODEL_LINESTYLES and DEFAULT_MODEL_LINESTYLES[style_label] is not None:
+            model_line_style[name] = DEFAULT_MODEL_LINESTYLES[style_label]
+        else:
+            model_line_style[name] = DEFAULT_LINESTYLES_LIST[idx % len(DEFAULT_LINESTYLES_LIST)]
+
+    return model_color, model_line_style
+
+
+def apply_plot_theme() -> None:
+    """Set the seaborn theme used by every plot (global state)."""
+    sns.set_theme(style="whitegrid", rc={"grid.linestyle": "--", "grid.alpha": 0.7})
+
+
+def sanitize_name(name: str) -> str:
+    """Sanitize a name for use in a figure file name: "_" becomes "-" and other characters "_" (unlike
+    llms_for_md.pipeline.commons.sanitize_name, used for results file names)."""
+    name = re.sub("[_]", "-", name)
+    name = re.sub(r"[^a-zA-Z0-9-]", "_", name.lower())
+    return name
+
+
+def save_fig(fig: plt.Figure, name: str, *, images_dir: Path, eval_split: str | None = None) -> None:
+    """Save ``all-together_<name>[.<eval_split>]`` as PNG and PDF under `images_dir`."""
+    images_dir = Path(images_dir)
+    images_dir.mkdir(parents=True, exist_ok=True)
+    file_base = f"all-together_{sanitize_name(name)}"
+    if eval_split:
+        file_base = f"{file_base}.{eval_split}"
+    for fmt in ("png", "pdf"):
+        out_path = images_dir / f"{file_base}.{fmt}"
+        fig.savefig(out_path, dpi=300, bbox_inches="tight")
+        print(f"Saved plot to {out_path.as_posix()}")
+
+
+def _load_parallel_val_results(results_root_dir: Path) -> list[dict] | None:
+    """Eval stats of the parallel validation folder (the closest ``test``/``train`` path part renamed), for the
+    validation selection in `build_model_results` ([] without that folder; a folder it cannot read is an error);
+    None for a validation bundle or a folder of no split."""
+    p = Path(results_root_dir).resolve()
+    parts = list(p.parts)
+    # Walk down from the deepest ancestor so the closest "test" wins.
+    for i in range(len(parts) - 1, -1, -1):
+        if parts[i] in ("test", "train"):
+            val_path = Path(*parts[:i], "validation", *parts[i + 1:])
+            return find_and_parse_result_files(val_path) if val_path.is_dir() else []
+        if parts[i] == "validation":
+            return None  # already a validation bundle
+    return None
+
+
+def load_results_bundle(
+    *,
+    dataset_name: str | Path,
+    results_base_dir: str | Path | None = None,
+    images_base_dir: str | Path | None = None,
+    create_images_dir: bool = True,
+    include_models: Iterable[str] | None = None,
+    selection_metric: str = "user_wise_auc",
+) -> ResultsBundle:
+    """Load a dataset key's or results folder's runs, predictions and plot styles; `include_models` defaults to the
+    models with a palette entry."""
+    results_base_dir = resolve_results_base_dir(results_base_dir)
+    results_root_dir = resolve_results_dir(dataset_name, results_base_dir=results_base_dir)
+    results_list = find_and_parse_result_files(results_root_dir)
+    val_results_list = _load_parallel_val_results(results_root_dir)
+    if val_results_list is None and any(r.get("eval_split", "validation") != "validation" for r in results_list):
+        val_results_list = []  # results of another split in a folder of no split: no validation selection
+    for result in [*results_list, *(val_results_list or [])]:  # SeveralRuns: a selection links run folders
+        run_eval_stats(Path(result["eval_stats_path"]).parent)
+
+    model_results = build_model_results(
+        results_list,
+        val_results_list=val_results_list,
+        selection_metric=selection_metric,
+    )
+    model_preds = load_model_predictions(model_results)
+
+    model_results, model_preds = normalize_llm_model_keys(model_results, model_preds)
+
+    eval_split = infer_eval_split(model_results)
+    inferred_dataset_name = infer_data_name_from_results_dir(results_root_dir)
+    llm_model_key, llm_model_name = infer_llm_model_details(model_results)
+
+    model_preds, model_results = filter_models_for_plotting(
+        model_preds,
+        model_results,
+        llm_model_key=llm_model_key,
+        include_models=include_models,
+    )
+
+    pretty_names = normalize_pretty_model_names(
+        model_preds.keys(),
+        pretty_names=build_pretty_model_names(llm_model_key=llm_model_key, llm_model_name=llm_model_name),
+    )
+
+    model_color, model_line_style = build_model_style_maps(
+        model_preds.keys(), pretty_model_names=pretty_names, llm_model_key=llm_model_key
+    )
+    images_dir = resolve_images_dir(
+        results_root_dir,
+        images_base_dir=images_base_dir,
+        results_base_dir=results_base_dir,
+        create=create_images_dir,
+    )
+    # imgs dir mirrors the results path, so the `_sel-<slug>` suffix on the
+    # source dir (set by summarize_best_results.py / _auto_suffix_variants)
+    # propagates automatically — no extra stamping needed here.
+
+    return ResultsBundle(
+        dataset_name=inferred_dataset_name,
+        results_root_dir=results_root_dir,
+        results_base_dir=results_base_dir,
+        images_dir=images_dir,
+        results_list=results_list,
+        model_results=model_results,
+        model_predictions=model_preds,
+        eval_split=eval_split,
+        llm_model_key=llm_model_key,
+        llm_model_name=llm_model_name,
+        pretty_model_names=pretty_names,
+        model_color=model_color,
+        model_line_style=model_line_style,
+    )
+
+
+def per_user_metric(df: pd.DataFrame, metric_name: str) -> pd.Series:
+    """Compute per-user metric values."""
+    metric_fn = get_metric_fn(metric_name)
+    scores = {}
+    for uid, group in df.groupby("user_id"):
+        scores[uid] = metric_fn(group)
+    return pd.Series(scores, name=metric_name)
+
+
+def _moving_average_curve(df: pd.DataFrame, metric_fn, max_interactions: int, window_half: int) -> pd.DataFrame:
+    """Mean per-user metric of the users with a profile length within `window_half` of each length k."""
+    metric_list = []
+    for _, group in df.groupby("user_id"):
+        metric_list.append((group["num_profile_interactions"].iloc[0], metric_fn(group)))
+    if not metric_list:
+        raise RuntimeError("Empty metric list for model predictions.")
+    metric_df = pd.DataFrame(metric_list, columns=["num_profile_interactions", "metric_score"])
+
+    rows = []
+    for k in range(metric_df["num_profile_interactions"].min(), max_interactions + 1):
+        window_start = max(metric_df["num_profile_interactions"].min(), k - window_half)
+        window_end = min(max_interactions, k + window_half)
+        window_data = metric_df[
+            (metric_df["num_profile_interactions"] >= window_start)
+            & (metric_df["num_profile_interactions"] <= window_end)
+        ]
+        if len(window_data) > 0:
+            rows.append({
+                "num_profile_interactions": k,
+                "metric_score": window_data["metric_score"].mean(),
+                "weight": len(window_data),
+            })
+    return pd.DataFrame(rows)
+
+
+def _shade_between(ax: plt.Axes, curves: Mapping[str, pd.DataFrame], models: tuple[str, str]) -> None:
+    missing = [name for name in models if name not in curves]
+    if missing:
+        raise KeyError(f"Missing models required for shading: {missing}")
+    model_a, model_b = models
+    merged = pd.merge(
+        curves[model_a],
+        curves[model_b],
+        on="num_profile_interactions",
+        how="inner",
+        suffixes=("_a", "_b"),
+    ).dropna(subset=["metric_score_a", "metric_score_b"])
+    if not merged.empty:
+        ax.fill_between(
+            merged["num_profile_interactions"],
+            merged["metric_score_a"],
+            merged["metric_score_b"],
+            color="#f8d7da",
+            alpha=0.35,
+            label="_nolegend_",
+            zorder=0,
+        )
+
+
+# Y-axis label and default limits of the moving-average plot per metric.
+_MOVING_AVERAGE_AXES: dict[str, tuple[str, tuple[float, float]]] = {
+    "roc_auc": ("ROC AUC", (0.60, 0.83)),
+    "ndcg_at_10": ("NDCG @10", (0.20, 0.60)),
+    "mean_reciprocal_rank": ("MRR", (0.15, 0.65)),
+    "recall_at_10": ("Recall @10", (0.15, 0.65)),
+}
+
+
+def plot_models_performance_by_number_of_interactions_moving_average(
+    model_preds: Mapping[str, pd.DataFrame],
+    *,
+    ax: plt.Axes,
+    model_color: Mapping[str, tuple],
+    model_line_style: Mapping[str, str],
+    metric_name: str = "roc_auc",
+    max_interactions: int = 50,
+    window_size: int = 5,
+    shade_between_models: tuple[str, str] | None = None,
+    ylim: tuple[float, float] | None = None,
+    title: str | None = None,
+    pretty_model_names: Mapping[str, str] | None = None,
+) -> None:
+    """Per-user metric against profile length on `ax`, as a moving average over `window_size` lengths, one line per
+    model. `shade_between_models` fills between two models' curves; `ylim` defaults to the metric's
+    `_MOVING_AVERAGE_AXES` range. The caller draws the legend from the lines' labels."""
+    metric_fn = get_metric_fn(metric_name)
+    pretty_model_names = normalize_pretty_model_names(model_preds.keys(), pretty_names=pretty_model_names)
+    model_curve_data: dict[str, pd.DataFrame] = {}
+
+    # Reverse of the pretty-name order (which covers every model), so the first model is drawn on top.
+    for model_name in reversed(pretty_model_names):
+        if model_name not in model_preds:
+            continue
+        df = model_preds[model_name]
+        curve = _moving_average_curve(df, metric_fn, max_interactions, window_size // 2)
+        model_curve_data[model_name] = curve[["num_profile_interactions", "metric_score"]].copy()
+        ax.plot(
+            curve["num_profile_interactions"],
+            curve["metric_score"],
+            color=model_color[model_name],
+            linestyle=model_line_style[model_name],
+            label=pretty_model_names.get(model_name, model_name),
+            linewidth=2,
+            alpha=0.8,
+        )
+
+    if shade_between_models is not None:
+        _shade_between(ax, model_curve_data, shade_between_models)
+
+    ylabel, default_ylim = _MOVING_AVERAGE_AXES.get(metric_name, (metric_name.replace("_", " ").title(), None))
+    ax.set_xlabel("Profile interactions")
+    ax.set_ylabel(ylabel)
+    if title is not None:
+        ax.set_title(title, y=1.00)
+
+    ax.set_xlim(5 - 0.5, max_interactions + 0.5)
+    ylim = ylim or default_ylim
+    if ylim is not None:
+        ax.set_ylim(*ylim)

@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from pathlib import Path
 
 import synthesize_amazon_test_data as synth
 
-FIXTURE_DIR = Path(__file__).parent / "data" / "amazon"
+from _amazon_fixtures import FIXTURE_DIR
 
 
 def _read(name: str) -> list[dict]:

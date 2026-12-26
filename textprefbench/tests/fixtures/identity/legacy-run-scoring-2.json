@@ -1,0 +1,43 @@
+{
+ "model": "RedHatAI--GLM-5.3-NVFP4",
+ "dataset": "amazon_movies_tv",
+ "split": "test",
+ "max_users": null,
+ "shard": "0/2",
+ "attempts": 5,
+ "items": "public descriptions",
+ "benchmark_manifest_sha256": "677b0c15bae8c976cc83db88ce29add6e69fe59fbd013998edd836d96e6bcd24",
+ "answer_after": "</think>",
+ "template": {
+  "reasoning_effort": "max"
+ },
+ "sampling": {
+  "max_tokens": 65536
+ },
+ "scoring": 2,
+ "sessions": [
+  {
+   "started": "2026-12-20T08:01:22Z",
+   "model_path": "/models/RedHatAI--GLM-5.3-NVFP4",
+   "seed": 0,
+   "engine": {
+    "max_model_len": 81920,
+    "max_num_seqs": 128,
+    "max_num_batched_tokens": 16384,
+    "gpu_memory_utilization": 0.9,
+    "enable_prefix_caching": true,
+    "kv_cache_dtype": "fp8_e4m3"
+   },
+   "gpus": "4 x NVIDIA B200",
+   "sampling": "SamplingParams(n=1, presence_penalty=0.0, frequency_penalty=0.0, repetition_penalty=1.0, temperature=1.0, watermarking=None, top_p=0.95, top_k=0, min_p=0.0, seed=None, stop=[], stop_token_ids=[], bad_words=[], thinking_token_budget=None, include_stop_str_in_output=False, ignore_eos=False, max_tokens=65536, min_tokens=0, logprobs=None, prompt_logprobs=None, skip_special_tokens=False, spaces_between_special_tokens=True, structured_outputs=None, extra_args=None)",
+   "model_commit": null,
+   "load_s": 1559,
+   "versions": {
+    "prefs-bench": "0.3.0",
+    "vllm": "0.34.0",
+    "torch": "2.14.0",
+    "transformers": "5.22.2"
+   }
+  }
+ ]
+}

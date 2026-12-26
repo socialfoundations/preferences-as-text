@@ -1,30 +1,16 @@
 {
     "__NOTE__": "Step 0: build the split and print its statistics.",
-    "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/print_goodreads_eval_data_split_stats.py",
     "job_cpus": 8,
     "job_memory_gb": 256,
     "job_disk_gb": 300,
+    "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/print_split_stats.py",
     "db_path": "${LLMS_FOR_MD_DB_DIR}/goodreads/goodreads.db",
-    "model_name": "azure/gpt-5",
-    "interactions_table": "reviews_and_interactions_history_biography",
-    "books_table": "books_history_biography",
-    "n_test_users": 1000,
-    "n_validation_users": 1000,
+    "category": "history_biography",
+    "dataset": "goodreads_history_biography",
     "test_frac": 0.01,
     "validation_frac": 0.01,
+    "n_test_users": 1000,
+    "n_validation_users": 1000,
     "seed": 123,
-    "use_tmp_dir": true,
-    "eval_params": {
-        "eval_min_profile_reviews": 5,
-        "eval_min_profile_review_len": 500,
-        "eval_min_eval_nonreview_ratings": 10,
-        "data_label_prevalence": 0.2,
-        "data_shuffle_users": true,
-        "data_sampling_strategy": "popularity_weighted",
-        "data_popularity_weighted_temperature": 1.2,
-        "data_filter_users_without_profiles": true,
-        "model_max_api_rpm": 100,
-        "model_max_api_tpm": 400000,
-        "model_temperature": 1.0
-    }
+    "use_tmp_dir": true
 }

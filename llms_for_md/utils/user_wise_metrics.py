@@ -1,179 +1,81 @@
 """User-wise metric loaders for plot scripts.
 
-The per-user metrics are ROC AUC, NDCG@10, MRR, Recall@10 and Precision@10.
+The per-user metrics are ROC AUC, NDCG@10, MRR, Recall@10 and Precision@10, computed by `textprefbench.metrics` in
+the tie mode of the paper's per-user files (`numpy-2.3.5-negated`: ranks from `argsort_numpy_2_3_5(-scores)`, which
+depends on the row order of the predictions CSV).
 
-For ``user_wise_auc`` the value is already stored in
-``eval_stats.json::eval_metrics`` (see
-``scripts/utils/eval_artifacts.py``). For other ranking metrics it is
-computed on demand from the predictions CSV next to the eval-stats JSON,
-and the result (both the mean and the per-user series) is written to a
-sidecar JSON so subsequent plot runs are cheap.
-
-Sidecar location: ``<prefix>_user_wise_extras.json``, alongside
-``<prefix>_eval_stats.json`` / ``<prefix>_predictions.csv``.
+For ``user_wise_auc`` the value is already stored in ``eval_stats.json::eval_metrics`` (see
+``llms_for_md/pipeline/eval_artifacts.py``). The other ranking metrics are computed on demand from the predictions
+CSV next to the eval-stats JSON; the mean is cached in a sidecar ``<prefix>_user_wise_extras.json`` next to the eval
+stats.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Mapping
 
 import numpy as np
 import pandas as pd
+from textprefbench import fileio
+from textprefbench import metrics as tb_metrics
+from textprefbench.metrics import TieMode
 
-SUPPORTED_METRICS: tuple[str, ...] = (
-    "user_wise_auc",
-    "user_wise_ndcg_at_10",
-    "user_wise_mrr",
-    "user_wise_recall_at_10",
-    "user_wise_precision_at_10",
-)
-
-# y-axis / plot-label rendering for each metric. Keep these short — they
-# go onto crowded figures.
-METRIC_DISPLAY_LABEL: dict[str, str] = {
-    "user_wise_auc": "ROC AUC",
-    "user_wise_ndcg_at_10": "NDCG@10",
-    "user_wise_mrr": "MRR",
-    "user_wise_recall_at_10": "Recall@10",
-    "user_wise_precision_at_10": "Precision@10",
+# metric: (display label, file-name slug, textprefbench.metrics name)
+METRICS: dict[str, tuple[str, str, str]] = {
+    "user_wise_auc": ("ROC AUC", "auc", "auc"),
+    "user_wise_ndcg_at_10": ("NDCG@10", "ndcg-at-10", "ndcg@10"),
+    "user_wise_mrr": ("MRR", "mrr", "mrr"),
+    "user_wise_recall_at_10": ("Recall@10", "recall-at-10", "recall@10"),
+    "user_wise_precision_at_10": ("Precision@10", "precision-at-10", "precision@10"),
 }
+SUPPORTED_METRICS: tuple[str, ...] = tuple(METRICS)
+METRIC_DISPLAY_LABEL: dict[str, str] = {metric: row[0] for metric, row in METRICS.items()}
+METRIC_FILENAME_SLUG: dict[str, str] = {metric: row[1] for metric, row in METRICS.items()}
+PACKAGE_NAME: dict[str, str] = {metric: row[2] for metric, row in METRICS.items()}
 
-# Filename-safe slug per metric; injected into every output PNG/PDF so a
-# single ``imgs/`` tree can host the AUC, NDCG and MRR renders side by side.
-METRIC_FILENAME_SLUG: dict[str, str] = {
-    "user_wise_auc": "auc",
-    "user_wise_ndcg_at_10": "ndcg-at-10",
-    "user_wise_mrr": "mrr",
-    "user_wise_recall_at_10": "recall-at-10",
-    "user_wise_precision_at_10": "precision-at-10",
-}
-
-# Maps metric keys to the column-label suffix used by
-# ``scripts/results/summarize_best_results.py::format_markdown`` when it
-# emits SUMMARY.md tables (e.g. "Val AUC" / "Test MRR"). Must stay in sync
-# with that file's ``METRIC_COLUMNS``. Plot scripts that parse SUMMARY.md
-# look up columns by header name (not position) so adding/removing metric
-# columns can't silently shift values.
-SUMMARY_METRIC_COLUMN_LABEL: dict[str, str] = {
-    "user_wise_auc": "AUC",
-    "user_wise_precision_at_10": "P@10",
-    "user_wise_recall_at_10": "R@10",
-    "user_wise_mrr": "MRR",
-    "user_wise_ndcg_at_10": "NDCG@10",
-    "ndcg_at_10": "NDCG@10 (CSV)",
-    "stratified_auc": "Strat. AUC (k<80)",
-}
-
-# Default base name for the per-class symlink directory written by
-# ``scripts/results/summarize_best_results.py``. Variant filters extend this
-# base (e.g. ``all-selected-models-cf-alpha1``); ``selected_models_dirname``
-# stamps the selection metric onto whichever base is supplied.
+# Base name of the symlink directories of summarize_best_results.py (variants extend it; see selected_models_dirname).
 DEFAULT_SELECTED_MODELS_BASE = "all-selected-models"
 
 
 def metric_display_label(metric: str) -> str:
-    """Short label used on plot axes / titles (e.g. 'ROC AUC')."""
+    """Short label of plot axes and titles, e.g. 'ROC AUC'."""
     return METRIC_DISPLAY_LABEL.get(metric, metric.replace("_", " ").title())
 
 
 def metric_filename_slug(metric: str) -> str:
-    """Filename-safe slug for *metric* (e.g. 'ndcg-at-10')."""
+    """File-name slug, e.g. 'ndcg-at-10'."""
     return METRIC_FILENAME_SLUG.get(metric, metric.replace("_", "-"))
 
 
-def summary_column_label(metric: str) -> str | None:
-    """Return the SUMMARY.md column-label suffix for *metric*.
-
-    e.g. ``user_wise_mrr`` → ``"MRR"`` (used by callers to build header
-    names like ``"Val MRR"`` / ``"Test MRR"``). Returns ``None`` for
-    metrics not present in any SUMMARY.md.
-    """
-    return SUMMARY_METRIC_COLUMN_LABEL.get(metric)
+RUN_DIRECTORIES = "## Run Directories"  # the SUMMARY.md section of the selected run folders
 
 
-def _locate_summary_table_column(lines: list[str], column_name: str
-                                 ) -> tuple[int, int] | None:
-    """Find the header row of the main SUMMARY.md metrics table and the
-    index of *column_name* in it. Returns ``(header_idx, col_idx)`` or
-    ``None`` if either is missing."""
-    header_idx = next(
-        (i for i, line in enumerate(lines) if line.startswith("| Model")),
-        None,
-    )
-    if header_idx is None:
-        return None
-    header_cells = [c.strip() for c in lines[header_idx].strip("|").split("|")]
-    try:
-        return header_idx, header_cells.index(column_name)
-    except ValueError:
-        return None
-
-
-def _find_summary_row_cell(lines: list[str], header_idx: int, col_idx: int,
-                           model_label_prefix: str) -> str | None:
-    """Walk the main metrics table after *header_idx* and return the
-    *col_idx*-th cell of the first row whose Model cell starts with
-    *model_label_prefix*. Stops at the first non-``|`` line (footnote or
-    ``## Run Directories``)."""
-    for line in lines[header_idx + 2:]:
+def summary_rows(path: Path, section: str | None = None) -> list[dict[str, str | None]]:
+    """The rows of a SUMMARY.md table of summarize_best_results.py as {header: cell}: the first `| Model` table (after
+    the line `section`, if given), up to its first line that is no table row. Cells lose their backticks, the Model
+    cell its " *" (selected on test), and "-" reads as None. OSError for a file that cannot be read."""
+    lines = Path(path).read_text().splitlines()
+    if section is not None:
+        lines = lines[lines.index(section) + 1:] if section in lines else []
+    start = next((i for i, line in enumerate(lines) if line.startswith("| Model")), None)
+    if start is None:
+        return []
+    headers = [cell.strip() for cell in lines[start].strip().strip("|").split("|")]
+    rows = []
+    for line in lines[start + 1:]:
         if not line.startswith("|"):
             break
         if "---" in line:
             continue
-        cells = [c.strip() for c in line.strip("|").split("|")]
-        if not cells:
-            continue
-        model = cells[0].rstrip(" *")
-        if not model.startswith(model_label_prefix):
-            continue
-        return cells[col_idx] if col_idx < len(cells) else None
-    return None
-
-
-def parse_summary_metric_value(summary_path: Path,
-                               model_label_prefix: str,
-                               split: str,
-                               metric: str) -> float | None:
-    """Read the value of *metric* for *split* from the first row whose
-    Model cell starts with *model_label_prefix* in a SUMMARY.md emitted by
-    ``scripts/results/summarize_best_results.py``.
-
-    Header lookup is by **name**, not position — the SUMMARY layout depends
-    on ``METRIC_COLUMNS`` and ``--show-config``, both of which can change.
-
-    Returns ``None`` on any miss: file not found, header missing, model
-    row missing, cell empty/dash, or value unparseable.
-    """
-    if split not in ("validation", "test"):
-        raise ValueError(
-            f"split must be 'validation' or 'test', got {split!r}")
-    label = summary_column_label(metric)
-    if label is None:
-        return None
-    column_name = f"{'Val' if split == 'validation' else 'Test'} {label}"
-
-    summary_path = Path(summary_path)
-    if not summary_path.is_file():
-        return None
-    try:
-        lines = summary_path.read_text().splitlines()
-    except OSError:
-        return None
-
-    located = _locate_summary_table_column(lines, column_name)
-    if located is None:
-        return None
-    header_idx, col_idx = located
-    cell = _find_summary_row_cell(
-        lines, header_idx, col_idx, model_label_prefix)
-    if cell is None or cell in ("", "-"):
-        return None
-    try:
-        return float(cell)
-    except ValueError:
-        return None
+        cells = [cell.strip().strip("`").strip() for cell in line.strip().strip("|").split("|")]
+        row = {header: (None if cell == "-" else cell) for header, cell in zip(headers, cells)}
+        row["Model"] = (row.get("Model") or "").removesuffix(" *")
+        rows.append(row)
+    return rows
 
 
 _SEL_SUFFIX_RE = re.compile(r"_sel-([A-Za-z0-9._-]+)$")
@@ -181,20 +83,8 @@ _SEL_SUFFIX_RE = re.compile(r"_sel-([A-Za-z0-9._-]+)$")
 
 def selected_models_dirname(base: str = DEFAULT_SELECTED_MODELS_BASE,
                             selection_metric: str = "user_wise_auc") -> str:
-    """Return the per-metric symlinks-dir name, e.g.
-    ``all-selected-models_sel-auc`` or
-    ``all-selected-models-cf-alpha1_sel-mrr``.
-
-    Idempotent for matching slug: if *base* already ends with
-    ``_sel-<slug>`` matching *selection_metric*, returns *base* unchanged
-    so pre-stamped CLI flags survive a second pass.
-
-    Raises ``ValueError`` when *base* is stamped with a *different*
-    metric's slug, to surface a likely user error (e.g. passing
-    ``--variants ..._sel-mrr --selection-metric user_wise_auc`` would
-    silently produce ``..._sel-mrr_sel-auc`` and look up a non-existent
-    directory).
-    """
+    """`<base>_sel-<slug of selection_metric>`, e.g. all-selected-models_sel-auc; `base` already stamped with that
+    slug is returned as is, and ValueError if it is stamped with another metric's (a likely mistake)."""
     if not base:
         base = DEFAULT_SELECTED_MODELS_BASE
     target_slug = metric_filename_slug(selection_metric)
@@ -221,137 +111,54 @@ def selected_models_dirname(base: str = DEFAULT_SELECTED_MODELS_BASE,
 
 # ── Per-user computation ────────────────────────────────────────────────────
 
-def _paper_comparisons():
-    """Ascending bitonic merges for the paper's 50-item candidate lists."""
-    # Merge adjacent sorted blocks. Compare mirrored elements first, then
-    # compare pairs at decreasing distances. Missing lanes act as +infinity.
-    for width in (2, 4, 8, 16, 32, 64):
-        distance = width // 2
-        while distance:
-            mask = width - 1 if distance == width // 2 else distance
-            for i in range(50):
-                j = i ^ mask
-                if i < j < 50:
-                    yield i, j
-            distance //= 2
-
-
-_PAPER_COMPARISONS = tuple(_paper_comparisons())
-
-
-def paper_argsort(scores: np.ndarray) -> np.ndarray:
-    """Match the paper's NumPy 2.3.5 AVX2 tie order on every CPU.
-
-    The published metrics depend on the input order when scores tie. Use
-    the same compare-exchange sequence for tied 50-item lists, swapping
-    only strict inversions. Other sizes retain NumPy's usual behavior.
-    """
-    if scores.shape != (50,) or not np.isfinite(scores).all():
-        return np.argsort(scores)
-    values = scores.tolist()
-    if len(set(values)) == 50:
-        return np.argsort(scores)
-    order = list(range(50))
-    for i, j in _PAPER_COMPARISONS:
-        if values[order[i]] > values[order[j]]:
-            order[i], order[j] = order[j], order[i]
-    return np.asarray(order, dtype=np.intp)
-
-
-def _ndcg_at_k(labels: np.ndarray, scores: np.ndarray, k: int = 10) -> float:
-    if labels.size == 0:
+def _degenerate(name: str, labels: np.ndarray, ties: str) -> float:
+    """The paper's value of metric `name` for a user whose labels are all 0 or all 1 (the package refuses such
+    users): AUC is undefined; without a positive, recall is undefined and the rest 0; without a negative, the
+    ranking is perfect."""
+    kind, _, k = name.partition("@")
+    if kind == "auc" or (kind == "recall" and not labels.any()):
         return float("nan")
-    order = paper_argsort(-scores)
-    ranked = labels[order][:k]
-    discounts = np.log2(np.arange(1, ranked.size + 1) + 1)
-    dcg = float(np.sum((2 ** ranked - 1) / discounts))
-    ideal = np.sort(labels)[::-1][:k]
-    idcg = float(np.sum((2 ** ideal - 1) / discounts[:ideal.size]))
-    return dcg / idcg if idcg > 0 else 0.0
-
-
-def _precision_at_k(labels: np.ndarray, scores: np.ndarray,
-                    k: int = 10) -> float:
-    if labels.size == 0:
-        return float("nan")
-    order = paper_argsort(-scores)
-    topk = labels[order][:k]
-    return float(topk.sum()) / float(k)
-
-
-def _recall_at_k(labels: np.ndarray, scores: np.ndarray,
-                 k: int = 10) -> float:
-    if labels.size == 0:
-        return float("nan")
-    total_pos = float(labels.sum())
-    if total_pos == 0.0:
-        return float("nan")
-    order = paper_argsort(-scores)
-    topk = labels[order][:k]
-    return float(topk.sum()) / total_pos
-
-
-def _reciprocal_rank(labels: np.ndarray, scores: np.ndarray) -> float:
-    if labels.size == 0:
-        return float("nan")
-    order = paper_argsort(-scores)
-    ranked = labels[order]
-    hits = np.where(ranked == 1)[0]
-    if hits.size == 0:
+    if not labels.any():
         return 0.0
-    return 1.0 / float(hits[0] + 1)
+    taken = min(int(k), labels.size) if k else labels.size
+    if kind == "precision":
+        return taken / int(k) if ties == "numpy-2.3.5-negated" else 1.0
+    return taken / labels.size if kind == "recall" else 1.0
 
 
-def _user_auc(labels: np.ndarray, scores: np.ndarray) -> float:
-    """Rank-based ROC AUC for a single user (Mann-Whitney U). NaN when AUC
-    is undefined (all labels equal)."""
-    n_pos = int(labels.sum())
-    n_neg = labels.size - n_pos
-    if n_pos == 0 or n_neg == 0:
-        return float("nan")
-    order = np.argsort(scores)
-    ranks = np.empty_like(order, dtype=float)
-    ranks[order] = np.arange(1, labels.size + 1, dtype=float)
-    # Average ranks for ties (matches sklearn's roc_auc_score semantics).
-    uniq, inv, counts = np.unique(scores, return_inverse=True,
-                                  return_counts=True)
-    if counts.max() > 1:
-        sums = np.bincount(inv, weights=ranks)
-        avg = sums / counts
-        ranks = avg[inv]
-    return float((ranks[labels == 1].sum() - n_pos * (n_pos + 1) / 2)
-                 / (n_pos * n_neg))
+def paper_user_metrics(labels: np.ndarray, scores: np.ndarray, metrics: Sequence[str], *,
+                       ties: TieMode = "numpy-2.3.5-negated") -> dict[str, float]:
+    """`textprefbench.metrics.user_metrics` of one user in a paper tie mode (row order matters), with the paper's
+    values for a user without a positive or without a negative (`_degenerate`) and NaN for no candidates."""
+    labels = np.asarray(labels, dtype=float)
+    if labels.size == 0:
+        return dict.fromkeys(metrics, float("nan"))
+    if np.isin(labels, (0.0, 1.0)).all() and labels.min() == labels.max():
+        return {name: _degenerate(name, labels, ties) for name in metrics}
+    return tb_metrics.user_metrics(labels, scores, metrics=metrics, ties=ties)
+
+
+def user_metric(name: str, labels: np.ndarray, scores: np.ndarray) -> float:
+    """Metric `name` of `textprefbench.metrics` ("auc", "ndcg@10", "mrr", ...) of one user, as `paper_user_metrics`
+    gives it: ties in the order of the paper's eval_stats ("numpy-2.3.5-negated"; the figures'
+    `llms_for_md.figures.metrics.ranking_metric` uses "numpy-2.3.5"), NaN for an AUC with one class."""
+    return paper_user_metrics(labels, np.asarray(scores, dtype=float), (name,))[name]
 
 
 def compute_per_user_metric_from_df(df: pd.DataFrame, metric: str
                                     ) -> pd.Series:
-    """Return a ``user_id``-indexed :class:`pd.Series` of the per-user
-    metric. The aggregate ("user_wise_*") value is the mean of this series.
-
-    Expects the predictions DataFrame to carry ``user_id``, ``label`` and
-    ``score`` columns (the canonical schema written by
-    ``scripts/utils/eval_artifacts.py``).
-    """
-    if metric == "user_wise_auc":
-        fn = _user_auc
-    elif metric == "user_wise_ndcg_at_10":
-        fn = lambda lab, sc: _ndcg_at_k(lab, sc, k=10)  # noqa: E731
-    elif metric == "user_wise_mrr":
-        fn = _reciprocal_rank
-    elif metric == "user_wise_recall_at_10":
-        fn = lambda lab, sc: _recall_at_k(lab, sc, k=10)  # noqa: E731
-    elif metric == "user_wise_precision_at_10":
-        fn = lambda lab, sc: _precision_at_k(lab, sc, k=10)  # noqa: E731
-    else:
+    """Per-user `metric` (user_id index; its mean is the user_wise_* value) of a predictions frame with user_id,
+    label and score columns (`llms_for_md.pipeline.eval_artifacts`)."""
+    if metric not in PACKAGE_NAME:
         raise ValueError(f"unsupported metric: {metric!r}")
+    name = PACKAGE_NAME[metric]
 
     score_col = "score" if "score" in df.columns else "class1_score"
     if score_col not in df.columns or "label" not in df.columns:
         raise ValueError("predictions DataFrame missing 'score'/'label'")
 
     def _apply(g: pd.DataFrame) -> float:
-        return fn(g["label"].to_numpy().astype(float),
-                  g[score_col].to_numpy().astype(float))
+        return user_metric(name, g["label"].to_numpy().astype(float), g[score_col].to_numpy().astype(float))
 
     return df.groupby("user_id", sort=False)[["label", score_col]].apply(_apply)
 
@@ -367,6 +174,39 @@ def compute_per_user_metric_from_csv(csv_path: Path, metric: str
     return compute_per_user_metric_from_df(df, metric)
 
 
+def candidate_digests(csv_path: Path) -> pd.Series:
+    """``user_id`` -> digest of the user's candidates (item_id and label rows, in file order) in a predictions CSV.
+    Equal digests: both files score the same candidates of that user in the same order, the order in which the
+    paper's metrics break ties (`user_metric`)."""
+    df = pd.read_csv(csv_path, index_col=False, usecols=["user_id", "item_id", "label"],
+                     dtype={"user_id": str, "item_id": str})
+    rows = (df["item_id"] + "\t" + df["label"].astype(int).astype(str)).groupby(df["user_id"], sort=False)
+    return rows.agg(lambda g: hashlib.sha256("\n".join(g).encode()).hexdigest())
+
+
+def check_same_candidates(*csvs: Path, digests=candidate_digests) -> None:
+    """Raise ValueError when a user of two or more predictions CSVs has other candidates, or the same in another
+    order, in one of them: per-user comparisons of the files would then compare different items (e.g. runs on
+    datasets built from different profile sets) or break ties differently. Users of one file only are fine. Each
+    file is compared, for each of its users, with the first file that has the user, so that the result does not
+    depend on the order of the files."""
+    first: dict[str, tuple[str, Path]] = {}  # user: (digest, the first CSV with the user)
+    common, differ = set(), {}
+    for csv in csvs:
+        for user, digest in digests(csv).items():
+            if user not in first:
+                first[user] = digest, csv
+                continue
+            common.add(user)
+            if digest != first[user][0]:
+                differ.setdefault(user, (first[user][1], csv))
+    if differ:
+        a_csv, b_csv = next(iter(differ.values()))
+        raise ValueError(f"{len(differ)} of {len(common)} common users have other candidates (or another row order) "
+                         f"in {a_csv} than in {b_csv}: compare runs on the same dataset (run CF and popularity on "
+                         "each dataset)")
+
+
 # ── Sidecar cache ───────────────────────────────────────────────────────────
 
 def sidecar_path_for(eval_stats_path: Path) -> Path:
@@ -378,6 +218,8 @@ def sidecar_path_for(eval_stats_path: Path) -> Path:
     return eval_stats_path.with_name(eval_stats_path.stem + "_user_wise_extras.json")
 
 
+# scripts/analysis/compute_cf_llm_intersection_points.py wraps _load_sidecar and _atomic_write_json by name (a read
+# cache that a write clears): keep their names and signatures.
 def _load_sidecar(path: Path) -> dict:
     try:
         with open(path) as fh:
@@ -388,26 +230,67 @@ def _load_sidecar(path: Path) -> dict:
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    try:
-        with open(tmp, "w") as fh:
+    def write(temporary: Path) -> None:
+        with open(temporary, "w") as fh:
             json.dump(payload, fh)
-        tmp.replace(path)
+
+    try:
+        fileio.write_atomic(path, write)
     except OSError:
-        # Best-effort caching — never let a cache-write failure derail
-        # plot generation. Leftover .tmp will be overwritten next call.
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
+        pass  # best-effort cache
+
+
+class SeveralRuns(ValueError):
+    """A selected run folder holds the results of several runs."""
+
+
+def run_eval_stats(run_dir: Path) -> Path | None:
+    """The eval stats of the run in a selected run folder (None if it has none; OSError for a folder it cannot read).
+    A selection (`summarize_best_results.py`) links run folders, not files: a folder with several runs' eval stats
+    (one --results-dir reused for several configurations) is a SeveralRuns error, since nothing says which run it
+    selected."""
+    files = sorted(Path(run_dir) / name for name in os.listdir(run_dir) if name.endswith("eval_stats.json"))
+    if len(files) > 1:
+        raise SeveralRuns(f"{run_dir} holds the results of {len(files)} runs ({files[0].name}, {files[1].name}, ...) "
+                          "and a selection links folders: give each configuration its own --results-dir")
+    return files[0] if files else None
+
+
+def selected_runs(folder: Path) -> dict[str, Path] | None:
+    """{model row: run folder} of a selection folder (of `summarize_best_results.py`, in validation/ or test/:
+    SUMMARY.md and a link per selected run folder): each run folder its SUMMARY.md lists for the folder's split, but
+    the _STALE-DB- ones. A ValueError when the folder and its SUMMARY.md disagree (a listed run folder missing, or
+    without a run of that split (`run_eval_stats`); one not listed), an OSError for one it cannot read. None for a
+    folder that is no selection."""
+    folder = Path(folder)
+    if not (folder / "SUMMARY.md").is_file():
+        return None
+    split = folder.parent.name
+    if split not in ("validation", "test"):
+        raise ValueError(f"{folder} is a selection outside a validation/ or test/ folder: select again")
+    listed = {row["Model"]: run for row in summary_rows(folder / "SUMMARY.md", RUN_DIRECTORIES)
+              if (run := row.get(split.title())) and "_STALE-DB-" not in run}
+    found = {entry.name for entry in folder.iterdir() if entry.is_dir() and "_STALE-DB-" not in entry.name}
+    if (names := set(listed.values())) != found:
+        raise ValueError(f"{folder} does not hold the run folders its SUMMARY.md lists (missing: "
+                         f"{sorted(names - found)}, not listed: {sorted(found - names)}): select again")
+    for name in sorted(found):
+        stats = run_eval_stats(folder / name)
+        if stats is None or json.loads(stats.read_text()).get("eval_split", split) != split:
+            raise ValueError(f"{folder / name} holds no {split} run: select again")
+    return {model: folder / run for model, run in listed.items()}
+
+
+def selected_eval_stats(folder: Path) -> list[Path] | None:
+    """The eval stats of the runs a selection folder selects (`selected_runs`): of each run folder, the run it holds
+    directly (`run_eval_stats`), never one in a folder below it. None for a folder that is no selection."""
+    runs = selected_runs(folder)
+    return None if runs is None else [run_eval_stats(path) for path in sorted(set(runs.values()))]
 
 
 def find_predictions_csv(eval_stats_path: Path) -> Path | None:
-    """Locate the predictions CSV that matches *eval_stats_path*.
-
-    Convention: ``<prefix>_eval_stats.json`` ↔ ``<prefix>_predictions.csv``.
-    Allow a single unnamed alternative only when the directory is unambiguous.
-    """
+    """`<prefix>_predictions.csv` of `<prefix>_eval_stats.json`, else the folder's only predictions CSV when it
+    holds at most one eval stats file."""
     name = eval_stats_path.name
     if name.endswith("_eval_stats.json"):
         cand = eval_stats_path.with_name(
@@ -420,16 +303,18 @@ def find_predictions_csv(eval_stats_path: Path) -> Path | None:
     return None
 
 
-def latest_predictions_csv(directory: Path) -> Path | None:
-    """Return the predictions for the latest run in a selected model directory."""
-    files = sorted(directory.glob("*eval_stats.json"))
-    if files:
-        return find_predictions_csv(files[-1])
-    matches = list(directory.glob("*_predictions.csv"))
+def run_predictions_csv(run_dir: Path) -> Path | None:
+    """The predictions of the run in a selected run folder (`run_eval_stats`: SeveralRuns for a folder with several
+    runs), or its only predictions CSV if it has no eval stats."""
+    if (stats := run_eval_stats(run_dir)) is not None:
+        return find_predictions_csv(stats)
+    matches = list(Path(run_dir).glob("*_predictions.csv"))
     return matches[0] if len(matches) == 1 else None
 
 
 RANKING_VERSION = 1
+STORED_RANKING_VERSION = 1  # the tie order of the ranking means in eval_metrics: the paper's, as its runs wrote them
+_RANKING_METRICS = {"user_wise_ndcg_at_10", "user_wise_mrr", "user_wise_recall_at_10", "user_wise_precision_at_10"}
 
 
 def load_aggregate_metric(eval_stats_path: Path,
@@ -439,26 +324,23 @@ def load_aggregate_metric(eval_stats_path: Path,
     """Return the *aggregate* (mean over users) value of *metric* for one
     eval-stats record.
 
-    For ``user_wise_auc`` reads directly from ``eval_metrics``. For the two
-    ranking metrics, checks the sidecar JSON first; on miss, computes from
-    the predictions CSV and (optionally) writes back to the sidecar.
-    Returns ``None`` when the inputs needed for computation are missing.
+    ``user_wise_auc`` comes from ``eval_metrics``. The other ranking metrics (_RANKING_METRICS): eval_metrics, else
+    the sidecar, else computed from the predictions CSV (and cached). ``None`` when the inputs are missing.
     """
     em = eval_stats.get("eval_metrics") or {}
     if metric == "user_wise_auc":
         v = em.get("user_wise_auc")
         return float(v) if v is not None else None
 
-    # `user_wise_precision_at_10` is already serialized into
-    # `eval_metrics` by every CF eval-stats writer, so the cheap path
-    # short-circuits here. The other ranking metrics (NDCG@10, MRR,
-    # Recall@10) fall through to the sidecar / CSV path.
+    # stored means use the paper tie order (STORED_RANKING_VERSION); under another RANKING_VERSION
+    # (reproduce_paper.py --ties average) they are recomputed when the predictions exist
     cached_in_em = em.get(metric)
-    if cached_in_em is not None:
+    if cached_in_em is not None and not (
+            metric in _RANKING_METRICS and RANKING_VERSION != STORED_RANKING_VERSION
+            and find_predictions_csv(eval_stats_path) is not None):
         return float(cached_in_em)
 
-    if metric not in {"user_wise_ndcg_at_10", "user_wise_mrr",
-                      "user_wise_recall_at_10", "user_wise_precision_at_10"}:
+    if metric not in _RANKING_METRICS:
         return None
 
     sidecar = sidecar_path_for(eval_stats_path)

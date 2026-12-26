@@ -1,0 +1,91 @@
+"""Random, popularity and tag-overlap scores; the benchmark rows they give equal baselines/simple_baselines.py."""
+import _hf_baselines
+import numpy as np
+import pandas as pd
+import pytest
+
+from textprefbench import baselines, data, metrics
+from textprefbench.errors import InputError
+from textprefbench.models import matrix, simple
+
+CANDIDATES = pd.DataFrame({"user_id": ["u1", "u1", "u2", "u2"], "item_id": ["a", "b", "a", "c"],
+                           "label": np.array([1, 0, 0, 1], dtype=np.int8)})
+
+
+ITEM_TAGS = pd.Series([["y", "x", "z"], ["q"], ["x"]], index=["a", "b", "c"])
+
+
+@pytest.mark.parametrize("call, match", [
+    (lambda: simple.random_scores(CANDIDATES, seed=2**32), "seed"),
+    (lambda: simple.random_scores(CANDIDATES, -1), "seed"),
+    (lambda: simple.random_scores(CANDIDATES[["user_id"]]), "lacks the column 'item_id'"),
+    (lambda: simple.popularity_scores(CANDIDATES.assign(item_id=[None, "a", "b", "c"]), pd.Series([1], index=["a"])),
+     "without user_id or item_id"),
+    (lambda: simple.popularity_scores(CANDIDATES, pd.Series([1, None], index=["a", "b"])), "numeric"),
+    (lambda: simple.tag_overlap_scores(CANDIDATES, pd.Series(["x y", "z"], index=["u1", "u2"]), ITEM_TAGS),
+     "^tags must be lists of strings, not a string$"),  # never the string: tags may hold private text
+    (lambda: matrix.index(["a", 1]), "strings"),
+    (lambda: matrix.positions(pd.Index(["a", "a"]), ["a"], "item"), "not unique")])
+def test_refusals(call, match):
+    with pytest.raises(InputError, match=match):
+        call()
+
+
+def test_popularity_from_a_dict_and_the_largest_seed():
+    np.testing.assert_array_equal(simple.popularity_scores(CANDIDATES, {"a": 3, "c": 1}), [3, 0, 3, 1])
+    assert simple.random_scores(CANDIDATES, seed=2**32 - 1).shape == (4,)
+
+
+def test_random_zeros_or_one_generator_over_the_rows():
+    np.testing.assert_array_equal(simple.random_scores(CANDIDATES), np.zeros(4))
+    expected = np.random.RandomState(3).random(4)
+    np.testing.assert_array_equal(simple.random_scores(CANDIDATES, 3), expected)
+    # the paper drew one user after the other from one generator: the same numbers
+    rng = np.random.RandomState(3)
+    np.testing.assert_array_equal(np.concatenate([rng.random(2), rng.random(2)]), expected)
+    assert simple.random_scores(CANDIDATES).dtype == np.float64
+
+
+def test_item_counts_count_distinct_users():
+    pairs = pd.DataFrame({"user_id": ["x", "x", "y", "z", "z"], "item_id": ["b", "b", "b", "a", "b"]})
+    counts = simple.item_counts(pairs)
+    assert counts.to_dict() == {"a": 1, "b": 3}
+    assert list(counts.index) == ["a", "b"] and counts.dtype == np.int64
+
+
+def test_popularity_is_the_raw_count_and_unknown_items_zero():
+    counts = pd.Series([5, 2], index=pd.Index(["a", "b"], name="item_id"))
+    np.testing.assert_array_equal(simple.popularity_scores(CANDIDATES, counts), [5, 2, 5, 0])
+    no_pairs = simple.item_counts(pd.DataFrame({"user_id": [], "item_id": []}, dtype=str))  # e.g. no rated train rows
+    for empty in (no_pairs, {}, pd.Series([], dtype=float)):
+        np.testing.assert_array_equal(simple.popularity_scores(CANDIDATES, empty), [0, 0, 0, 0])
+
+
+def test_tag_overlap_counts_shared_distinct_tags():
+    users = pd.Series([["x", "y", "y"], []], index=["u1", "u2"])
+    np.testing.assert_array_equal(simple.tag_overlap_scores(CANDIDATES, users, ITEM_TAGS), [2, 0, 0, 0])
+    with pytest.raises(InputError, match="unknown item 'c'"):
+        simple.tag_overlap_scores(CANDIDATES, users, ITEM_TAGS.drop("c"))
+
+
+@pytest.mark.benchmark
+def test_rows_equal_simple_baselines_script(benchmark_root, fake_benchmark, tmp_path):
+    """random, popularity and tag_overlap on a synthetic download, from the models and metrics.summarise and from
+    baselines.score = the summaries of the benchmark's own script."""
+    code = _hf_baselines.hf_code(benchmark_root)
+    bench = data.Benchmark(fake_benchmark)
+    jobs = [{"kind": "simple", "dataset": dataset} for dataset in bench.datasets]
+    saved = _hf_baselines.run(code, fake_benchmark, jobs, tmp_path)[-1]  # the results file holds every job
+    for dataset in bench.datasets:
+        counts = bench.items(dataset).set_index("item_id").rating_count
+        for split in ("test", "train"):
+            candidates = bench.candidates(dataset, split)
+            user_tags = bench.profiles(dataset, split).set_index("user_id").tags
+            ours = {"random": metrics.summarise(candidates, simple.random_scores(candidates), interval=False),
+                    "popularity": metrics.summarise(candidates, simple.popularity_scores(candidates, counts)),
+                    "tag_overlap": metrics.summarise(candidates, simple.tag_overlap_scores(
+                        candidates, user_tags, bench.item_tags(dataset, split)))}
+            for method, result in ours.items():
+                expected = saved[method]["results"][dataset][split]
+                scored = baselines.score(bench, method, dataset, split).result
+                assert result == expected == scored, (method, dataset, split)

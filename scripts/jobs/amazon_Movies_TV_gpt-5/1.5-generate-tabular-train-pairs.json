@@ -1,64 +1,16 @@
 [
     {
         "__NOTE__": "Step 1.5: training pairs of the categorical model. Needs the profiles of step 1.",
-        "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/generate_train_tabular_pairs.py",
         "job_cpus": 8,
         "job_memory_gb": 256,
         "job_disk_gb": 300,
-        "dataset_type": "amazon",
-        "db_path": "${LLMS_FOR_MD_DB_DIR}/amazon/amazon.db",
-        "seed": 123,
-        "use_tmp_dir": true,
-        "test_frac": 0.01,
-        "validation_frac": 0.01,
-        "n_test_users": 1000,
-        "n_validation_users": 1000,
-        "train_user_profiles_path": "${LLMS_FOR_MD_DATA_DIR}/amazon/user_profiles/user_profiles_amazon_movies_tv_azure_gpt_5_mini_validation_03221a70.json",
-        "output_path": "${LLMS_FOR_MD_DATA_DIR}/amazon/train_tabular/Movies_TV/",
-        "eval_param": {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10
-        },
-        "neg_pos_ratio": [
-            5.0,
-            10.0,
-            20.0,
-            50.0
-        ],
-        "sampling_strategy": [
-            "random",
-            "popularity_weighted"
-        ],
-        "popularity_weighted_temperature": 1.2,
-        "category": "Movies & TV",
+        "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/generate_train_tabular_pairs.py",
+        "dataset_dir": "${LLMS_FOR_MD_DATA_DIR}/datasets/amazon_movies_tv",
+        "dataset": "amazon_movies_tv",
         "user_source": "validation",
-        "exclude_eval_candidates_path": "${LLMS_FOR_MD_DATA_DIR}/amazon/eval_points/eval-points_amazon_movies_tv_azure_gpt_5_mini_validation_seed-123_n-users-992_split-03221a70_ab5b16e1.pkl",
         "no_eval_interactions": [
             true
-        ]
-    },
-    {
-        "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/generate_train_tabular_pairs.py",
-        "job_cpus": 8,
-        "job_memory_gb": 256,
-        "job_disk_gb": 300,
-        "dataset_type": "amazon",
-        "db_path": "${LLMS_FOR_MD_DB_DIR}/amazon/amazon.db",
-        "seed": 123,
-        "use_tmp_dir": true,
-        "test_frac": 0.01,
-        "validation_frac": 0.01,
-        "n_test_users": 1000,
-        "n_validation_users": 1000,
-        "train_user_profiles_path": "${LLMS_FOR_MD_DATA_DIR}/amazon/user_profiles/user_profiles_amazon_movies_tv_azure_gpt_5_mini_validation_03221a70.json",
-        "test_user_profiles_path": "${LLMS_FOR_MD_DATA_DIR}/amazon/user_profiles/user_profiles_amazon_movies_tv_azure_gpt_5_test_03221a70.json",
-        "output_path": "${LLMS_FOR_MD_DATA_DIR}/amazon/train_tabular/Movies_TV/",
-        "eval_param": {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10
-        },
+        ],
         "neg_pos_ratio": [
             5.0,
             10.0,
@@ -70,8 +22,31 @@
             "popularity_weighted"
         ],
         "popularity_weighted_temperature": 1.2,
-        "category": "Movies & TV",
+        "exclude_eval_candidates": true,
+        "seed": 123,
+        "output_path": "${LLMS_FOR_MD_DATA_DIR}/amazon/train_tabular/Movies_TV/"
+    },
+    {
+        "job_cpus": 8,
+        "job_memory_gb": 256,
+        "job_disk_gb": 300,
+        "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/generate_train_tabular_pairs.py",
+        "dataset_dir": "${LLMS_FOR_MD_DATA_DIR}/datasets/amazon_movies_tv",
+        "dataset": "amazon_movies_tv",
         "user_source": "validation_test",
-        "exclude_eval_candidates_path": "${LLMS_FOR_MD_DATA_DIR}/amazon/eval_points/eval-points_amazon_movies_tv_azure_gpt_5_test_seed-123_n-users-990_split-03221a70_cad4ccb7.pkl"
+        "neg_pos_ratio": [
+            5.0,
+            10.0,
+            20.0,
+            50.0
+        ],
+        "sampling_strategy": [
+            "random",
+            "popularity_weighted"
+        ],
+        "popularity_weighted_temperature": 1.2,
+        "exclude_eval_candidates": true,
+        "seed": 123,
+        "output_path": "${LLMS_FOR_MD_DATA_DIR}/amazon/train_tabular/Movies_TV/"
     }
 ]

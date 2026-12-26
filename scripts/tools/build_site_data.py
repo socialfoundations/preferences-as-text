@@ -5,13 +5,13 @@ Writes ``site/data/leaderboard.json`` from benchmark results and ``textprefbench
 model details, costs), then packs every ``site/data/*.json`` into ``site/data/paperfigs-data.js``.
 
 Extra example users for the landing page go in ``site/data/example-users.json`` (optional, checked by
-``check_users``). To add a model, append an entry to ``textprefbench_methods.json`` and pass its results in the schema of the
-benchmark's ``reference_results.json``. ``--results`` can be repeated; each takes a path or a URL::
+``check_users``). To add a model, append an entry to ``textprefbench_methods.json`` and pass its results in the schema
+of the benchmark's ``reference_results.json``. ``--results`` can be repeated; each takes a path or a URL::
 
     python scripts/tools/build_site_data.py --results reference_results.json --results new_model.json
 
-Set ``cost_usd`` to the cost of the run, as scored and not rounded. The page shows the price per 1,000 recommendations, so runs
-on a subsample compare directly with full runs.
+Set ``cost_usd`` to the cost of the run, as scored and not rounded. The page shows the price per 1,000
+recommendations, so runs on a subsample compare directly with full runs.
 Without ``--results`` the script uses the public reference results. ``--pack-only`` only repacks the figure data.
 """
 

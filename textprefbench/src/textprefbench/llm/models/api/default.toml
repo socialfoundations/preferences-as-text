@@ -1,0 +1,8 @@
+# Applied to every model of the api and stub backends before its own file.
+answer_after = ""              # providers return the reasoning apart from the answer, or not at all
+
+[request]                      # Chat Completions fields sent with every request
+temperature = 1.0              # as the benchmark's published API rows
+
+[profile]                      # the profile task
+max_prompt_tokens = 100000     # longer profiler prompts are shortened, tokens estimated as UTF-8 bytes / 4.4

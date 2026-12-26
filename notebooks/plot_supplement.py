@@ -105,8 +105,7 @@ def _mark_best(ax, matrix: np.ndarray) -> None:
 def _draw_heatmap(ax, matrix: np.ndarray, xticklabels: list[str],
                   yticklabels: list[str], norm: mcolors.Normalize, cmap,
                   annot_fontsize: float = 8.0, tick_fontsize: float = 9.0):
-    """imshow heatmap following plot_cf_scaling_curve.py:plot_winrate_heatmap
-    conventions (no gridlines, grey NaN cells, length-0 ticks).
+    """imshow heatmap: no gridlines, grey NaN cells, length-0 ticks.
     ``origin="lower"`` so y-axis values ascend bottom-to-top."""
     im = ax.imshow(np.ma.masked_invalid(matrix), aspect="auto", cmap=cmap,
                    norm=norm, origin="lower")
@@ -246,7 +245,9 @@ def plot_combined_positive(path: Path, output_dir: Path):
     """Smooth mean popularity over a dense grid of validation profile lengths."""
     max_x = 40
     y_col = "avg_popularity_ma"
-    bins = pd.read_csv(path, float_precision="round_trip")
+    # The written digits exactly: pandas 3 reads them so by default and deprecates float_precision.
+    exact = {"float_precision": "round_trip"} if int(pd.__version__.split(".")[0]) < 3 else {}
+    bins = pd.read_csv(path, **exact)
 
     fig, axes = plt.subplots(1, len(ALL_DATASETS), figsize=(13, 2.9), dpi=300)
     # Leave room for each panel's log-axis tick labels.

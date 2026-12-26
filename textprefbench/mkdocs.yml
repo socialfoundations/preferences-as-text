@@ -1,0 +1,55 @@
+# The documentation site, published with the project website under textprefbench/ (.github/workflows/pages.yml):
+#   pip install -r requirements/docs.txt
+#   mkdocs build --strict -f textprefbench/mkdocs.yml -d /tmp/docs-site
+# Pages: docs/*.md; the home page (README.md) and the command-line reference are generated (tools/docs_hooks.py).
+site_name: textprefbench
+site_description: Download TextPrefBench, score models of user preferences, and evaluate them
+site_url: https://socialfoundations.github.io/preferences-as-text/textprefbench/
+repo_url: https://github.com/socialfoundations/preferences-as-text
+repo_name: preferences-as-text
+docs_dir: docs
+hooks:
+  - tools/docs_hooks.py
+theme:
+  name: material
+  font: false
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - content.code.copy
+nav:
+  - Home: index.md
+  - How-to guides:
+      - Score a local model: score-local.md
+      - Score a web API model: score-api.md
+      - Write your own profiles: profiles.md
+      - Run the full study: study.md
+      - Score the baselines: baselines.md
+      - Rebuild from upstream files: linking.md
+      - Reproduce the paper's results: reproduce-paper.md
+  - Reference:
+      - Command line: cli.md
+      - Python API: python-api.md
+      - Models and settings: models.md
+      - Runs: runs.md
+      - Data: data.md
+      - Metrics: metrics.md
+  - Development: development.md
+  - Leaderboard: https://socialfoundations.github.io/preferences-as-text/benchmark.html
+  - Benchmark on Hugging Face: https://huggingface.co/datasets/acruz/TextPrefBench
+  - Code: https://github.com/socialfoundations/preferences-as-text
+markdown_extensions:
+  - tables
+  - admonition
+  - toc:
+      permalink: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn

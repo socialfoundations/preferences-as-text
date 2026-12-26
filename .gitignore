@@ -5,10 +5,12 @@ __pycache__/
 build/
 dist/
 .pytest_cache/
+.mypy_cache/
 .coverage
 htmlcov/
 .venv/
 venv/
+/textprefbench/site/
 
 # Site configuration and secrets
 .env
@@ -25,6 +27,13 @@ venv/
 /out-main/
 /databases/
 /paper-*.tar.gz
+# Outputs of the documented textprefbench commands (review text, source user ids, profiles and model replies)
+/linked/
+/full/
+/sources/
+/runs/
+/profiles/
+/scores/
 /imgs/
 wandb/
 

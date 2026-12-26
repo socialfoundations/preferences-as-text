@@ -1,11 +1,12 @@
 [build-system]
-requires = ["setuptools>=64", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "a-description-is-worth-a-million-clicks"
 description = "Code for the paper 'A Description is Worth a Million Clicks': text, tag and interaction models of user preferences."
-license = {file = "LICENSE"}
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "André F. Cruz" },
     { name = "Andreas Bjerre-Nielsen" },
@@ -18,7 +19,6 @@ keywords = ["recommender-systems", "llm", "collaborative-filtering", "user-profi
 # PyPI classifiers, see https://pypi.org/classifiers/
 classifiers = [
     "Development Status :: 5 - Production/Stable",
-    "License :: OSI Approved :: MIT License",
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Natural Language :: English",
@@ -30,12 +30,14 @@ classifiers = [
 
 requires-python = ">=3.11"
 
+# textprefbench, which llms_for_md imports, is not listed: it is not on PyPI, so pip would look the name up there and
+# could install an upload by anyone. The files in requirements/ install it from ./textprefbench.
+dependencies = ["matplotlib", "seaborn", "tqdm", "python-dotenv"]
+
 # These are defined below dynamically:
 dynamic = [
     "version",
     "readme",
-    "dependencies",
-    "optional-dependencies",
 ]
 
 [tool.setuptools.packages.find]
@@ -47,15 +49,8 @@ readme = { file = "README.md", content-type="text/markdown" }
 
 version = {attr = "llms_for_md._version.__version__"}
 
-# Light install (see requirements/light.txt); `pip install .[full]` adds what the LLM steps need
-dependencies = {file = "requirements/light.txt"}
-
-# Optional dependencies
-optional-dependencies.full = {file = "requirements/full.txt"}
-optional-dependencies.tests = {file = "requirements/tests.txt"}
-
 [tool.setuptools.package-data]
-llms_for_md = ["goodreads_data/urls.txt"]
+llms_for_md = ["sources/goodreads_urls.txt"]
 
 [project.urls]
 homepage = "https://socialfoundations.github.io/preferences-as-text/"

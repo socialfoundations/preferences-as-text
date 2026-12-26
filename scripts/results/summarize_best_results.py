@@ -1,16 +1,12 @@
 #!/usr/bin/env python
-"""Summarize best ML model results per model type.
+"""Select the best configuration of each model type on validation and report its validation and test metrics.
 
-Recursively scans a directory for *eval_stats.json files, checks that all
-results within each data split use the same eval data (db_hash, user split,
-eval_points), groups results by model type, selects the best hyperparameter
-configuration on validation data, and outputs a markdown (or CSV) table with
-validation and test performance.
+Scans --results-dir for *eval_stats.json, keeps per split the results of one evaluation data set (db_hash, users,
+eval points), groups them by model type, picks the best configuration on validation, matches it on test and prints a
+markdown (or CSV) table; --update-symlinks links the selected run folders and writes SUMMARY.md.
 
-Usage:
     python scripts/results/summarize_best_results.py --results-dir results/goodreads_mystery-thriller-crime_gpt-5/
     python scripts/results/summarize_best_results.py --results-dir results/amazon_Toys_Games_gpt-5/ --show-config
-    python scripts/results/summarize_best_results.py --results-dir results/amazon_Toys_Games_gpt-5/ --sort-by test
 """
 
 import argparse
@@ -18,7 +14,6 @@ import csv
 import io
 import json
 import os
-import re
 import sys
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -28,10 +23,13 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
+from llms_for_md.utils import user_wise_metrics
 from llms_for_md.utils.user_wise_metrics import (
     SUPPORTED_METRICS,
+    SeveralRuns,
     find_predictions_csv,
     load_aggregate_metric,
+    run_eval_stats,
     selected_models_dirname,
 )
 
@@ -41,22 +39,24 @@ from llms_for_md.utils.user_wise_metrics import (
 CF_MODEL_KWARGS_KEYS = {"factors", "regularization", "alpha", "iterations"}
 
 SUPERVISED_TABULAR_FINGERPRINT_FIELDS = [
-    # v2 scoring params
-    "scoring_function", "bilinear_rank",
-    # Shared params
-    "regularization_C", "vocabulary_size",
-    "hidden_layer_sizes", "learning_rate_init", "alpha", "max_iter",
-    "train_eval_points_path",
-    "feature_encoding", "use_idf_weighting", "normalize_features",
-    "standardize_features",
-    # v1 (deprecated) params — kept for backward compatibility
-    "feature_combination", "append_interaction_features",
-    "n_estimators", "xgb_max_depth", "xgb_learning_rate",
-    "xgb_min_child_weight", "xgb_subsample", "xgb_colsample_bytree",
-    "xgb_reg_alpha", "xgb_reg_lambda", "class_weight_ratio",
+    "scoring_function", "bilinear_rank", "regularization_C", "vocabulary_size", "hidden_layer_sizes",
+    "learning_rate_init", "alpha", "max_iter", "train_pairs", "feature_encoding", "use_idf_weighting",
+    "normalize_features", "standardize_features",
 ]
 
 TABULAR_FINGERPRINT_FIELDS = ["vocabulary_size", "top_k", "distance_metric"]
+# Train caps of CF ablation runs: data_details keys, mirrored onto classifier_details (_annotate_results)
+CAP_KEYS = ("n_train_users", "n_train_interactions")
+# classifier_details key of the MLP's training pairs: train_pairs, or train_eval_points_path in results written
+# before the unified code (tag paper-reproduction)
+TRAIN_PAIRS_KEYS = ("train_pairs", "train_eval_points_path")
+
+
+def _train_pairs_name(cd):
+    """Basename of the MLP's training-pairs file (either key of TRAIN_PAIRS_KEYS), or None."""
+    path = next((cd[key] for key in TRAIN_PAIRS_KEYS if cd.get(key)), None)
+    return Path(path).name if path else None
+
 
 # Columns shown in the output table: (eval_stats key, display label)
 METRIC_COLUMNS = [
@@ -67,21 +67,10 @@ METRIC_COLUMNS = [
     ("stratified_auc", "Strat. AUC (k<80)"),
 ]
 
-# Metrics that require predictions CSV computation (not in eval_stats JSON).
-# Display-only — `stratified_auc` is shown in SUMMARY.md but cannot be a
-# selection metric (argparse `choices` restricts --metric to SUPPORTED_METRICS,
-# i.e. user-wise metrics only).
-CSV_COMPUTED_METRICS = {"stratified_auc"}
-
-# Metrics cached in a `<prefix>_user_wise_extras.json` sidecar next to each
-# eval_stats.json. The first lookup computes from predictions CSV (slow) and
-# writes the sidecar; subsequent lookups are O(1). Resolved via
-# llms_for_md.utils.user_wise_metrics.load_aggregate_metric.
-SIDECAR_METRICS = {"user_wise_mrr", "user_wise_ndcg_at_10"}
-
-# Metrics whose computation is deferred from _annotate_results to
-# _fill_csv_metric_values so the slow first pass can show a tqdm bar.
-DEFERRED_METRICS = CSV_COMPUTED_METRICS | SIDECAR_METRICS
+# Metrics not in eval_stats.json, computed after deduplication (_fill_csv_metric_values, with a progress bar): MRR and
+# NDCG@10 through the `<prefix>_user_wise_extras.json` sidecar (computed from the predictions CSV on its first read),
+# the stratified AUC from the predictions CSV (display only: --metric takes SUPPORTED_METRICS).
+DEFERRED_METRICS = {"user_wise_mrr", "user_wise_ndcg_at_10", "stratified_auc"}
 
 # Maximum num_profile_interactions (exclusive) for stratified AUC.
 MAX_PROFILE_INTERACTIONS = 80
@@ -89,24 +78,16 @@ MAX_PROFILE_INTERACTIONS = 80
 
 # ── Discovery ────────────────────────────────────────────────────────────────
 
+class Unselectable(ValueError):
+    """Results that a selection cannot rank: unreadable, or competing configurations without validation scores."""
+
+
 def discover_results(results_dir, verbose=False):
-    """Recursively find and parse all *eval_stats.json files.
-
-    Parameters
-    ----------
-    results_dir : Path
-        Root directory to search.
-    verbose : bool
-        Print warnings to stderr.
-
-    Returns
-    -------
-    list[dict]
-        Parsed eval_stats dicts with ``_file_path``, ``_file_mtime``, and
-        ``_predictions_path`` metadata attached.
-    """
-    results = []
-    for dirpath, dirnames, filenames in os.walk(results_dir, followlinks=True):
+    """The parsed *eval_stats.json files under `results_dir` (links followed, selection folders skipped), with
+    ``_file_path``, ``_file_mtime`` and ``_predictions_path``. Unselectable for a folder or file it cannot read: a
+    result left out would look like an experiment that was not run."""
+    results, failed = [], []
+    for dirpath, dirnames, filenames in os.walk(results_dir, followlinks=True, onerror=failed.append):
         # Skip symlink directories created by --update-symlinks to avoid
         # discovering the same results via symlinked paths.
         dirnames[:] = [
@@ -120,103 +101,35 @@ def discover_results(results_dir, verbose=False):
                     data = json.load(f)
                 data["_file_path"] = str(fpath)
                 data["_file_mtime"] = fpath.stat().st_mtime
-                data["_predictions_path"] = _find_predictions_csv(fpath)
+                predictions = find_predictions_csv(fpath)
+                data["_predictions_path"] = str(predictions) if predictions is not None else None
                 results.append(data)
-            except (json.JSONDecodeError, OSError, KeyError) as exc:
-                if verbose:
-                    print(f"  WARNING: Skipping {fpath}: {exc}", file=sys.stderr)
+            except (ValueError, OSError, TypeError) as exc:  # TypeError: JSON that is no object
+                failed.append(f"{fpath}: {exc}")
+    if failed:
+        raise Unselectable(f"cannot read {len(failed)} results ({failed[0]}{', ...' if len(failed) > 1 else ''}): "
+                           "make them readable, or move them out of the results folder")
     return results
 
 
-def _find_predictions_csv(eval_stats_path):
-    """Return the ``*_predictions.csv`` of an eval_stats file, or None.
-
-    Match by filename prefix before looking for a single CSV in the same folder.
-    """
-    path = find_predictions_csv(Path(eval_stats_path))
-    return str(path) if path is not None else None
-
-
-# ── Candidate sets ───────────────────────────────────────────────────────────
-
-PAPER_CANDIDATE_SET = "P"
-
-
-def get_candidate_set(result):
-    """``data_details.candidate_set`` of a result; ``P`` (the paper's set) when absent."""
-    return (result.get("data_details") or {}).get("candidate_set", PAPER_CANDIDATE_SET)
-
-
-def filter_candidate_set(all_results, candidate_set, verbose=False):
-    """Keep only the results of one candidate set.
-
-    Results without ``data_details.candidate_set`` are the paper's set ``P``,
-    so on trees without other sets the default (``P``) keeps everything.
-    """
-    kept = [r for r in all_results if get_candidate_set(r) == candidate_set]
-    skipped = defaultdict(int)
-    for r in all_results:
-        if get_candidate_set(r) != candidate_set:
-            skipped[get_candidate_set(r)] += 1
-    if skipped:
-        others = ", ".join(f"{n} of set {s}" for s, n in sorted(skipped.items()))
-        print(f"  NOTE: candidate set {candidate_set}: skipping {others} "
-              f"(--candidate-set selects the set)", file=sys.stderr)
+def drop_other_candidate_sets(all_results):
+    """The results of the paper's candidate set (``data_details.candidate_set`` P or absent); others never mix in."""
+    kept = [r for r in all_results if (r.get("data_details") or {}).get("candidate_set", "P") == "P"]
+    if len(kept) < len(all_results):
+        print(f"  NOTE: skipping {len(all_results) - len(kept)} results of other candidate sets", file=sys.stderr)
     return kept
-
-
-_SEL_STAMP_RE = re.compile(r"_sel-[A-Za-z0-9._-]+$")
-
-
-def _candidate_set_arg(value):
-    """argparse type of ``--candidate-set``: an alphanumeric label."""
-    if not re.fullmatch(r"[A-Za-z0-9]+", value):
-        raise argparse.ArgumentTypeError("must be alphanumeric")
-    return value
-
-
-def candidate_set_dirname(base, candidate_set):
-    """Stamp ``_cset-<set>`` onto a symlinks-dir base name (before any ``_sel-<slug>``).
-
-    The paper's default keeps the original directory name.
-    """
-    if candidate_set == PAPER_CANDIDATE_SET:
-        return base
-    match = _SEL_STAMP_RE.search(base)
-    core, sel = (base[:match.start()], match.group(0)) if match else (base, "")
-    stamp = f"_cset-{candidate_set}"
-    if not core.endswith(stamp):
-        core += stamp
-    return core + sel
 
 
 # ── Data consistency ─────────────────────────────────────────────────────────
 
 def get_data_fingerprint(result):
-    """Return a hashable key identifying the evaluation data for this result.
-
-    Uses (db_hash, user_ids_hash, n_eval_samples) from ``data_details``, plus,
-    for a candidate set other than the paper's, ``data_details.candidate_set``
-    as a fourth element: the candidate sets of one run share the first three
-    (same users, 50 items each), so without it their stats would form one data
-    group. Paper results (no ``candidate_set``) keep the 3-tuple.
-    Results evaluated on the same users with the same candidate items will
-    share the same fingerprint and are therefore comparable.
-    """
+    """(db_hash, user_ids_hash, n_eval_samples) of ``data_details``: results that share it are comparable."""
     dd = result.get("data_details", {})
-    fp = (
-        dd.get("db_hash", "unknown"),
-        dd.get("user_ids_hash", "unknown"),
-        dd.get("n_eval_samples", "unknown"),
-    )
-    cset = dd.get("candidate_set", PAPER_CANDIDATE_SET)
-    return fp if cset == PAPER_CANDIDATE_SET else (*fp, cset)
+    return (dd.get("db_hash", "unknown"), dd.get("user_ids_hash", "unknown"), dd.get("n_eval_samples", "unknown"))
 
 
 def _fingerprint_label(fp):
-    """``db=..., users=..., n_samples=...`` (plus ``cset=...`` for a non-paper set)."""
-    label = f"db={fp[0]}, users={fp[1]}, n_samples={fp[2]}"
-    return label if len(fp) == 3 else f"{label}, cset={fp[3]}"
+    return f"db={fp[0]}, users={fp[1]}, n_samples={fp[2]}"
 
 
 def _has_any_hash(fp):
@@ -226,11 +139,7 @@ def _has_any_hash(fp):
 
 
 def _oldest_timestamp(results):
-    """Return the oldest results_file_prefix among *results*.
-
-    This identifies when the first run in a data group was created.
-    A higher value means the group was started more recently.
-    """
+    """The oldest results_file_prefix of `results`: when the data group's first run started."""
     return min(
         (r.get("results_file_prefix", "") for r in results),
         default="",
@@ -266,30 +175,9 @@ def _warn_stale_groups(split, n_groups, n_primary, stale_groups,
 
 
 def check_data_consistency(all_results, verbose=False, include_stale=False):
-    """Verify that results within each eval split use the same data.
-
-    Groups results by ``(eval_split, data_fingerprint)``.  If multiple data
-    fingerprints exist for one split, keeps the group whose oldest run is
-    most recent (i.e. the most recently started batch) and warns about
-    dropped results.  Results where no hash can be inferred are always
-    kept with a warning.
-
-    Parameters
-    ----------
-    all_results : list[dict]
-        Discovered eval_stats dicts.
-    verbose : bool
-        Print detailed info about data groups to stderr.
-    include_stale : bool
-        If True, keep all results regardless of data fingerprint
-        (still prints warnings about mismatched groups).
-
-    Returns
-    -------
-    list[dict]
-        Filtered results (only the dominant data group per split, plus
-        any results with no hash data).
-    """
+    """(the results of one data group per split, {split: its db_hash}): of several data fingerprints of a split, the
+    group whose oldest run is the most recent (the latest batch), with a warning; `include_stale` keeps all groups.
+    Results without hashes are always kept, with a warning."""
     # Group by (split, data_fingerprint)
     groups = defaultdict(list)
     for r in all_results:
@@ -314,15 +202,7 @@ def check_data_consistency(all_results, verbose=False, include_stale=False):
 
 
 def _pick_data_group(split, candidates, verbose, include_stale):
-    """Select the primary data group for *split*, warn about stale ones.
-
-    Returns
-    -------
-    tuple[list[dict], str | None]
-        (kept_results, primary_db_hash).  ``primary_db_hash`` is the
-        db_hash of the dominant (most recent) data group, or ``None``
-        when no hashed results exist.
-    """
+    """(kept results, db_hash of the primary group or None without hashed results) of one split."""
     kept = []
     with_hashes = [(fp, r) for fp, r in candidates if _has_any_hash(fp)]
     without_hashes = [(fp, r) for fp, r in candidates
@@ -455,16 +335,7 @@ def get_config_fingerprint(cd):
     if class_name == "CollaborativeFilteringClassifier":
         mk = cd.get("model_kwargs", {})
         parts = [(k, mk[k]) for k in sorted(CF_MODEL_KWARGS_KEYS) if k in mk]
-        # n_train_users / n_train_interactions are data-split ablation knobs
-        # mirrored onto cd by _annotate_results; when both absent, treat as
-        # "full-train" (the training pool without a cap). The
-        # two are mutually exclusive at construction time.
-        n_train = cd.get("n_train_users")
-        if n_train is not None:
-            parts.append(("n_train_users", n_train))
-        n_train_inter = cd.get("n_train_interactions")
-        if n_train_inter is not None:
-            parts.append(("n_train_interactions", n_train_inter))
+        parts += [(k, cd[k]) for k in CAP_KEYS if cd.get(k) is not None]  # none: the uncapped pool
         return tuple(sorted(parts))
 
     if class_name == "TabularClassifier":
@@ -476,9 +347,8 @@ def get_config_fingerprint(cd):
     if class_name == "SupervisedTabularClassifier":
         parts = []
         for f in sorted(SUPERVISED_TABULAR_FINGERPRINT_FIELDS):
-            val = cd.get(f)
-            if f == "train_eval_points_path" and val:
-                val = Path(val).name  # basename only for portability
+            # basename only for portability
+            val = _train_pairs_name(cd) if f == "train_pairs" else cd.get(f)
             parts.append((f, _normalize_value(val)))
         return tuple(parts)
 
@@ -505,17 +375,16 @@ def _supervised_tabular_cross_split_fp(cd, unclustered_vocabs):
     - ``vocabulary_size``: unclustered configs produce different vocab sizes
       per split (different user populations → different tag counts).  Vocab
       sizes in *unclustered_vocabs* are replaced with ``"unclustered"``.
-    - ``train_eval_points_path``: validation may use ``_profile-only`` training
+    - ``train_pairs``: validation may use ``_profile-only`` training
       pairs while test uses the full version; the suffix is stripped.
-    - ``train_eval_points_path``: test configs trained on val+test profiles
+    - ``train_pairs``: test configs trained on val+test profiles
       (``val_test_pairs_``) are normalized to the val-only prefix
       (``val_pairs_``) so both test variants share the same fingerprint.
     """
     parts = []
     for f in sorted(SUPERVISED_TABULAR_FINGERPRINT_FIELDS):
-        val = cd.get(f)
-        if f == "train_eval_points_path" and val:
-            val = Path(val).name
+        val = _train_pairs_name(cd) if f == "train_pairs" else cd.get(f)
+        if f == "train_pairs" and val:
             val = val.replace("_profile-only", "")
             val = val.replace("val_test_pairs_", "val_pairs_")
         elif f == "vocabulary_size" and val in unclustered_vocabs:
@@ -526,66 +395,38 @@ def _supervised_tabular_cross_split_fp(cd, unclustered_vocabs):
 
 # ── Config description (human-readable) ──────────────────────────────────────
 
+def _set_values(cd, names):
+    """'label=value' of each (key, label) of `names` whose value in `cd` is not None."""
+    return [f"{label}={cd[key]}" for key, label in names if cd.get(key) is not None]
+
+
 def _describe_cf(cd):
     mk = cd.get("model_kwargs", {})
-    parts = []
-    if "factors" in mk:
-        parts.append(f"factors={mk['factors']}")
-    if "regularization" in mk:
-        parts.append(f"reg={mk['regularization']}")
-    if "alpha" in mk:
-        parts.append(f"alpha={mk['alpha']}")
-    n_train = cd.get("n_train_users")
-    if n_train is not None:
-        parts.append(f"train={n_train}")
-    n_train_inter = cd.get("n_train_interactions")
-    if n_train_inter is not None:
-        parts.append(f"train_inter={n_train_inter}")
-    return ", ".join(parts) or "-"
+    names = (("factors", "factors"), ("regularization", "reg"), ("alpha", "alpha"))
+    return [f"{label}={mk[key]}" for key, label in names if key in mk] + _set_values(
+        cd, zip(CAP_KEYS, ("train", "train_inter")))
 
 
 def _describe_tabular(cd):
-    parts = []
-    vs = cd.get("vocabulary_size")
-    if vs is not None:
-        parts.append(f"vocab={vs}")
-    tk = cd.get("top_k")
-    if tk is not None:
-        parts.append(f"top_k={tk}")
-    dm = cd.get("distance_metric")
-    if dm:
-        parts.append(f"dist={dm}")
-    return ", ".join(parts) or "-"
+    parts = _set_values(cd, (("vocabulary_size", "vocab"), ("top_k", "top_k")))
+    if cd.get("distance_metric"):
+        parts.append(f"dist={cd['distance_metric']}")
+    return parts
 
 
 def _describe_supervised_tabular(cd):
-    parts = []
-    # v2 scoring function
-    sf = cd.get("scoring_function")
-    if sf:
-        parts.append(f"scoring={sf}")
-        br = cd.get("bilinear_rank")
-        if br is not None and sf == "bilinear":
-            parts.append(f"rank={br}")
-    # v1 (deprecated) feature combination
-    fc = cd.get("feature_combination")
-    if fc and not sf:
-        parts.append(f"feat={fc}")
-    vs = cd.get("vocabulary_size")
-    if vs is not None:
-        parts.append(f"vocab={vs}")
-    rc = cd.get("regularization_C")
-    if rc is not None:
-        parts.append(f"C={rc}")
-    hls = cd.get("hidden_layer_sizes")
-    if hls is not None:
-        parts.append(f"hidden={hls}")
-    fe = cd.get("feature_encoding")
-    if fe and fe != "binary":
-        parts.append(f"enc={fe}")
+    scoring = cd.get("scoring_function")
+    parts = [f"scoring={scoring}"] if scoring else []
+    if scoring == "bilinear" and cd.get("bilinear_rank") is not None:
+        parts.append(f"rank={cd['bilinear_rank']}")
+    parts += _set_values(cd, (("vocabulary_size", "vocab"), ("regularization_C", "C"),
+                              ("hidden_layer_sizes", "hidden")))
+    encoding = cd.get("feature_encoding")
+    if encoding and encoding != "binary":
+        parts.append(f"enc={encoding}")
     if cd.get("use_idf_weighting"):
         parts.append("idf")
-    return ", ".join(parts) or "-"
+    return parts
 
 
 _CONFIG_DESCRIBERS = {
@@ -596,38 +437,17 @@ _CONFIG_DESCRIBERS = {
 
 
 def get_config_description(cd):
-    """Return a short human-readable string describing the config."""
-    class_name = cd.get("class_name", "")
-    describer = _CONFIG_DESCRIBERS.get(class_name)
-    if describer:
-        return describer(cd)
-    return "-"
+    """A short human-readable description of the config."""
+    describe = _CONFIG_DESCRIBERS.get(cd.get("class_name", ""))
+    return ", ".join(describe(cd) if describe else []) or "-"
 
 
 # ── Stratified AUC ─────────────────────────────────────────────────────────
 
 def _user_auc(labels, scores):
-    """Compute ROC AUC for a single user via the Mann-Whitney U statistic.
-
-    Returns None when AUC is undefined (single-class labels).
-    """
-    n_pos = int(labels.sum())
-    n_neg = len(labels) - n_pos
-    if n_pos == 0 or n_neg == 0:
-        return None
-    # Rank-based AUC (handles ties correctly via mean ranks)
-    order = np.argsort(scores)
-    ranks = np.empty_like(order, dtype=float)
-    ranks[order] = np.arange(1, len(scores) + 1, dtype=float)
-    # Average ranks for ties
-    unique_scores = np.unique(scores)
-    if len(unique_scores) < len(scores):
-        for s in unique_scores:
-            mask = scores == s
-            if mask.sum() > 1:
-                ranks[mask] = ranks[mask].mean()
-    auc = (ranks[labels == 1].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg)
-    return float(auc)
+    """ROC AUC of one user (Mann-Whitney U, average ranks for ties); None when undefined (one class)."""
+    auc = user_wise_metrics.user_metric("auc", np.asarray(labels), scores)
+    return None if np.isnan(auc) else float(auc)
 
 
 def _collect_user_aucs(df, score_col):
@@ -664,32 +484,9 @@ def _binned_mean(values, strata, n_bins):
 
 
 def compute_stratified_auc(predictions_path, n_bins=10, verbose=False):
-    """Compute interaction-stratified user-wise ROC AUC.
-
-    Groups users into *n_bins* equal-frequency bins by their
-    ``num_profile_interactions``, computes mean per-user AUC within each
-    bin, and returns the unweighted mean across bins.  This gives equal
-    weight to each interaction stratum, counteracting the imbalance
-    where low-interaction users vastly outnumber high-interaction ones.
-
-    Users with ``num_profile_interactions >= MAX_PROFILE_INTERACTIONS``
-    (80) are excluded before binning to avoid noisy high-*k* strata.
-
-    Parameters
-    ----------
-    predictions_path : str or None
-        Path to a ``*_predictions.csv`` file.
-    n_bins : int, default=10
-        Number of quantile bins for stratification.
-    verbose : bool
-        Print diagnostics to stderr.
-
-    Returns
-    -------
-    float or None
-        Stratified AUC, or None if predictions are unavailable or
-        the required columns are missing.
-    """
+    """Mean over `n_bins` equal-frequency bins of ``num_profile_interactions`` of the mean per-user AUC, so that
+    each stratum weighs the same (low-interaction users far outnumber the others); users with
+    MAX_PROFILE_INTERACTIONS or more are left out (noisy strata). None without predictions or their columns."""
     if not predictions_path or not Path(predictions_path).exists():
         return None
     try:
@@ -719,75 +516,32 @@ def compute_stratified_auc(predictions_path, n_bins=10, verbose=False):
 
 # ── Metric collection ────────────────────────────────────────────────────────
 
-def _resolve_metric_value(result, metric):
-    """Get the value of *metric* for a result.
-
-    Three resolution paths:
-    - ``user_wise_auc`` / ``user_wise_precision_at_10``: read from
-      ``eval_metrics`` in the JSON (eager).
-    - ``user_wise_mrr`` / ``user_wise_ndcg_at_10``: read from the sidecar
-      JSON next to the eval_stats; on miss, compute from predictions CSV
-      and write the sidecar.
-    - ``stratified_auc``: compute from predictions CSV (display-only;
-      cannot be a selection metric — argparse ``choices`` rejects it).
-    """
-    if metric in SIDECAR_METRICS:
-        es_path = result.get("_file_path")
-        if es_path is None:
-            return None
-        return load_aggregate_metric(Path(es_path), result, metric)
-    if metric not in CSV_COMPUTED_METRICS:
-        return result.get("eval_metrics", {}).get(metric)
+def _resolve_metric_value(result, metric, verbose=False):
+    """`metric` of a result: from eval_metrics, the sidecar (`load_aggregate_metric`) or the predictions CSV."""
     if metric == "stratified_auc":
-        return compute_stratified_auc(result.get("_predictions_path"))
-    return None
-
-
-def _load_sidecar_metric(result, metric, verbose=False):
-    """Read a sidecar metric for *result*, returning None on any failure."""
+        return compute_stratified_auc(result.get("_predictions_path"), verbose=verbose)
+    if metric not in DEFERRED_METRICS:
+        return result.get("eval_metrics", {}).get(metric)
     es_path = result.get("_file_path")
-    if es_path is None:
-        return None
-    try:
-        return load_aggregate_metric(Path(es_path), result, metric)
-    except (OSError, ValueError) as exc:
-        if verbose:
-            print(f"  WARNING: {metric} failed for {es_path}: {exc}",
-                  file=sys.stderr)
-        return None
+    return None if es_path is None else load_aggregate_metric(Path(es_path), result, metric)
 
 
 def collect_metrics(result, verbose=False):
-    """Extract metrics from eval_stats, sidecar JSON, and predictions CSV.
-
-    Returns
-    -------
-    dict[str, float | None]
-    """
-    em = result.get("eval_metrics", {})
-    predictions_path = result.get("_predictions_path")
-    return {
-        "user_wise_auc": em.get("user_wise_auc"),
-        "user_wise_precision_at_10": em.get("user_wise_precision_at_10"),
-        "user_wise_mrr": _load_sidecar_metric(
-            result, "user_wise_mrr", verbose=verbose),
-        "user_wise_ndcg_at_10": _load_sidecar_metric(
-            result, "user_wise_ndcg_at_10", verbose=verbose),
-        "stratified_auc": compute_stratified_auc(
-            predictions_path, verbose=verbose),
-    }
+    """The table's metrics of a result; a sidecar or CSV that cannot be read shows as missing."""
+    def value(metric):
+        try:
+            return _resolve_metric_value(result, metric, verbose)
+        except (OSError, ValueError) as exc:
+            if verbose:
+                print(f"  WARNING: {metric} failed for {result.get('_file_path')}: {exc}", file=sys.stderr)
+            return None
+    return {metric: value(metric) for metric, _ in METRIC_COLUMNS}
 
 
 # ── Config filtering ────────────────────────────────────────────────────────
 
 def _resolve_dotted_field(d, dotted_key):
-    """Traverse *d* by dot-separated path, return ``(found, value)``.
-
-    >>> _resolve_dotted_field({"a": {"b": 1}}, "a.b")
-    (True, 1)
-    >>> _resolve_dotted_field({"a": 1}, "a.b")
-    (False, None)
-    """
+    """(found, value) of the dot-separated path `dotted_key` in `d`."""
     parts = dotted_key.split(".")
     current = d
     for part in parts:
@@ -798,15 +552,7 @@ def _resolve_dotted_field(d, dotted_key):
 
 
 def _coerce_cli_value(s):
-    """Parse a CLI string via ``json.loads``; fall back to raw string.
-
-    >>> _coerce_cli_value("1.0")
-    1.0
-    >>> _coerce_cli_value("true")
-    True
-    >>> _coerce_cli_value("bilinear")
-    'bilinear'
-    """
+    """`s` as JSON (1.0, true), else the string itself."""
     try:
         return json.loads(s)
     except (json.JSONDecodeError, ValueError):
@@ -821,38 +567,9 @@ def _values_match(actual, expected):
 
 
 def parse_config_filters(cli_filters=None, filter_file=None):
-    """Merge CLI ``--config-filter`` args and a JSON filter file.
-
-    Each constraint is stored as ``(operator, value)`` where *operator* is
-    ``"="`` (positive / keep-matching) or ``"!="`` (negative / exclude-matching).
-
-    CLI syntax::
-
-        CLASS_NAME:field=value      # positive
-        CLASS_NAME:field!=value     # negative
-
-    JSON file syntax::
-
-        {"ClassName": {"field": value}}             # positive
-        {"ClassName": {"field": {"!=": value}}}     # negative
-
-    Parameters
-    ----------
-    cli_filters : list[str] | None
-        Each string has the form ``CLASS_NAME:dotted.field[!]=value``.
-    filter_file : str | Path | None
-        Path to a JSON file with ``{class_name: {field: value | {"!=": value}}}``.
-
-    Returns
-    -------
-    dict[str, dict[str, tuple[str, object]]]
-        ``{class_name: {field: (operator, coerced_value), ...}, ...}``
-
-    Raises
-    ------
-    ValueError
-        On malformed CLI filter strings.
-    """
+    """{class_name: {field: (operator, value)}} of the ``--config-filter`` strings (``CLASS:field=value`` keeps,
+    ``CLASS:field!=value`` excludes; they win over the file) and a JSON file (``{"Class": {"field": value}}``, or
+    ``{"field": {"!=": value}}``). ValueError for a malformed filter."""
     filters = {}
 
     # Load from JSON file first (lower priority for overlapping keys)
@@ -940,27 +657,8 @@ def _cd_matches_constraints(cd, field_constraints):
 
 
 def _apply_config_filters(annotated, filters, verbose=False):
-    """Remove annotated results whose classifier_details do not match *filters*.
-
-    Model types (``class_name``) not mentioned in *filters* pass through
-    unchanged.  For mentioned classes, **all** field constraints must match
-    (AND semantics).  Each constraint is ``(operator, value)`` where
-    operator is ``"="`` or ``"!="``.
-
-    Parameters
-    ----------
-    annotated : list[dict]
-        Output of ``_annotate_results``.
-    filters : dict[str, dict[str, tuple[str, object]]]
-        ``{class_name: {field: (operator, expected_value)}}``.
-    verbose : bool
-        Print filtering summary to stderr.
-
-    Returns
-    -------
-    list[dict]
-        Filtered annotated results.
-    """
+    """The annotated results whose classifier_details match all constraints of their class in `filters`; classes
+    not named pass through."""
     if not filters:
         return annotated
 
@@ -997,24 +695,15 @@ def _apply_config_filters(annotated, filters, verbose=False):
 # ── Best config selection ────────────────────────────────────────────────────
 
 def _is_deprecated_suptab_v1(cd):
-    """True if *cd* is a deprecated SupervisedTabularClassifier v1 result.
-
-    V1 used ``model_type`` (logistic_regression, mlp, xgboost);
-    v2 uses ``scoring_function`` (diagonal, bilinear, interaction_mlp).
-    """
+    """A deprecated SupervisedTabularClassifier v1 result: ``model_type`` (logistic_regression, mlp, xgboost) and no
+    v2 ``scoring_function`` (diagonal, bilinear, interaction_mlp)."""
     return (cd.get("class_name") == "SupervisedTabularClassifier"
             and bool(cd.get("model_type")) and not cd.get("scoring_function"))
 
 
 def _annotate_results(all_results, metric, verbose=False):
-    """Attach model_type_key, fingerprint, split, and metric to each result.
-
-    For deferred metrics (``stratified_auc``, ``user_wise_mrr``,
-    ``user_wise_ndcg_at_10``), ``metric_value`` is left as None here.
-    Use ``_fill_csv_metric_values`` after deduplication so the slow
-    first pass (CSV → sidecar) only runs over the deduped set and
-    shows a tqdm bar.
-    """
+    """Each result with its model type, fingerprint, split and metric (None for DEFERRED_METRICS, which
+    _fill_csv_metric_values computes after deduplication); v1 SupervisedTabular results are skipped."""
     is_deferred = metric in DEFERRED_METRICS
     annotated = []
     n_v1_skipped = 0
@@ -1025,19 +714,11 @@ def _annotate_results(all_results, metric, verbose=False):
         if _is_deprecated_suptab_v1(cd):
             n_v1_skipped += 1
             continue
-        # For CF ablation runs, n_train_users / n_train_interactions live in
-        # data_details (split-level knobs, not model hyperparameters). Mirror
-        # the configured target onto cd so fingerprinting, description, and
-        # --config-filter can all see it uniformly. When both are absent, the
-        # run used the full train set.
+        # The train caps of CF runs are data_details (split settings): on cd, fingerprints, descriptions and
+        # --config-filter see them
         if cd.get("class_name") == "CollaborativeFilteringClassifier":
             dd = r.get("data_details", {})
-            n_train = dd.get("n_train_users")
-            if n_train is not None:
-                cd["n_train_users"] = n_train
-            n_train_inter = dd.get("n_train_interactions")
-            if n_train_inter is not None:
-                cd["n_train_interactions"] = n_train_inter
+            cd.update({k: dd[k] for k in CAP_KEYS if dd.get(k) is not None})
         if is_deferred:
             metric_value = None  # deferred to _fill_csv_metric_values
         else:
@@ -1052,27 +733,16 @@ def _annotate_results(all_results, metric, verbose=False):
             "timestamp": r.get("results_file_prefix", ""),
             "file_mtime": r.get("_file_mtime", 0),
         })
-    if n_v1_skipped and (verbose or n_v1_skipped > 0):
-        print(f"  Skipped {n_v1_skipped} deprecated SupervisedTabular v1 "
-              f"results (use --config-filter to include specific v1 models)",
-              file=sys.stderr)
+    if n_v1_skipped:
+        print(f"  Skipped {n_v1_skipped} deprecated SupervisedTabular v1 results (never selected)", file=sys.stderr)
     return annotated
 
 
 def _fill_csv_metric_values(model_groups, metric, verbose=False):
-    """Compute a deferred metric for all entries after deduplication.
-
-    Iterates the deduplicated ``model_groups`` and fills
-    ``metric_value`` in-place by reading each result's predictions CSV
-    (or sidecar JSON for sidecar-cached metrics). This is much faster
-    than computing during annotation (before dedup) because duplicate
-    results have already been eliminated.
-
-    No-op for metrics already stored in eval_stats JSON.
-    """
+    """Fill ``metric_value`` of a deferred metric in the deduplicated `model_groups` (one progress bar); a failure
+    to read a sidecar or predictions CSV is raised."""
     if metric not in DEFERRED_METRICS:
         return
-    # Collect all (mtk, split, fp) entries for a single progress bar.
     all_entries = [
         (mtk, split_name, fp, entry)
         for mtk in model_groups
@@ -1089,7 +759,7 @@ def _fill_csv_metric_values(model_groups, metric, verbose=False):
             n_computed += 1
     n_total = len(all_entries)
     n_missing = n_total - n_computed
-    source = "sidecar/CSV" if metric in SIDECAR_METRICS else "predictions CSV"
+    source = "predictions CSV" if metric == "stratified_auc" else "sidecar/CSV"
     print(f"  {metric}: computed for {n_computed}/{n_total} "
           f"deduplicated configs ({n_missing} missing {source})",
           file=sys.stderr)
@@ -1111,43 +781,36 @@ def _dedup_and_group(annotated):
 
 
 def _best_from_split(configs, metric, mtk, split_name, verbose):
-    """Pick the config with the highest metric value from *configs*."""
-    valid = {fp: e for fp, e in configs.items() if e["metric_value"] is not None}
-    if not valid:
-        if verbose:
-            print(f"  WARNING: {mtk}: {len(configs)} {split_name} configs "
-                  f"all lack {metric}", file=sys.stderr)
-        return None, None
-    best_fp = max(valid, key=lambda fp: valid[fp]["metric_value"])
-    return best_fp, valid[best_fp]
+    """The config with the highest metric value of *configs*, or the only one, which needs no ranking (also without
+    the metric); Unselectable if one of several lacks it, and for several test configs (of a model without validation
+    results: test scores never choose)."""
+    if len(configs) == 1:
+        return next(iter(configs.items()))
+    if split_name == "test":
+        raise Unselectable(f"{mtk} has {len(configs)} test configurations and no validation results: evaluate them "
+                           "on validation, or filter all but one out")
+    if missing := sum(e["metric_value"] is None for e in configs.values()):
+        raise Unselectable(f"{missing} of the {len(configs)} {split_name} configurations of {mtk} have no {metric} "
+                           "(no predictions CSV) to rank them by")
+    best_fp = max(configs, key=lambda fp: configs[fp]["metric_value"])
+    return best_fp, configs[best_fp]
 
 
 def _is_val_test_pairs(entry):
     """Return True if *entry* was trained on val+test profiles."""
-    cd = entry["result"].get("classifier_details", {})
-    tep = cd.get("train_eval_points_path", "")
-    return "val_test_pairs_" in Path(tep).name if tep else False
+    name = _train_pairs_name(entry["result"].get("classifier_details", {}))
+    return "val_test_pairs_" in name if name else False
+
+
+def _vocabulary_sizes(configs):
+    return {vs for entry in configs.values()
+            if (vs := entry["result"].get("classifier_details", {}).get("vocabulary_size")) is not None}
 
 
 def _build_cross_split_test_index(model_groups):
-    """Build cross-split fingerprint lookup for SupervisedTabular test configs.
-
-    For each SupervisedTabular model type, identifies vocab sizes that appear
-    in only one split (unclustered) and builds a test index keyed by
-    normalized cross-split fingerprints.
-
-    When both ``val_pairs_`` and ``val_test_pairs_`` test variants share the
-    same fingerprint (after normalization), the ``val_test_pairs_`` entry is
-    preferred (trained on more data).
-
-    Returns
-    -------
-    dict[str, tuple]
-        ``model_type_key → (unclustered_vocabs, test_index, multi_variant_fps)``
-        where *test_index* maps cross-split fingerprints to the preferred test
-        entry, and *multi_variant_fps* is the set of fingerprints for which
-        both training-data variants existed.
-    """
+    """{SupervisedTabular model type: (vocab sizes of one split only (unclustered), {cross-split fingerprint: test
+    entry}, the fingerprints with both training-pair variants)}; of a val_pairs_ and a val_test_pairs_ test entry
+    of one fingerprint, the val_test_pairs_ one (more training data)."""
     index = {}
     for mtk, splits in model_groups.items():
         if not mtk.startswith("Supervised Tabular"):
@@ -1157,26 +820,8 @@ def _build_cross_split_test_index(model_groups):
         if not val_configs or not test_configs:
             continue
 
-        # Collect vocab sizes per split
-        val_vocabs = set()
-        test_vocabs = set()
-        for entry in val_configs.values():
-            cd = entry["result"].get("classifier_details", {})
-            vs = cd.get("vocabulary_size")
-            if vs is not None:
-                val_vocabs.add(vs)
-        for entry in test_configs.values():
-            cd = entry["result"].get("classifier_details", {})
-            vs = cd.get("vocabulary_size")
-            if vs is not None:
-                test_vocabs.add(vs)
-
-        # Vocab sizes unique to one split are unclustered
-        unclustered = (val_vocabs - test_vocabs) | (test_vocabs - val_vocabs)
-
-        # Build test index keyed by cross-split fingerprint.
-        # When two entries collide (val_pairs vs val_test_pairs), prefer
-        # val_test_pairs (more training data).
+        val_vocabs, test_vocabs = (_vocabulary_sizes(configs) for configs in (val_configs, test_configs))
+        unclustered = val_vocabs ^ test_vocabs  # vocab sizes of one split only
         test_index = {}
         multi_variant_fps = set()
         for entry in test_configs.values():
@@ -1187,7 +832,6 @@ def _build_cross_split_test_index(model_groups):
                 test_index[cfp] = entry
             else:
                 multi_variant_fps.add(cfp)
-                # Prefer val_test_pairs over val_pairs
                 if _is_val_test_pairs(entry) and not _is_val_test_pairs(existing):
                     test_index[cfp] = entry
         index[mtk] = (unclustered, test_index, multi_variant_fps)
@@ -1195,15 +839,8 @@ def _build_cross_split_test_index(model_groups):
 
 
 def _find_test_match(val_fp, val_entry, test_configs, cross_split_index, mtk):
-    """Try exact then cross-split matching to find a test config.
-
-    Returns
-    -------
-    tuple[entry | None, bool]
-        ``(match, had_train_variant)`` — *had_train_variant* is True when the
-        match was chosen from multiple training-data variants (val_test_pairs
-        preferred over val_pairs).
-    """
+    """(the test entry of the exact, else the cross-split fingerprint, whether it was chosen of two training-pair
+    variants)."""
     match = test_configs.get(val_fp)
     if match is not None:
         return match, False
@@ -1246,35 +883,24 @@ def _stale_db_hash(result, split_name, primary_db_hashes):
     return db_hash
 
 
+def _output_row(mtk, val, test, n_configs, primary_db_hashes, verbose):
+    """A row of `find_best_results` of the selected validation entry and its test match, or of a test entry alone
+    (selected on test)."""
+    val_result, test_result = (val or {}).get("result"), (test or {}).get("result")
+    return {"model_type_key": mtk, "config_description": (val or test)["config_description"],
+            "val_metrics": collect_metrics(val_result, verbose=verbose) if val else {},
+            "test_metrics": collect_metrics(test_result, verbose=verbose) if test else {},
+            "n_configs": n_configs, "selected_on": "validation" if val else "test",
+            "val_result": val_result, "test_result": test_result,
+            "val_stale_db_hash": _stale_db_hash(val_result, "validation", primary_db_hashes),
+            "test_stale_db_hash": _stale_db_hash(test_result, "test", primary_db_hashes)}
+
+
 def find_best_results(all_results, metric, verbose=False, config_filters=None,
                       primary_db_hashes=None):
-    """Group by model type, pick best validation config, match test.
-
-    Parameters
-    ----------
-    all_results : list[dict]
-        Discovered eval_stats dicts.
-    metric : str
-        Metric key used for best-config selection.
-    verbose : bool
-        Print diagnostics to stderr.
-    config_filters : dict[str, dict[str, object]] | None
-        Pre-selection filters from ``parse_config_filters``.  Keyed by
-        ``class_name``; only results matching **all** field constraints
-        for their class are retained.  Classes not mentioned pass through.
-    primary_db_hashes : dict[str, str] | None
-        Mapping of split name to primary db_hash (from
-        ``check_data_consistency``).  Used to detect stale-DB results
-        when ``--update-symlinks`` is active.
-
-    Returns
-    -------
-    list[dict]
-        One entry per model type with keys: ``model_type_key``,
-        ``config_description``, ``val_metrics``, ``test_metrics``,
-        ``n_configs``, ``selected_on``, ``val_result``, ``test_result``,
-        ``val_stale_db_hash``, ``test_stale_db_hash``.
-    """
+    """One row per model type: its best validation config (`metric`; the next best when it has no test match) and
+    the matching test config, or the best test config without validation results. `config_filters`: of
+    `parse_config_filters`; `primary_db_hashes`: of `check_data_consistency` (marks stale-DB results)."""
     annotated = _annotate_results(all_results, metric, verbose=verbose)
     if config_filters:
         annotated = _apply_config_filters(annotated, config_filters, verbose=verbose)
@@ -1293,92 +919,30 @@ def find_best_results(all_results, metric, verbose=False, config_filters=None,
         if val_configs:
             best_fp, best_val = _best_from_split(
                 val_configs, metric, mtk, "val", verbose)
-            if best_val is None:
-                continue
             best_test, had_train_variant = _find_test_match(
                 best_fp, best_val, test_configs, cross_split_index, mtk)
-            # Fallback: try next-best val configs until one matches test
-            if best_test is None and test_configs:
-                original_val = best_val
-                matched_fp, matched_val, matched_test, had_train_variant = (
-                    _fallback_next_best(
-                        val_configs, test_configs, cross_split_index,
-                        mtk, metric, best_fp))
-                if matched_val is not None:
-                    best_val = matched_val
-                    best_test = matched_test
-                    print(
-                        f"  WARNING: {mtk}: best val config "
-                        f"({original_val['config_description']}, "
-                        f"{metric}="
-                        f"{original_val['metric_value']:.4f}) has no "
-                        f"matching test config; falling back to next-"
-                        f"best matchable config "
-                        f"({best_val['config_description']}, "
-                        f"{metric}={best_val['metric_value']:.4f})",
-                        file=sys.stderr,
-                    )
+            if best_test is None and test_configs:  # the next-best val config that matches test
+                _, matched_val, matched_test, had_train_variant = _fallback_next_best(
+                    val_configs, test_configs, cross_split_index, mtk, metric, best_fp)
+                warning = (f"  WARNING: {mtk}: best val config ({best_val['config_description']}, "
+                           f"{metric}={_fmt(best_val['metric_value'])}) has no matching test config")
+                if matched_val is None:
+                    print(f"{warning} and no fallback found", file=sys.stderr)
                 else:
-                    print(
-                        f"  WARNING: {mtk}: best val config "
-                        f"({original_val['config_description']}, "
-                        f"{metric}="
-                        f"{original_val['metric_value']:.4f}) has no "
-                        f"matching test config and no fallback found",
-                        file=sys.stderr,
-                    )
-                    best_val = original_val
+                    best_val, best_test = matched_val, matched_test
+                    print(f"{warning}; falling back to next-best matchable config ({best_val['config_description']}, "
+                          f"{metric}={best_val['metric_value']:.4f})", file=sys.stderr)
             # Log when test match was chosen from multiple training variants
             if best_test is not None and had_train_variant:
-                tep = best_test["result"].get(
-                    "classifier_details", {}).get(
-                    "train_eval_points_path", "")
-                chosen = Path(tep).name if tep else "?"
-                print(
-                    f"  NOTE: {mtk}: test config matched with "
-                    f"two training-data variants; using "
-                    f"{chosen} (val+test profiles)",
-                    file=sys.stderr,
-                )
-            output_rows.append({
-                "model_type_key": mtk,
-                "config_description": best_val["config_description"],
-                "val_metrics": collect_metrics(
-                    best_val["result"], verbose=verbose),
-                "test_metrics": (
-                    collect_metrics(best_test["result"], verbose=verbose)
-                    if best_test else {}),
-                "n_configs": n_configs,
-                "selected_on": "validation",
-                "val_result": best_val["result"],
-                "test_result": best_test["result"] if best_test else None,
-                "val_stale_db_hash": _stale_db_hash(
-                    best_val["result"], "validation",
-                    primary_db_hashes),
-                "test_stale_db_hash": _stale_db_hash(
-                    best_test["result"] if best_test else None, "test",
-                    primary_db_hashes),
-            })
+                chosen = _train_pairs_name(best_test["result"].get("classifier_details", {})) or "?"
+                print(f"  NOTE: {mtk}: test config matched with two training-data variants; using {chosen} "
+                      "(val+test profiles)", file=sys.stderr)
+            output_rows.append(_output_row(mtk, best_val, best_test, n_configs, primary_db_hashes, verbose))
 
         elif test_configs:
             _, best_test = _best_from_split(
                 test_configs, metric, mtk, "test", verbose)
-            if best_test is None:
-                continue
-            output_rows.append({
-                "model_type_key": mtk,
-                "config_description": best_test["config_description"],
-                "val_metrics": {},
-                "test_metrics": collect_metrics(best_test["result"],
-                                                verbose=verbose),
-                "n_configs": n_configs,
-                "selected_on": "test",
-                "val_result": None,
-                "test_result": best_test["result"],
-                "val_stale_db_hash": None,
-                "test_stale_db_hash": _stale_db_hash(
-                    best_test["result"], "test", primary_db_hashes),
-            })
+            output_rows.append(_output_row(mtk, None, best_test, n_configs, primary_db_hashes, verbose))
 
         elif verbose:
             print(f"  WARNING: {mtk}: no validation or test results",
@@ -1390,11 +954,9 @@ def find_best_results(all_results, metric, verbose=False, config_filters=None,
 # ── Symlink management ─────────────────────────────────────────────────────
 
 def _get_run_dir(result):
-    """Return the run directory Path from a result dict's ``_file_path``."""
-    fp = result.get("_file_path")
-    if not fp:
-        return None
-    return Path(fp).parent
+    """The run folder of a result (None for no result or one without ``_file_path``)."""
+    fp = (result or {}).get("_file_path")
+    return Path(fp).parent if fp else None
 
 
 def _resolve_split_dir(split_name, results_dir):
@@ -1408,10 +970,16 @@ def _resolve_split_dir(split_name, results_dir):
     return candidate if candidate.is_dir() else None
 
 
+class NameClash(ValueError):
+    """Two selected run folders of one split have the same name, which a selection gives their links."""
+
+
 def _collect_desired_symlinks(rows, result_key, stale_key, asm_dir,
                               split_name, summary, verbose):
-    """Build ``{link_name: (link_target, model_type_key)}`` for one split."""
+    """Build ``{link_name: (link_target, model_type_key)}`` for one split; NameClash if two selected run folders
+    would get one link name, also one that differs only in case (one model would be dropped)."""
     desired = {}
+    targets = {}  # casefolded link name -> its target: a case-insensitive file system (macOS) has one link for both
     for row in rows:
         result = row.get(result_key)
         if not result:
@@ -1429,6 +997,10 @@ def _collect_desired_symlinks(rows, result_key, stale_key, asm_dir,
         if stale_hash:
             link_name += f"_STALE-DB-{stale_hash}"
         link_target = os.path.relpath(run_dir, asm_dir)
+        other = targets.setdefault(link_name.casefold(), link_target)
+        if other != link_target:
+            raise NameClash(f"the selected {split_name} run folders {other} and {link_target} have the same name "
+                            f"{link_name} (case aside), which a selection gives their links: rename one")
         desired[link_name] = (link_target, row["model_type_key"])
     return desired
 
@@ -1477,23 +1049,8 @@ def _sync_symlinks(desired, existing, asm_dir, split_name, dry_run,
         summary["created"] += 1
 
 
-def _run_dir_name(result):
-    """Extract the run directory basename from a result's ``_file_path``."""
-    if not result:
-        return None
-    fp = result.get("_file_path")
-    if not fp:
-        return None
-    return Path(fp).parent.name
-
-
-def _write_summary_file(asm_dir, rows, metric, results_dir, symlinks_dir,
-                        config_filters_desc=None, candidate_set=PAPER_CANDIDATE_SET):
-    """Write a SUMMARY.md file into the all-selected-models directory.
-
-    Contains the markdown summary table, a run-directory listing, and
-    metadata about when the selection was made and what filters were applied.
-    """
+def _write_summary_file(asm_dir, rows, metric, results_dir, symlinks_dir, config_filters_desc=None):
+    """SUMMARY.md of a selection folder: what was selected how, the summary table and the selected run folders."""
     table = format_markdown(rows, metric, show_config=True, sort_by="val")
 
     lines = []
@@ -1501,8 +1058,6 @@ def _write_summary_file(asm_dir, rows, metric, results_dir, symlinks_dir,
     lines.append("")
     lines.append(f"**Source**: `{results_dir}`  ")
     lines.append(f"**Selection metric**: `{metric}`  ")
-    if candidate_set != PAPER_CANDIDATE_SET:
-        lines.append(f"**Candidate set**: `{candidate_set}` (files `*_cset-{candidate_set}_*` of each run dir)  ")
     if config_filters_desc:
         lines.append(f"**Config filters**: `{config_filters_desc}`  ")
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -1516,18 +1071,11 @@ def _write_summary_file(asm_dir, rows, metric, results_dir, symlinks_dir,
     lines.append("")
     lines.append("| Model | Validation | Test |")
     lines.append("| ----- | ---------- | ---- |")
-    sorted_rows = sorted(
-        rows,
-        key=lambda r: r.get("val_metrics", {}).get(metric) or -999,
-        reverse=True,
-    )
-    for row in sorted_rows:
-        label = _model_label(row)
-        val_dir = _run_dir_name(row.get("val_result")) or "-"
-        test_dir = _run_dir_name(row.get("test_result")) or "-"
-        val_cell = f"`{val_dir}`" if val_dir != "-" else "-"
-        test_cell = f"`{test_dir}`" if test_dir != "-" else "-"
-        lines.append(f"| {label} | {val_cell} | {test_cell} |")
+    for row in _sorted(rows, metric, "val"):  # the names of the links (`_collect_desired_symlinks`)
+        cells = [f"`{run.name}{f'_STALE-DB-{stale}' if (stale := row.get(stale_key)) else ''}`"
+                 if (run := _get_run_dir(row.get(key))) and run.name else "-"
+                 for key, stale_key in (("val_result", "val_stale_db_hash"), ("test_result", "test_stale_db_hash"))]
+        lines.append(f"| {_model_label(row)} | {cells[0]} | {cells[1]} |")
     lines.append("")
 
     summary_path = asm_dir / "SUMMARY.md"
@@ -1536,44 +1084,17 @@ def _write_summary_file(asm_dir, rows, metric, results_dir, symlinks_dir,
 
 def update_symlinks(rows, results_dir, dry_run=False, verbose=False,
                     symlinks_dir="all-selected-models",
-                    metric="user_wise_auc", config_filters_desc=None,
-                    candidate_set=PAPER_CANDIDATE_SET):
-    """Create/update symlinks in a named subdirectory of each split.
-
-    For each best-selected result, creates a relative symlink from
-    ``{split}/{symlinks_dir}/{run_dir_name}`` pointing to the run
-    directory.  Results from stale DB hashes get a ``_STALE-DB-<hash>``
-    suffix on the symlink name.  Also writes a ``SUMMARY.md`` file with
-    the best-config selection table.
-
-    Parameters
-    ----------
-    rows : list[dict]
-        Output of ``find_best_results`` (must include ``val_result`` /
-        ``test_result`` keys).
-    results_dir : Path
-        Root results directory (e.g. ``results/goodreads_mystery/``).
-    dry_run : bool
-        Preview actions without creating/removing symlinks.
-    verbose : bool
-        Print details for unchanged symlinks.
-    symlinks_dir : str
-        Name of the symlinks directory inside each split dir
-        (default: ``all-selected-models``).
-    metric : str
-        Selection metric name (for SUMMARY.md metadata).
-    config_filters_desc : str or None
-        Human-readable description of config filters (for SUMMARY.md).
-    candidate_set : str
-        Candidate set of the selection (for SUMMARY.md; default ``P``).
-
-    Returns
-    -------
-    dict
-        Summary counts: ``created``, ``removed``, ``unchanged``, ``errors``.
-    """
+                    metric="user_wise_auc", config_filters_desc=None):
+    """Link each selected run folder of `rows` (`find_best_results`) in ``<split>/<symlinks_dir>/`` of
+    `results_dir` (a ``_STALE-DB-<hash>`` suffix for another database hash) and write SUMMARY.md there; returns the
+    counts created, removed, unchanged and errors. SeveralRuns or NameClash before any change."""
     summary = {"created": 0, "removed": 0, "unchanged": 0, "errors": 0}
+    for row in rows:  # SeveralRuns before any change: a link to such a folder would not name the selected run
+        for result in (row.get("val_result"), row.get("test_result")):
+            if result and (run_dir := _get_run_dir(result)) is not None and run_dir.is_dir():
+                run_eval_stats(run_dir)
 
+    plans = []  # both splits' links before any change (NameClash)
     for split_name, result_key, stale_key in [
         ("validation", "val_result", "val_stale_db_hash"),
         ("test", "test_result", "test_stale_db_hash"),
@@ -1581,14 +1102,14 @@ def update_symlinks(rows, results_dir, dry_run=False, verbose=False,
         split_dir = _resolve_split_dir(split_name, results_dir)
         if split_dir is None:
             continue
-
         asm_dir = split_dir / symlinks_dir
         desired = _collect_desired_symlinks(
             rows, result_key, stale_key, asm_dir, split_name,
             summary, verbose)
-        if not desired:
-            continue
+        if desired:
+            plans.append((split_name, asm_dir, desired))
 
+    for split_name, asm_dir, desired in plans:
         if not dry_run:
             asm_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1599,74 +1120,52 @@ def update_symlinks(rows, results_dir, dry_run=False, verbose=False,
         if not dry_run:
             _write_summary_file(
                 asm_dir, rows, metric, results_dir, symlinks_dir,
-                config_filters_desc=config_filters_desc,
-                candidate_set=candidate_set)
+                config_filters_desc=config_filters_desc)
 
     return summary
 
 
 # ── Output formatting ────────────────────────────────────────────────────────
 
-def _fmt(val):
+def _fmt(val, missing="-"):
     """Format a metric value for display."""
-    return f"{val:.4f}" if val is not None else "-"
+    return f"{val:.4f}" if val is not None else missing
+
+
+def _sorted(rows, metric, sort_by):
+    """`rows` by `metric` on validation (`sort_by` "val") or test, best first, missing values last."""
+    side = "val_metrics" if sort_by == "val" else "test_metrics"
+    return sorted(rows, key=lambda r: r.get(side, {}).get(metric) or -999, reverse=True)
+
+
+def _table(rows, show_config, missing):
+    """Headers and cells of the summary table but its Model column."""
+    headers = ((["Config"] if show_config else []) + [f"{side} {label}" for side in ("Val", "Test")
+                                                      for _, label in METRIC_COLUMNS] + ["# Configs"])
+    cells = [(([row["config_description"] or "-"] if show_config else [])
+              + [_fmt(row.get(side, {}).get(key), missing) for side in ("val_metrics", "test_metrics")
+                 for key, _ in METRIC_COLUMNS]
+              + [str(row["n_configs"])]) for row in rows]
+    return headers, cells
 
 
 def format_markdown(rows, metric, show_config, sort_by):
     """Render *rows* as a GitHub-flavoured markdown table."""
-    sort_key = "val_metrics" if sort_by == "val" else "test_metrics"
-    rows = sorted(
-        rows,
-        key=lambda r: r.get(sort_key, {}).get(metric) or -999,
-        reverse=True,
-    )
+    rows = _sorted(rows, metric, sort_by)
+    headers, cells = _table(rows, show_config, "-")
+    headers = ["Model", *headers]
+    cells = [[_model_label(row), *row_cells] for row, row_cells in zip(rows, cells)]
+    widths = [max(map(len, column)) for column in zip(headers, *cells)]
+    n_left = 1 + bool(show_config)  # Model and Config are left-aligned, the numbers right-aligned
 
-    # Build column specs: (header, alignment, extract_fn)
-    cols = [("Model", "left", lambda r: _model_label(r))]
-    if show_config:
-        cols.append(("Config", "left", lambda r: r["config_description"] or "-"))
-    for key, label in METRIC_COLUMNS:
-        cols.append(
-            (f"Val {label}", "right",
-             lambda r, k=key: _fmt(r.get("val_metrics", {}).get(k))))
-    for key, label in METRIC_COLUMNS:
-        cols.append(
-            (f"Test {label}", "right",
-             lambda r, k=key: _fmt(r.get("test_metrics", {}).get(k))))
-    cols.append(("# Configs", "right", lambda r: str(r["n_configs"])))
+    def line(values):
+        return "| " + " | ".join(v.ljust(w) if i < n_left else v.rjust(w)
+                                 for i, (v, w) in enumerate(zip(values, widths))) + " |"
 
-    # Compute cell values and column widths
-    headers = [c[0] for c in cols]
-    cell_rows = [[c[2](r) for c in cols] for r in rows]
-    widths = [len(h) for h in headers]
-    for cells in cell_rows:
-        for i, cell in enumerate(cells):
-            widths[i] = max(widths[i], len(cell))
-
-    def _pad(text, idx):
-        return text.ljust(widths[idx]) if cols[idx][1] == "left" else text.rjust(widths[idx])
-
-    def _sep(idx):
-        w = widths[idx]
-        if cols[idx][1] == "right":
-            return "-" * (w - 1) + ":"
-        return "-" * w
-
-    header_line = "| " + " | ".join(_pad(h, i) for i, h in enumerate(headers)) + " |"
-    sep_line = "| " + " | ".join(_sep(i) for i in range(len(cols))) + " |"
-    data_lines = [
-        "| " + " | ".join(_pad(cell, i) for i, cell in enumerate(cells)) + " |"
-        for cells in cell_rows
-    ]
-
-    lines = [header_line, sep_line] + data_lines
-
-    # Footnote for test-selected models
-    test_selected = [r for r in rows if r["selected_on"] == "test"]
-    if test_selected:
-        lines.append("")
-        lines.append("*\\* Best config selected on test (no validation results available)*")
-
+    separator = "| " + " | ".join("-" * w if i < n_left else "-" * (w - 1) + ":" for i, w in enumerate(widths)) + " |"
+    lines = [line(headers), separator, *map(line, cells)]
+    if any(r["selected_on"] == "test" for r in rows):
+        lines += ["", "*\\* Best config selected on test (no validation results available)*"]
     return "\n".join(lines)
 
 
@@ -1680,40 +1179,13 @@ def _model_label(row):
 
 def format_csv(rows, metric, show_config, sort_by):
     """Render *rows* as CSV."""
-    sort_key = "val_metrics" if sort_by == "val" else "test_metrics"
-    rows = sorted(
-        rows,
-        key=lambda r: r.get(sort_key, {}).get(metric) or -999,
-        reverse=True,
-    )
-
+    rows = _sorted(rows, metric, sort_by)
+    headers, cells = _table(rows, show_config, "")
     output = io.StringIO()
     writer = csv.writer(output)
-
-    header = ["Model"]
-    if show_config:
-        header.append("Config")
-    for key, label in METRIC_COLUMNS:
-        header.append(f"Val {label}")
-    for key, label in METRIC_COLUMNS:
-        header.append(f"Test {label}")
-    header.extend(["# Configs", "Selected On"])
-    writer.writerow(header)
-
-    for row in rows:
-        vals = [row["model_type_key"]]
-        if show_config:
-            vals.append(row["config_description"] or "-")
-        for key, _label in METRIC_COLUMNS:
-            v = row.get("val_metrics", {}).get(key)
-            vals.append(f"{v:.4f}" if v is not None else "")
-        for key, _label in METRIC_COLUMNS:
-            v = row.get("test_metrics", {}).get(key)
-            vals.append(f"{v:.4f}" if v is not None else "")
-        vals.append(str(row["n_configs"]))
-        vals.append(row["selected_on"])
-        writer.writerow(vals)
-
+    writer.writerow(["Model", *headers, "Selected On"])
+    for row, row_cells in zip(rows, cells):
+        writer.writerow([row["model_type_key"], *row_cells, row["selected_on"]])
     return output.getvalue()
 
 
@@ -1793,23 +1265,23 @@ def main():
         "--verbose", action="store_true",
         help="Print warnings and diagnostics to stderr",
     )
-    parser.add_argument(
-        "--candidate-set", type=_candidate_set_arg, default=PAPER_CANDIDATE_SET,
-        help="Only summarize results for this candidate set (default: P).",
-    )
     args = parser.parse_args()
 
-    # Stamp the selection metric onto --symlinks-dir so MRR / NDCG / AUC
-    # variants coexist as siblings. Idempotent: already-stamped names pass
-    # through unchanged. A non-paper candidate set first gets _cset-<set>.
-    args.symlinks_dir = selected_models_dirname(
-        candidate_set_dirname(args.symlinks_dir, args.candidate_set), args.metric)
+    # Stamp the selection metric onto --symlinks-dir so MRR / NDCG / AUC variants coexist (idempotent)
+    args.symlinks_dir = selected_models_dirname(args.symlinks_dir, args.metric)
 
     if not args.results_dir.is_dir():
         print(f"Error: {args.results_dir} is not a directory", file=sys.stderr)
         sys.exit(1)
 
-    # Discover
+    try:
+        _summarize(args)
+    except Unselectable as error:
+        print(f"error: {error}; no link was changed", file=sys.stderr)
+        sys.exit(1)
+
+
+def _summarize(args):
     print(f"Scanning {args.results_dir} ...", file=sys.stderr)
     all_results = discover_results(args.results_dir, verbose=args.verbose)
     if not all_results:
@@ -1817,11 +1289,7 @@ def main():
         sys.exit(1)
     print(f"Found {len(all_results)} eval_stats files", file=sys.stderr)
 
-    # One candidate set at a time (P by default: unchanged on trees without other sets)
-    all_results = filter_candidate_set(all_results, args.candidate_set, verbose=args.verbose)
-    if not all_results:
-        print(f"No eval_stats of candidate set {args.candidate_set} found.", file=sys.stderr)
-        sys.exit(1)
+    all_results = drop_other_candidate_sets(all_results)
 
     # Data consistency check
     print("Checking data consistency across splits ...", file=sys.stderr)
@@ -1861,14 +1329,17 @@ def main():
 
     print(output)
 
-    # Symlink update
     if args.update_symlinks:
-        print(f"\nUpdating {args.symlinks_dir}/ symlinks ...",
-              file=sys.stderr)
-        # Build a human-readable config filter description for SUMMARY.md
-        filters_desc = None
-        if args.config_filters:
-            filters_desc = "; ".join(args.config_filters)
+        _update_symlinks_or_exit(rows, args)
+
+
+def _update_symlinks_or_exit(rows, args):
+    """`update_symlinks` for the command line: its counts on stderr; exit 1, with no link changed, for a selected
+    run folder with several runs (`run_eval_stats`) or two selected run folders of one name (`NameClash`)."""
+    print(f"\nUpdating {args.symlinks_dir}/ symlinks ...", file=sys.stderr)
+    # A human-readable config filter description for SUMMARY.md
+    filters_desc = "; ".join(args.config_filters) if args.config_filters else None
+    try:
         summary = update_symlinks(
             rows, args.results_dir,
             dry_run=args.dry_run,
@@ -1876,14 +1347,16 @@ def main():
             symlinks_dir=args.symlinks_dir,
             metric=args.metric,
             config_filters_desc=filters_desc,
-            candidate_set=args.candidate_set,
         )
-        label = "Dry-run summary" if args.dry_run else "Symlink summary"
-        print(f"{label}: {summary['created']} created, "
-              f"{summary['removed']} removed, "
-              f"{summary['unchanged']} unchanged, "
-              f"{summary['errors']} errors",
-              file=sys.stderr)
+    except (SeveralRuns, NameClash) as error:
+        print(f"error: {error}; no link was changed", file=sys.stderr)
+        sys.exit(1)
+    label = "Dry-run summary" if args.dry_run else "Symlink summary"
+    print(f"{label}: {summary['created']} created, "
+          f"{summary['removed']} removed, "
+          f"{summary['unchanged']} unchanged, "
+          f"{summary['errors']} errors",
+          file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -33,30 +33,27 @@ to the target script. Special keys:
                     and NOT forwarded to the script.
     __NAME__        Keys wrapped in double underscores are comments.
     use_tmp_dir     Boolean; rendered as a flag (``--use-tmp-dir``).
-    eval_params     Dict of KEY=VALUE pairs; each entry is rendered as
-                    ``--eval-params KEY=VALUE``.
+    param           Dict of KEY=VALUE pairs; each entry is rendered as
+                    ``--param KEY=VALUE`` (a list of dicts is a grid axis).
 
 Values that are lists generate a parameter grid (all combinations).
 
 Paths are written with site variables, ``${LLMS_FOR_MD_REPO_ROOT}``, ``${LLMS_FOR_MD_DATA_DIR}`` and
-``${LLMS_FOR_MD_DB_DIR}`` (see ``scripts/utils/site_config.py`` and ``site.example.env``). A job file that uses a
+``${LLMS_FOR_MD_DB_DIR}`` (see ``llms_for_md/pipeline/site_config.py`` and ``site.example.env``). A job file that uses a
 variable that is not set is refused.
 
 Example JSON (single job)::
 
     {
-        "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/print_amazon_eval_data_split_stats.py",
+        "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/run_eval.py",
         "job_cpus": 8,
         "job_memory_gb": 256,
-        "db_path": "${LLMS_FOR_MD_DB_DIR}/amazon/amazon.db",
-        "category": "Movies & TV",
-        "model_name": "azure/gpt-5",
-        "seed": 123,
-        "use_tmp_dir": true,
-        "eval_params": {
-            "eval_min_profile_reviews": 5,
-            "data_label_prevalence": 0.2
-        }
+        "dataset_dir": "${LLMS_FOR_MD_DATA_DIR}/datasets/amazon_movies_tv",
+        "dataset": "amazon_movies_tv",
+        "split": "test",
+        "model": "collaborative_filtering_baseline",
+        "n_train_interactions": [null, 100000, 1000000],
+        "param": {"factors": 100, "alpha": 40.0}
     }
 
 Numbered job files
@@ -69,7 +66,6 @@ artifacts produced by earlier ones.
 from __future__ import annotations
 
 import argparse
-import itertools
 import math
 import sys
 import time
@@ -79,36 +75,22 @@ from pprint import pprint
 
 from dotenv import load_dotenv
 from sklearn.model_selection import ParameterGrid
+from textprefbench import fileio
 
-from utils import site_config
-from utils.htcondor_job import HtcondorJob
+from llms_for_md.pipeline import site_config
+from llms_for_md.pipeline.htcondor_job import (
+    DEFAULT_JOB_BID, DEFAULT_JOB_CPUS, DEFAULT_JOB_DISK_GB, DEFAULT_JOB_GPU_MEMORY_GB, DEFAULT_JOB_GPUS,
+    DEFAULT_JOB_MEMORY_GB, HtcondorJob)
 
-# Load site variables and secrets (e.g. LLMS_FOR_MD_*, WANDB_API_KEY) from a .env file at the repository
-# root, if there is one.
+# Load site variables (LLMS_FOR_MD_*) from a .env file at the repository root, if there is one. Jobs get only the
+# variables of LLMS_FOR_MD_CONDOR_ENVIRONMENT and of their job file, never the submitter's environment.
 load_dotenv(Path(__file__).parent.parent / ".env")
-
-DEFAULT_JOB_CPUS = 16
-DEFAULT_JOB_MEMORY_GB = 256
-DEFAULT_JOB_DISK_GB = 400  # Must fit whole DB! 200GB+
-DEFAULT_JOB_BID = 500
-DEFAULT_JOB_GPUS = 0
-DEFAULT_JOB_GPU_MEMORY_GB = 70
 
 
 def _substitute_placeholders(kwargs: dict, job_hash: str) -> None:
-    """Substitute ``{kwarg_name}`` and ``{hash}`` placeholders in string kwargs.
-
-    Mutates ``kwargs`` in place. After ParameterGrid expansion, a single
-    string template (e.g. ``output_dir = ".../f{factors}_{hash}/"``) is
-    rendered into a unique value per combination using the combo's other
-    kwargs and the job's 8-char hash.
-
-    Templates with unresolved placeholders or any other ``str.format`` failure
-    (e.g. a malformed format spec raising ``ValueError``, or attribute access
-    raising ``AttributeError``) are left unchanged so existing JSONs whose
-    string values happen to contain ``{`` / ``}`` are not corrupted by an
-    accidental substitution attempt.
-    """
+    """Fill the ``{kwarg_name}`` and ``{hash}`` (8 characters) placeholders of string kwargs in place, so that one
+    template (e.g. ``".../f{factors}_{hash}/"``) gives each grid combination its own value. A template that
+    ``str.format`` cannot fill stays as it is, so strings that merely contain braces are never corrupted."""
     template_vars = {**kwargs, "hash": job_hash[:8]}
     for k, v in list(kwargs.items()):
         if isinstance(v, str) and "{" in v and "}" in v:
@@ -143,117 +125,38 @@ def launch_all(combinations: list[dict], launch_job, *, interval_seconds: float 
 
 
 def setup_arg_parser() -> argparse.ArgumentParser:
-    """Construct the CLI argument parser."""
     parser = argparse.ArgumentParser(
         description="Expand a job file into jobs; submit them to HTCondor or, with --dry-run, print their commands.")
-
-    parser.add_argument(
-        "--script-path",
-        type=Path,
-        help="[path] Path to the script to run. Can also be specified in the job file.",
-        required=False,
-        default=None,
-    )
-
-    parser.add_argument(
-        "--job-file",
-        type=Path,
-        help="[path] Path to the job file to run (a JSON file with the job parameter grid).",
-        required=True,
-    )
-
-    parser.add_argument(
-        "--root-results-dir",
-        type=Path,
-        help="[path] Directory under which results will be saved.",
-        required=True,
-    )
-
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Print the shell command of every job without submitting anything (no HTCondor needed).",
-        default=False,
-    )
-
-    parser.add_argument(
-        "--submit-interval-seconds",
-        type=_non_negative_seconds,
-        default=0.0,
-        help=("[seconds] Pause between consecutive job submissions (default: 0, no pause). Each job is one "
-              "cluster, so this staggers job starts (e.g. 2.4 = at most 25 per minute; an 800-job file then "
-              "takes ~32 min). Dry runs never sleep."),
-    )
-
-    # Job resource parameters
-    parser.add_argument(
-        "--job-cpus",
-        type=int,
-        help=f"Number of CPUs per job (default: {DEFAULT_JOB_CPUS}).",
-        default=DEFAULT_JOB_CPUS,
-    )
-
-    parser.add_argument(
-        "--job-memory-gb",
-        type=int,
-        help=f"Memory per job in GB (default: {DEFAULT_JOB_MEMORY_GB}).",
-        default=DEFAULT_JOB_MEMORY_GB,
-    )
-
-    parser.add_argument(
-        "--job-gpus",
-        type=int,
-        help=f"Number of GPUs per job (default: {DEFAULT_JOB_GPUS}).",
-        default=DEFAULT_JOB_GPUS,
-    )
-
-    parser.add_argument(
-        "--job-gpu-memory-gb",
-        type=int,
-        help=f"GPU memory per job in GB (default: {DEFAULT_JOB_GPU_MEMORY_GB}).",
-        default=DEFAULT_JOB_GPU_MEMORY_GB,
-    )
-
+    parser.add_argument("--script-path", type=Path, default=None,
+                        help="[path] Path to the script to run. Can also be specified in the job file.")
+    parser.add_argument("--job-file", type=Path, required=True,
+                        help="[path] Path to the job file to run (a JSON file with the job parameter grid).")
+    parser.add_argument("--root-results-dir", type=Path, required=True,
+                        help="[path] Directory under which results will be saved.")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Print the shell command of every job without submitting anything (no HTCondor needed).")
+    parser.add_argument("--submit-interval-seconds", type=_non_negative_seconds, default=0.0,
+                        help=("[seconds] Pause between consecutive job submissions (default: 0, no pause). Each job "
+                              "is one cluster, so this staggers job starts (e.g. 2.4 = at most 25 per minute; an "
+                              "800-job file then takes ~32 min). Dry runs never sleep."))
+    parser.add_argument("--job-cpus", type=int, default=DEFAULT_JOB_CPUS,
+                        help=f"Number of CPUs per job (default: {DEFAULT_JOB_CPUS}).")
+    parser.add_argument("--job-memory-gb", type=int, default=DEFAULT_JOB_MEMORY_GB,
+                        help=f"Memory per job in GB (default: {DEFAULT_JOB_MEMORY_GB}).")
+    parser.add_argument("--job-gpus", type=int, default=DEFAULT_JOB_GPUS,
+                        help=f"Number of GPUs per job (default: {DEFAULT_JOB_GPUS}).")
+    parser.add_argument("--job-gpu-memory-gb", type=int, default=DEFAULT_JOB_GPU_MEMORY_GB,
+                        help=f"GPU memory per job in GB (default: {DEFAULT_JOB_GPU_MEMORY_GB}).")
     return parser
 
 
-def generate_parameter_combinations(settings: dict) -> list[dict]:
-    """Generate all parameter combinations from a dictionary.
-
-    Parameters
-    ----------
-    settings : dict
-        Mapping where each value is either a single option or a list of options.
-
-    Returns
-    -------
-    all_combinations: list[dict]
-        A list of dictionaries, each representing a unique combination of parameters.
-    """
-    # Convert non-list values to single-item lists
-    param_lists = {k: v if isinstance(v, list) else [v] for k, v in settings.items()}
-
-    # Get all keys and their possible values
-    keys = param_lists.keys()
-    values = param_lists.values()
-
-    # Generate all combinations
-    return [dict(zip(keys, combo)) for combo in itertools.product(*values)]
+def _as_lists(settings: dict) -> dict:
+    """The job settings with every value wrapped in a list (the ParameterGrid input)."""
+    return {k: (v if isinstance(v, list) else [v]) for k, v in settings.items()}
 
 
 def extract_cluster_settings(job_settings: dict) -> tuple[dict, dict]:
-    """Separate cluster-prefixed settings from task kwargs.
-
-    Parameters
-    ----------
-    job_settings : dict
-        Dictionary describing a single job combination.
-
-    Returns
-    -------
-    tuple[dict, dict]
-        Cluster settings (prefixed with ``job_``) and task kwargs.
-    """
+    """(the ``job_*`` cluster settings, the script's kwargs) of one job combination."""
     cluster_settings = {k: v for k, v in job_settings.items() if k.startswith("job_")}
     # Keys wrapped in double underscores (e.g. "__WARNING__") are human-readable comments (not forwarded).
     comment_keys = {k for k in job_settings if k.startswith("__") and k.endswith("__")}
@@ -262,41 +165,17 @@ def extract_cluster_settings(job_settings: dict) -> tuple[dict, dict]:
 
 
 def _resolve_script_path(args: argparse.Namespace, job_settings: dict | list) -> Path:
-    """Resolve script_path from CLI arguments and/or job config file.
-
-    Parameters
-    ----------
-    args : argparse.Namespace
-        Parsed CLI arguments.
-    job_settings : dict | list
-        Job settings loaded from the JSON config file.
-
-    Returns
-    -------
-    Path
-        Resolved script path.
-
-    Raises
-    ------
-    ValueError
-        If script_path is not provided in either CLI or config file, or if
-        both are provided but resolve to different paths.
-    FileNotFoundError
-        If the resolved script path does not exist.
-    """
-    # Extract script_path from config (handle both dict and list formats)
+    """The script of --script-path and/or the job file's script_path (removed from every entry): ValueError if
+    neither is given or they differ, FileNotFoundError if it is no file."""
     config_script_path = None
     if isinstance(job_settings, dict):
         config_script_path = job_settings.pop("script_path", None)
     elif isinstance(job_settings, list) and len(job_settings) > 0:
-        # For list format, script_path should be consistent across all entries
         config_script_path = job_settings[0].pop("script_path", None)
         for entry in job_settings[1:]:
             entry.pop("script_path", None)
 
     cli_script_path = args.script_path
-
-    # Determine which script_path to use
     if cli_script_path is None and config_script_path is None:
         raise ValueError(
             "script_path must be provided either via --script-path CLI argument "
@@ -304,7 +183,6 @@ def _resolve_script_path(args: argparse.Namespace, job_settings: dict | list) ->
         )
 
     if cli_script_path is not None and config_script_path is not None:
-        # Both provided - verify they resolve to the same path
         cli_resolved = Path(cli_script_path).resolve()
         config_resolved = Path(config_script_path).resolve()
         if cli_resolved != config_resolved:
@@ -319,7 +197,6 @@ def _resolve_script_path(args: argparse.Namespace, job_settings: dict | list) ->
     else:
         script_path = Path(config_script_path).resolve()
 
-    # Validate the script exists
     if not script_path.exists() or not script_path.is_file():
         raise FileNotFoundError(f"Script not found at '{script_path}'.")
 
@@ -327,14 +204,8 @@ def _resolve_script_path(args: argparse.Namespace, job_settings: dict | list) ->
 
 
 def main():
-    """CLI entry point for HTCondor job submission."""
-
-    # Parse command-line arguments
-    parser = setup_arg_parser()
-    args = parser.parse_args()
-
-    # These may be overridden by the job file
-    default_job_resources = {
+    args = setup_arg_parser().parse_args()
+    default_job_resources = {  # a job file's job_* keys override these
         "job_cpus": args.job_cpus,
         "job_memory_gb": args.job_memory_gb,
         "job_gpus": args.job_gpus,
@@ -343,36 +214,18 @@ def main():
         "job_bid": DEFAULT_JOB_BID,
     }
 
-    # Set-up results directory
-    Path(args.root_results_dir).mkdir(parents=True, exist_ok=True)
+    # Set-up results directory; created readable by the owner alone: predictions name users
+    fileio.make_private_dirs(Path(args.root_results_dir))
 
-    # Load the job file; site variables (${LLMS_FOR_MD_*}) are expanded, an unset one is an error
+    # Site variables (${LLMS_FOR_MD_*}) are expanded; an unset one is an error
     job_settings = site_config.load_job_file(args.job_file)
-
-    # Resolve script_path from config and/or CLI
     script_path = _resolve_script_path(args, job_settings)
 
-    def parse_job_settings_dict(settings_dict: dict) -> dict:
-        """Convert scalar job parameters to lists.
-
-        Parameters
-        ----------
-        settings_dict : dict
-            Raw job configuration mapping.
-
-        Returns
-        -------
-        dict
-            Copy where every value is wrapped in a list.
-        """
-
-        return {k: (v if isinstance(v, list) else [v]) for k, v in settings_dict.items()}
-
     if isinstance(job_settings, dict):
-        job_settings = parse_job_settings_dict(job_settings)
+        job_settings = _as_lists(job_settings)
     elif isinstance(job_settings, list):
         assert isinstance(job_settings[0], dict)
-        job_settings = [parse_job_settings_dict(job_dict) for job_dict in job_settings]
+        job_settings = [_as_lists(job_dict) for job_dict in job_settings]
     else:
         raise ValueError(f"Invalid job settings: {job_settings}")
 
@@ -380,34 +233,16 @@ def main():
     print(f"{'Expanding' if args.dry_run else 'Launching'} {len(all_combinations)} job(s)...\n")
 
     def launch_job(combination: dict):
-        # Extract cluster settings from the job file
         cluster_settings, job_kwargs = extract_cluster_settings(combination)
-
-        for key, value in default_job_resources.items():
-            cluster_settings.setdefault(key, value)
-
-        # Create job config object
-        job = HtcondorJob(
-            script_path=script_path.as_posix(),
-            kwargs=job_kwargs,
-            **cluster_settings,
-        )
-
-        # Compute the job hash up-front; use it both for the log-dir suffix and
-        # as a synthetic {hash} placeholder for any string-template kwargs (e.g.
-        # output_dir). This lets a single JSON dict with grid-valued axes produce
-        # unique paths per combination after ParameterGrid expansion, instead of
-        # listing every output_dir explicitly.
+        job = HtcondorJob(script_path=script_path.as_posix(), kwargs=job_kwargs,
+                          **{**default_job_resources, **cluster_settings})
+        # The hash names the job's folder and fills {hash} placeholders (one folder per grid combination)
         job_hash = job.hash()
         _substitute_placeholders(job.kwargs, job_hash)
-
-        # Create results directory for this job
         timestamp = datetime.now().strftime('%Y-%m-%d-%H-%M-%S')
         job_results_dir = args.root_results_dir / f"{timestamp}_{job_hash}"
         if not args.dry_run:
-            job_results_dir.mkdir(parents=True, exist_ok=True)
-
-        # Add results_dir to kwargs
+            fileio.make_private_dirs(job_results_dir)
         job.kwargs["results_dir"] = job_results_dir.as_posix()
 
         if args.dry_run:
@@ -420,7 +255,6 @@ def main():
         pprint(job.to_dict(), indent=4)
         print()
 
-    # Launch all jobs (staggered when --submit-interval-seconds > 0; never in a dry run)
     launch_all(all_combinations, launch_job, interval_seconds=args.submit_interval_seconds, dry_run=args.dry_run)
 
     print(f"{'Printed' if args.dry_run else 'Launched'} {len(all_combinations)} job(s).")

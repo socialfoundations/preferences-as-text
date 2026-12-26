@@ -1,11 +1,12 @@
 """Check the compressed source path and the interface used by the paper pipeline."""
 import gzip
 import json
+import os
 from pathlib import Path
 
-import pytest
+import pandas as pd
 
-from llms_for_md.goodreads_data.db import GoodreadsDB
+from llms_for_md.sources import goodreads
 from scripts.tools.ingest_goodreads_data import GENRES, ingest
 
 
@@ -30,22 +31,25 @@ def test_ingest(tmp_path):
               dict(event, review_id="day", read_at="Tue Jan 02 00:00:00 -0700 2018"),
               dict(event, review_id="unknown", started_at=""), dict(event, review_id="unread", is_read=False))
     db_path = tmp_path / "goodreads" / "goodreads.db"
-    ingest(tmp_path, db_path)
-    for genre in GENRES:
-        db = GoodreadsDB(db_path, interactions_table=f"reviews_and_interactions_{genre}",
-                         books_table=f"books_{genre}", authors_table="book_authors")
-        db.initialize()
-        assert set(db.interactions_map) == {"r", "s"}
-        assert db.interactions_map["r"].review_text == "Full review"
-        assert db.interactions_map["s"].review_text is None
-        assert db.items_map["01"].authors[0].name == "Author"
-        assert db.items_map["01"].genres == ["fiction"]
-    with pytest.raises(FileExistsError):
+    umask = os.umask(0o022)
+    try:
         ingest(tmp_path, db_path)
+    finally:
+        os.umask(umask)
+    assert (db_path.stat().st_mode & 0o777, db_path.parent.stat().st_mode & 0o777) == (0o600, 0o700)  # source ids
+    for genre in GENRES:
+        source = goodreads.load(db_path, genre)
+        reviews = source.interactions.set_index("review_id")
+        assert set(reviews.index) == {"r", "s"}
+        assert reviews.review_text["r"] == "Full review"
+        assert pd.isna(reviews.review_text["s"])
+        books = source.items.set_index("item_id")
+        assert books.authors["01"] == [{"author_id": "a"}] and source.authors == {"a": "Author"}
+        assert books.genres["01"] == {"fiction": 3}
 
 
 def test_paper_download_list():
-    urls = (Path(__file__).parents[1] / "llms_for_md/goodreads_data/urls.txt").read_text().splitlines()
+    urls = (Path(__file__).parents[1] / "llms_for_md/sources/goodreads_urls.txt").read_text().splitlines()
     expected = {"book_authors", "book_genres_initial", "reviews_dedup"}
     expected.update(f"{table}_{genre}" for table in ("books", "interactions") for genre in GENRES)
     assert {Path(url).name for url in urls} == {f"goodreads_{name}.json.gz" for name in expected}

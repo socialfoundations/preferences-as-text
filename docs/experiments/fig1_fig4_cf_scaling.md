@@ -2,7 +2,7 @@
 
 Figure 1 compares collaborative filtering (CF) with GPT-5 as training size grows. Figure 4 shows the fraction of users for whom CF scores higher, counting ties as half a win.
 
-For the paper results, follow the [reproduction guide](reproduce.md). For new runs, complete [steps 0 to 2](../pipeline.md#job-order) and run the following jobs on each dataset.
+Paper results: [reproduction guide](reproduce.md). New runs: complete [steps 0 to 2](../pipeline.md#job-order), then run these jobs on each dataset.
 
 | Split | Job files | Purpose |
 |---|---|---|

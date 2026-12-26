@@ -8,7 +8,7 @@ Download `paper-results.tar.gz` from [Zenodo](https://doi.org/10.5281/zenodo.253
 | Figs. 1, 4 and 5 | `python notebooks/reproduce_paper.py --archive paper --output out-main --main` |
 | Main and supplementary plots, Table 1 and the full results table | `python notebooks/reproduce_paper.py --archive paper --output out` |
 
-Allow several minutes on CPU. Add `--jobs 4` to run up to four scripts at once. Choose a new output directory for each run.
+Allow several minutes on CPU. Add `--jobs 4` to run up to four scripts at once. Choose a new output directory for each run. Figs. 2 and 3 are diagrams in `paper/reference/paper_figures/`.
 
 ## Results tables
 
@@ -29,13 +29,14 @@ Open `out-tables/tables/results_tables.pdf`.
 
 ## Plot files
 
-- `figures/` contains the generated PDFs. The full run keeps the paper's filenames for comparison.
+- `figures/` contains the generated PDFs: `fig1.pdf`, `fig4.pdf`, `fig5.pdf` and `fig5-wide.pdf` with `--main`; the full run
+  keeps the paper's filenames for comparison.
 - `plots/` holds intermediate files. The original PDFs and tables in `paper/reference/` are used for comparison.
 
 | Output | Input in `paper/` | Script |
 |---|---|---|
-| Figs. 1 and 4 | Validation and test metrics, selected predictions | [CF scaling](../../notebooks/plot_cf_scaling_curve.py) |
-| Fig. 5, cold and warm cohorts, profile length | Test predictions at 1M training interactions | [Model comparisons](../../notebooks/main_paper_plots.py) |
+| Fig. 1 (ranking quality as the number of training interactions grows) and Fig. 4 (how often collaborative filtering beats the text model for a user) | Validation and test metrics, selected predictions | [CF scaling](../../notebooks/plot_cf_scaling_curve.py) |
+| Fig. 5 (ensembles of text, tags and interactions), cold and warm cohorts, profile length | Test predictions at 1M training interactions | [Model comparisons](../../notebooks/main_paper_plots.py) |
 | Table 1 and the full results table | Test predictions at 100K and 1M, including default CF fits | [Results tables](../../notebooks/build_ensemble_tables.py) |
 | Popularity by profile length | `figure_inputs/validation_popularity.csv` | [Supplement](../../notebooks/plot_supplement.py) |
 | Movies & TV win rates | `figure_inputs/movies_tv_win_rates.csv` | [Supplement](../../notebooks/plot_supplement.py) |
@@ -43,10 +44,12 @@ Open `out-tables/tables/results_tables.pdf`.
 
 ## Checks
 
-- The script compares both LaTeX tables with the references, including all 432 scores, model labels and significance marks. The 50-item rankings use a portable implementation of the original NumPy 2.3.5 AVX2 tie order. Keep the archived row order.
-- It reports a match or difference for each plot PDF after ignoring creation times.
+- The script compares both LaTeX tables with the paper's: Table 1 (168 cells) and the full appendix table (264
+  cells), every score, significance mark and label, and the LaTeX. Keep the archived row order: the rankings replay
+  the original tie order ([order of tied scores](../paper_reproduction.md#order-of-tied-scores)). `--ties average`
+  instead ranks tied scores as the benchmark does (independent of the row order), prints how many cells still match
+  and never fails on a difference.
+- It compares the 12 plot PDFs byte for byte after masking their creation times.
 - Missing outputs or table differences cause a nonzero exit.
-
-For tied MRR and recall scores, the tables reverse an ascending sort. The win-rate plots sort negated scores. These conventions preserve the published results.
 
 Use the [reference versions](../../requirements/paper.txt) and preserve the archive's file order and symbolic links. On Linux, verify the extracted files with `(cd paper && sha256sum --quiet -c paper-results.sha256)`.

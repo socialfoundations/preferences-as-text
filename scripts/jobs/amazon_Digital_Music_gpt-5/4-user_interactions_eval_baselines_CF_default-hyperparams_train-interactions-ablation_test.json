@@ -1,13 +1,11 @@
 {
     "__NOTE__": "Step 4 (test): collaborative filtering with the default ALS hyper-parameters, on the full training set and at 9 training sizes.",
-    "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/run_amazon_interactions_eval.py",
-    "db_path": "${LLMS_FOR_MD_DB_DIR}/amazon/amazon.db",
-    "category": "Digital Music",
-    "model_name": "collaborative_filtering_baseline",
-    "user_profiles_path": "${LLMS_FOR_MD_DATA_DIR}/amazon/user_profiles/user_profiles_amazon_digital_music_azure_gpt_5_test_93cc9537.json",
-    "eval_points_dir": "${LLMS_FOR_MD_DATA_DIR}/amazon/eval_points/",
-    "n_test_users": 1000,
-    "n_validation_users": 1000,
+    "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/run_eval.py",
+    "dataset_dir": "${LLMS_FOR_MD_DATA_DIR}/datasets/amazon_digital_music",
+    "dataset": "amazon_digital_music",
+    "split": "test",
+    "model": "collaborative_filtering_baseline",
+    "seed": 123,
     "n_train_interactions": [
         null,
         1000,
@@ -20,24 +18,10 @@
         3000000,
         10000000
     ],
-    "test_frac": 0.01,
-    "validation_frac": 0.01,
-    "eval_split": "test",
-    "batch_size": 100,
-    "seed": 123,
-    "use_tmp_dir": true,
-    "eval_params": {
-        "eval_min_profile_reviews": 5,
-        "eval_min_profile_review_len": 500,
-        "eval_min_eval_nonreview_ratings": 10,
-        "data_label_prevalence": 0.2,
-        "data_shuffle_users": true,
-        "data_sampling_strategy": "popularity_weighted",
-        "data_popularity_weighted_temperature": 1.2,
-        "data_filter_users_without_profiles": true,
-        "model_factors": 100,
-        "model_regularization": 0.01,
-        "model_alpha": 1.0,
-        "model_iterations": 15
+    "param": {
+        "factors": 100,
+        "regularization": 0.01,
+        "alpha": 1.0,
+        "iterations": 15
     }
 }

@@ -1,0 +1,127 @@
+{
+ "format": 1,
+ "case": "prompts",
+ "source": "tag paper-reproduction (tests/equivalence/equivalence_cases.py)",
+ "outcome": {
+  "goodreads": {
+   "system": "9c31d75f47f6d9e6",
+   "empty_reviews": 2,
+   "splits": {
+    "test": [
+     {
+      "user": "df3c6ecc3336fd230a18315cbb3fc6d6",
+      "items": "f8bdc37ceed1bb82",
+      "labels": "1b8e7ccb3029a9f3",
+      "messages": "70d6b4f0d477deac",
+      "rewritten": []
+     },
+     {
+      "user": "3a2b1469893be8da4ae29c91803851de",
+      "items": "9493eecdffc69cc1",
+      "labels": "1fb7fde343166d47",
+      "messages": "02112c644486f390",
+      "rewritten": []
+     },
+     {
+      "user": "40ca09790c31c57ae9b468903f6cd580",
+      "items": "43a4d70471452c36",
+      "labels": "5ff801c407a83851",
+      "messages": "fcbda5ef630db996",
+      "rewritten": []
+     },
+     {
+      "user": "a6e3db594a11c15c50cd27d518202c88",
+      "items": "037a25e78f1c0d08",
+      "labels": "8c71dd7b01e2bdba",
+      "messages": "c6d77a8ad2bced2f",
+      "rewritten": []
+     }
+    ],
+    "validation": [
+     {
+      "user": "ca20996be248d8075f0a21a6bb54c333",
+      "items": "589b14b5dae716c7",
+      "labels": "98e128baf7387134",
+      "messages": "0aeab7c4ef00fb97",
+      "rewritten": []
+     },
+     {
+      "user": "03b39f7ab9f3c79fe9312517e9b69da3",
+      "items": "a2474f0b04a988ec",
+      "labels": "599464df2a76110a",
+      "messages": "81a37fa86a426462",
+      "rewritten": []
+     },
+     {
+      "user": "3ff24f8223a7fed336132bb25ec3313e",
+      "items": "8009119125c60c3b",
+      "labels": "0d0ad8d9280e1116",
+      "messages": "a88cea4c2687c009",
+      "rewritten": []
+     },
+     {
+      "user": "523d9e315b8afbee39be392d0cffd8b3",
+      "items": "dcce06f7d0a24a47",
+      "labels": "e91decd515a212ee",
+      "messages": "ca6527311945f39f",
+      "rewritten": []
+     }
+    ]
+   }
+  },
+  "amazon": {
+   "system": "e4fcf5910720ce12",
+   "empty_reviews": 0,
+   "splits": {
+    "test": [
+     {
+      "user": "TESTUSER0011",
+      "items": "15a55ff09dae5a69",
+      "labels": "2f8ceeaf0235bec4",
+      "messages": "e31f5e0a7474cd79",
+      "rewritten": []
+     },
+     {
+      "user": "TESTUSER0009",
+      "items": "db62d2ef43b6421a",
+      "labels": "76b464884d3c52d3",
+      "messages": "80e1de0d6398059f",
+      "rewritten": []
+     },
+     {
+      "user": "TESTUSER0006",
+      "items": "7f1c61cf61d2c13c",
+      "labels": "5326432af2ced59a",
+      "messages": "8723fce2ed5a5c15",
+      "rewritten": [
+       "TESTITEM0063"
+      ]
+     }
+    ],
+    "validation": [
+     {
+      "user": "TESTUSER0013",
+      "items": "9dc295d588ace291",
+      "labels": "2f8ceeaf0235bec4",
+      "messages": "ea88d3f63772410e",
+      "rewritten": []
+     },
+     {
+      "user": "TESTUSER0003",
+      "items": "291d2fc06e4439ff",
+      "labels": "9cd41a8795753e5a",
+      "messages": "6cceec90f2d8cc91",
+      "rewritten": []
+     },
+     {
+      "user": "TESTUSER0001",
+      "items": "27f4ea4d8c92f7a1",
+      "labels": "e0b80b55c2ea82c7",
+      "messages": "4a9ed1f847c2c319",
+      "rewritten": []
+     }
+    ]
+   }
+  }
+ }
+}

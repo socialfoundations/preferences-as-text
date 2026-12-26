@@ -2,8 +2,9 @@
 
 One grouped bar per (component, LLM): user-wise AUC, P@10 and NDCG@10 with 95% bootstrap CIs over users, computed
 from the selected runs' ``*predictions*.csv``. The selected runs are read from the ``## Run Directories`` table of
-each tree's ``all-selected-models*_sel-ndcg-at-10/SUMMARY.md`` (written by ``summarize_best_results.py``). Missing
-runs are skipped with a message.
+each tree's ``all-selected-models*_sel-ndcg-at-10/SUMMARY.md`` (written by ``summarize_best_results.py``) and checked
+against the selection folder (``selected_runs`` of ``llms_for_md.utils.user_wise_metrics``). A component the selection
+has no run for is skipped with a message.
 
 Usage (from the repository root):
     python scripts/analysis/multi_llm_metrics.py --split test
@@ -20,9 +21,8 @@ import pandas as pd
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from llms_for_md.utils.user_wise_metrics import (  # noqa: E402
-    _ndcg_at_k, _precision_at_k, _user_auc, latest_predictions_csv,
-)
+from llms_for_md.utils import user_wise_metrics  # noqa: E402
+from llms_for_md.utils.user_wise_metrics import check_same_candidates, run_predictions_csv, user_metric  # noqa: E402
 import multi_llm_winrate_figures as W  # noqa: E402
 
 V_1M = "all-selected-models-cf-train-interactions-1M_sel-ndcg-at-10"
@@ -30,8 +30,8 @@ V_ALL = "all-selected-models_sel-ndcg-at-10"
 V_FULL = "all-selected-models-cf-full-train_sel-ndcg-at-10"
 
 # label -> (results tree, variant holding MLP / popularity / LLM / CF at 1M, variant holding the full-train CF).
-# The GPT-5-mini and GPT-6-luna trees hold the text model and the categorical MLP only (CF and popularity do not
-# depend on the profile LLM).
+# The CF and popularity runs come from the CF tree in `MODELS` of multi_llm_winrate_figures.py (the GPT-5-mini and
+# GPT-6-luna trees hold the text model and the categorical MLP only); sharing them needs the same candidates (checked).
 TREES = {
     "gpt-5": (W.PAPER_TREE, V_1M, V_FULL),
     "gpt-6.1-sol": (W.SOL_TREE, V_1M, V_ALL),
@@ -53,23 +53,12 @@ COMPONENTS = [
     ("CF (10M interactions)", r"^Collaborative Filtering", "v2"),
     ("Popularity", r"^Popularity", "v1"),
 ]
-METRICS = [("auc", "User-wise AUC", _user_auc), ("p10", "Precision@10", _precision_at_k),
-           ("ndcg", "NDCG@10", _ndcg_at_k)]
+METRICS = [("auc", "User-wise AUC", "auc"), ("p10", "Precision@10", "precision@10"), ("ndcg", "NDCG@10", "ndcg@10")]
 
 
-def run_dirs_from_summary(variant_dir: Path, split: str) -> dict:
-    """model-row label -> run dir basename (or None) from the SUMMARY.md run-directory table."""
-    col = 1 if split == "validation" else 2
-    out = {}
-    text = (variant_dir / "SUMMARY.md").read_text()
-    table = text.split("## Run Directories", 1)[1]
-    for line in table.splitlines():
-        if not line.startswith("| ") or line.startswith("| Model") or line.startswith("| ---"):
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        run = cells[col].strip("`")
-        out[cells[0].replace(" *", "").strip()] = None if run == "-" else run
-    return out
+def cf_tree_of(tree_name: str) -> str:
+    """The tree with the CF and popularity runs used for `tree_name` (`MODELS` of multi_llm_winrate_figures.py)."""
+    return next((cf for cf, llm, _ in W.MODELS.values() if llm == tree_name), tree_name)
 
 
 def per_user(pred_csv: str) -> pd.DataFrame:
@@ -78,7 +67,7 @@ def per_user(pred_csv: str) -> pd.DataFrame:
     for u, g in df.groupby("user_id", sort=False):
         lab = g["label"].to_numpy(dtype=float)
         sc = g["score"].to_numpy(dtype=float)
-        rows[u] = {k: fn(lab, sc) for k, _, fn in METRICS}
+        rows[u] = {k: user_metric(name, lab, sc) for k, _, name in METRICS}
     return pd.DataFrame.from_dict(rows, orient="index")
 
 
@@ -88,31 +77,33 @@ def boot_ci(x: np.ndarray, rng, B: int = 2000):
     return np.percentile(m, [2.5, 97.5])
 
 
+def selected_runs(model: str, tree: str, cf_tree: str, split: str, v1: str, v2: str) -> list:
+    """[(component, row label, run, predictions CSV, from the shared CF tree)] of one model's selected runs."""
+    runs, tables = [], {}
+    for comp, pat, vkey in COMPONENTS:
+        source = cf_tree if comp.startswith("CF (") or comp == "Popularity" else tree
+        variant = Path(source) / split / (v1 if vkey == "v1" else v2)
+        if variant not in tables:
+            tables[variant] = user_wise_metrics.selected_runs(variant) or {}
+        hits = [(k, r) for k, r in tables[variant].items() if re.match(pat, k)]
+        if not hits:
+            print(f"[skip] {model:16s} {comp:22s} no {split} run in {variant.name}")
+            continue
+        label, run = hits[0]
+        if (preds := run_predictions_csv(run)) is None:
+            raise ValueError(f"{run} holds no predictions of its run: select again")
+        runs.append((comp, label, run.name, preds, source != tree))
+    check_same_candidates(*(preds for *_, preds, _ in runs))  # all components, also the shared CF and popularity
+    return runs
+
+
 def collect(split: str, rng, results_root: Path, multi_llm_root: Path) -> pd.DataFrame:
     rows = []
     trees = TREES if split == "test" else TREES_VALIDATION
     for model, (tree_name, v1, v2) in trees.items():
         tree = W.tree_path(tree_name, results_root, multi_llm_root)
-        cf_tree = tree
-        if tree_name in ("amazon_Movies_TV_gpt-5-mini", "amazon_Movies_TV_gpt-6-luna"):
-            cf_tree = W.tree_path(W.SOL_TREE, results_root, multi_llm_root)
-        tables = {}
-        for comp, pat, vkey in COMPONENTS:
-            source = cf_tree if comp.startswith("CF (") or comp == "Popularity" else tree
-            variant = Path(source) / split / (v1 if vkey == "v1" else v2)
-            if variant not in tables:
-                summary = variant / "SUMMARY.md"
-                tables[variant] = run_dirs_from_summary(variant, split) if summary.exists() else {}
-            table = tables[variant]
-            hits = [(k, r) for k, r in table.items() if re.match(pat, k) and r]
-            if not hits:
-                print(f"[skip] {model:16s} {comp:22s} no {split} run in {variant.name}")
-                continue
-            label, run = hits[0]
-            preds = latest_predictions_csv(variant / run)
-            if preds is None:
-                print(f"[skip] {model:16s} {comp:22s} {run}: no matching predictions")
-                continue
+        cf_tree = W.tree_path(cf_tree_of(tree_name), results_root, multi_llm_root)
+        for comp, label, run, preds, _ in selected_runs(model, tree, cf_tree, split, v1, v2):
             pu = per_user(str(preds))
             row = dict(model=model, component=comp, row_label=label, run=run, n_users=len(pu))
             for k, _, _ in METRICS:
@@ -172,7 +163,10 @@ def main():
     results_root, multi_llm_root = W.resolve_roots(args)
     out_dir = args.out_dir or multi_llm_root / "multi_llm"
     out_dir.mkdir(parents=True, exist_ok=True)
-    df = collect(args.split, np.random.default_rng(args.seed), results_root, multi_llm_root)
+    try:
+        df = collect(args.split, np.random.default_rng(args.seed), results_root, multi_llm_root)
+    except ValueError as error:  # a selection it cannot read, or runs on other candidates
+        sys.exit(f"error: {error}")
     stem = out_dir / f"multi_llm_movies_tv_{args.split}"
     df.to_csv(f"{stem}.csv", index=False)
     print(df[["model", "component", "n_users", "auc", "p10", "ndcg"]].round(4).to_string(index=False))

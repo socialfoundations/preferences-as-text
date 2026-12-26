@@ -1,0 +1,17 @@
+{
+    "__NOTE__": "Step 0: the dataset directory the profile step reads (profiler inputs of the users to profile).",
+    "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/build_dataset.py",
+    "job_cpus": 8,
+    "job_memory_gb": 256,
+    "job_disk_gb": 300,
+    "db_path": "${LLMS_FOR_MD_DB_DIR}/goodreads/goodreads.db",
+    "category": "history_biography",
+    "dataset": "goodreads_history_biography",
+    "test_frac": 0.01,
+    "validation_frac": 0.01,
+    "n_test_users": 1000,
+    "n_validation_users": 1000,
+    "seed": 123,
+    "use_tmp_dir": true,
+    "out": "${LLMS_FOR_MD_DATA_DIR}/datasets/profiling/goodreads_history_biography"
+}

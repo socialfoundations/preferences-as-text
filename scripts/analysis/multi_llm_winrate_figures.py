@@ -2,7 +2,7 @@
 
   * LLM figure:  CF against the text model of each LLM (GPT-5, GPT-6.1-sol, GPT-6-astra, Claude Opus 5.5,
     GPT-6-luna, GPT-5-mini). GPT-6-luna and GPT-5-mini have no CF sweep of their own and are paired with the CF
-    sweep of the GPT-6.1-sol tree (same split).
+    sweep of the GPT-6.1-sol tree (same split; the plotter stops when a common user has other candidates).
   * MLP figure:  CF against the categorical MLP trained on each LLM's tags: the validation-selected MLP test run
     read from ``<tree>/test/all-selected-models-cf-train-interactions-1M_sel-ndcg-at-10/SUMMARY.md``.
 
@@ -17,14 +17,14 @@ Usage (from the repository root):
     python scripts/analysis/multi_llm_winrate_figures.py [llm|mlp|both] [--out-dir DIR]
 """
 import argparse
-import re
 import subprocess
 import sys
 from pathlib import Path
 
+from llms_for_md.pipeline import site_config
+from llms_for_md.utils.user_wise_metrics import selected_runs
+
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "scripts"))
-from utils import site_config  # noqa: E402
 
 PY = sys.executable
 V_1M = "all-selected-models-cf-train-interactions-1M_sel-ndcg-at-10"
@@ -61,16 +61,10 @@ def mlp_trees(results_root: Path, multi_llm_results_root: Path) -> dict[str, tup
 
 
 def selected_mlp_run(tree: str) -> str | None:
-    """Test run dir (via the selection directory) of the validation-selected MLP row in SUMMARY.md."""
-    summary = Path(tree) / "test" / V_1M / "SUMMARY.md"
-    if not summary.exists():
-        return None
-    table = summary.read_text().split("## Run Directories", 1)[1]
-    for line in table.splitlines():
-        if re.match(r"\| Supervised Tabular \(interaction_mlp\)", line):
-            cells = [c.strip().strip("`") for c in line.strip().strip("|").split("|")]
-            return None if cells[2] == "-" else str(Path(tree) / "test" / V_1M / cells[2])
-    return None
+    """Test run dir (via the selection directory, checked: `selected_runs`) of the validation-selected MLP row."""
+    runs = selected_runs(Path(tree) / "test" / V_1M) or {}
+    run = next((run for model, run in runs.items() if model.startswith("Supervised Tabular (interaction_mlp)")), None)
+    return None if run is None else str(run)
 
 
 def add_root_arguments(parser: argparse.ArgumentParser) -> None:
@@ -81,8 +75,9 @@ def add_root_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def resolve_roots(args: argparse.Namespace) -> tuple[Path, Path]:
-    results_root = args.results_root or site_config.results_dir()
-    return results_root, args.multi_llm_results_root or results_root
+    """--results-root and --multi-llm-results-root as absolute paths: the plotter joins them to its own folders."""
+    results_root = Path(args.results_root or site_config.results_dir()).expanduser().resolve()
+    return results_root, Path(args.multi_llm_results_root or results_root).expanduser().resolve()
 
 
 def main() -> None:
@@ -93,7 +88,7 @@ def main() -> None:
                         help="Output directory (default: <multi-LLM results root>/multi_llm).")
     args = parser.parse_args()
     results_root, multi_llm_root = resolve_roots(args)
-    out_dir = str(args.out_dir or multi_llm_root / "multi_llm")
+    out_dir = str(Path(args.out_dir or multi_llm_root / "multi_llm").expanduser().resolve())  # the plotter runs in REPO
     base = [PY, str(REPO / "notebooks/plot_cf_scaling_curve.py"), "--win-rate-grid-multi-model", "--splits", "test",
             "--x-axis-mode", "interactions", "--selection-metric", "user_wise_ndcg_at_10",
             "--multi-model-out-dir", out_dir]

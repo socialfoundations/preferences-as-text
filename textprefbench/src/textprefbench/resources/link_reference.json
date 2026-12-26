@@ -1,0 +1,465 @@
+{
+ "format": 1,
+ "benchmark_revision": "c7834caeed7829b1aca2813b76ed84260c4294b0",
+ "manifest_in_sha256": "4fb03878175223b237f6dad752c2ef0fe470d6062ffdc1961183d0df8ceec8fe",
+ "tables": {
+  "data/core/amazon_digital_music/candidates/test.parquet": {
+   "rows": 49193,
+   "digest": "tpb-table-v1:ad7db1ce0f0fbcbf4093551f7f08e268c350984f6a1c62cbf2dde0ea59b736f5"
+  },
+  "data/core/amazon_digital_music/candidates/train.parquet": {
+   "rows": 49256,
+   "digest": "tpb-table-v1:b4179c808a4d2a65f09262efadb97aafc5fee57bb1aabac67229bb8afa71f339"
+  },
+  "data/core/amazon_digital_music/interactions/pool.parquet": {
+   "rows": 3125000,
+   "digest": "tpb-table-v1:fa2797f9a3aee3b37493f73676402a2e6e5cf083dbae65f0af85d18057729c64"
+  },
+  "data/core/amazon_digital_music/item_source_ids/items.parquet": {
+   "rows": 593691,
+   "digest": "tpb-table-v1:b645a8156f5b328963f267b8c890ad63df95c27e36d555abdb2ce89e83119c58"
+  },
+  "data/core/amazon_digital_music/item_tags/items.parquet": {
+   "rows": 207612,
+   "digest": "tpb-table-v1:1a5624da7b641bde96510dba2910852a998370a88742d45ccebc5fa38a2b9167"
+  },
+  "data/core/amazon_digital_music/items/items.parquet": {
+   "rows": 103806,
+   "digest": "tpb-table-v1:76a2896b6caca57cd8e9db5cda6fcea629013f81d7bfcde7b668ff3092091b5e"
+  },
+  "data/core/amazon_digital_music/profile_interactions/test.parquet": {
+   "rows": 19513,
+   "digest": "tpb-table-v1:5987f646838ed2b07ac8e18a4d79054b1a4682a4ae0c1c604a00a9e4e5b84cc6"
+  },
+  "data/core/amazon_digital_music/profile_interactions/train.parquet": {
+   "rows": 21578,
+   "digest": "tpb-table-v1:a9cfc262c57565523566153e20e07f787457fc79cfc69e4d23d2809af8dae3f5"
+  },
+  "data/core/amazon_digital_music/profiles/test.parquet": {
+   "rows": 985,
+   "digest": "tpb-table-v1:462e2d9826689170176537dda52cf15c8d77af437c7659c9b9af7700cef366b6"
+  },
+  "data/core/amazon_digital_music/profiles/train.parquet": {
+   "rows": 986,
+   "digest": "tpb-table-v1:2a1f8110d7d715d6cc8d4e9e073d54db1ed2f825f12b95d324fde88bb394c748"
+  },
+  "data/core/amazon_digital_music/users/test.parquet": {
+   "rows": 985,
+   "digest": "tpb-table-v1:b03e2073f7c30dda0aba002ee71da6ca2c431cd2e9e1fb10a72af62b64ae817f"
+  },
+  "data/core/amazon_digital_music/users/train.parquet": {
+   "rows": 986,
+   "digest": "tpb-table-v1:5efb44402ed68cca67df60d46fae6da7d362d461ed45dab921607a4776bbdea4"
+  },
+  "data/core/amazon_movies_tv/candidates/test.parquet": {
+   "rows": 49462,
+   "digest": "tpb-table-v1:7582a1bda4e459024a88db7abc1760163187738bc41106ee02922859a4d223c1"
+  },
+  "data/core/amazon_movies_tv/candidates/train.parquet": {
+   "rows": 49560,
+   "digest": "tpb-table-v1:56c272df5bad761562860a8de4ed74297a2d6ab993e7ddf33029965440746cd8"
+  },
+  "data/core/amazon_movies_tv/interactions/pool.parquet": {
+   "rows": 5057694,
+   "digest": "tpb-table-v1:c7773987a269036b92d068188abb145f30866e0c699f2a0885101d982b47dced"
+  },
+  "data/core/amazon_movies_tv/item_source_ids/items.parquet": {
+   "rows": 321971,
+   "digest": "tpb-table-v1:ba8d6ddbe058941ed06954535acb82718e9231570a31d434b700e15b7c57e47e"
+  },
+  "data/core/amazon_movies_tv/item_tags/items.parquet": {
+   "rows": 145136,
+   "digest": "tpb-table-v1:f10e8b2930f8906eeb4320372b78b53f7a01dcffa3a1cf566482f7982d060e08"
+  },
+  "data/core/amazon_movies_tv/items/items.parquet": {
+   "rows": 72568,
+   "digest": "tpb-table-v1:3fd2fcaf72781aabb1d45b85f4e087c0ff28e1e3506d46afde3e0b3caf1d38ef"
+  },
+  "data/core/amazon_movies_tv/profile_interactions/test.parquet": {
+   "rows": 17025,
+   "digest": "tpb-table-v1:07cb0d9344bbbf1128b2098721066ff5b8b48ee1dcaaa8afaa5233465a296222"
+  },
+  "data/core/amazon_movies_tv/profile_interactions/train.parquet": {
+   "rows": 19240,
+   "digest": "tpb-table-v1:22df7f3b94996d2db4f89bf9901231e0270ffca70ef388aee857bd96c605affb"
+  },
+  "data/core/amazon_movies_tv/profiles/test.parquet": {
+   "rows": 990,
+   "digest": "tpb-table-v1:209e09fed3aa468bebf5e7b9bdeb3ceb441729079744dc26a5ef45f4191019f5"
+  },
+  "data/core/amazon_movies_tv/profiles/train.parquet": {
+   "rows": 992,
+   "digest": "tpb-table-v1:e8568668e468b1f6bbdd70ffaa7dd39d00894bc8316a09d667d7591222a33620"
+  },
+  "data/core/amazon_movies_tv/users/test.parquet": {
+   "rows": 990,
+   "digest": "tpb-table-v1:3fff2283517e6f14110136e20f60d8b09f2e519f4469567e99e6942bb830c40b"
+  },
+  "data/core/amazon_movies_tv/users/train.parquet": {
+   "rows": 992,
+   "digest": "tpb-table-v1:81aecaa6775b4c51f524584cfa3122c0b436dcf04fa4b546073585c5210c7608"
+  },
+  "data/core/amazon_toys_games/candidates/test.parquet": {
+   "rows": 49742,
+   "digest": "tpb-table-v1:d46c47817f68b07a134a6ce8ca531ccb815c587ef2124b476887bd349eb93d7b"
+  },
+  "data/core/amazon_toys_games/candidates/train.parquet": {
+   "rows": 49593,
+   "digest": "tpb-table-v1:be41236d76cdcb4b105b137a27bafb418d908bfff172c3454fc00aba6a348942"
+  },
+  "data/core/amazon_toys_games/interactions/pool.parquet": {
+   "rows": 12328145,
+   "digest": "tpb-table-v1:c004a045b9a5e083dcf86f67d0037e666fa0412b8c88e5a31932a32788261876"
+  },
+  "data/core/amazon_toys_games/item_source_ids/items.parquet": {
+   "rows": 689173,
+   "digest": "tpb-table-v1:5770f1183cde1d5e6730553deb2e98add11fa5a9844d98cb839e7c0df0017a1b"
+  },
+  "data/core/amazon_toys_games/item_tags/items.parquet": {
+   "rows": 147276,
+   "digest": "tpb-table-v1:952888cd481c90ada54f1760e0d8c1348fc3fe86085782f2f25d9cf8343a9bfa"
+  },
+  "data/core/amazon_toys_games/items/items.parquet": {
+   "rows": 73638,
+   "digest": "tpb-table-v1:be78096d59ae62e9424913a1f580e75e0988430ef6e18230211c62f9ef357fda"
+  },
+  "data/core/amazon_toys_games/profile_interactions/test.parquet": {
+   "rows": 10239,
+   "digest": "tpb-table-v1:d5d8020dd924c51384a382f10de7b82ae799de001eadbcda81497f4dcad36fab"
+  },
+  "data/core/amazon_toys_games/profile_interactions/train.parquet": {
+   "rows": 10467,
+   "digest": "tpb-table-v1:dc80b31782fa3a4f4ef8f2494d88abec10ae119995c6d0f48c25aa9746373759"
+  },
+  "data/core/amazon_toys_games/profiles/test.parquet": {
+   "rows": 995,
+   "digest": "tpb-table-v1:05927b2d3d34bd2ea0cc31467386f6027f574f21c09b73aceaaeb9a2bc1a4047"
+  },
+  "data/core/amazon_toys_games/profiles/train.parquet": {
+   "rows": 992,
+   "digest": "tpb-table-v1:52c4bd31e0f7adc94ffc6725e93d2ab85b18b001de0ef64719692463357ec4a7"
+  },
+  "data/core/amazon_toys_games/users/test.parquet": {
+   "rows": 995,
+   "digest": "tpb-table-v1:4098cb67a42a0034ced0f4c5551551e42c845a594df128492dc23565ed4e453d"
+  },
+  "data/core/amazon_toys_games/users/train.parquet": {
+   "rows": 992,
+   "digest": "tpb-table-v1:656b29d29b1264b93beb487ddcecc6ecdc7337fcb159e6ac89990bd8bcdb3945"
+  },
+  "data/core/goodreads_fantasy_paranormal/candidates/test.parquet": {
+   "rows": 49826,
+   "digest": "tpb-table-v1:f6620f909a7d1841546d346c72667e31cf49162c257504a2e5aafd7fe929d732"
+  },
+  "data/core/goodreads_fantasy_paranormal/candidates/train.parquet": {
+   "rows": 49668,
+   "digest": "tpb-table-v1:db78ede6e1f1b3026920c0e4833c3568561a7b73a3affaea63ce0e193925908c"
+  },
+  "data/core/goodreads_fantasy_paranormal/interactions/pool.parquet": {
+   "rows": 4384825,
+   "digest": "tpb-table-v1:858ce6e0f409c2f43d86511f0117f5a7ca173508fe2ab666822b9b06dc7bfef5"
+  },
+  "data/core/goodreads_fantasy_paranormal/item_source_ids/items.parquet": {
+   "rows": 154886,
+   "digest": "tpb-table-v1:1e56ad88ebb97b555d006a0ac2f820691a717119e31a8bc01513e1caaa0749ca"
+  },
+  "data/core/goodreads_fantasy_paranormal/item_tags/items.parquet": {
+   "rows": 84606,
+   "digest": "tpb-table-v1:935da891d3c85811c692f1367c1fdae05761ff4e1ddedf0bdf537906a5376ca4"
+  },
+  "data/core/goodreads_fantasy_paranormal/items/items.parquet": {
+   "rows": 42303,
+   "digest": "tpb-table-v1:345275ed9a81efe775d646bc6837655436677a069c67e3e70d370e0ec9f6eaa5"
+  },
+  "data/core/goodreads_fantasy_paranormal/profile_interactions/test.parquet": {
+   "rows": 23581,
+   "digest": "tpb-table-v1:0e6c42ce2b094d64fcc1aeb7b9c7c4826ca890f0e659abb58e9a7b647a1b34b9"
+  },
+  "data/core/goodreads_fantasy_paranormal/profile_interactions/train.parquet": {
+   "rows": 21620,
+   "digest": "tpb-table-v1:59dd206eecc985d7bce591f7ca1733cec334296916becd30ff40e4f86d4399e0"
+  },
+  "data/core/goodreads_fantasy_paranormal/profiles/test.parquet": {
+   "rows": 997,
+   "digest": "tpb-table-v1:7132b3aa0910418cfe6c00560f2c5df6a835b5acc6c3f59d7cb66ff07028cc89"
+  },
+  "data/core/goodreads_fantasy_paranormal/profiles/train.parquet": {
+   "rows": 994,
+   "digest": "tpb-table-v1:415f60655695b308fa34dc6d465126c16cc3fe0e6cdcddb02f35f7171e9ca53d"
+  },
+  "data/core/goodreads_fantasy_paranormal/users/test.parquet": {
+   "rows": 997,
+   "digest": "tpb-table-v1:8964d56a9a84fc31fbb7b98a0943088aadbf12f777d1b32955074940cec2438f"
+  },
+  "data/core/goodreads_fantasy_paranormal/users/train.parquet": {
+   "rows": 994,
+   "digest": "tpb-table-v1:3360fbdbd6f02c33585842e130efb86c257aa3b5bfb7e02f580172264a9c3177"
+  },
+  "data/core/goodreads_history_biography/candidates/test.parquet": {
+   "rows": 49280,
+   "digest": "tpb-table-v1:62eee95faac5e63b2dd40037398d0107d141b47fabd94ae7aacab135b674d72b"
+  },
+  "data/core/goodreads_history_biography/candidates/train.parquet": {
+   "rows": 49561,
+   "digest": "tpb-table-v1:5a19dd04cacf75565f637e9589d7fa75cc292abbe8beb43bc4a8bf071fbd8b98"
+  },
+  "data/core/goodreads_history_biography/interactions/pool.parquet": {
+   "rows": 2386494,
+   "digest": "tpb-table-v1:9852715aab146d4f9379b89529e740781da23937539e0ec967b5bc2174e05547"
+  },
+  "data/core/goodreads_history_biography/item_source_ids/items.parquet": {
+   "rows": 165209,
+   "digest": "tpb-table-v1:f4c751ef2d463a3891583b18d876961a6def6a5c2a12906f7c75e943e7486789"
+  },
+  "data/core/goodreads_history_biography/item_tags/items.parquet": {
+   "rows": 103146,
+   "digest": "tpb-table-v1:f1c63aef895df00c1acf015974fab133febd0f84936d5622bfeb3fdba1d9bc5c"
+  },
+  "data/core/goodreads_history_biography/items/items.parquet": {
+   "rows": 51573,
+   "digest": "tpb-table-v1:12508e88140d186de1705879fad84767fcfe0d371c9e27ac69b27dcf3e394a46"
+  },
+  "data/core/goodreads_history_biography/profile_interactions/test.parquet": {
+   "rows": 16831,
+   "digest": "tpb-table-v1:909f8b9c79f4628f17f279552f33a9a5e94d2ec972b3fa1628efd3fbdd58badb"
+  },
+  "data/core/goodreads_history_biography/profile_interactions/train.parquet": {
+   "rows": 20116,
+   "digest": "tpb-table-v1:9fd8e0ce153cff3975f9384eee8038980a73cbf55c9a85990aedf8f031fb5e06"
+  },
+  "data/core/goodreads_history_biography/profiles/test.parquet": {
+   "rows": 986,
+   "digest": "tpb-table-v1:118df1ff664f8ad0645cf1a40245e944e83d979dbbb53638b7f3b89ff691ffb9"
+  },
+  "data/core/goodreads_history_biography/profiles/train.parquet": {
+   "rows": 992,
+   "digest": "tpb-table-v1:a52ec926c8572802d4ec43531d8719f80c15569533ef031b90151261d5545bd6"
+  },
+  "data/core/goodreads_history_biography/users/test.parquet": {
+   "rows": 986,
+   "digest": "tpb-table-v1:0056ac90be853893d045b0d4435e6060f0a4cde97a5987ecc1914c425351f8ae"
+  },
+  "data/core/goodreads_history_biography/users/train.parquet": {
+   "rows": 992,
+   "digest": "tpb-table-v1:83adb8338e690cc8ca20acf5ad86dd1307efeba83f8b6fc277312cdd8b74e6a5"
+  },
+  "data/core/goodreads_mystery_thriller_crime/candidates/test.parquet": {
+   "rows": 49931,
+   "digest": "tpb-table-v1:495b645a875c064d8016b7ad10c02b895dd90e38e419d4248d0dcdeae785e58e"
+  },
+  "data/core/goodreads_mystery_thriller_crime/candidates/train.parquet": {
+   "rows": 49919,
+   "digest": "tpb-table-v1:3ea60cc314739df4aacce1e19ebfd256d418e3cc3f9a5be301e50e4a12214eab"
+  },
+  "data/core/goodreads_mystery_thriller_crime/interactions/pool.parquet": {
+   "rows": 2266584,
+   "digest": "tpb-table-v1:a96b7996a0093baca1d349ecee59cbcee41baf91039eae5d75d957acf77c6e1b"
+  },
+  "data/core/goodreads_mystery_thriller_crime/item_source_ids/items.parquet": {
+   "rows": 129965,
+   "digest": "tpb-table-v1:b8fad3c1cca5f39d2404dd03bc6bff4526d499632249072545edb60586a757ab"
+  },
+  "data/core/goodreads_mystery_thriller_crime/item_tags/items.parquet": {
+   "rows": 98578,
+   "digest": "tpb-table-v1:f5bf961a8371d03bb0b14f5cba7f88acbcb4db984dc9a13fc5e3002b4369a598"
+  },
+  "data/core/goodreads_mystery_thriller_crime/items/items.parquet": {
+   "rows": 49289,
+   "digest": "tpb-table-v1:9e95d4c608786be2bb2622fc0910f6e4fbf4720d4b3cbc24f68200b6b2599237"
+  },
+  "data/core/goodreads_mystery_thriller_crime/profile_interactions/test.parquet": {
+   "rows": 20737,
+   "digest": "tpb-table-v1:e3c96a9e0bb6139a95d6a90e1f414a4a5981e24caf3ac2d22dca89e4b7b526ef"
+  },
+  "data/core/goodreads_mystery_thriller_crime/profile_interactions/train.parquet": {
+   "rows": 19859,
+   "digest": "tpb-table-v1:1d4697571a5915ac76a95daef21a206a463f4f98b1fcb0d9cfd6f94b1e7c045d"
+  },
+  "data/core/goodreads_mystery_thriller_crime/profiles/test.parquet": {
+   "rows": 999,
+   "digest": "tpb-table-v1:beb1c0f537ae190b9f4b9dfcaa35d81f87ec9c24862f8b494fb2371c51ab38fa"
+  },
+  "data/core/goodreads_mystery_thriller_crime/profiles/train.parquet": {
+   "rows": 999,
+   "digest": "tpb-table-v1:677c34b8736da832bb310b1416417ab12d7d87c20467fba3a9eb5c9b7b4c11d4"
+  },
+  "data/core/goodreads_mystery_thriller_crime/users/test.parquet": {
+   "rows": 999,
+   "digest": "tpb-table-v1:be97614ed4c8f8d29eec5c9317c0c975a1cb2a70e4bb77a6050c15bae5b2af08"
+  },
+  "data/core/goodreads_mystery_thriller_crime/users/train.parquet": {
+   "rows": 999,
+   "digest": "tpb-table-v1:ebe901221d190df996461bca84fec86958c1c70904c7c56bd713d6273ecae4b0"
+  },
+  "data/item_metadata/amazon_digital_music/item_metadata/items.parquet": {
+   "rows": 103806,
+   "digest": "tpb-table-v1:76b9374cd4fb5440c6d6814119f09381d10bcdf6eeea0ba0725a194419d1126b"
+  },
+  "data/item_metadata/amazon_movies_tv/item_metadata/items.parquet": {
+   "rows": 72568,
+   "digest": "tpb-table-v1:521487cffa7a183b4e788f734410acfab8ac665d17ec87647d1351125717edab"
+  },
+  "data/item_metadata/amazon_toys_games/item_metadata/items.parquet": {
+   "rows": 73638,
+   "digest": "tpb-table-v1:2d1aa7923c87c7a7b0e5e1b52776e5dba6bd3679dd81e85bba34edd5042bf71d"
+  },
+  "data/item_metadata/goodreads_fantasy_paranormal/item_metadata/items.parquet": {
+   "rows": 42303,
+   "digest": "tpb-table-v1:93caf04c81cdd44ae6f222486046b04a921e7b9d9264bec02f7a3c71ee2047c5"
+  },
+  "data/item_metadata/goodreads_history_biography/item_metadata/items.parquet": {
+   "rows": 51573,
+   "digest": "tpb-table-v1:80e37ba448e01195a9c013bad5847295f3d481029d327109b93591e13edfebb8"
+  },
+  "data/item_metadata/goodreads_mystery_thriller_crime/item_metadata/items.parquet": {
+   "rows": 49289,
+   "digest": "tpb-table-v1:41dc2d484ff9eb8b68ab03a0ed3e3d40e49e67cd454d0b37887367b4c02bba13"
+  },
+  "data/review_text/amazon_digital_music/item_text/items.parquet": {
+   "rows": 103806,
+   "digest": "tpb-table-v1:67301b1ba72ac0934dd93b278b87f740ddc8f5a96d19849e363d7ae57a05cdf0"
+  },
+  "data/review_text/amazon_digital_music/profiler_inputs/test.parquet": {
+   "rows": 985,
+   "digest": "tpb-table-v1:9bdae0dee00c3f39008555cf54e55ac338eb4c18c261ff14c767cdd9f9bdaa25"
+  },
+  "data/review_text/amazon_digital_music/profiler_inputs/train.parquet": {
+   "rows": 986,
+   "digest": "tpb-table-v1:909f4762eb151d110853f1a4f143964279a368cf5874af68b7a8ab3da1f74f96"
+  },
+  "data/review_text/amazon_movies_tv/item_text/items.parquet": {
+   "rows": 72568,
+   "digest": "tpb-table-v1:e6d8cdeb0c1ee9f9ee232a4bb7c29a4441d8ce2d01e77fbb78fc1493791b9c2d"
+  },
+  "data/review_text/amazon_movies_tv/profiler_inputs/test.parquet": {
+   "rows": 990,
+   "digest": "tpb-table-v1:ce4345b19125f47e724ac962ab8c968473e78aa5256465c5425e87d81db4d0c6"
+  },
+  "data/review_text/amazon_movies_tv/profiler_inputs/train.parquet": {
+   "rows": 992,
+   "digest": "tpb-table-v1:b3321d9eac6d8be621e93057859481f83b14c6f9df359cfc99253052ed2c2ba7"
+  },
+  "data/review_text/amazon_toys_games/item_text/items.parquet": {
+   "rows": 73638,
+   "digest": "tpb-table-v1:16798dd40912742af91000b6230d9802cc85cfc13f8bf703ed734ce25d106d16"
+  },
+  "data/review_text/amazon_toys_games/profiler_inputs/test.parquet": {
+   "rows": 995,
+   "digest": "tpb-table-v1:d1d15409d2af8453ea988708adca6b64e9f54e5fff0345cae8e7f63fe968cb93"
+  },
+  "data/review_text/amazon_toys_games/profiler_inputs/train.parquet": {
+   "rows": 992,
+   "digest": "tpb-table-v1:c2eac52ff96ffea8a4b6746b0c96220cb7a556f5a373e7d27e91f6de92b8a0b5"
+  },
+  "data/review_text/goodreads_fantasy_paranormal/item_text/items.parquet": {
+   "rows": 42303,
+   "digest": "tpb-table-v1:7e188c572975f9838074d226fdcbab51eed66af44a60fa535de451dcb71db2c9"
+  },
+  "data/review_text/goodreads_fantasy_paranormal/profiler_inputs/test.parquet": {
+   "rows": 997,
+   "digest": "tpb-table-v1:bc391505ba5e6225dab1dec88627759d882fbc8a8dc1f85961456b16d9ffd808"
+  },
+  "data/review_text/goodreads_fantasy_paranormal/profiler_inputs/train.parquet": {
+   "rows": 994,
+   "digest": "tpb-table-v1:6a243887ee1058e45961a1818616f56158ae2cc84ab61594687b0483a847116a"
+  },
+  "data/review_text/goodreads_history_biography/item_text/items.parquet": {
+   "rows": 51573,
+   "digest": "tpb-table-v1:82c2cc6aeb15442bb269d224e5a15db0751e3c2cc97c8b5ba972233eba9fbfdd"
+  },
+  "data/review_text/goodreads_history_biography/profiler_inputs/test.parquet": {
+   "rows": 986,
+   "digest": "tpb-table-v1:5a3cf2f5642a087796a32d6df549d6071a6f6091a6cf4c1deba7ec138ff07a61"
+  },
+  "data/review_text/goodreads_history_biography/profiler_inputs/train.parquet": {
+   "rows": 992,
+   "digest": "tpb-table-v1:c0f1d27aec62a75666a80daceced88930eadec80b7f75856cfd97ed8d1f159e5"
+  },
+  "data/review_text/goodreads_mystery_thriller_crime/item_text/items.parquet": {
+   "rows": 49289,
+   "digest": "tpb-table-v1:81f31b28f82ee320ff06df97392b2db1c3cda6fe8a91d19afb790797cc30cf4c"
+  },
+  "data/review_text/goodreads_mystery_thriller_crime/profiler_inputs/test.parquet": {
+   "rows": 999,
+   "digest": "tpb-table-v1:f5d1b8f02a6a2492d828f9d876af1cfcf28f2f0d5ffe0c42c0fdd45745c14439"
+  },
+  "data/review_text/goodreads_mystery_thriller_crime/profiler_inputs/train.parquet": {
+   "rows": 999,
+   "digest": "tpb-table-v1:5dcf437ab20ff0b504563c37e327399a0b5de22c83f30452d31e095fcab71886"
+  }
+ },
+ "derived": {
+  "amazon_digital_music/reviews/both": {
+   "rows": 41091,
+   "digest": "tpb-table-v1:8d746ad29f19a8957037d144cc898810274c690a394baa4ccbd5821f7638ed0a"
+  },
+  "amazon_digital_music/reviews/test": {
+   "rows": 19513,
+   "digest": "tpb-table-v1:2d87c1fb0a2b91347a081dce1f2fde886f8504585a4df73ea39b35951d862cf4"
+  },
+  "amazon_digital_music/reviews/train": {
+   "rows": 21578,
+   "digest": "tpb-table-v1:09b862df25acaa0c4b222827e38bbc5fedb5f70d3ea72a334e47dd9b70196bc0"
+  },
+  "amazon_movies_tv/reviews/both": {
+   "rows": 36265,
+   "digest": "tpb-table-v1:51f3db628711e021d8f08f96149f0debb4e07273ebd97a5161bfa6b967e95457"
+  },
+  "amazon_movies_tv/reviews/test": {
+   "rows": 17025,
+   "digest": "tpb-table-v1:f0c59552a39e241fc565150fb271a625b02d056a219308ff1a099b12bfe66b66"
+  },
+  "amazon_movies_tv/reviews/train": {
+   "rows": 19240,
+   "digest": "tpb-table-v1:e62632003e90465c5e94b425d3dfa79d8fec43addebf168ecfc2b7a363ec6953"
+  },
+  "amazon_toys_games/reviews/both": {
+   "rows": 20706,
+   "digest": "tpb-table-v1:f9d7314a59b152d15838dd390c7d4da92f8c2c3b2e76a6d2a8d3759e45a65f0d"
+  },
+  "amazon_toys_games/reviews/test": {
+   "rows": 10239,
+   "digest": "tpb-table-v1:000cac091f88264cdd5a82a0d250ee97fc6cfef657d6dd462735c6a65c27c875"
+  },
+  "amazon_toys_games/reviews/train": {
+   "rows": 10467,
+   "digest": "tpb-table-v1:80d9c4e5742bfdb512714d4f334cc85a62c102cbab8f917be7f7f4581563a4fc"
+  },
+  "goodreads_fantasy_paranormal/reviews/both": {
+   "rows": 45201,
+   "digest": "tpb-table-v1:393bf3d0a348f5b464dd2d2829019a8f8886cb18059db1d184258a05fc775751"
+  },
+  "goodreads_fantasy_paranormal/reviews/test": {
+   "rows": 23581,
+   "digest": "tpb-table-v1:6c593e61a2dc8dcb46da0828725eb8a2dabd55921495cff935d9aa05b1a7ec17"
+  },
+  "goodreads_fantasy_paranormal/reviews/train": {
+   "rows": 21620,
+   "digest": "tpb-table-v1:3c1b4453a19b3197a451816e7b6a317e1c7f632173edd011463a0250de13b6c5"
+  },
+  "goodreads_history_biography/reviews/both": {
+   "rows": 36947,
+   "digest": "tpb-table-v1:8bf32b261ee23895253da117eff32d1e82cc461ffee12a5257d4c2f4e962a9f5"
+  },
+  "goodreads_history_biography/reviews/test": {
+   "rows": 16831,
+   "digest": "tpb-table-v1:7f93b16f9029c7f73146bb4281bdc0f47da3297e49c7892303aa9b6d92d86866"
+  },
+  "goodreads_history_biography/reviews/train": {
+   "rows": 20116,
+   "digest": "tpb-table-v1:fd0667b97ba1ddf639f6b556ff39d6e29823d3d9e60067d87f50037a1aa3f41a"
+  },
+  "goodreads_mystery_thriller_crime/reviews/both": {
+   "rows": 40596,
+   "digest": "tpb-table-v1:266fb674197e5c0e0f49dc4a1a110a837bb8cdcd48cb833b5a32e6ef44b819a1"
+  },
+  "goodreads_mystery_thriller_crime/reviews/test": {
+   "rows": 20737,
+   "digest": "tpb-table-v1:a3d3602b2257a0915efeee3b56aee275fd96c55ed5348eee7b6904510ca145bb"
+  },
+  "goodreads_mystery_thriller_crime/reviews/train": {
+   "rows": 19859,
+   "digest": "tpb-table-v1:0cbc328277fddd2daad949d13df5a9db8ff9973a613b67b747ba58f24c69728b"
+  }
+ }
+}

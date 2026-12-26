@@ -1,0 +1,20 @@
+{
+    "__NOTE__": "Step 1.1: the dataset directory of every later step: candidates for the profiled users only (as the paper), the profiles of step 1, and the pool users of each CF train cap.",
+    "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/build_dataset.py",
+    "job_cpus": 8,
+    "job_memory_gb": 256,
+    "job_disk_gb": 300,
+    "db_path": "${LLMS_FOR_MD_DB_DIR}/amazon/amazon.db",
+    "category": "Toys & Games",
+    "dataset": "amazon_toys_games",
+    "catalogue_texts": true,
+    "test_frac": 0.01,
+    "validation_frac": 0.01,
+    "n_test_users": 1000,
+    "n_validation_users": 1000,
+    "seed": 123,
+    "use_tmp_dir": true,
+    "out": "${LLMS_FOR_MD_DATA_DIR}/datasets/amazon_toys_games",
+    "profiles_from": "${LLMS_FOR_MD_DATA_DIR}/datasets/profiling/amazon_toys_games",
+    "train_cap": "n_train_interactions=1000,3000,10000,30000,100000,300000,1000000,3000000,10000000"
+}

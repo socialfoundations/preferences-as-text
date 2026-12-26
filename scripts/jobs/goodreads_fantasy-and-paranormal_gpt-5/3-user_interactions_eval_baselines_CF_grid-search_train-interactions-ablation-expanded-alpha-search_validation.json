@@ -1,14 +1,14 @@
 {
     "__NOTE__": "Step 3 (validation): collaborative filtering, 70 hyper-parameter sets with larger alpha at 9 training sizes.",
-    "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/run_goodreads_interactions_eval.py",
-    "db_path": "${LLMS_FOR_MD_DB_DIR}/goodreads/goodreads.db",
-    "model_name": "collaborative_filtering_baseline",
-    "interactions_table": "reviews_and_interactions_fantasy_paranormal",
-    "books_table": "books_fantasy_paranormal",
-    "user_profiles_path": "${LLMS_FOR_MD_DATA_DIR}/goodreads/user_profiles/user_profiles_goodreads_fantasy_paranormal_azure_gpt_5_mini_validation_1a4bd1a7.json",
-    "eval_points_path": "${LLMS_FOR_MD_DATA_DIR}/goodreads/eval_points/eval-points_goodreads_fantasy_paranormal_azure_gpt_5_mini_validation_seed-123_n-users-994_split-1a4bd1a7_eb1651e8.pkl",
-    "n_test_users": 1000,
-    "n_validation_users": 1000,
+    "job_cpus": 8,
+    "job_memory_gb": 256,
+    "job_disk_gb": 300,
+    "script_path": "${LLMS_FOR_MD_REPO_ROOT}/scripts/run_eval.py",
+    "dataset_dir": "${LLMS_FOR_MD_DATA_DIR}/datasets/goodreads_fantasy_paranormal",
+    "dataset": "goodreads_fantasy_paranormal",
+    "split": "train",
+    "model": "collaborative_filtering_baseline",
+    "seed": 123,
     "n_train_interactions": [
         1000,
         3000,
@@ -20,995 +20,426 @@
         3000000,
         10000000
     ],
-    "test_frac": 0.01,
-    "validation_frac": 0.01,
-    "eval_split": "validation",
-    "batch_size": 100,
-    "seed": 123,
-    "use_tmp_dir": true,
-    "job_cpus": 8,
-    "job_memory_gb": 256,
-    "job_disk_gb": 300,
-    "eval_params": [
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 10,
-            "model_regularization": 0.01,
-            "model_alpha": 400.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 10,
-            "model_regularization": 0.01,
-            "model_alpha": 1000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 10,
-            "model_regularization": 0.01,
-            "model_alpha": 4000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 10,
-            "model_regularization": 0.01,
-            "model_alpha": 10000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 10,
-            "model_regularization": 0.01,
-            "model_alpha": 40000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 10,
-            "model_regularization": 0.1,
-            "model_alpha": 400.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 10,
-            "model_regularization": 0.1,
-            "model_alpha": 1000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 10,
-            "model_regularization": 0.1,
-            "model_alpha": 4000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 10,
-            "model_regularization": 0.1,
-            "model_alpha": 10000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 10,
-            "model_regularization": 0.1,
-            "model_alpha": 40000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 25,
-            "model_regularization": 0.01,
-            "model_alpha": 400.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 25,
-            "model_regularization": 0.01,
-            "model_alpha": 1000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 25,
-            "model_regularization": 0.01,
-            "model_alpha": 4000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 25,
-            "model_regularization": 0.01,
-            "model_alpha": 10000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 25,
-            "model_regularization": 0.01,
-            "model_alpha": 40000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 25,
-            "model_regularization": 0.1,
-            "model_alpha": 400.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 25,
-            "model_regularization": 0.1,
-            "model_alpha": 1000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 25,
-            "model_regularization": 0.1,
-            "model_alpha": 4000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 25,
-            "model_regularization": 0.1,
-            "model_alpha": 10000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 25,
-            "model_regularization": 0.1,
-            "model_alpha": 40000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 50,
-            "model_regularization": 0.01,
-            "model_alpha": 400.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 50,
-            "model_regularization": 0.01,
-            "model_alpha": 1000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 50,
-            "model_regularization": 0.01,
-            "model_alpha": 4000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 50,
-            "model_regularization": 0.01,
-            "model_alpha": 10000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 50,
-            "model_regularization": 0.01,
-            "model_alpha": 40000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 50,
-            "model_regularization": 0.1,
-            "model_alpha": 400.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 50,
-            "model_regularization": 0.1,
-            "model_alpha": 1000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 50,
-            "model_regularization": 0.1,
-            "model_alpha": 4000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 50,
-            "model_regularization": 0.1,
-            "model_alpha": 10000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 50,
-            "model_regularization": 0.1,
-            "model_alpha": 40000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 100,
-            "model_regularization": 0.01,
-            "model_alpha": 400.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 100,
-            "model_regularization": 0.01,
-            "model_alpha": 1000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 100,
-            "model_regularization": 0.01,
-            "model_alpha": 4000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 100,
-            "model_regularization": 0.01,
-            "model_alpha": 10000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 100,
-            "model_regularization": 0.01,
-            "model_alpha": 40000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 100,
-            "model_regularization": 0.1,
-            "model_alpha": 400.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 100,
-            "model_regularization": 0.1,
-            "model_alpha": 1000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 100,
-            "model_regularization": 0.1,
-            "model_alpha": 4000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 100,
-            "model_regularization": 0.1,
-            "model_alpha": 10000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 100,
-            "model_regularization": 0.1,
-            "model_alpha": 40000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 250,
-            "model_regularization": 0.01,
-            "model_alpha": 400.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 250,
-            "model_regularization": 0.01,
-            "model_alpha": 1000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 250,
-            "model_regularization": 0.01,
-            "model_alpha": 4000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 250,
-            "model_regularization": 0.01,
-            "model_alpha": 10000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 250,
-            "model_regularization": 0.01,
-            "model_alpha": 40000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 250,
-            "model_regularization": 0.1,
-            "model_alpha": 400.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 250,
-            "model_regularization": 0.1,
-            "model_alpha": 1000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 250,
-            "model_regularization": 0.1,
-            "model_alpha": 4000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 250,
-            "model_regularization": 0.1,
-            "model_alpha": 10000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 250,
-            "model_regularization": 0.1,
-            "model_alpha": 40000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 500,
-            "model_regularization": 0.01,
-            "model_alpha": 400.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 500,
-            "model_regularization": 0.01,
-            "model_alpha": 1000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 500,
-            "model_regularization": 0.01,
-            "model_alpha": 4000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 500,
-            "model_regularization": 0.01,
-            "model_alpha": 10000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 500,
-            "model_regularization": 0.01,
-            "model_alpha": 40000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 500,
-            "model_regularization": 0.1,
-            "model_alpha": 400.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 500,
-            "model_regularization": 0.1,
-            "model_alpha": 1000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 500,
-            "model_regularization": 0.1,
-            "model_alpha": 4000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 500,
-            "model_regularization": 0.1,
-            "model_alpha": 10000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 500,
-            "model_regularization": 0.1,
-            "model_alpha": 40000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 1000,
-            "model_regularization": 0.01,
-            "model_alpha": 400.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 1000,
-            "model_regularization": 0.01,
-            "model_alpha": 1000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 1000,
-            "model_regularization": 0.01,
-            "model_alpha": 4000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 1000,
-            "model_regularization": 0.01,
-            "model_alpha": 10000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 1000,
-            "model_regularization": 0.01,
-            "model_alpha": 40000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 1000,
-            "model_regularization": 0.1,
-            "model_alpha": 400.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 1000,
-            "model_regularization": 0.1,
-            "model_alpha": 1000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 1000,
-            "model_regularization": 0.1,
-            "model_alpha": 4000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 1000,
-            "model_regularization": 0.1,
-            "model_alpha": 10000.0
-        },
-        {
-            "eval_min_profile_reviews": 5,
-            "eval_min_profile_review_len": 500,
-            "eval_min_eval_nonreview_ratings": 10,
-            "data_label_prevalence": 0.2,
-            "data_shuffle_users": true,
-            "data_sampling_strategy": "popularity_weighted",
-            "data_popularity_weighted_temperature": 1.2,
-            "data_filter_users_without_profiles": true,
-            "model_iterations": 100,
-            "model_factors": 1000,
-            "model_regularization": 0.1,
-            "model_alpha": 40000.0
+    "param": [
+        {
+            "iterations": 100,
+            "factors": 10,
+            "regularization": 0.01,
+            "alpha": 400.0
+        },
+        {
+            "iterations": 100,
+            "factors": 10,
+            "regularization": 0.01,
+            "alpha": 1000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 10,
+            "regularization": 0.01,
+            "alpha": 4000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 10,
+            "regularization": 0.01,
+            "alpha": 10000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 10,
+            "regularization": 0.01,
+            "alpha": 40000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 10,
+            "regularization": 0.1,
+            "alpha": 400.0
+        },
+        {
+            "iterations": 100,
+            "factors": 10,
+            "regularization": 0.1,
+            "alpha": 1000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 10,
+            "regularization": 0.1,
+            "alpha": 4000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 10,
+            "regularization": 0.1,
+            "alpha": 10000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 10,
+            "regularization": 0.1,
+            "alpha": 40000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 25,
+            "regularization": 0.01,
+            "alpha": 400.0
+        },
+        {
+            "iterations": 100,
+            "factors": 25,
+            "regularization": 0.01,
+            "alpha": 1000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 25,
+            "regularization": 0.01,
+            "alpha": 4000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 25,
+            "regularization": 0.01,
+            "alpha": 10000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 25,
+            "regularization": 0.01,
+            "alpha": 40000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 25,
+            "regularization": 0.1,
+            "alpha": 400.0
+        },
+        {
+            "iterations": 100,
+            "factors": 25,
+            "regularization": 0.1,
+            "alpha": 1000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 25,
+            "regularization": 0.1,
+            "alpha": 4000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 25,
+            "regularization": 0.1,
+            "alpha": 10000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 25,
+            "regularization": 0.1,
+            "alpha": 40000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 50,
+            "regularization": 0.01,
+            "alpha": 400.0
+        },
+        {
+            "iterations": 100,
+            "factors": 50,
+            "regularization": 0.01,
+            "alpha": 1000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 50,
+            "regularization": 0.01,
+            "alpha": 4000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 50,
+            "regularization": 0.01,
+            "alpha": 10000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 50,
+            "regularization": 0.01,
+            "alpha": 40000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 50,
+            "regularization": 0.1,
+            "alpha": 400.0
+        },
+        {
+            "iterations": 100,
+            "factors": 50,
+            "regularization": 0.1,
+            "alpha": 1000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 50,
+            "regularization": 0.1,
+            "alpha": 4000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 50,
+            "regularization": 0.1,
+            "alpha": 10000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 50,
+            "regularization": 0.1,
+            "alpha": 40000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 100,
+            "regularization": 0.01,
+            "alpha": 400.0
+        },
+        {
+            "iterations": 100,
+            "factors": 100,
+            "regularization": 0.01,
+            "alpha": 1000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 100,
+            "regularization": 0.01,
+            "alpha": 4000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 100,
+            "regularization": 0.01,
+            "alpha": 10000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 100,
+            "regularization": 0.01,
+            "alpha": 40000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 100,
+            "regularization": 0.1,
+            "alpha": 400.0
+        },
+        {
+            "iterations": 100,
+            "factors": 100,
+            "regularization": 0.1,
+            "alpha": 1000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 100,
+            "regularization": 0.1,
+            "alpha": 4000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 100,
+            "regularization": 0.1,
+            "alpha": 10000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 100,
+            "regularization": 0.1,
+            "alpha": 40000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 250,
+            "regularization": 0.01,
+            "alpha": 400.0
+        },
+        {
+            "iterations": 100,
+            "factors": 250,
+            "regularization": 0.01,
+            "alpha": 1000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 250,
+            "regularization": 0.01,
+            "alpha": 4000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 250,
+            "regularization": 0.01,
+            "alpha": 10000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 250,
+            "regularization": 0.01,
+            "alpha": 40000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 250,
+            "regularization": 0.1,
+            "alpha": 400.0
+        },
+        {
+            "iterations": 100,
+            "factors": 250,
+            "regularization": 0.1,
+            "alpha": 1000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 250,
+            "regularization": 0.1,
+            "alpha": 4000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 250,
+            "regularization": 0.1,
+            "alpha": 10000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 250,
+            "regularization": 0.1,
+            "alpha": 40000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 500,
+            "regularization": 0.01,
+            "alpha": 400.0
+        },
+        {
+            "iterations": 100,
+            "factors": 500,
+            "regularization": 0.01,
+            "alpha": 1000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 500,
+            "regularization": 0.01,
+            "alpha": 4000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 500,
+            "regularization": 0.01,
+            "alpha": 10000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 500,
+            "regularization": 0.01,
+            "alpha": 40000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 500,
+            "regularization": 0.1,
+            "alpha": 400.0
+        },
+        {
+            "iterations": 100,
+            "factors": 500,
+            "regularization": 0.1,
+            "alpha": 1000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 500,
+            "regularization": 0.1,
+            "alpha": 4000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 500,
+            "regularization": 0.1,
+            "alpha": 10000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 500,
+            "regularization": 0.1,
+            "alpha": 40000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 1000,
+            "regularization": 0.01,
+            "alpha": 400.0
+        },
+        {
+            "iterations": 100,
+            "factors": 1000,
+            "regularization": 0.01,
+            "alpha": 1000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 1000,
+            "regularization": 0.01,
+            "alpha": 4000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 1000,
+            "regularization": 0.01,
+            "alpha": 10000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 1000,
+            "regularization": 0.01,
+            "alpha": 40000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 1000,
+            "regularization": 0.1,
+            "alpha": 400.0
+        },
+        {
+            "iterations": 100,
+            "factors": 1000,
+            "regularization": 0.1,
+            "alpha": 1000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 1000,
+            "regularization": 0.1,
+            "alpha": 4000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 1000,
+            "regularization": 0.1,
+            "alpha": 10000.0
+        },
+        {
+            "iterations": 100,
+            "factors": 1000,
+            "regularization": 0.1,
+            "alpha": 40000.0
         }
     ]
 }
