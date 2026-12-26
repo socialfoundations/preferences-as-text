@@ -78,8 +78,9 @@ def add_root_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def resolve_roots(args: argparse.Namespace) -> tuple[Path, Path]:
-    results_root = args.results_root or site_config.results_dir()
-    return results_root, args.multi_llm_results_root or results_root
+    """--results-root and --multi-llm-results-root as absolute paths: the plotter joins them to its own folders."""
+    results_root = Path(args.results_root or site_config.results_dir()).expanduser().resolve()
+    return results_root, Path(args.multi_llm_results_root or results_root).expanduser().resolve()
 
 
 def main() -> None:

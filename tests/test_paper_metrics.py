@@ -3,6 +3,9 @@ per-user files (`utils.user_wise_metrics`) and the figures (`figures.metrics`), 
 paper-reproduction (copied below) on tied and untied lists, degenerate users included."""
 from __future__ import annotations
 
+import argparse
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -222,6 +225,25 @@ def test_per_user_comparisons_refuse_other_candidates(tmp_path):
 def test_multi_llm_metrics_take_cf_from_the_tree_of_the_figures():
     assert multi_llm_metrics.cf_tree_of("amazon_Movies_TV_gpt-6-luna") == winrate_figures.SOL_TREE
     assert multi_llm_metrics.cf_tree_of(winrate_figures.PAPER_TREE) == winrate_figures.PAPER_TREE
+
+
+def test_a_relative_results_root_finds_the_selected_mlp(tmp_path, monkeypatch):
+    """The win-rate figures read the selected MLP's predictions under a relative --results-root as under its
+    absolute path (the plotter joins the roots to its own folders)."""
+    pytest.importorskip("seaborn")
+    import multi_llm_winrate_inputs as inputs
+
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "mine" / winrate_figures.PAPER_TREE / "test" / winrate_figures.V_1M
+    (folder / "mlp").mkdir(parents=True)
+    (folder / "mlp" / "a_eval_stats.json").write_text("{}")
+    (folder / "mlp" / "a_predictions.csv").write_text("user_id,item_id,label,score\n")
+    write_selection(folder, [("Supervised Tabular (interaction_mlp)", None, "mlp")])
+    for root in (Path("mine"), tmp_path / "mine"):
+        args = argparse.Namespace(results_root=root, multi_llm_results_root=None)
+        (entry,) = inputs.figure_entries(*winrate_figures.resolve_roots(args))["vs-categorical"]
+        assert inputs.P._multi_model_baseline_csv(entry[1], "test", entry[2], "user_wise_auc") == (
+            folder / "mlp" / "a_predictions.csv").resolve()
 
 
 def _selected_tree(root, runs):

@@ -159,7 +159,7 @@ def main() -> None:
     out_dir = args.out_dir or multi_llm_root / "multi_llm"
     out_dir.mkdir(parents=True, exist_ok=True)
     inputs, curves, cf_trees = collect(figure_entries(results_root, multi_llm_root))
-    inputs = annotate(inputs, (results_root.resolve(), multi_llm_root.resolve()))
+    inputs = annotate(inputs, (results_root, multi_llm_root))
     inputs.to_csv(out_dir / "multi_llm_winrate_inputs.csv", index=False)
     curves.to_csv(out_dir / "multi_llm_winrate_curves.csv", index=False)
     uniq = inputs.drop_duplicates("real_path")
