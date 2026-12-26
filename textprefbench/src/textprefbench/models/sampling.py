@@ -35,8 +35,8 @@ def popularity_weights(counts: np.ndarray, temperature: float = TEMPERATURE) -> 
 
 def sample_negatives(rng: np.random.RandomState, weights: np.ndarray, n: int, exclude: np.ndarray) -> np.ndarray:
     """Positions of `min(n, nonzero weights)` items drawn without replacement, with probability proportional to
-    `weights` (finite, >= 0) after setting the positions `exclude` (integers in range) to 0. No draw (and no RNG
-    call) when nothing can be drawn."""
+    `weights` (finite, >= 0) after setting the positions `exclude` (integers in range) to 0; equal weights draw
+    uniformly over the remaining positions without `p`. No draw (and no RNG call) when nothing can be drawn."""
     n = check_int(n, "n")
     p = np.array(weights, dtype=float)
     if p.ndim != 1 or not np.isfinite(p).all() or (p < 0).any():
@@ -46,9 +46,12 @@ def sample_negatives(rng: np.random.RandomState, weights: np.ndarray, n: int, ex
         raise InputError(f"exclude must hold item positions from 0 to {len(p) - 1} (an unknown item has no "
                          "position: drop it first)")
     p[exclude.astype(np.intp)] = 0.0
-    n = min(n, int(np.count_nonzero(p)))
+    eligible = np.flatnonzero(p)
+    n = min(n, len(eligible))
     if n == 0:
         return np.zeros(0, dtype=np.intp)
+    if (p[eligible] == p[eligible[0]]).all():  # as the paper's sampler drew uniformly (random or all-zero counts)
+        return eligible[rng.choice(len(eligible), size=n, replace=False)]
     return rng.choice(len(p), size=n, replace=False, p=p / p.sum())
 
 
@@ -111,8 +114,9 @@ def benchmark_training_pairs(bench: Benchmark, dataset: str, split: str, negativ
     Options of any dataset: `exclude_from_negatives="interactions"` leaves out only the user's interactions (its
     positives, and its held-out interactions with `heldout_positives`), so that a negative may be one of its
     candidates; `shuffle_pairs` shuffles each user's pairs with the draw's generator (`training_pairs`), which changes
-    the next users' draws. Both together give the paper sampler's draws, except for a user whose pool runs out or has
-    only zero counts (that sampler took the whole pool in order, or drew uniformly without weights)."""
+    the next users' draws. Both together give the paper sampler's draws, popularity-weighted or uniform, except for a
+    user whose pool runs out (that sampler took the whole pool in order) or whose items left all have one nonzero
+    count (it drew those with `p`)."""
     datasets.check_split(split)
     if sampling not in SAMPLINGS:
         raise InputError(f"unknown sampling {sampling!r}: use {' or '.join(SAMPLINGS)}")

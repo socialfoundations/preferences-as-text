@@ -153,12 +153,12 @@ popularity weights (all of them when there are too few), and the pairs are shuff
 `--exclude-eval-candidates` replaces excluded candidates by a second draw (seed + 1). The job files pass it,
 but the stored MLP runs of the paper's Table 1 (all six datasets) trained on pairs made without it
 (`val_test_pairs_popularity_weighted_<n>x.pkl`). `main` uses the same positives, catalogue, weights and per-user
-shuffle (the `heldout` and `catalogue` tables): popularity-weighted pairs made without `--exclude-eval-candidates`,
-those of Table 1, are the paper's row for row (checked against the stored `val_test_pairs_popularity_weighted_5x`
-files of Goodreads History and Movies & TV). Uniform draws, and pairs made with `--exclude-eval-candidates` (which
-never draws an excluded candidate instead of drawing again), have the paper's counts but other draws. The package's
-`tune` draws the pairs of Table 1 with `--negatives-from catalogue --heldout-positives --exclude-from-negatives
-interactions --shuffle-pairs` (checked against the tag's sampler by `textprefbench/tests/equivalence`); its default
+shuffle (the `heldout` and `catalogue` tables): pairs made without `--exclude-eval-candidates`, those of Table 1,
+are the paper's row for row, popularity-weighted or uniform (the shared sampler is checked against the tag's by
+`textprefbench/tests/equivalence`; the script against the stored `val_test_pairs_popularity_weighted_5x` files of
+Goodreads History and Movies & TV). Pairs made with `--exclude-eval-candidates` (which never draws an excluded candidate instead
+of drawing again) have the paper's counts but other draws. The package's `tune` draws the pairs of Table 1 with
+`--negatives-from catalogue --heldout-positives --exclude-from-negatives interactions --shuffle-pairs`; its default
 never draws one of the user's candidates and puts the positives first, which changes the draws.
 
 The step-1.5 jobs of the [pipeline](pipeline.md#job-order) pass `--exclude-eval-candidates`. To reproduce the pairs

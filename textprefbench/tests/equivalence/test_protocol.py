@@ -430,8 +430,8 @@ print(json.dumps(out))
 
 def test_training_pairs_of_the_tag_sampler(old_code: Path, tmp_path: Path):
     """The MLP's training pairs with the options of the paper's setup (negatives from the catalogue, held-out
-    interactions, only interactions excluded, pairs shuffled) are the tag sampler's row for row, for both splits; each
-    option alone is not."""
+    interactions, only interactions excluded, pairs shuffled) are the tag sampler's row for row, for both splits and
+    both strategies; each option alone is not."""
     from textprefbench import datasets
     from textprefbench.data import Benchmark
     from textprefbench.models import sampling
@@ -455,19 +455,22 @@ def test_training_pairs_of_the_tag_sampler(old_code: Path, tmp_path: Path):
                                     for ids in profiled.values() for user in ids}))
     common = ["--dataset-type", "goodreads", "--db-path", str(db), "--train-user-profiles-path", str(profiles),
               "--test-user-profiles-path", str(profiles), "--neg-pos-ratio", "5", "--seed", "7"]
-    runs = {"train": [*common, "--user-source", "validation", "--no-eval-interactions"],
-            "test": [*common, "--user-source", "validation_test"]}
-    spec = {**spec_for("goodreads", db, "synth", split),
-            "runs": {w: [*argv, "--output-path", str(tmp_path / f"{w}.pkl")] for w, argv in runs.items()}}
+    sources = {"train": ["--user-source", "validation", "--no-eval-interactions"],
+               "test": ["--user-source", "validation_test"]}
+    runs = {(w, ours): [*common, *source, "--sampling-strategy", theirs, "--output-path", f"{tmp_path}/{w}{ours}.pkl"]
+            for w, source in sources.items() for ours, theirs in (("popularity", "popularity_weighted"),
+                                                                  ("random", "random"))}
+    spec = {**spec_for("goodreads", db, "synth", split), "runs": {"/".join(key): argv for key, argv in runs.items()}}
     old = cases.run_old(old_code, OLD_PAIRS, json.dumps(spec), cwd=tmp_path, paths=("scripts",), timeout=600,
                         python=sys.executable)
-    for which in protocol.WHICH:
+    for which, strategy in runs:
         def pairs(**options):
-            found = sampling.benchmark_training_pairs(bench, "goodreads_synth", which, 5, seed=7,
+            found = sampling.benchmark_training_pairs(bench, "goodreads_synth", which, 5, seed=7, sampling=strategy,
                                                       negatives_from="catalogue", heldout_positives=True, **options)
             return [[str(user), str(item), int(label)] for user, item, label in found.itertuples(index=False)]
 
-        assert len(old[which]) > 100
-        assert pairs(exclude_from_negatives="interactions", shuffle_pairs=True) == old[which], which
+        theirs = old[f"{which}/{strategy}"]
+        assert len(theirs) > 100
+        assert pairs(exclude_from_negatives="interactions", shuffle_pairs=True) == theirs, (which, strategy)
         for options in ({}, {"exclude_from_negatives": "interactions"}, {"shuffle_pairs": True}):
-            assert pairs(**options) != old[which], (which, options)
+            assert pairs(**options) != theirs, (which, strategy, options)
