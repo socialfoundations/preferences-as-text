@@ -11,18 +11,18 @@ import textwrap
 import threading
 import time
 from pathlib import Path
+from unittest.mock import ANY
 
 import fakes
 import llm_fakes
 import pytest
+from api_fakes import script_env
 from llm_fakes import new_run, part, planned_run
 
 from textprefbench import fileio
 from textprefbench.data import Benchmark
 from textprefbench.errors import InputError
 from textprefbench.llm import runner, settings, store
-
-SRC = Path(__file__).resolve().parents[1] / "src"
 
 
 def write_rows(folder, rows, reasoning=None):
@@ -148,43 +148,54 @@ def test_attempts_of_profiles():
 # --- one run per --out -----------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name, changes", [
-    ("model", {"model": "other"}),
-    ("template", {"template": {"effort": "low"}}),
-    ("attempts", {"attempts": 4}),
-    ("max_users", {"max_users": 5}),
-    ("backend", {"backend": "api"}),
-    ("request", {"request": {"seed": 1}}),
-    ("model_path", {"session": {"model_path": "other/m"}}),
-    ("seed", {"session": {"seed": 1}}),
-    ("model_commit", {"session": {"engine": {"revision": "2" * 40}}}),  # pinned to other weights: refused unloaded
-    ("effective sampling", {"session": {"sampling": "T=2"}}),
-    ("model_commit", {"session": {"model_commit": "2"}}),
+def step(refused=None, **changes):
+    """A new_run(out, **changes) of a resume sequence, refused with the message `refused` (a regex) or accepted."""
+    return changes, refused
+
+
+INPUTS = {"candidates": "sha256:1", "user_order": None, "prompt": "sha256:p"}
+
+
+@pytest.mark.parametrize("steps, kept", [
+    # other settings cannot resume a run; the datasets of a run share their settings, too
+    *(pytest.param([step(session={"model_commit": "1"}), step(f"different {name}", **changes),
+                    step(f"different {name}", dataset="another", **changes)], None, id=f"other {name}")
+      for name, changes in [
+          ("model", {"model": "other"}), ("template", {"template": {"effort": "low"}}), ("attempts", {"attempts": 4}),
+          ("max_users", {"max_users": 5}), ("backend", {"backend": "api"}), ("request", {"request": {"seed": 1}}),
+          ("model_path", {"session": {"model_path": "other/m"}}), ("seed", {"session": {"seed": 1}}),
+          ("model_commit", {"session": {"engine": {"revision": "2" * 40}}}),  # other weights: refused unloaded
+          ("effective sampling", {"session": {"sampling": "T=2"}}),
+          ("model_commit", {"session": {"model_commit": "2"}})]),
+    # an unknown value does not hide a difference
+    *(pytest.param([step(session={key: None}), step(session={key: first}),
+                    step(f"different {name}", session={key: second})], None, id=f"unknown {name}")
+      for name, key, first, second in [("model_commit", "model_commit", "A", "B"),
+                                       ("effective sampling", "sampling", "T=1", "T=2")]),
+    pytest.param([step(session={"gpus": "2 x A", "engine": {"max_model_len": 9, "max_num_seqs": 256}}),
+                  step(session={"gpus": "8 x B", "engine": {"max_model_len": 9, "max_num_seqs": 64}})], (2, ANY),
+                 id="other hardware"),
+    pytest.param([step(), step("shards", shard="0/2"), step(dataset="another", shard="0/2")], None, id="shards"),
+    pytest.param([step(inputs=INPUTS, benchmark_revision="r1"),
+                  step(inputs=INPUTS, benchmark_revision="r2"),  # informational only
+                  step(dataset="another", inputs={**INPUTS, "candidates": "sha256:2"}),
+                  step("this run used other candidates, prompt for d",
+                       inputs={**INPUTS, "candidates": "sha256:2", "prompt": "sha256:q"})], None, id="other inputs"),
+    pytest.param([step(benchmark_revision="r1", inputs={"candidates": "sha256:1"}),
+                  step(benchmark_revision="r2", inputs={"candidates": "sha256:1"})], (2, "r1"),
+                 id="a resumed shard keeps its description"),
 ])
-def test_one_run_per_out(tmp_path, name, changes):
-    """Other settings cannot resume a run; the datasets of a run share their settings, too."""
-    new_run(tmp_path, {"model_commit": "1"})
-    for dataset in ("d", "another"):
-        with pytest.raises(InputError, match=f"different {name}"):
-            new_run(tmp_path, **{"dataset": dataset, **changes})
-
-
-def test_other_inputs_cannot_resume_a_dataset(tmp_path):
-    inputs = {"candidates": "sha256:1", "user_order": None, "prompt": "sha256:p"}
-    new_run(tmp_path, inputs=inputs, benchmark_revision="r1")
-    new_run(tmp_path, inputs=inputs, benchmark_revision="r2")  # informational only
-    new_run(tmp_path, dataset="another", inputs={**inputs, "candidates": "sha256:2"})  # another dataset
-    with pytest.raises(InputError, match="this run used other candidates, prompt for d"):
-        new_run(tmp_path, inputs={**inputs, "candidates": "sha256:2", "prompt": "sha256:q"})
-
-
-@pytest.mark.parametrize("name, values", [("model_commit", ("A", "B")), ("effective sampling", ("T=1", "T=2"))])
-def test_an_unknown_value_does_not_hide_a_difference(tmp_path, name, values):
-    key = "sampling" if name == "effective sampling" else name
-    for value in (None, values[0]):
-        new_run(tmp_path, {key: value})
-    with pytest.raises(InputError, match=f"different {name}"):
-        new_run(tmp_path, {key: values[1]})
+def test_what_resumes_a_run(tmp_path, steps, kept):
+    """`kept`: (sessions, benchmark_revision) of the shard of d at the end."""
+    for changes, refused in steps:
+        if refused is None:
+            new_run(tmp_path, **changes)
+        else:
+            with pytest.raises(InputError, match=refused):
+                new_run(tmp_path, **changes)
+    if kept is not None:
+        run = json.loads((part(tmp_path) / "run.json").read_text())
+        assert (len(run["sessions"]), run.get("benchmark_revision")) == kept
 
 
 def test_pinning_the_loaded_commit_resumes_a_run():
@@ -209,13 +220,6 @@ def test_a_run_scored_by_the_old_rule_is_not_continued(tmp_path):
         new_run(tmp_path)
 
 
-def test_a_resumed_shard_keeps_its_description(tmp_path):
-    new_run(tmp_path, benchmark_revision="r1", inputs={"candidates": "sha256:1"})
-    folder = new_run(tmp_path, benchmark_revision="r2", inputs={"candidates": "sha256:1"})
-    run = json.loads((folder.folder / "run.json").read_text())
-    assert run["benchmark_revision"] == "r1" and len(run["sessions"]) == 2
-
-
 @pytest.mark.parametrize("changes", [{"dataset": "another", "session": {"seed": 1}}, {"shard": "0/2"}])
 def test_two_jobs_with_other_settings_cannot_start_together(tmp_path, changes):
     """The second job passes its checks before the first has saved anything, and saves while the first is checking."""
@@ -237,8 +241,7 @@ def test_two_jobs_with_other_settings_cannot_start_together(tmp_path, changes):
                                               ({"engine": {"hf_overrides": {"a": float("nan")}}}, {}),
                                               ({"gpus": object()}, {})])
 def test_a_run_that_run_json_cannot_store_claims_nothing(tmp_path, session, changes):
-    """A description or session made outside `runner` with a value run.json would not read back as it is (a tuple,
-    nan, an object) is refused before any claim or run.json is written."""
+    """A value run.json would not read back as it is (a tuple, nan, an object), made outside `runner`."""
     folder, full = planned_run(tmp_path, session, **changes)
     with pytest.raises(InputError, match="run.json cannot store"):
         folder.add_session(full)
@@ -248,7 +251,6 @@ def test_a_run_that_run_json_cannot_store_claims_nothing(tmp_path, session, chan
 CLAIMING = """
 import sys
 from pathlib import Path
-sys.path[:0] = [sys.argv[3], sys.argv[4]]
 from llm_fakes import new_run
 from textprefbench.errors import InputError
 try:
@@ -264,8 +266,8 @@ def test_claims_concurrent_processes(tmp_path):
     """Of several processes that start one run with different seeds at once, exactly one saves its session."""
     script = tmp_path / "claim.py"
     script.write_text(CLAIMING)
-    jobs = [subprocess.Popen([sys.executable, str(script), str(tmp_path / "out"), str(seed), str(SRC),
-                              str(Path(__file__).parent)], stdout=subprocess.PIPE, text=True) for seed in range(6)]
+    jobs = [subprocess.Popen([sys.executable, str(script), str(tmp_path / "out"), str(seed)], env=script_env(),
+                             stdout=subprocess.PIPE, text=True) for seed in range(6)]
     outcomes = sorted(job.communicate(timeout=120)[0].strip() for job in jobs)
     assert outcomes == ["refused"] * 5 + ["saved"]
     run = json.loads((tmp_path / "out" / "run-test.json").read_text())
@@ -302,19 +304,6 @@ def test_rows_of_another_shard_cannot_be_resumed(tmp_path):
         new_run(tmp_path)
 
 
-def test_another_number_of_shards_cannot_resume_a_dataset(tmp_path):
-    new_run(tmp_path)
-    with pytest.raises(InputError, match="shards"):
-        new_run(tmp_path, shard="0/2")
-    new_run(tmp_path, dataset="another", shard="0/2")
-
-
-def test_other_hardware_can_resume_a_run(tmp_path):
-    new_run(tmp_path, {"gpus": "2 x A", "engine": {"max_model_len": 9, "max_num_seqs": 256}})
-    new_run(tmp_path, {"gpus": "8 x B", "engine": {"max_model_len": 9, "max_num_seqs": 64}})
-    assert len(json.loads((part(tmp_path) / "run.json").read_text())["sessions"]) == 2
-
-
 @pytest.mark.parametrize("damage, message", [
     (lambda folder: (folder / "run.json").rename(folder / "moved.json"), "holds answers but no run.json"),
     (lambda folder: (folder / "run.json").write_text("{"), "not valid JSON"),
@@ -329,8 +318,7 @@ def test_damaged_run_files_are_refused(tmp_path, damage, message):
 
 
 def test_legacy_runs_are_compared_by_their_inputs(tmp_path):
-    """With the benchmark, a prefs-bench run (no inputs, a MANIFEST digest) and a new run of the same dataset are
-    compared by the inputs the manifest stands for."""
+    """With the benchmark, a prefs-bench run (no inputs, a MANIFEST digest) is compared by what the manifest names."""
     root = fakes.make_dataset_dir(tmp_path / "bench", datasets=("amazon_x",), n_users=3, baselines=False,
                                   linking=False)
     bench, out, options = Benchmark(root), tmp_path / "out", settings.load("", "stub")
@@ -387,51 +375,65 @@ def lock_file(folder, **content):
                                                  "pid_namespace": fileio.pid_namespace(), **content}))
 
 
-def test_lock_refuses_live_writer(tmp_path):
-    lock_file(tmp_path / "d" / "test" / "part-1-of-4", host=socket.gethostname(), pid=os.getppid())
-    with pytest.raises(InputError, match=r"shard 1/4 of d is written by .* pid \d+ since 2026-01-01T00:00:00Z; if "
-                                         "that job is gone, rerun with --steal-lock"):
-        store.ShardLock(tmp_path / "d" / "test" / "part-1-of-4").__enter__()
-    lock_file(tmp_path / "x", host="elsewhere", pid=1)
-    with pytest.raises(InputError, match="--steal-lock"):
-        store.ShardLock(tmp_path / "x").__enter__()
+HERE = socket.gethostname()
+needs_namespace = pytest.mark.skipif(fileio.pid_namespace() is None, reason="needs /proc")
+needs_start = pytest.mark.skipif(fileio.process_start(os.getpid()) is None, reason="needs /proc")
 
 
-def test_lock_takes_over_dead_pid(tmp_path, capsys):
-    lock_file(tmp_path, host=socket.gethostname(), pid=fakes.dead_pid())
-    with store.ShardLock(tmp_path):
+@pytest.mark.parametrize("folder, content, message", [
+    pytest.param("d/test/part-1-of-4", lambda: {"pid": os.getppid()}, r"shard 1/4 of d is written by .* pid \d+ "
+                 "since 2026-01-01T00:00:00Z; if that job is gone, rerun with --steal-lock", id="a live writer"),
+    pytest.param(".", lambda: {"host": "elsewhere", "pid": 1}, "--steal-lock", id="another host"),
+    # a container with the same host name but its own PID namespace (or a lock that names none): its pid means
+    # nothing here
+    *(pytest.param(".", lambda namespace=namespace: {"pid": fakes.dead_pid(), "pid_namespace": namespace},
+                   "--steal-lock", marks=needs_namespace, id=f"namespace {namespace}")
+      for namespace in ("pid:[1]", None)),
+    # a damaged pid (0 or negative, which os.kill reads as a process group)
+    *(pytest.param(".", lambda pid=pid: {"pid": pid}, "--steal-lock", id=f"pid {pid}") for pid in (0, -5, True)),
+    pytest.param(".", lambda: {"pid": os.getppid(), "process_start": fileio.process_start(os.getppid())},
+                 "--steal-lock", marks=needs_start, id="the same process"),
+])
+def test_lock_is_kept(tmp_path, folder, content, message):
+    lock_file(tmp_path / folder, **{"host": HERE, **content()})
+    with pytest.raises(InputError, match=message):
+        store.ShardLock(tmp_path / folder).__enter__()
+
+
+def stale_marker(folder):
+    """The marker (`fileio.take_over`) of a job killed while taking over: old, its process gone."""
+    stale = json.loads((folder / store.LOCK).read_text())
+    digest = hashlib.sha256(json.dumps(stale, sort_keys=True).encode()).hexdigest()[:16]
+    marker = folder / f"{store.LOCK}.taken-{digest}"
+    marker.write_text(str(stale["pid"]))
+    os.utime(marker, (0, 0))
+
+
+@pytest.mark.parametrize("content, marker, steal, warning", [
+    pytest.param(lambda: {"pid": fakes.dead_pid()}, False, False, "that process is gone", id="a dead pid"),
+    # the pid runs, but it is a process that started at another time
+    pytest.param(lambda: {"pid": os.getppid(), "process_start": fileio.process_start(os.getppid()) + 1}, False,
+                 False, "that process is gone", marks=needs_start, id="a reused pid"),
+    # a job killed while it took over leaves its marker: once old and of a process gone, it does not block
+    pytest.param(lambda: {"pid": fakes.dead_pid(), "token": "stale"}, True, False, "that process is gone",
+                 id="a takeover killed midway"),
+    pytest.param(lambda: {"host": "elsewhere", "pid": 1}, False, True, "--steal-lock", id="--steal-lock"),
+])
+def test_lock_is_taken_over(tmp_path, capsys, content, marker, steal, warning):
+    lock_file(tmp_path, **{"host": HERE, **content()})
+    if marker:
+        stale_marker(tmp_path)
+    with store.ShardLock(tmp_path, steal=steal):
         held = json.loads((tmp_path / store.LOCK).read_text())
-        assert held["pid"] == os.getpid() and held["host"] == socket.gethostname()
-    assert "warning: taking over" in capsys.readouterr().err and not (tmp_path / store.LOCK).exists()
-
-
-@pytest.mark.skipif(fileio.pid_namespace() is None, reason="needs /proc")
-def test_a_lock_of_another_pid_namespace_is_never_stale(tmp_path):
-    """A container with the same host name but its own PID namespace: its pid means nothing here."""
-    for namespace in ("pid:[1]", None):  # another namespace, or a lock that does not name one
-        lock_file(tmp_path, host=socket.gethostname(), pid=fakes.dead_pid(), pid_namespace=namespace)
-        with pytest.raises(InputError, match="--steal-lock"):
-            store.ShardLock(tmp_path).__enter__()
-
-
-@pytest.mark.skipif(fileio.process_start(os.getpid()) is None, reason="needs /proc")
-def test_a_reused_pid_does_not_keep_a_lock(tmp_path, capsys):
-    """The pid of the lock runs, but it is a process that started at another time: the writer is gone."""
-    parent = os.getppid()
-    lock_file(tmp_path, host=socket.gethostname(), pid=parent, process_start=fileio.process_start(parent) + 1)
-    with store.ShardLock(tmp_path):
-        held = json.loads((tmp_path / store.LOCK).read_text())
-        assert held["pid"] == os.getpid() and held["process_start"] == fileio.process_start(os.getpid())
-        assert held["pid_namespace"] == fileio.pid_namespace()
-    assert "that process is gone" in capsys.readouterr().err
-    lock_file(tmp_path, host=socket.gethostname(), pid=parent, process_start=fileio.process_start(parent))
-    with pytest.raises(InputError, match="--steal-lock"):
-        store.ShardLock(tmp_path).__enter__()
+        assert (held["pid"], held["host"], held["process_start"], held["pid_namespace"]) == (
+            os.getpid(), HERE, fileio.process_start(os.getpid()), fileio.pid_namespace())
+    err = capsys.readouterr().err
+    assert "warning: taking over" in err and warning in err
+    assert not list(tmp_path.iterdir())
 
 
 TAKING_OVER = """
 import sys, time
-sys.path.insert(0, sys.argv[3])
 from textprefbench.errors import InputError
 from textprefbench.llm import store
 gone = store.ShardLock._gone
@@ -454,41 +456,12 @@ def test_one_of_two_jobs_takes_over_a_stale_lock(tmp_path):
     lock_file(tmp_path, host=socket.gethostname(), pid=fakes.dead_pid(), token="stale")
     jobs = []
     for delay in ("1", "0"):
-        jobs.append(subprocess.Popen([sys.executable, "-c", textwrap.dedent(TAKING_OVER), str(tmp_path), delay,
-                                      str(SRC)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True))
+        jobs.append(subprocess.Popen([sys.executable, "-c", textwrap.dedent(TAKING_OVER), str(tmp_path), delay],
+                                     env=script_env(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True))
         time.sleep(0.3)
     said = sorted(job.communicate(timeout=60)[0].strip() for job in jobs)
     assert said[1] == "holding" and "another job is taking over the lock of" in said[0], said
     assert not list(tmp_path.glob(".lock*"))
-
-
-def test_a_takeover_killed_midway_does_not_block_the_shard(tmp_path, capsys):
-    """A job killed while it took over a dead writer's lock leaves its marker (`fileio.take_over`): once that marker is
-    old and its process gone, the next run takes the lock over instead of asking for --steal-lock."""
-    lock_file(tmp_path, host=socket.gethostname(), pid=fakes.dead_pid(), token="stale")
-    stale = json.loads((tmp_path / store.LOCK).read_text())
-    digest = hashlib.sha256(json.dumps(stale, sort_keys=True).encode()).hexdigest()[:16]
-    marker = tmp_path / f"{store.LOCK}.taken-{digest}"
-    marker.write_text(str(stale["pid"]))
-    os.utime(marker, (0, 0))
-    with store.ShardLock(tmp_path):
-        assert json.loads((tmp_path / store.LOCK).read_text())["pid"] == os.getpid()
-    assert "that process is gone" in capsys.readouterr().err and not list(tmp_path.iterdir())
-
-
-def test_a_lock_without_a_valid_pid_is_never_stale(tmp_path):
-    """A damaged lock (pid 0 or negative, which os.kill reads as a process group) is not taken over."""
-    for pid in (0, -5, True):
-        lock_file(tmp_path, host=socket.gethostname(), pid=pid)
-        with pytest.raises(InputError, match="--steal-lock"):
-            store.ShardLock(tmp_path).__enter__()
-
-
-def test_steal_lock(tmp_path, capsys):
-    lock_file(tmp_path, host="elsewhere", pid=1)
-    with store.ShardLock(tmp_path, steal=True):
-        assert json.loads((tmp_path / store.LOCK).read_text())["pid"] == os.getpid()
-    assert "--steal-lock" in capsys.readouterr().err and not (tmp_path / store.LOCK).exists()
 
 
 def test_lock_refuses_another_thread(tmp_path):
@@ -592,7 +565,6 @@ def test_lock_is_reentrant_and_kept_if_stolen(tmp_path):
 
 HOLDING = """
 import signal, sys, time
-sys.path.insert(0, sys.argv[2])
 from textprefbench.llm.store import ShardLock
 def stop(*_):
     raise SystemExit(3)
@@ -604,7 +576,7 @@ with ShardLock(sys.argv[1]):
 
 
 def test_lock_released_on_sigterm(tmp_path):
-    job = subprocess.Popen([sys.executable, "-c", textwrap.dedent(HOLDING), str(tmp_path), str(SRC)],
+    job = subprocess.Popen([sys.executable, "-c", textwrap.dedent(HOLDING), str(tmp_path)], env=script_env(),
                            stdout=subprocess.PIPE, text=True)
     try:
         assert job.stdout.readline().strip() == "locked"
