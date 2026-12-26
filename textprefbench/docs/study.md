@@ -116,8 +116,12 @@ baselines: whole pool users in a seeded random order up to the cap, the evaluate
 the benchmark's categorical MLP (learning rate 1e-3, at most 500 epochs, early stopping on 10%, both classes weighted
 equally, one thread). Every fit uses `--seed` (0).
 
-MLP training pairs, per user of the fit; the negatives are drawn from the items table (or the catalogue, with
-`--negatives-from catalogue`), never from the user's history or candidates:
+MLP training pairs, per user of the fit: its positives, then its negatives, drawn from the items table (or the
+catalogue, with `--negatives-from catalogue`), never from the user's history or candidates. Two options of `tune
+grid`, `tune fit` and `tune select` change the draw: with `--exclude-from-negatives interactions` only the user's
+interactions (positives, and held-out interactions with `--heldout-positives`) are never negatives, so a negative
+can be one of its candidates; `--shuffle-pairs` shuffles each user's pairs with the generator of the draw, which
+changes the draws of the next users.
 
 | Fit on | Users | Positives |
 |---|---|---|

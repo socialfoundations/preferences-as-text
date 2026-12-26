@@ -57,14 +57,16 @@ CF_SETTINGS = ("factors", "regularization", "alpha", "iterations", "max_interact
 SETTINGS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "cf": CF_SETTINGS, "cf_default": CF_SETTINGS,
     "mlp": ("hidden", "alpha", "negatives_per_positive", "sampling", "seed")})
-# Options for a dataset directory built from source data, which holds the tables they read: setting -> (default, its
-# values, the methods it applies to). A grid records one in its fixed values only when it is not the default, so
-# that grids without them keep their config ids and digests.
+# Options, the first four for a dataset directory built from source data, which holds the tables they read: setting
+# -> (default, its values, the methods it applies to). A grid records one in its fixed values only when it is not the
+# default, so that grids without them keep their config ids and digests.
 OPTIONS: Mapping[str, tuple[object, tuple, tuple[str, ...]]] = MappingProxyType({
     "cap_users": ("draw", als.CAP_USERS, CF_METHODS),
     "matrix_order": ("appearance", als.MATRIX_ORDERS, CF_METHODS),
     "negatives_from": ("items", sampling.NEGATIVE_POOLS, ("mlp",)),
-    "heldout_positives": (False, (False, True), ("mlp",))})
+    "heldout_positives": (False, (False, True), ("mlp",)),
+    "exclude_from_negatives": ("candidates", sampling.EXCLUSIONS, ("mlp",)),
+    "shuffle_pairs": (False, (False, True), ("mlp",))})
 SELECTION_METRIC = "ndcg@10"  # the paper's Table 1: user-wise NDCG@10 on the validation users
 REPORT_METRICS = ("auc", "ndcg@10", "mrr", "recall@10")  # the columns of Table 1
 ALL_USERS = "all"  # the grid name part of an uncapped CF grid
@@ -202,8 +204,7 @@ def score(bench: Benchmark, config: Config, dataset: str, split: str, *, profile
         candidates, scores, settings = mlp.benchmark_mlp(
             bench, dataset, split, alpha=values["alpha"], negatives_per_positive=values["negatives_per_positive"],
             hidden=tuple(values["hidden"]), seed=values["seed"], sampling=values["sampling"], profiles=profiles,
-            tags=tags, allow_missing=allow_missing, negatives_from=values.get("negatives_from", "items"),
-            heldout_positives=values.get("heldout_positives", False))
+            tags=tags, allow_missing=allow_missing, **{name: values[name] for name in OPTIONS if name in values})
         return candidates, scores, {key: settings[key] for key in ("n_pairs", "n_positive", "n_tags", "epochs")}
     candidates = bench.candidates(dataset, split)
     if config.method in CF_METHODS:

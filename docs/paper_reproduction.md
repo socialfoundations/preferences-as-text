@@ -156,7 +156,10 @@ but the stored MLP runs of the paper's Table 1 (all six datasets) trained on pai
 shuffle (the `heldout` and `catalogue` tables): popularity-weighted pairs made without `--exclude-eval-candidates`,
 those of Table 1, are the paper's row for row (checked against the stored `val_test_pairs_popularity_weighted_5x`
 files of Goodreads History and Movies & TV). Uniform draws, and pairs made with `--exclude-eval-candidates` (which
-never draws an excluded candidate instead of drawing again), have the paper's counts but other draws.
+never draws an excluded candidate instead of drawing again), have the paper's counts but other draws. The package's
+`tune` draws the pairs of Table 1 with `--negatives-from catalogue --heldout-positives --exclude-from-negatives
+interactions --shuffle-pairs` (checked against the tag's sampler by `textprefbench/tests/equivalence`); its default
+never draws one of the user's candidates and puts the positives first, which changes the draws.
 
 The step-1.5 jobs of the [pipeline](pipeline.md#job-order) pass `--exclude-eval-candidates`. To reproduce the pairs
 of Table 1, drop it and remove `_no-eval-candidates` from the `train_pairs` of the step-3 and step-4 MLP jobs

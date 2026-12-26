@@ -241,12 +241,11 @@ _TZ = timezone(timedelta(hours=-8))
 _BASE = datetime(2014, 3, 1, 9, 0, 0, tzinfo=_TZ)
 
 
-def write_goodreads_db(path: Path, seed: int, *, zero_popularity: bool = False) -> Path:
+def write_goodreads_db(path: Path, seed: int, *, zero_popularity: bool = False, n_books: int = 40) -> Path:
     """A Goodreads DB in the paper's layout (category "synth") with the cases the golden fixture lacks: repeated books
     (later, earlier and equal dates), users short of non-review ratings, unrated short interactions, users without
     dates, dates only in date_updated_dt, equal dates, heavy readers (too few negatives), tied or zero popularity."""
     rng = np.random.RandomState(seed)
-    n_books = 40
     conn = sqlite3.connect(path)
     conn.execute("CREATE TABLE books_synth (book_id TEXT, work_id TEXT, title TEXT, description TEXT, "
                  "average_rating REAL, ratings_count INTEGER, text_reviews_count INTEGER, language_code TEXT, "
@@ -410,3 +409,65 @@ AMAZON = dict(test_frac=0.2, validation_frac=0.2, n_test_users=None, n_validatio
 def test_synthetic(old_code: Path, tmp_path: Path, source, category, write, split, options):
     old = compare(old_code, spec_for(source, write(old_code, tmp_path), category, split, **options), tmp_path)
     assert old["users"]["test"] and old["users"]["train"]
+
+
+# The tag's sampler of the MLP's training pairs (scripts/generate_train_tabular_pairs.py) on the split of `spec`: one
+# run per argv of spec["runs"]; per run the rows [user, item, label] of its pairs, in order.
+OLD_PAIRS = cases.OLD_DATABASE + r'''
+import pickle
+import generate_train_tabular_pairs as tag
+tag._construct_eval_data_split = lambda args, params: UserInteractionsEvalDataSplit(db=database(), **spec["split"])
+out = {}
+for name, argv in spec["runs"].items():
+    sys.argv = ["generate_train_tabular_pairs.py", *argv]
+    tag.main()
+    with open(argv[argv.index("--output-path") + 1], "rb") as file:
+        out[name] = [[p.user_profile.get_user_id(), i.get_item_id(), int(label)]
+                     for p in pickle.load(file) for i, label in zip(p.items, p.labels)]
+print(json.dumps(out))
+'''
+
+
+def test_training_pairs_of_the_tag_sampler(old_code: Path, tmp_path: Path):
+    """The MLP's training pairs with the options of the paper's setup (negatives from the catalogue, held-out
+    interactions, only interactions excluded, pairs shuffled) are the tag sampler's row for row, for both splits; each
+    option alone is not."""
+    from textprefbench import datasets
+    from textprefbench.data import Benchmark
+    from textprefbench.models import sampling
+
+    db = write_goodreads_db(tmp_path / "synth.db", 3, n_books=300)  # enough books that no pool runs out
+    split = dict(test_frac=0.2, validation_frac=0.25, n_validation_users=9, min_eval_nonreview_ratings=3, seed=123,
+                 **GOODREADS)
+    source = goodreads.load(db, "synth")
+    rng = np.random.RandomState(split["seed"])
+    users = protocol.split_users(source, protocol.SplitConfig(**split), rng)
+    tables = protocol.dataset_tables(source, users, rng.get_state(), "goodreads_synth")
+    tables.update(cases.repo_module("scripts/build_dataset.py", "_tpb_build_dataset").heldout_tables(users, tables))
+    profiled = {w: pd.unique(tables["history", w].user_id).tolist() for w in protocol.WHICH}  # in split order
+    for which, ids in profiled.items():
+        tables["profiles", which] = pd.DataFrame({"user_id": ids, "profile_text": "p", "tags": [["t"]] * len(ids),
+                                                  "writer_model": "m"})
+    bench = Benchmark(datasets.write_dataset(tmp_path / "D", "goodreads_synth", tables))
+    profiles = tmp_path / "profiles.json"
+    profiles.write_text(json.dumps({user: {"user_id": user, "text_profile": "p", "tags": ["t"],
+                                           "interactions_used_for_text_profile": []}
+                                    for ids in profiled.values() for user in ids}))
+    common = ["--dataset-type", "goodreads", "--db-path", str(db), "--train-user-profiles-path", str(profiles),
+              "--test-user-profiles-path", str(profiles), "--neg-pos-ratio", "5", "--seed", "7"]
+    runs = {"train": [*common, "--user-source", "validation", "--no-eval-interactions"],
+            "test": [*common, "--user-source", "validation_test"]}
+    spec = {**spec_for("goodreads", db, "synth", split),
+            "runs": {w: [*argv, "--output-path", str(tmp_path / f"{w}.pkl")] for w, argv in runs.items()}}
+    old = cases.run_old(old_code, OLD_PAIRS, json.dumps(spec), cwd=tmp_path, paths=("scripts",), timeout=600,
+                        python=sys.executable)
+    for which in protocol.WHICH:
+        def pairs(**options):
+            found = sampling.benchmark_training_pairs(bench, "goodreads_synth", which, 5, seed=7,
+                                                      negatives_from="catalogue", heldout_positives=True, **options)
+            return [[str(user), str(item), int(label)] for user, item, label in found.itertuples(index=False)]
+
+        assert len(old[which]) > 100
+        assert pairs(exclude_from_negatives="interactions", shuffle_pairs=True) == old[which], which
+        for options in ({}, {"exclude_from_negatives": "interactions"}, {"shuffle_pairs": True}):
+            assert pairs(**options) != old[which], (which, options)

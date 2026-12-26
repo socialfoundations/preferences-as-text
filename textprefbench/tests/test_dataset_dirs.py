@@ -1,6 +1,7 @@
 """The options for a dataset directory built from source data (`fakes.make_source_dir`): `--linked` naming the
 directory itself, `tags --items catalogue`, and the tune options `--negatives-from catalogue`, `--heldout-positives`,
-`--cap-users table` and `--matrix-order sorted`; each refused where its table is missing."""
+`--cap-users table` and `--matrix-order sorted`, each refused where its table is missing, and `--exclude-from-negatives`
+and `--shuffle-pairs` (tests/equivalence/test_protocol.py compares their draws with the paper's)."""
 import json
 
 import fakes
@@ -149,9 +150,11 @@ def test_options_keep_the_default_grids():
     for method in tune.METHODS:
         plain = tune.grid(method)
         same = tune.grid(method, cap_users="draw", matrix_order="appearance", negatives_from="items",
-                         heldout_positives=False)
+                         heldout_positives=False, exclude_from_negatives="candidates", shuffle_pairs=False)
         assert same.sha256() == plain.sha256() and [c.id for c in same.configs()] == [c.id for c in plain.configs()]
     assert tune.grid("cf", cap_users="table").fixed["cap_users"] == "table"
+    assert tune.grid("mlp", exclude_from_negatives="interactions", shuffle_pairs=True).fixed == {
+        "seed": 0, "exclude_from_negatives": "interactions", "shuffle_pairs": True}
     assert "negatives_from" not in tune.grid("cf", negatives_from="catalogue").fixed  # not a cf option
     with pytest.raises(InputError, match="matrix_order must be one of"):
         tune.grid("cf", matrix_order="random")
@@ -179,10 +182,12 @@ def test_tune_commands_carry_the_options(source_dir, capsys, tmp_path, baselines
     assert code == 2 and "--cap-users, --matrix-order differ" in err
     code, out, err = textprefbench(capsys, "tune", "select", *data, "--method", "cf_default", *options)
     assert code == 0 and "cap_users table" in out, err
-    code, _, err = textprefbench(capsys, "tune", "grid", "--data", source_dir, "--dataset", "amazon_x", "--out",
-                                 tmp_path / "O2", "--method", "mlp", "--heldout-positives", "--negatives-from",
-                                 "catalogue")
+    code, out, err = textprefbench(capsys, "tune", "grid", "--data", source_dir, "--dataset", "amazon_x", "--out",
+                                   tmp_path / "O2", "--method", "mlp", "--heldout-positives", "--negatives-from",
+                                   "catalogue", "--exclude-from-negatives", "interactions", "--shuffle-pairs")
     assert code == 0, err
+    flags = "--negatives-from catalogue --heldout-positives --exclude-from-negatives interactions --shuffle-pairs"
+    assert out and all(flags in line for line in out.splitlines())
     download = source_dir.parent / "bench"  # the download the directory was made from: no heldout table
     code, _, err = textprefbench(capsys, "tune", "fit", "--data", download, "--dataset", "amazon_x", "--out",
                                  tmp_path / "O3", "--method", "mlp", "--heldout-positives", "--all")

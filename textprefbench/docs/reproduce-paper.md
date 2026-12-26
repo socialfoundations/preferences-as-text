@@ -10,7 +10,8 @@ and these commands, from the root of a clone:
 ```bash
 pip install "./textprefbench[api,tags,baselines]"
 TUNE="--data D --tags runs/T --out runs/O --seed 123 \
-    --cap-users table --matrix-order sorted --negatives-from catalogue --heldout-positives"
+    --cap-users table --matrix-order sorted --negatives-from catalogue --heldout-positives \
+    --exclude-from-negatives interactions --shuffle-pairs"
 textprefbench run --data D --linked D --backend api --model azure/gpt-5 --attempts 2 --set request.seed=123 \
     --out runs/S --yes
 textprefbench tags --data D --linked D --items catalogue --out runs/T

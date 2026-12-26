@@ -166,6 +166,14 @@ def _add_grid_choice(parser: argparse.ArgumentParser, *, many: bool) -> None:
     group.add_argument("--heldout-positives", action="store_true",
                        help="mlp: the held-out interactions (table heldout/<split>) are never negatives, and those "
                             "of the train users are positives of the test fit")
+    group = parser.add_argument_group("options of the mlp training draw")
+    group.add_argument("--exclude-from-negatives", choices=tune.OPTIONS["exclude_from_negatives"][1],
+                       default="candidates",
+                       help="never draw as a negative the user's interactions and candidates (default), or only its "
+                            "interactions (then a negative can be one of its candidates)")
+    group.add_argument("--shuffle-pairs", action="store_true",
+                       help="shuffle each user's pairs with the generator of the draw, which changes the next "
+                            "users' draws (default: positives first)")
 
 
 def _add_fit_options(group: argparse._ArgumentGroup) -> None:

@@ -96,7 +96,8 @@ def training_pairs(positives: pd.DataFrame, excluded: pd.DataFrame, items: pd.In
 
 def benchmark_training_pairs(bench: Benchmark, dataset: str, split: str, negatives_per_positive: float,
                              seed: int = 0, *, sampling: Sampling = "popularity", negatives_from: str = "items",
-                             heldout_positives: bool = False) -> pd.DataFrame:
+                             heldout_positives: bool = False, exclude_from_negatives: str = "candidates",
+                             shuffle_pairs: bool = False) -> pd.DataFrame:
     """The benchmark MLP's training pairs for evaluating `split` (HF categorical_mlp.training_pairs): one
     RandomState(seed) over the users of `datasets.training_splits(split)` in `user_order`; positives the history (and
     the positive train candidates when evaluating test; test labels are never read); history and candidates never
@@ -105,10 +106,18 @@ def benchmark_training_pairs(bench: Benchmark, dataset: str, split: str, negativ
     Options of a dataset directory built from source data, which holds the tables they read: `negatives_from`
     "catalogue" draws from the catalogue table, weighted by its `popularity`; `heldout_positives` adds each split's
     held-out interactions (`heldout/<split>`) to the items never drawn as negatives and, when evaluating test, makes
-    the train users' held-out interactions positives (in place of their positive candidates)."""
+    the train users' held-out interactions positives (in place of their positive candidates).
+
+    Options of any dataset: `exclude_from_negatives="interactions"` leaves out only the user's interactions (its
+    positives, and its held-out interactions with `heldout_positives`), so that a negative may be one of its
+    candidates; `shuffle_pairs` shuffles each user's pairs with the draw's generator (`training_pairs`), which changes
+    the next users' draws. Both together give the paper sampler's draws, except for a user whose pool runs out or has
+    only zero counts (that sampler took the whole pool in order, or drew uniformly without weights)."""
     datasets.check_split(split)
     if sampling not in SAMPLINGS:
         raise InputError(f"unknown sampling {sampling!r}: use {' or '.join(SAMPLINGS)}")
+    if exclude_from_negatives not in EXCLUSIONS:
+        raise InputError(f"unknown exclude_from_negatives {exclude_from_negatives!r}: use {' or '.join(EXCLUSIONS)}")
     item_index, counts = negative_pool(bench, dataset, negatives_from)
     weights = popularity_weights(counts, TEMPERATURE if sampling == "popularity" else math.inf)
     rng = np.random.RandomState(check_seed(seed))
@@ -124,13 +133,17 @@ def benchmark_training_pairs(bench: Benchmark, dataset: str, split: str, negativ
         else:
             candidates = bench.table(dataset, "candidates", source, columns=["user_id", "item_id"])
             positives = history
-        frames.append(training_pairs(positives, pd.concat([history, candidates[["user_id", "item_id"]], heldout]),
-                                     item_index, weights, negatives_per_positive=negatives_per_positive,
-                                     users=bench.user_order(dataset, source), rng=rng))
+        never = [history, heldout]  # and the positives (training_pairs)
+        if exclude_from_negatives == "candidates":
+            never.append(candidates[["user_id", "item_id"]])
+        frames.append(training_pairs(positives, pd.concat(never), item_index, weights,
+                                     negatives_per_positive=negatives_per_positive,
+                                     users=bench.user_order(dataset, source), rng=rng, shuffle=shuffle_pairs))
     return pd.concat(frames, ignore_index=True)
 
 
 NEGATIVE_POOLS = ("items", "catalogue")  # where benchmark_training_pairs draws negatives from
+EXCLUSIONS = ("candidates", "interactions")  # what benchmark_training_pairs never draws as a negative
 
 
 def negative_pool(bench: Benchmark, dataset: str, negatives_from: str = "items") -> tuple[pd.Index, np.ndarray]:

@@ -70,11 +70,12 @@ def benchmark_mlp(bench: Benchmark, dataset: str, split: str = "test", *, alpha:
                   negatives_per_positive: float | None = None, hidden: tuple[int, ...] = (128,),
                   seed: int = 0, sampling: Sampling = "popularity", profiles: ProfileSet | None = None,
                   tags: TagSet | None = None, allow_missing: bool = False, negatives_from: str = "items",
-                  heldout_positives: bool = False) -> tuple[pd.DataFrame, np.ndarray, dict]:
+                  heldout_positives: bool = False, exclude_from_negatives: str = "candidates",
+                  shuffle_pairs: bool = False) -> tuple[pd.DataFrame, np.ndarray, dict]:
     """(candidates in file order, float64 scores aligned with them, fit settings) of the MLP fitted on
-    `sampling.benchmark_training_pairs` (HF categorical_mlp.fit_and_score; `negatives_from` and `heldout_positives`
-    pass through), one thread. `alpha` and `negatives_per_positive` default to PAPER_SETTINGS; the settings name
-    `sampling` only when it is "random", and the two options only when set. Features:
+    `sampling.benchmark_training_pairs` (HF categorical_mlp.fit_and_score; its four options pass through), one
+    thread. `alpha` and `negatives_per_positive` default to PAPER_SETTINGS; the settings name `sampling` only when it
+    is "random", and the options only when not their default. Features:
     `tag_features.benchmark_features`, whose item tags must tag every item negatives are drawn from. Predictions run
     in `user_order` batches, as the reference run."""
     datasets.check_split(split)
@@ -93,7 +94,8 @@ def benchmark_mlp(bench: Benchmark, dataset: str, split: str = "test", *, alpha:
                              f"{untagged} of which the item tags of {split} do not tag: derive tags of those items "
                              f"with `textprefbench tags --items {negatives_from}` and pass --tags")
     pairs = benchmark_training_pairs(bench, dataset, split, negatives_per_positive, seed, sampling=sampling,
-                                     negatives_from=negatives_from, heldout_positives=heldout_positives)
+                                     negatives_from=negatives_from, heldout_positives=heldout_positives,
+                                     exclude_from_negatives=exclude_from_negatives, shuffle_pairs=shuffle_pairs)
     y = pairs.label.to_numpy()
     with threadpool_limits(1):
         model = fit(tag_features.pair_features(users, items, pairs), y, hidden=hidden, alpha=alpha, seed=seed)
@@ -108,8 +110,8 @@ def benchmark_mlp(bench: Benchmark, dataset: str, split: str = "test", *, alpha:
                 "n_tags": len(space.tags), "epochs": int(model.n_iter_)}
     if sampling != "popularity":  # the published rows (HF categorical_mlp) have no sampling key
         settings = {**settings, "sampling": sampling}
-    if negatives_from != "items":
-        settings = {**settings, "negatives_from": negatives_from}
-    if heldout_positives:
-        settings = {**settings, "heldout_positives": True}
+    options = {"negatives_from": (negatives_from, "items"), "heldout_positives": (heldout_positives, False),
+               "exclude_from_negatives": (exclude_from_negatives, "candidates"),
+               "shuffle_pairs": (shuffle_pairs, False)}
+    settings.update({name: value for name, (value, default) in options.items() if value != default})
     return candidates, scores, settings

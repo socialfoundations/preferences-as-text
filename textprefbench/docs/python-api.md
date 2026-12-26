@@ -122,8 +122,10 @@ rows = tune.collect(bench, "out/study")                  # baselines.Scored rows
 `tags.describe_embedder()` runs its checks and lists the splits still to write without loading the model, as the
 `tags` command does before the load. `tune.score` scores one config on one split, `tune.inputs` names what it reads.
 `bench` needs a link output with the pool for the CF grids. `tune.grid` and `tune.grids` take the
-[options for a dataset directory](study.md#options-for-a-dataset-directory) as keywords (`tune.OPTIONS`:
-`cap_users="table"`, `matrix_order="sorted"`, `negatives_from="catalogue"`, `heldout_positives=True`), and
+[options for a dataset directory](study.md#options-for-a-dataset-directory) and those of the
+[MLP training pairs](study.md#tuning) as keywords (`tune.OPTIONS`: `cap_users="table"`, `matrix_order="sorted"`,
+`negatives_from="catalogue"`, `heldout_positives=True`, `exclude_from_negatives="interactions"`,
+`shuffle_pairs=True`), and
 `tags.derive(..., items="catalogue")` tags the catalogue.
 
 Every writer of user ids, profiles, replies and tags follows the [rules for private outputs](runs.md#private-outputs).
