@@ -97,13 +97,14 @@ def test_synthetic_run(bench: Benchmark, benchmark_root: Path, old_code: Path, t
     """A dataset with a pair still open is left out by both; the other is evaluated the same."""
     out = tmp_path / "run"
     write_synthetic_run(bench, out, max_users=max_users, shards=2, attempts=attempts)
-    answers = out / DATASETS[1] / "test" / "part-1-of-2" / "answers.jsonl"
-    lines = answers.read_text().splitlines(keepends=True)
-    answers.write_text("".join(lines[:len(lines) - open_pair]))
+    if open_pair:  # the last answer of the second dataset is missing
+        answers = out / DATASETS[1] / "test" / "part-1-of-2" / "answers.jsonl"
+        answers.write_text("".join(answers.read_text().splitlines(keepends=True)[:-1]))
     old = old_evaluate(old_code, benchmark_root, out, "test", list(DATASETS), max_users, tmp_path / "old")
     new = new_evaluate(bench, out, "test", list(DATASETS), tmp_path / "new")
     same(new, old)
-    assert list(new["results"]) == list(DATASETS[:len(DATASETS) - open_pair])
+    evaluated = [DATASETS[0]] if open_pair else list(DATASETS)
+    assert list(new["results"]) == evaluated
     assert all(row["unscored_pairs"] > 0 and row["truncated_requests"] > 0 for row in new["results"].values())
 
 

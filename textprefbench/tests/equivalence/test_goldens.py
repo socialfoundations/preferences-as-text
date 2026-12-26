@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import re
+import sys
 from pathlib import Path
 
 import _hf_baselines
@@ -145,3 +146,19 @@ def test_a_missing_resource_skips_or_fails_when_required(monkeypatch, tmp_path, 
             call()
     finally:
         cases.paper_layer_missing.cache_clear()
+
+
+def test_old_python(tmp_path):
+    """The old code runs with TEXTPREFBENCH_OLD_PYTHON when set; a path that is not an executable is refused."""
+    for value in (None, "", sys.executable):
+        assert cases.old_python({} if value is None else {"TEXTPREFBENCH_OLD_PYTHON": value}) == sys.executable
+    for bad in (tmp_path, tmp_path / "missing"):
+        with pytest.raises(RuntimeError, match="is not an executable file"):
+            cases.old_python({"TEXTPREFBENCH_OLD_PYTHON": str(bad)})
+
+
+@pytest.mark.parametrize("version, minor", [("1.4.2", (1, 4)), ("1.5.0.dev12", (1, 5)), ("0.10.3", (0, 10))])
+def test_fixture_db_storage_version_is_the_older_duckdb(version, minor):
+    """The Amazon fixture DB is written in the storage version of the older of the two DuckDBs (this one, or the old
+    code's), which both read: duckdb 1.1 knows no v1.4.0. Versions compare as numbers: 0.10 is newer than 0.9."""
+    assert cases._minor_version(version) == minor

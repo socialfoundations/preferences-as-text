@@ -35,7 +35,10 @@ def test_legacy_runs_resolve_to_current_inputs(bench, prompt_digest, name, linke
         current = bench.inputs(run["dataset"], run["split"], max_users=max_users)
         assert identity.differing(resolved, current, identity.PAIR_INPUTS) == []
         assert resolved == {**current, "items": resolved["items"]}
-        assert (resolved["items"] == current["items"], resolved["items"].startswith("linked:")) == (not linked, linked)
+        if linked:
+            assert resolved["items"].startswith("linked:") and resolved["items"] != current["items"]
+        else:
+            assert resolved["items"] == current["items"]
 
 
 def test_run_store_resolves(bench, prompt_digest):

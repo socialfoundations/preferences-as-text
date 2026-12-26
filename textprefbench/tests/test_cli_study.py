@@ -251,7 +251,7 @@ REFUSED = [  # (argv, where the output goes, message)
       for where, message in (("clone", "not ignored by git"), ("link", "leads out of"))],
     (["tune", "select", *TUNE], "clone", "not ignored by git"),
     (["tune", "fit", "--all", *TUNE], "download", "inside the benchmark download"),
-    (BASELINES + ["--export", "{out}"], "clone", "not ignored by git"),
+    (BASELINES + ["--export", "{out}"], "clone", "--export {out} is inside a clone"),
     (BASELINES + ["--export", "{out}"], "link", "leads out of"),
     (BASELINES + ["--export", "{out}"], "download", "is inside the benchmark download"),
     (BASELINES + ["--export", "{out}"], "link output", "--export {out} " + IN_LINKED),
@@ -356,9 +356,9 @@ def test_tune_outputs_that_cannot_be_written_stop_before_scoring(root, tmp_path,
     def fit():
         assert textprefbench(capsys, "tune", "fit", "--all", *argv)[0] == 0
 
-    read_only = setup(out, fit) or tmp_path / "none"
+    read_only = setup(out, fit)  # the folder to make read-only, or None
     monkeypatch.setattr(tune, "score", lambda *args, **kwargs: pytest.fail("scored"))
-    if read_only.is_dir():
+    if read_only:
         read_only.chmod(0o555)
     try:
         for command in (["grid"], ["fit", "--all"]):
@@ -366,7 +366,7 @@ def test_tune_outputs_that_cannot_be_written_stop_before_scoring(root, tmp_path,
             assert found == code and message in err, err
             assert printed == "" if code else "popularity" in printed
     finally:
-        if read_only.is_dir():
+        if read_only:
             read_only.chmod(0o700)
 
 
