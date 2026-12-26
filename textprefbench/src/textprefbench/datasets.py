@@ -14,7 +14,6 @@ import uuid
 import zipfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
-from stat import S_ISREG
 from typing import TYPE_CHECKING
 
 from textprefbench import fileio
@@ -306,19 +305,18 @@ def check_destination(root: Path, dataset: str, tables: Iterable[tuple[str, str]
     files |= {user_order_path(dataset, split): None for table, split in keys if table == "profiles"}
     for rel in [*files, LOCK]:  # the lock file: `root` itself must be writable, for it and MANIFEST.json
         fileio.check_private(root / rel, "", "write it elsewhere", file=True, within=root)
-    _present(root / LOCK)
     for rel, table in files.items():
         _check_existing(root / rel, table)
 
 
 def _check_existing(path: Path, table: str | None) -> None:
-    """InputError if a file at `path` cannot be the `table` (None: a user_order) a write puts there, which the write
-    would refuse after the work: no regular file, no Parquet file with the COLUMNS of `table`, no user_order. One that
-    can is compared with the data at the write (it may be a rerun's own)."""
+    """InputError if a file at `path` (a regular file: `check_private`) cannot be the `table` (None: a user_order) a
+    write puts there, which the write would refuse after the work: no Parquet file with the COLUMNS of `table`, no
+    user_order. One that can is compared with the data at the write (it may be a rerun's own)."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    if not _present(path):
+    if not path.exists():
         return
     what = ("a user_order (a permutation of its row numbers, uint16 up to 65,536 rows, else uint32)" if table is None
             else "a Parquet file")
@@ -336,17 +334,6 @@ def _check_existing(path: Path, table: str | None) -> None:
     if wrong := [name for name, kind in COLUMNS.get(table, {}).items() if columns.get(name) != kind]:
         raise InputError(f"{path} exists and is not a {table} table (column {wrong[0]}): move it away, or write the "
                          "dataset elsewhere")
-
-
-def _present(path: Path) -> bool:
-    """Whether a file is at `path`; InputError, without opening it, if it is no regular file (a pipe would block)."""
-    try:
-        mode = os.stat(path).st_mode
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    if not S_ISREG(mode):
-        raise InputError(f"{path} exists and is not a regular file: move it away, or write the dataset elsewhere")
-    return True
 
 
 def _is_order_file(path: Path) -> bool:
