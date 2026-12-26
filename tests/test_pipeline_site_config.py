@@ -162,5 +162,6 @@ def test_textprefbench_is_installed_from_its_folder_only():
     named = {path.name: [line.split("#")[0].strip() for line in path.read_text().splitlines()
                          if "textprefbench" in line.split("#")[0]]
              for path in (ROOT / "requirements").glob("*.txt")}
-    assert {name for name, lines in named.items() if lines} == {"full.txt", "light.txt", "paper.txt"}
-    assert all(line.startswith("./textprefbench[") for lines in named.values() for line in lines), named
+    assert {name for name, lines in named.items() if lines} == {"docs.txt", "full.txt", "light.txt", "paper.txt"}
+    assert all(line == "./textprefbench" or line.startswith("./textprefbench[") for lines in named.values()
+               for line in lines), named
