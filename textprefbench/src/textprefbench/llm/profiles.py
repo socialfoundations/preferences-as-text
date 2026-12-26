@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from textprefbench import datasets as layout
 from textprefbench._version import __version__
 from textprefbench.errors import Incomplete, InputError, IntegrityError, check_int, counted
-from textprefbench.fileio import iter_jsonl, write_json_private, write_table_private
+from textprefbench.fileio import check_private, iter_jsonl, write_json_private, write_table_private
 from textprefbench.llm.store import ANSWERS, Attempts
 from textprefbench.llm.tasks import Task, check_shard, reader
 from textprefbench.text import fit, parse, prompts
@@ -238,15 +238,13 @@ def export(out: Path, dataset: str, split: str, *, bench: Benchmark) -> Path:
     returns the Parquet path. profile_text is `parse.clean_profile_text` of the stripped answer (a reasoning writer's
     answer starts with the blank lines after its marker). Incomplete while a shard has not started or a user has
     attempts left; InputError if the run sampled its users from other benchmark files than `bench`, if no user got a
-    profile, or if the files would land where `link.tables.check_locations` refuses. The table is checked as
+    profile, or if the files cannot be written there (`check_export`). The table is checked as
     ProfileSet checks it before it is written.
     """
-    from textprefbench.link.tables import check_locations
     from textprefbench.llm.results import checked_inputs, load_parts, recorded_commit, run_sessions
 
     out, folder = Path(out), Path(out) / dataset / split
-    path = profiles_path(out, dataset, split)
-    check_locations(bench, out, flag="the run folder", files=[path, path.with_suffix(".json")])
+    path = check_export(out, dataset, split, bench=bench)
     runs = load_parts(folder, bench=bench)
     run = next(iter(runs.values()))
     if run.get("task", "score") != "profile":
@@ -265,6 +263,18 @@ def export(out: Path, dataset: str, split: str, *, bench: Benchmark) -> Path:
         "profiler_inputs": inputs.get("profiler_inputs"), "n_users": len(sampled),
         "n_failed": len(sampled) - len(frame), "n_fitted": len(fitted), "fitted": fitted,
         "version": __version__}, within=out)
+    return path
+
+
+def check_export(out: Path, dataset: str, split: str, *, bench: Benchmark) -> Path:
+    """The Parquet path of `export`, after checking both its files as places to write (`link.tables.check_locations`
+    and `fileio.check_private`): before the profiles are written, and before any request."""
+    from textprefbench.link.tables import check_locations
+
+    path = profiles_path(out, dataset, split)
+    check_locations(bench, out, flag="the run folder", files=[path, path.with_suffix(".json")])
+    for file in (path, path.with_suffix(".json")):
+        check_private(file, "", "write it elsewhere", file=True, within=out)
     return path
 
 

@@ -301,7 +301,8 @@ def test_a_shard_folder_inside_the_link_output_is_refused(root, tmp_path, capsys
     before = sorted(linked.rglob("*"))
     code, _, err = textprefbench(capsys, command, "--data", root, "--backend", "stub", "--linked", linked,
                                  "--out", out, "--dataset", "amazon_x", "--max-users", 2)
-    assert code == 2 and f"part-0-of-1 is inside the link output {linked}" in err, err
+    first = "part-0-of-1" if command == "run" else "profiles-test.parquet"  # the export is checked first
+    assert code == 2 and f"{first} is inside the link output {linked}" in err, err
     assert sorted(linked.rglob("*")) == before
 
 
@@ -319,6 +320,20 @@ def test_profiles_are_never_exported_into_the_link_output(root, tmp_path, capsys
     code, _, err = textprefbench(capsys, *argv)
     assert code == 2 and "profiles-test.parquet is inside the link output" in err, err
     assert (linked / "kept.parquet").read_bytes() == b"kept" and table.is_symlink()
+
+
+@pytest.mark.parametrize("placed", ["folder", "link out"])
+def test_export_files_are_checked_before_any_request(root, tmp_path, capsys, monkeypatch, placed):
+    """Both files of the export are checked before the backend starts, as they are again when written."""
+    record = install_api(monkeypatch, lambda kwargs: testing.fake_completion("Likes x.\n[x]"))
+    report = tmp_path / "out/amazon_x/profiles-test.json"
+    report.parent.mkdir(parents=True)
+    report.mkdir() if placed == "folder" else report.symlink_to(tmp_path / "elsewhere")
+    code, _, err = textprefbench(capsys, "profile", "--data", root, "--linked", fakes.linked_dir(root), "--backend",
+                                 "api", "--model", "openai/w", "--out", tmp_path / "out", "--dataset", "amazon_x",
+                                 "--max-users", 2, "--yes")
+    assert code == 2 and "profiles-test.json" in err, err
+    assert record.clients == [] and not (report.parent / "test").exists()
 
 
 # --- the API backend and its confirmation ------------------------------------------------------------------------

@@ -72,6 +72,8 @@ def profile(args: argparse.Namespace) -> int | None:
     """Write own profiles of the sampled users from their profiler inputs; export each dataset once every user is
     settled. 1 if the user declines to send API requests."""
     bench, settings = _start(args, "profile")
+    for dataset in data.datasets(bench, args.dataset):  # before any request
+        profiles.check_export(args.out, dataset, args.split, bench=bench)
 
     def task(dataset: str, backend: backends.Backend) -> tasks.Task:
         return profiles.profile_task(bench, dataset, args.split, max_users=args.max_users, shard=args.shard,
