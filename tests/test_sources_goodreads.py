@@ -144,6 +144,8 @@ def test_local_copy_refresh(tmp_path, monkeypatch):
     assert _marker(local_copy(source, tmp_dir)) == 2
     assert _marker(local_copy(source, tmp_dir, refresh=True)) == 1
     assert local_copy(source, tmp_dir) == copy and _marker(copy) == 1
+    if os.path.isdir("/proc/self/fd"):  # every copy closes the files it opened
+        assert not [fd for fd in os.listdir("/proc/self/fd") if str(tmp_dir) in os.path.realpath(f"/proc/self/fd/{fd}")]
 
 
 def test_local_copy_of_a_source_changed_at_once_is_not_reused(tmp_path, monkeypatch):

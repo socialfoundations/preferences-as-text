@@ -131,7 +131,7 @@ def local_copy(db_path: Path | str, tmp_dir: Path | str | None, *, refresh: bool
         before, start = source.stat(), time.time()
 
         def copy_whole(partial: Path) -> None:
-            fileio.create_private(partial)
+            os.close(fileio.create_private(partial))
             shutil.copyfile(source, partial)
             if version(source.stat()) != version(before) or os.stat(partial).st_size != before.st_size:
                 raise InputError(f"{db_path} changed while it was copied to {copy.parent}, or the copy is short: "
