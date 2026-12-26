@@ -68,6 +68,10 @@ OPTIONS: Mapping[str, tuple[object, tuple, tuple[str, ...]]] = MappingProxyType(
     "exclude_from_negatives": ("candidates", sampling.EXCLUSIONS, ("mlp",)),
     "shuffle_pairs": (False, (False, True), ("mlp",))})
 INPUT_SETTINGS = ("max_interactions", *OPTIONS)  # fixed in a grid: one grid has one set of inputs and options
+# method -> the revision of its fitting code, in the inputs of its results from 2 on: raise it when a change alters
+# the results of the same settings, so that `fit` and `select` refuse the earlier code's results (config ids stay).
+# mlp 2: negatives of equal weight drawn uniformly without `p` (`sampling.sample_negatives`).
+REVISIONS: Mapping[str, int] = MappingProxyType({"mlp": 2})
 SELECTION_METRIC = "ndcg@10"  # the paper's Table 1: user-wise NDCG@10 on the validation users
 REPORT_METRICS = ("auc", "ndcg@10", "mrr", "recall@10")  # the columns of Table 1
 ALL_USERS = "all"  # the grid name part of an uncapped CF grid
@@ -225,9 +229,11 @@ def inputs(bench: Benchmark, config: Config, dataset: str, split: str, *, profil
            tags: TagSet | None = None, allow_missing: bool = False) -> dict:
     """The digests of the tables a config reads on `split`, keyed "<table>/<split>" ("pool", "items" and
     "item_tags/<vocabulary>" otherwise); own profiles as "own:<digest>", own item tags as "own:<digest>". With own
-    profiles, "published_profiles/<split>" and "user_order/<split>" define the users they must cover."""
+    profiles, "published_profiles/<split>" and "user_order/<split>" define the users they must cover; "code_revision"
+    the method's REVISIONS."""
     method = config.method
-    found = {f"candidates/{split}": bench.input_digest(dataset, "candidates", split)}
+    found: dict[str, object] = {f"candidates/{split}": bench.input_digest(dataset, "candidates", split),
+                                **({"code_revision": REVISIONS[method]} if method in REVISIONS else {})}
     if method in CF_METHODS:
         found[f"history/{split}"] = bench.input_digest(dataset, "history", split)
         found["pool"] = bench.input_digest(dataset, "interactions", "pool")
@@ -505,7 +511,8 @@ def _fit_split(bench: Benchmark, grid: Grid, config: Config, dataset: str, split
     if path.is_file():
         saved = _read_result(path)
         if {key: saved.get(key) for key in wanted} != wanted:
-            differ = identity.differing({key: saved.get(key) for key in wanted}, wanted)
+            differ = identity.differing({**saved.get("inputs", {}), **{key: saved.get(key) for key in wanted}},
+                                        {**used, **wanted})
             raise InputError(f"{path} holds a result of other inputs or settings ({', '.join(differ)} differ): use "
                              "another --out")
         if _kept(path, save_predictions):

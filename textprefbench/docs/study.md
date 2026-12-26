@@ -183,13 +183,15 @@ users: `--out` is a [private output](runs.md#private-outputs), and `tune grid` a
 |---|---|
 | `config`, `config_id`, `grid_index` | the grid point |
 | `grid_sha256` | the grid: the method, the fixed values and the axes in their order (which set the grid indices and so break ties) |
-| `inputs` | the digest of every table read; your own profiles and tags as `own:` digests |
+| `inputs` | the digest of every table read; your own profiles and tags as `own:` digests; for mlp, the revision of its fitting code (`code_revision`) |
 | writer, embedder | the profiles' writer model and the tags' embedder |
 | `ties` | the tie mode |
 | `means`, `summary` | unrounded means; AUC, NDCG@10, MRR and Recall@10 with 95% intervals |
 | software, CPU | of the fit |
 
-Results with other inputs refuse to mix: `select` names the inputs that differ.
+Results with other inputs refuse to mix, and so do results of an earlier revision of a method's fitting code (one
+that changed what the same settings give): `fit` and `select` name the inputs that differ. Fit those again into
+another `--out`.
 
 ## Costs
 

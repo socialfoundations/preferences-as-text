@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from test_baselines import CLICKS, write_run
 
-from textprefbench import baselines, data, datasets, metrics, tags, tune
+from textprefbench import baselines, data, datasets, identity, metrics, tags, tune
 from textprefbench.errors import InputError, IntegrityError
 from textprefbench.llm.profiles import ProfileSet
 from textprefbench.models import mlp
@@ -292,6 +292,24 @@ def test_select_refuses_results_of_other_inputs(linked_bench, own, tmp_path, mon
     assert test["profiles"] == {"test": {"digest": "own:" + profiles.digest("amazon_x", "test"),
                                          "writer_model": "fake/own-writer", "missing": 0}}
     assert test["tags"]["embedder"] == "fake/embedder" and test["tags"]["k"] == tags.K
+
+
+def test_results_of_earlier_fitting_code_are_neither_kept_nor_selected(linked_bench, tmp_path, monkeypatch):
+    # An mlp result written before its sampler drew equal weights without `p` records no code revision: resuming
+    # its grid must not keep it, nor select it with results of the current code
+    monkeypatch.setattr(tune, "score", lambda bench, config, dataset, split, **kwargs: (
+        bench.candidates(dataset, split), np.zeros(len(bench.candidates(dataset, split))), {}))
+    out = tmp_path / "study"
+    configs = SMALL_MLP.configs()
+    paths = [tune.fit(linked_bench, SMALL_MLP, config, "amazon_x", out) for config in configs]
+    saved = json.loads(paths[1].read_text())
+    assert saved["inputs"]["code_revision"] == tune.REVISIONS["mlp"]
+    del saved["inputs"]["code_revision"]
+    paths[1].write_text(json.dumps({**saved, "inputs_sha256": identity.inputs_sha256(saved["inputs"])}))
+    with pytest.raises(InputError, match=r"fitted on other inputs \(code_revision differ\)"):
+        tune.select(linked_bench, SMALL_MLP, "amazon_x", out)
+    with pytest.raises(InputError, match=r"other inputs or settings \(code_revision, inputs_sha256 differ\)"):
+        tune.fit(linked_bench, SMALL_MLP, configs[1], "amazon_x", out)
 
 
 def test_a_missing_or_changed_test_prediction_file_is_fitted_again(linked_bench, tmp_path, monkeypatch):
