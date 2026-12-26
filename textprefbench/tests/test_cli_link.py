@@ -12,8 +12,7 @@ import fakes
 import pyarrow.parquet as pq
 import pytest
 from cli_fakes import textprefbench
-from link_fixtures import DATASETS, remove_item_only_files, with_review_reference
-from test_link import FOLDER_REFUSALS, places
+from link_fixtures import DATASETS, FOLDER_REFUSALS, places, remove_item_only_files, with_review_reference
 
 from textprefbench import datasets, fileio, identity, sources
 from textprefbench.data import Benchmark
@@ -51,7 +50,7 @@ def test_rebuild_all_then_verify(linking, review_digests, tmp_path, capsys, capl
     out, printed = tmp_path / "full", ""
     code, text, err = textprefbench(capsys, "link", "rebuild", "all", "--raw", linking.raw, "--out", out, "--data",
                                     linking.root)
-    assert code == 0, err
+    assert code == 0 and err.count(rebuild.PRIVATE) == 1, err
     printed += text + err
     for rel, table in linking.expected.items():
         assert identity.table_digest(out / rel) == identity.table_digest(table), rel
@@ -60,9 +59,9 @@ def test_rebuild_all_then_verify(linking, review_digests, tmp_path, capsys, capl
     assert code == 0 and text == f"Verified 32 tables ({rows:,} rows) by content digest.\n"
     code, text, err = textprefbench(capsys, "link", "reviews", "all", "--raw", linking.raw, "--out", out, "--data",
                                     linking.root)
-    assert code == 0, err
+    assert code == 0 and rebuild.PRIVATE not in err, err  # said once per process
     printed += text + err + caplog.text
-    assert "log probe" in caplog.text and printed.count(rebuild.PRIVATE) == 1  # once per process
+    assert "log probe" in caplog.text
     assert "Fake review" not in printed and "Fake Book" not in printed and "Fake product" not in printed
     bench, secrets = Benchmark(linking.root), set()
     for ds in DATASETS:
@@ -221,12 +220,12 @@ def test_folder_refusals_come_before_reading_upstream_files(linking, tmp_path, c
 
 
 def failing(error, only=None):
-    """A replacement of a call that raises `error` (only for paths that end with `only`, if given)."""
+    """A replacement of a call that raises `error`; with `only`, only for an os.open of a path that ends with it."""
     real = os.open
 
-    def fail(path=None, *args, **kwargs):
-        if only is not None and not str(path).endswith(only):
-            return real(path, *args, **kwargs)
+    def fail(*args, **kwargs):
+        if only is not None and not str(args[0]).endswith(only):
+            return real(*args, **kwargs)
         raise error
 
     return fail
@@ -239,28 +238,30 @@ def timed_out(request):
 FULL = "): free some space, then rerun the command to resume"
 EIO, ENOSPC, EDQUOT = (OSError(errno.EIO, "Input/output error"), OSError(errno.ENOSPC, "No space left on device"),
                        OSError(errno.EDQUOT, "Disk quota exceeded"))
-FAILURES = [  # (patch(monkeypatch, locked folder) -> --out or None, --download, exit code, check(err, out))
-    pytest.param(lambda patch, locked: locked / "out", False, 2,  # the user's to fix
+FAILURES = [  # ((module, name, replacement) or None, --out in a read-only folder, --download, exit code, check)
+    pytest.param(None, True, False, 2,  # the user's to fix
                  lambda err, out: f"cannot write {out} (" in err and "choose an --out you can write" in err,
                  marks=pytest.mark.needs_file_modes, id="unwritable"),
-    pytest.param(lambda patch, locked: patch.setattr(pq, "write_table", failing(EIO)), False, 74,
+    pytest.param((pq, "write_table", failing(EIO)), False, False, 74,
                  lambda err, out: f"textprefbench: system error: [Errno 5] cannot write {out}/" in err
                  and "(Input/output error); fix its cause and rerun the command" in err, id="EIO"),
-    pytest.param(lambda patch, locked: patch.setattr(sources, "_open", timed_out), True, 3,  # a rerun resumes
+    pytest.param((sources, "_open", timed_out), False, True, 3,  # a rerun resumes
                  lambda err, out: err.endswith("timed out>): rerun the command to resume\n"), id="timeout"),
-    pytest.param(lambda patch, locked: patch.setattr(pq, "write_table", failing(ENOSPC)), False, 3,
+    pytest.param((pq, "write_table", failing(ENOSPC)), False, False, 3,
                  lambda err, out: "No space left on device" + FULL in err, id="full table"),
-    pytest.param(lambda patch, locked: patch.setattr(fileio, "write_json_atomic", failing(EDQUOT)), True, 3,
+    pytest.param((fileio, "write_json_atomic", failing(EDQUOT)), False, True, 3,
                  lambda err, out: "Disk quota exceeded" + FULL in err, id="full LINKED.json"),
-    pytest.param(lambda patch, locked: patch.setattr(os, "open", failing(EDQUOT, ".lock")), True, 3,
+    pytest.param((os, "open", failing(EDQUOT, ".lock")), False, True, 3,
                  lambda err, out: "Disk quota exceeded" + FULL in err, id="full download lock"),
 ]
 
 
-@pytest.mark.parametrize("patch, download, code, said", FAILURES)
-def test_failures_of_the_out_and_the_download(linking, tmp_path, readonly_dir, capsys, monkeypatch, patch, download,
-                                              code, said):
-    out = patch(monkeypatch, readonly_dir[0]) or tmp_path / "out"
+@pytest.mark.parametrize("patch, locked, download, code, said", FAILURES)
+def test_failures_of_the_out_and_the_download(linking, tmp_path, readonly_dir, capsys, monkeypatch, patch, locked,
+                                              download, code, said):
+    if patch is not None:
+        monkeypatch.setattr(*patch)
+    out = (readonly_dir[0] if locked else tmp_path) / "out"
     raw = ["--raw", tmp_path / "raw", "--download"] if download else ["--raw", linking.raw]
     found, _, err = textprefbench(capsys, "link", "items", "amazon_x", *raw, "--out", out, "--data", linking.root)
     assert found == code and said(err, out), err

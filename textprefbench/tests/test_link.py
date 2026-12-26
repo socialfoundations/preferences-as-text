@@ -5,7 +5,6 @@ import os
 import shutil
 import stat
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import fakes
@@ -13,7 +12,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from link_fixtures import DATASETS, with_review_reference, write_reference
+from link_fixtures import DATASETS, FOLDER_REFUSALS, places, with_review_reference, write_reference
 
 from textprefbench import data, datasets, fileio, hub, identity
 from textprefbench.cli import data as cli_data
@@ -269,59 +268,6 @@ def test_package_reference(linking, tmp_path, monkeypatch):
 
 
 # --- output folders and privacy --------------------------------------------------------------------------------
-
-
-def places(linking, tmp_path, monkeypatch):
-    """The folders of FOLDER_REFUSALS, made when a row asks for them."""
-    def clone(git=True, head=True):
-        clone = fakes.make_clone(tmp_path / "clone", ["/linked/", "/sources/"])  # whatever the package runs from
-        if not git:
-            monkeypatch.setenv("PATH", str(tmp_path / "no-git"))
-        if not head:
-            (clone / ".git" / "HEAD").unlink()  # git cannot tell: no fix in .gitignore
-        return clone
-
-    def folder(name, files):
-        (tmp_path / name).mkdir()
-        for file, text in files.items():
-            (tmp_path / name / file).write_text(text)
-        return tmp_path / name
-
-    def hf_cache():
-        from huggingface_hub import constants
-
-        monkeypatch.setattr(constants, "HF_HUB_CACHE", str(tmp_path / "hf"))
-        return tmp_path / "hf"
-
-    def file(name):
-        (tmp_path / name).write_text("x")
-        return tmp_path / name
-
-    return SimpleNamespace(tmp=tmp_path, root=linking.root, raw=linking.raw, clone=clone, folder=folder,
-                           hf_cache=hf_cache, file=file)
-
-
-needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
-FOLDER_REFUSALS = [  # (setup: places -> (--raw, --out), message), refused by every link task before any work
-    (lambda p: (p.raw, p.root / "out"), "--out .* is inside the benchmark download"),
-    (lambda p: (p.raw, p.root.parent), "--out .* holds the benchmark download"),
-    (lambda p: (p.tmp, p.tmp), "--raw and --out are the same folder"),
-    (lambda p: (p.root / "raw", p.tmp / "out"), "--raw .* is inside the benchmark download"),
-    (lambda p: (Path(tables.__file__).parent / "raw", p.tmp / "out"), "--raw .* is inside the textprefbench package"),
-    (lambda p: (p.hf_cache() / "raw", p.tmp / "out"), "--raw .* is inside the Hugging Face cache"),
-    pytest.param(lambda p: (p.raw, p.clone() / "other"), "--out .* is inside a clone of the textprefbench repository "
-                 ".* not ignored by git: .* list it in .gitignore", marks=needs_git),
-    pytest.param(lambda p: (p.clone() / "raw", p.tmp / "out"), "--raw .* is inside a clone of the textprefbench "
-                 "repository", marks=needs_git),
-    pytest.param(lambda p: (p.raw, p.clone(git=False) / "x"), r"ignored \(git not found\): choose a folder outside "
-                 "it$", marks=needs_git),
-    pytest.param(lambda p: (p.raw, p.clone(head=False) / "x"), r"git cannot check whether it is ignored \(.*\): "
-                 "choose a folder outside it$", marks=needs_git),
-    (lambda p: (p.raw, p.folder("busy", {"notes.txt": "x"})), "not empty and holds no LINKED.json"),
-    (lambda p: (p.raw, p.folder("other", {tables.LINKED: json.dumps({"manifest_in_sha256": "0" * 64})})),
-     "another benchmark revision"),
-    (lambda p: (p.raw, p.file("file")), "is a file"),
-]
 
 
 @pytest.mark.parametrize("setup, message", FOLDER_REFUSALS)

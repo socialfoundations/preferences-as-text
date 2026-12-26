@@ -198,6 +198,14 @@ def test_sigterm_exits_with_3_through_finally(tmp_path, again):
 # --- errors.require ------------------------------------------------------------------------------------------------
 
 
+def test_error_types():
+    """Callers may catch the package's errors as the builtin errors they are."""
+    assert issubclass(errors.InputError, ValueError) and issubclass(errors.IntegrityError, ValueError)
+    assert issubclass(errors.RunStopped, RuntimeError) and issubclass(errors.MissingExtra, ImportError)
+    for error in (errors.InputError, errors.IntegrityError, errors.Incomplete, errors.RunStopped, errors.MissingExtra):
+        assert issubclass(error, errors.TextPrefBenchError)
+
+
 def test_require(tmp_path, monkeypatch):
     assert errors.require("json", "test") is json
     with pytest.raises(errors.MissingExtra, match=r"pip install '\./textprefbench\[vllm\]'") as caught:

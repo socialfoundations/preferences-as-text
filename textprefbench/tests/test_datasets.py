@@ -274,7 +274,7 @@ def test_bytes_do_not_depend_on_string_dtype(tmp_path, dtype):
 
 
 CANDIDATES, PROFILES = ("candidates", "test"), ("profiles", "test")
-REFUSED = [  # (dataset, tables, user_order, MANIFEST.json found, message): no value is named (it may be private)
+REFUSED = [  # (dataset, tables, user_order, MANIFEST.json found, message): no id or profile text is named
     ("amazon_x", {CANDIDATES: candidates().assign(label=[1, 0, 300, 1])}, None, None,
      r"column label \(int64\) does not fit int8"),
     ("amazon_x", {CANDIDATES: candidates().astype({"label": float})}, None, None,
@@ -300,8 +300,12 @@ REFUSED = [  # (dataset, tables, user_order, MANIFEST.json found, message): no v
 def test_write_dataset_refusals(tmp_path, dataset, tables, user_order, found, match):
     if found is not None:
         (tmp_path / "MANIFEST.json").write_text(found)
-    with pytest.raises(InputError, match=match):
+    with pytest.raises(InputError, match=match) as raised:
         datasets.write_dataset(tmp_path, dataset, tables, user_order=user_order)
+    said = str(raised.value).replace(str(tmp_path), "")  # ids may be source ids: never named
+    private = {value for frame in tables.values() for column in ("user_id", "item_id", "profile_text")
+               if column in frame for value in frame[column] if isinstance(value, str)}
+    assert not [value for value in private if value in said]
     assert not list(tmp_path.rglob("*.parquet")) and not list(tmp_path.rglob("*.partial"))
     if found is None:
         assert not (tmp_path / "MANIFEST.json").exists()
