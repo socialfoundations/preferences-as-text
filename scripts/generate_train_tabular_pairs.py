@@ -22,21 +22,24 @@ item the user interacted with (the profile items and every held-out interaction)
 pairs, test for `validation_test`; refused for the full `validation` pairs, which hold no user of the evaluated
 split). One RandomState(seed) for all users; each user's pairs are shuffled with it, as the paper's. The pairs
 (user_id, item_id, label) go to a Parquet file named as the paper's (e.g.
-val_pairs_popularity_weighted_10x_profile-only_no-eval-candidates.parquet) when --output-path is a folder; a JSON
-file next to it records how they were made (written last: a rerun that finds the same pairs without it adds it;
-other pairs or a record already there need --overwrite). Runs that write to one folder hold its lock in turn.
+val_pairs_popularity_weighted_10x_profile-only_no-eval-candidates.parquet) when --output-path is a folder, with a
+record of how they were made in its metadata (`read_record`); pairs already there need --overwrite. Runs that write
+to one folder hold its lock in turn.
 
-Popularity-weighted pairs without --exclude-eval-candidates are the paper's row for row. Uniform draws and excluded
-candidates (never drawn here; the paper replaced them by a second draw) give the paper's counts but other draws
-(docs/paper_reproduction.md). The job files pass --exclude-eval-candidates; the paper's Table 1 MLP runs trained
-on pairs made without it. The MLP gives the pairs' items their tags when the item_tags table covers the
+Pairs made without --exclude-eval-candidates are the paper's row for row, popularity-weighted or uniform, up to the
+first user whose pool of items left runs out (the paper took that pool in order, without a draw) or whose items left
+all have the same nonzero popularity (the paper drew those with weights); the later users' draws differ too.
+Excluded candidates (never drawn here; the paper replaced them by a second draw) give the paper's counts but other
+draws (docs/paper_reproduction.md). The job files pass --exclude-eval-candidates; the paper's Table 1 MLP runs
+trained on pairs made without it. The MLP gives the pairs' items their tags when the item_tags table covers the
 catalogue, as the paper's did (scripts/generate_item_tags.py --catalogue on a directory built with --catalogue-texts,
 or the paper's tag files through scripts/import_paper_profiles.py); otherwise the items outside the dataset's items
-get zero features. The JSON record counts them (n_items_outside_items_table).
+get zero features. The record counts them (n_items_outside_items_table).
 """
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 import sys
@@ -44,6 +47,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 from textprefbench import datasets, fileio
 from textprefbench.errors import InputError, TextPrefBenchError, unwritable
 from textprefbench.models import sampling
@@ -152,81 +156,41 @@ def make_pairs(bench, args: argparse.Namespace) -> pd.DataFrame:
     return pairs
 
 
-def same_pairs(path: Path, pairs: pd.DataFrame) -> bool:
-    """Whether the Parquet file `path` holds `pairs`, row for row (False for a file that is not Parquet)."""
-    try:
-        written = pd.read_parquet(path)
-    except (ValueError, OSError) as error:  # pyarrow's errors of bad content; a failed system call goes on
-        if fileio.failed_call(error):
-            raise
-        return False
-    return list(written.columns) == list(pairs.columns) and len(written) == len(pairs) and all(
-        np.array_equal(written[column].to_numpy(dtype=object), pairs[column].to_numpy(dtype=object))
-        for column in pairs.columns)
+RECORD = b"textprefbench"  # the Parquet metadata key of the record of how the pairs were made
+
+
+def read_record(path: Path) -> dict:
+    """The record of how the pairs file `path` was made (`write`)."""
+    import pyarrow.parquet as pq
+
+    return json.loads(pq.read_schema(path).metadata[RECORD])
 
 
 def check_destination(path: Path, *, overwrite: bool) -> None:
-    """The checks before the draw, and again before the write: the pairs, their record and the folder's lock can be
-    written there (`fileio.check_private`; the pairs name users), each is a regular file if it exists (a reader would
-    block on a named pipe), and without `overwrite` the record is not there (it may describe other pairs)."""
-    record_path = path.with_suffix(".json")
-    for place in (path, record_path, old_record(path), path.parent / datasets.LOCK):
+    """The checks before the draw, and again before the write: the pairs and the folder's lock can be written there
+    (`fileio.check_private`; the pairs name users), each is a regular file if it exists (a reader would block on a
+    named pipe), and without `overwrite` the pairs are not there."""
+    for place in (path, path.parent / datasets.LOCK):
         fileio.check_private(place, "--output-path" if place == path else "", "write it elsewhere", file=True)
         if fileio.exists(place) and not os.path.isfile(place):
             raise InputError(f"{place} is not a file: move it away, or write the pairs elsewhere")
-    if not overwrite and fileio.exists(record_path):
-        found = path if fileio.exists(path) else f"{record_path} without the pairs {path.name}"
-        raise InputError(f"{found} exists: pass --overwrite to replace it")
-
-
-def old_record(path: Path) -> Path:
-    """Where `replace_pairs` keeps the record of the pairs at `path` while it replaces them."""
-    return path.with_name(path.stem + ".json.old")
+    if not overwrite and fileio.exists(path):
+        raise InputError(f"{path} exists: pass --overwrite to replace it")
 
 
 def write(pairs: pd.DataFrame, path: Path, record: dict, *, overwrite: bool) -> None:
-    """The pairs as Parquet, then `record` as JSON next to it, each with `fileio.write_private` (a failed write is
-    `errors.unwritable`), under the lock of the folder (`datasets.manifest_lock`): of two runs that write the same
-    pairs file, one writes both files and the other then finds them. Pairs there without a record (a run stopped
-    between the two writes) get theirs if they are the same pairs; others are refused. With `overwrite`
-    (`replace_pairs`) a failed write of the pairs keeps both old files, and no record describes other pairs."""
-    record_path = path.with_suffix(".json")
+    """The pairs as Parquet with `record` in its metadata (`read_record`), so that the record always describes the
+    pairs it is with, written by `fileio.write_table_private` (a failed write keeps the old file and is
+    `errors.unwritable`) under the lock of the folder (`datasets.manifest_lock`): of two runs that write the same
+    pairs file, one writes it and the other then finds it."""
     try:
         fileio.make_private_dirs(path.parent)
     except OSError as error:
         raise unwritable(error, f"cannot create {path.parent}", "write the pairs elsewhere") from None
+    arrow = pa.Table.from_pandas(pairs, preserve_index=False)
     with datasets.manifest_lock(path.parent, waiting="Waiting for another run that writes pairs there"):
         check_destination(path, overwrite=overwrite)  # again: another run may have written there since
-        if path.exists() and not overwrite:
-            if not same_pairs(path, pairs):
-                raise InputError(f"{path} exists without its record {record_path.name} and holds other pairs: pass "
-                                 "--overwrite to replace it")
-        else:
-            replace_pairs(pairs, path)
-        fileio.write_json_private(record_path, record)
-
-
-def replace_pairs(pairs: pd.DataFrame, path: Path) -> None:
-    """Write the pairs (they name users) to `path`; the record there moves to `old_record` once they are written in
-    full, before they replace the old ones, and back if they do not."""
-    record_path, moved = path.with_suffix(".json"), []
-
-    def write_moving_record(temporary: Path) -> None:
-        pairs.to_parquet(temporary, index=False)
-        if fileio.exists(record_path):
-            try:
-                os.replace(record_path, old_record(path))
-            except OSError as error:
-                raise unwritable(error, f"cannot move {record_path}", "write the pairs elsewhere") from None
-            moved.append(record_path)
-
-    try:
-        fileio.write_private(path, write_moving_record)
-    except BaseException:
-        if moved:  # the old pairs are still there
-            os.replace(old_record(path), record_path)
-        raise
-    old_record(path).unlink(missing_ok=True)
+        fileio.write_table_private(arrow.replace_schema_metadata({RECORD: json.dumps(record)}), path)
 
 
 def main(argv: list[str] | None = None) -> int:

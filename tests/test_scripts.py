@@ -842,7 +842,7 @@ def test_training_pairs_and_the_mlp(built, tmp_path):
                  "--exclude-eval-candidates") == 0
     path = tmp_path / "val_pairs_popularity_weighted_2x_profile-only_no-eval-candidates.parquet"
     frame = pd.read_parquet(path)
-    record = json.loads(path.with_suffix(".json").read_text())
+    record = generate_train_tabular_pairs.read_record(path)
     assert record["n_positive"] == int(frame.label.sum()) and record["n_users"] == frame.user_id.nunique()
     history = bench.history(DATASET, "train")
     profiled = set(bench.table(DATASET, "profiles", "train").user_id)
@@ -931,7 +931,7 @@ def test_test_split_pairs_have_the_papers_counts(built, tmp_path):
     catalogue = set(bench.table(DATASET, "catalogue", "items").item_id.astype(str))
     for user, positives in expected.items():
         assert len(negatives[user]) == 2 * len(positives) and negatives[user] <= catalogue
-    record = json.loads(path.with_suffix(".json").read_text())
+    record = generate_train_tabular_pairs.read_record(path)
     assert record["n_positive"] == sum(map(len, expected.values())) and record["n_negative"] == 2 * record[
         "n_positive"]
     outside = set(frame.item_id) - set(bench.items(DATASET).item_id.astype(str))
@@ -967,7 +967,7 @@ def test_catalogue_tags_give_every_pair_item_its_tags(built, tmp_path, caplog, c
         assert tagged[items].tolist() == before[items].tolist()
     assert pairs(out, tmp_path / "pairs", "--user-source", "validation_test") == 0
     path = tmp_path / "pairs" / "val_test_pairs_popularity_weighted_2x.parquet"
-    assert json.loads(path.with_suffix(".json").read_text())["n_items_outside_items_table"] > 0
+    assert generate_train_tabular_pairs.read_record(path)["n_items_outside_items_table"] > 0
     caplog.set_level("WARNING", logger="llms_for_md.experiments")
     assert eval_main(out, "--model", "supervised_tabular_baseline", f"--param=train_pairs={path}",
                      "--param=hidden_layer_sizes=[8]", "--param=max_iter=30", results=tmp_path / "mlp") == 0
@@ -984,113 +984,65 @@ def test_training_pairs_leak_is_refused(built, tmp_path, capsys, monkeypatch):
 
 
 def test_a_pairs_destination_is_checked_before_the_draw(built, tmp_path, monkeypatch, capsys):
-    """Pairs and their record already there without --overwrite, or a folder where the record goes: refused (2)
-    before any pairs are drawn."""
+    """Pairs already there without --overwrite, or a folder or named pipe (a reader would block on it) where the
+    pairs or the folder's lock go: refused (2) before any pairs are drawn."""
     args = ("--user-source", "validation", "--no-eval-interactions")
     assert pairs(built["out"], tmp_path / "out", *args) == 0
     (path,) = (tmp_path / "out").glob("*.parquet")
-    folder = tmp_path / "folder"
-    folder.mkdir()
-    path.with_suffix(".json").rename(folder / path.with_suffix(".json").name)
-    path.rename(folder / path.name)
-    (tmp_path / "out" / path.with_suffix(".json").name).mkdir()
     monkeypatch.setattr(generate_train_tabular_pairs, "make_pairs", lambda *a: pytest.fail("the pairs were drawn"))
-    assert pairs(built["out"], folder, *args) == 2 and "exists: pass --overwrite" in capsys.readouterr().err
-    assert pairs(built["out"], tmp_path / "out", *args) == 2 and "json is a folder" in capsys.readouterr().err
-    assert not (tmp_path / "out" / path.name).exists()
+    assert pairs(built["out"], tmp_path / "out", *args) == 2 and "exists: pass --overwrite" in capsys.readouterr().err
+    (tmp_path / "pipe").mkdir()
+    for place in (tmp_path / "pipe" / path.name, tmp_path / "pipe" / datasets.LOCK):
+        os.mkfifo(place)
+        assert pairs(built["out"], tmp_path / "pipe", *args) == 2 and "is not a file" in capsys.readouterr().err
+        place.unlink()
+    (tmp_path / "pipe" / path.name).mkdir()
+    assert pairs(built["out"], tmp_path / "pipe", *args, "--overwrite") == 2
+    assert "is a folder" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("code, status", [("ENOSPC", 3), ("EACCES", 2), ("EIO", 74)])
-def test_a_failed_pairs_record_is_written_by_a_rerun(built, tmp_path, monkeypatch, capsys, code, status):
-    """A failed write of the JSON record after the pairs: 3 (full disk), 2 (cannot be written) or 74, in one line. A
-    rerun writes only the record once it finds the same pairs in the Parquet file; other pairs there are refused, and
-    --overwrite moves the old record away before it replaces the pairs, and back if it cannot replace them."""
+def test_a_pairs_write_changes_only_the_pairs_file(built, tmp_path, monkeypatch, capsys, code, status):
+    """The record of how the pairs were made is in the pairs file, so it describes the pairs there whenever a write
+    stops: a failed write keeps the old file (3 full disk, 2 cannot be written, 74, in one line), and pairs that
+    replaced the old ones just before an interrupt carry their own record. Other files are never touched, such as a
+    backup of an earlier version's record."""
     args = ("--user-source", "validation", "--no-eval-interactions")
-    write = generate_train_tabular_pairs.fileio.write_atomic
+    path = tmp_path / "val_pairs_popularity_weighted_2x_profile-only.parquet"
+    others = {path.with_suffix(".json"): b"an earlier record", path.with_name(path.stem + ".json.old"): b"a backup"}
+    for place, content in others.items():
+        place.write_bytes(content)
+    assert pairs(built["out"], tmp_path, *args) == 0 and pairs(built["out"], tmp_path, *args, "--overwrite") == 0
+    assert {place: place.read_bytes() for place in others} == others
+    (old, record), replace = (path.read_bytes(), generate_train_tabular_pairs.read_record(path)), os.replace
 
-    def fail_record(*extra: str) -> None:
-        def reject(path, fn):
-            if str(path).endswith(".json"):
-                raise os_error(code, path)
-            return write(path, fn)
-        with monkeypatch.context() as patch:
-            patch.setattr(generate_train_tabular_pairs.fileio, "write_atomic", reject)
-            assert pairs(built["out"], tmp_path, *args, *extra) == status
-        assert_one_error_line(capsys.readouterr().err)
-
-    fail_record()
-    (path,) = tmp_path.glob("*.parquet")
-    record, written = path.with_suffix(".json"), path.read_bytes()
-    assert not record.exists()
-    assert pairs(built["out"], tmp_path, *args, "--seed", "1") == 2 and "holds other pairs" in capsys.readouterr().err
-    assert pairs(built["out"], tmp_path, *args) == 0 and path.read_bytes() == written
-    assert json.loads(record.read_text())["n_positive"] == int(pd.read_parquet(path).label.sum())
-    assert pairs(built["out"], tmp_path, *args) == 2 and "exists" in capsys.readouterr().err
-    fail_record("--overwrite", "--seed", "1")
-    assert not record.exists() and path.read_bytes() != written
-    assert pairs(built["out"], tmp_path, *args, "--seed", "1") == 0 and json.loads(record.read_text())["seed"] == 1
-    old = {place: place.read_bytes() for place in (path, record)}
-    replace = os.replace
-
-    def fail_pairs(source, target):
+    def fail(source, target):
         if Path(target) == path:
             raise os_error(code, target)
         replace(source, target)
 
     with monkeypatch.context() as patch:
-        patch.setattr(os, "replace", fail_pairs)
-        assert pairs(built["out"], tmp_path, *args, "--overwrite", "--seed", "2") == status
+        patch.setattr(os, "replace", fail)
+        assert pairs(built["out"], tmp_path, *args, "--overwrite", "--seed", "1") == status
     assert_one_error_line(capsys.readouterr().err)
-    assert {place: place.read_bytes() for place in (path, record)} == old and sorted(tmp_path.iterdir()) == sorted(old)
+    assert path.read_bytes() == old and generate_train_tabular_pairs.read_record(path) == record
 
-
-def test_a_pairs_record_without_its_pairs_is_kept(built, tmp_path, monkeypatch, capsys):
-    """A record without its pairs is refused before the draw unless --overwrite; a failed write with --overwrite
-    keeps it too (it moves away only once the new pairs are written in full, and back if they are not). A named pipe
-    at a destination is refused before the draw (a reader would block on it)."""
-    args = ("--user-source", "validation", "--no-eval-interactions")
-    name = "val_pairs_popularity_weighted_2x_profile-only.parquet"
-    path = tmp_path / name
-    record = path.with_suffix(".json")
-    record.write_bytes(b"other bytes")
-    write = generate_train_tabular_pairs.fileio.write_atomic
-    with monkeypatch.context() as patch:
-        patch.setattr(generate_train_tabular_pairs, "make_pairs", lambda *a: pytest.fail("the pairs were drawn"))
-        assert pairs(built["out"], tmp_path, *args) == 2 and "without the pairs" in capsys.readouterr().err
-        (tmp_path / "pipe").mkdir()
-        for place in (tmp_path / "pipe" / name, tmp_path / "pipe" / datasets.LOCK):
-            os.mkfifo(place)
-            assert pairs(built["out"], tmp_path / "pipe", *args) == 2 and "is not a file" in capsys.readouterr().err
-            place.unlink()
-
-    def full(destination, fn):
-        if Path(destination) == path:
-            raise os_error("ENOSPC", destination)
-        return write(destination, fn)
-
-    replace = os.replace
-
-    def locked(source, target):
-        if Path(source) == record:
-            raise os_error("EACCES", source)
+    def interrupted(source, target):
         replace(source, target)
+        if Path(target) == path:
+            raise KeyboardInterrupt
 
-    with monkeypatch.context() as patch:
-        patch.setattr(generate_train_tabular_pairs.fileio, "write_atomic", full)
-        assert pairs(built["out"], tmp_path, *args, "--overwrite") == 3
-    assert record.read_bytes() == b"other bytes" and not path.exists()
-    with monkeypatch.context() as patch:
-        patch.setattr(os, "replace", locked)
-        assert pairs(built["out"], tmp_path, *args, "--overwrite") == 2
-    assert f"cannot move {record} (" in capsys.readouterr().err
-    assert record.read_bytes() == b"other bytes" and not path.exists()
-    assert pairs(built["out"], tmp_path, *args, "--overwrite") == 0
-    assert json.loads(record.read_text())["n_positive"] == int(pd.read_parquet(path).label.sum())
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(os, "replace", interrupted)
+        pairs(built["out"], tmp_path, *args, "--overwrite", "--seed", "1")
+    assert path.read_bytes() != old and generate_train_tabular_pairs.read_record(path)["seed"] == 1
+    assert {place: place.read_bytes() for place in others} == others and sorted(tmp_path.iterdir()) == sorted(
+        [path, *others])
 
 
 def test_two_runs_that_write_the_same_pairs_never_mix_them(built, tmp_path, monkeypatch, capsys):
     """Two runs with other seeds and the same destination, the second started while the first writes its pairs: the
-    second waits for the folder's lock, finds both files and is refused, so the record describes the pairs there."""
+    second waits for the folder's lock, finds the pairs and is refused."""
     args = ("--user-source", "validation", "--no-eval-interactions")
     assert pairs(built["out"], tmp_path / "control", *args, "--seed", "2") == 0
     (control,) = (tmp_path / "control").glob("*.parquet")
@@ -1119,7 +1071,7 @@ def test_two_runs_that_write_the_same_pairs_never_mix_them(built, tmp_path, monk
     codes[2] = pairs(built["out"], path.parent, *args, "--seed", "2")
     runner.join(30)
     assert codes == {2: 0, 1: 2} and "exists: pass --overwrite" in capsys.readouterr().err
-    assert json.loads(path.with_suffix(".json").read_text())["seed"] == 2
+    assert generate_train_tabular_pairs.read_record(path)["seed"] == 2
     assert path.read_bytes() == control.read_bytes()
 
 
