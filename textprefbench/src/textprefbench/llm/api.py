@@ -2,9 +2,10 @@
 extra). The user-facing rules are in docs/models.md ("API endpoints").
 
 Invariants: worker threads send one request per call; LiteLLM sends each call through one HTTP client owned by the
-backend, which sends only the first request of a call, only to the endpoint, with the chosen key as its only credential
-(whatever the OpenAI client takes from the environment), and follows no redirect; no retries (`ONCE`); the key is
-bound to the call function and redacted from logs. Three outcomes of a call:
+backend, which sends only the first request of a call, only to the endpoint (never through a proxy to a local
+server), with the chosen key as its only credential (whatever the OpenAI client takes from the environment), and
+follows no redirect; no retries (`ONCE`); the key is bound to the call function and redacted from logs. Three
+outcomes of a call:
 - a reply (the response has a choice), scored only if it ended on its own (`_finish`);
 - a refusal (an error about this request: REFUSALS, or a 4xx not in FAILURE_STATUSES): a Reply with finish_reason
   "error" and no text, which uses an attempt. A 4xx that may come from the settings is held back until a reply of the
@@ -31,7 +32,6 @@ import ssl
 import sys
 import threading
 import time
-import urllib.request
 import weakref
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -647,8 +647,10 @@ class ChatAPIBackend:
             raise InputError(f"the CA bundle {cafile} cannot be read ({error.strerror or error})") from None
         self._auth = {"api-key": bound["api_key"]} if self.provider == "azure" else {
             "Authorization": f"Bearer {bound['api_key']}"}
+        # trust_env=False: a proxy of the environment would read the plain-HTTP requests to a local server
         http = self._http = httpx.Client(timeout=self.timeout_s, follow_redirects=False, verify=verify, event_hooks={
-            "request": [self._send_hook], "response": [self._response_hook]})
+            "request": [self._send_hook], "response": [self._response_hook]},
+            trust_env=self._destination[1] not in LOCAL_HOSTS)
         if self.provider == "azure":
             return openai.AzureOpenAI(azure_endpoint=bound["api_base"], api_version=bound["api_version"],
                                       api_key=bound["api_key"], http_client=http, max_retries=0)
@@ -727,16 +729,7 @@ class ChatAPIBackend:
         if error.status == 429 or "RateLimit" in error.name:
             return (f"lower {flag['max_rpm']}, {flag['max_tpm']} or {flag['workers']} to the endpoint's rate limit, "
                     f"or check {self._hint()}")
-        return f"check {self._hint()}" + (", or set no_proxy=localhost,127.0.0.1: the requests to this local server "
-                                          "go through the HTTP proxy of the environment" if self._proxied() else "")
-
-    def _proxied(self) -> bool:
-        """Whether the proxy variables send the requests to a local --base-url through a proxy (no_proxy unset)."""
-        if self.base_url is None or (url := urlsplit(self.base_url)).hostname not in LOCAL_HOSTS:
-            return False
-        proxies = urllib.request.getproxies_environment()
-        return bool(proxies.get(url.scheme) or proxies.get("all")) and not urllib.request.proxy_bypass_environment(
-            url.hostname, proxies)
+        return f"check {self._hint()}"
 
     def _hint(self) -> str:
         """What to check when calls fail, by how the endpoint is given."""

@@ -419,8 +419,6 @@ def test_a_backend_for_another_model_is_refused(monkeypatch, bench, tmp_path):
 
 def test_stop_after_second_failure(monkeypatch, bench, tmp_path):
     """A request that fails twice stops the run; the replies in hand are saved, and a rerun resumes."""
-    for name in PROXY_ENV:  # a proxy would add its advice to the message
-        monkeypatch.delenv(name, raising=False)
     task = score_task(bench, 2)
     bad = task.chat(task.keys()[3])[1]["content"]
     install_api(monkeypatch, lambda kwargs: None if user_text(kwargs) == bad else testing.fake_completion("[[4]]"))
@@ -534,8 +532,6 @@ def stop(replies, message, posts, *, id, names="a", once=False, returned=0, **kw
       for raised, what in [(None, "returned"), (RuntimeError, "failed (RuntimeError)")]),
 ])
 def test_stops(backends, monkeypatch, replies, kw, names, once, message, posts, returned):
-    for name in PROXY_ENV:  # a proxy would add its advice to the messages (test_a_proxied_local_server_...)
-        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TEXTPREFBENCH_API_KEY", KEY)
     monkeypatch.setenv("MY_KEY", KEY)
     backend, record, _ = backends.start(replies, **kw)
@@ -550,26 +546,17 @@ def test_stops(backends, monkeypatch, replies, kw, names, once, message, posts, 
     assert len(found) == returned
 
 
-class PermissionDeniedError(Exception):
-    status_code = 403  # as a proxy answers a request it does not forward
+@pytest.mark.parametrize("root, proxied", [("http://localhost:8000/v1", False), ("http://127.0.0.1/v1", False),
+                                           ("http://[::1]:8000/v1", False), ("https://api.example.org/v1", True)])
+def test_no_proxy_reads_the_requests_to_a_local_server(backends, monkeypatch, real_litellm, root, proxied):
+    """A proxy of the environment would read the prompt and key of a plain-HTTP request: there is none for a local
+    server, whatever no_proxy says; other endpoints keep the environment's (HTTPS through it)."""
+    import httpx
 
-
-@pytest.mark.parametrize("no_proxy, advised", [("", True), ("localhost,127.0.0.1", False)])
-def test_a_proxied_local_server_is_named_in_the_advice(backends, monkeypatch, no_proxy, advised):
-    """Behind http_proxy, requests to a local server reach the proxy (HTTP 403) unless no_proxy lists it."""
     for name in PROXY_ENV:
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("http_proxy", "http://proxy.example:3128")
-    monkeypatch.setenv("no_proxy", no_proxy)
-    monkeypatch.setenv("TEXTPREFBENCH_API_KEY", KEY)
-    backend, _, _ = backends.start(raising({"a": PermissionDeniedError}))
-    backend.submit([request("a")])
-    with pytest.raises(RunStopped) as stopped:
-        while backend.pending():
-            backend.poll()
-    assert "(PermissionDeniedError, HTTP 403): check --base-url, --model and $TEXTPREFBENCH_API_KEY" in str(
-        stopped.value)
-    assert ("or set no_proxy=localhost,127.0.0.1" in str(stopped.value)) == advised
+        monkeypatch.setenv(name, "" if "no_" in name.lower() else "http://proxy.example:3128")
+    http = backends.real(base_url=root)._http
+    assert (http._transport_for_url(httpx.URL(root)) is not http._transport) == proxied
 
 
 def test_replies_in_flight_are_delivered_before_the_stop(backends):

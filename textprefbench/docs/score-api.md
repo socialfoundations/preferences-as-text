@@ -43,8 +43,8 @@ In the first terminal, wait until the server answers (about a minute on one A100
 
 ```bash
 export MY_KEY=...                       # the same secret
-export no_proxy=localhost,127.0.0.1     # if http_proxy is set: requests to localhost go through it otherwise
-until curl -sf -H "Authorization: Bearer $MY_KEY" http://localhost:8000/v1/models > /dev/null; do sleep 5; done
+until curl -sf --noproxy '*' -H "Authorization: Bearer $MY_KEY" http://localhost:8000/v1/models > /dev/null
+do sleep 5; done
 textprefbench run --backend api --model openai/qwen3-0.6b --base-url http://localhost:8000/v1 --api-key-env MY_KEY \
     --dataset amazon_movies_tv --dataset goodreads_history_biography --max-users 5 --out runs/qwen3-0.6b-api
 ```
@@ -85,7 +85,6 @@ no seed or token limit: add `--set request.seed=N` or `--set request.max_complet
 | Message | Fix |
 |---|---|
 | `1 request failed (AuthenticationError, HTTP 401)`, or `--max-requests reached (... the last one failed (...))` | check the key variable, `--model` and `--base-url` |
-| `(PermissionDeniedError, HTTP 403)` for a local server, with the advice `set no_proxy=localhost,127.0.0.1` | `http_proxy` is set and sends the requests to the proxy: `export no_proxy=localhost,127.0.0.1` |
 | `the variable that --api-key-env names is not set` | export the key in that variable, or leave `--api-key-env` out for a server without a key |
 | `--base-url: use HTTPS, or HTTP on a local server` | an `https://` address, or `http://localhost` |
 | `--api-key-env applies with --base-url` | without `--base-url` the provider's own variable holds the key (`OPENAI_API_KEY`) |
