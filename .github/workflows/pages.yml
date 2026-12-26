@@ -1,11 +1,14 @@
-# Publishes the project page (the static files of site/) with GitHub Pages. In the repository settings, set
+# Publishes the project page (the static files of site/) and, under textprefbench/, the package's documentation
+# (MkDocs: textprefbench/mkdocs.yml) with GitHub Pages. In the repository settings, set
 # Pages > Build and deployment > Source to "GitHub Actions".
 name: Pages
 
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", ".github/workflows/pages.yml", "requirements/docs.txt", "textprefbench/README.md",
+            "textprefbench/docs/**", "textprefbench/mkdocs.yml", "textprefbench/tools/docs_hooks.py",
+            "textprefbench/src/textprefbench/cli/**"]
   workflow_dispatch:
 
 permissions:
@@ -25,9 +28,18 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
     - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - name: Build the package's documentation into textprefbench/ of the page
+      run: |
+        python -m pip install -r requirements/docs.txt
+        NO_MKDOCS_2_WARNING=1 mkdocs build --strict -f textprefbench/mkdocs.yml -d "$RUNNER_TEMP/pages/textprefbench"
+    - name: Add the project page
+      run: cp -R site/. "$RUNNER_TEMP/pages/"
     - uses: actions/configure-pages@v5
     - uses: actions/upload-pages-artifact@v3
       with:
-        path: site
+        path: ${{ runner.temp }}/pages
     - id: deployment
       uses: actions/deploy-pages@v4

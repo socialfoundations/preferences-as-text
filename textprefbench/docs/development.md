@@ -38,8 +38,21 @@ CI (`.github/workflows/tests.yml`) runs the package's suite in these jobs:
 | `package-latest` | `[all]` with the newest releases | the whole suite |
 | `package-lowest` | the lowest versions `pyproject.toml` allows (`uv pip install --resolution lowest-direct`) | the whole suite; raise a lower bound when it fails |
 | `package-tags` | `[tags]` at its lowest sentence-transformers, with CPU torch | the item-tag tests with a small real model (`TEXTPREFBENCH_EMBEDDER=sentence-transformers/all-MiniLM-L6-v2`) |
+| `docs` | `requirements/docs.txt` | a strict build of the documentation site |
 
 Tests that start a local server clear the proxy variables for it.
+
+## Documentation site
+
+The site is MkDocs with the Material theme (`textprefbench/mkdocs.yml`), published with the project website under
+`textprefbench/` (`.github/workflows/pages.yml`). Its pages are `docs/*.md`; `tools/docs_hooks.py` adds the home
+page from `README.md` and the command-line reference from the parsers, and rewrites the links that leave `docs/`.
+From the repository root:
+
+```bash
+pip install -r requirements/docs.txt
+mkdocs build --strict -f textprefbench/mkdocs.yml -d /tmp/docs-site     # or `mkdocs serve -f ...` to preview
+```
 
 ## Maintainer tools
 

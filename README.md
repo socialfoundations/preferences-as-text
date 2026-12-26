@@ -1,6 +1,6 @@
 # A Description is Worth a Million Clicks
 
-[📄 Paper](https://arxiv.org/abs/2612.27582) · [📊 Interactive figures](https://socialfoundations.github.io/preferences-as-text/) · [📦 Replication data](https://doi.org/10.5281/zenodo.25304576) · [🏆 TextPrefBench](https://socialfoundations.github.io/preferences-as-text/benchmark.html) · [🤗 Dataset](https://huggingface.co/datasets/acruz/TextPrefBench)
+[📄 Paper](https://arxiv.org/abs/2612.27582) · [📊 Interactive figures](https://socialfoundations.github.io/preferences-as-text/) · [📦 Replication data](https://doi.org/10.5281/zenodo.25304576) · [🏆 TextPrefBench](https://socialfoundations.github.io/preferences-as-text/benchmark.html) · [📚 Package docs](https://socialfoundations.github.io/preferences-as-text/textprefbench/) · [🤗 Dataset](https://huggingface.co/datasets/acruz/TextPrefBench)
 
 This repository holds the `textprefbench` package for the TextPrefBench benchmark, and the code to rerun the paper’s experiments and reproduce its tables and figures.
 
@@ -20,7 +20,7 @@ Predict user choices from text profiles. The [`textprefbench`](textprefbench/REA
 python -m pip install ./textprefbench
 ```
 
-See the [package README](textprefbench/README.md) for downloading the benchmark, scoring a model (`textprefbench run`), evaluating prediction files, API models, your own profiles and the baselines. Three example notebooks use the package.
+See the [package documentation](https://socialfoundations.github.io/preferences-as-text/textprefbench/) (its home page is the [package README](textprefbench/README.md)) for downloading the benchmark, scoring a model (`textprefbench run`), evaluating prediction files, API models, your own profiles and the baselines. Three example notebooks use the package.
 
 | Notebook | What it does |
 |---|---|

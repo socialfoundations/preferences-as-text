@@ -1,0 +1,7 @@
+# The package's documentation site, from the repository root: `python -m pip install -r requirements/docs.txt`, then
+# `mkdocs build --strict -f textprefbench/mkdocs.yml`. The package is installed for the command-line reference,
+# which is generated from its parsers; it is not on PyPI.
+./textprefbench
+mkdocs>=1.6
+mkdocs-material>=9.5
+pymdown-extensions>=10.2

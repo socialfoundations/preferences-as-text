@@ -10,6 +10,7 @@ dist/
 htmlcov/
 .venv/
 venv/
+/textprefbench/site/
 
 # Site configuration and secrets
 .env

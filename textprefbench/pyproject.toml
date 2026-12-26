@@ -47,6 +47,7 @@ all = ["textprefbench[api,baselines,link,test]"]
 textprefbench = "textprefbench.cli:main"
 
 [project.urls]
+Documentation = "https://socialfoundations.github.io/preferences-as-text/textprefbench/"
 Repository = "https://github.com/socialfoundations/preferences-as-text"
 TextPrefBench = "https://huggingface.co/datasets/acruz/TextPrefBench"
 Paper = "https://arxiv.org/abs/2612.27582"
