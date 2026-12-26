@@ -32,6 +32,14 @@ NDCG@10, five tags per item and the embedder are the package's defaults. `azure/
 | `tags --items catalogue` | every catalogue item (166,869 in goodreads_history_biography): 2.4 hours on one A100 with Qwen3-Embedding-0.6B, longer with the default 8B embedder; a progress line every 8,150 items |
 | `sh runs/fits.txt` | 472 fits: 308 CF (up to 1,000 factors on 1,000,000 interactions), 160 one-thread MLP, 4 more ([costs](study.md#costs)) |
 
+`--exclude-from-negatives interactions --shuffle-pairs` draw the MLP's training pairs as the paper did: a negative
+can be one of the user's candidates, which the package's default never draws.
+
+`runs/results.json` holds the eight individual methods of each dataset: CF tuned and with default settings at each
+cap, popularity, tag overlap, the categorical MLP and GPT-5. The paper's tables (with the ensembles and the significance
+marks) and figures are made from its stored results:
+[Reproduce the results tables and figures](https://github.com/socialfoundations/preferences-as-text/blob/main/docs/experiments/reproduce.md).
+
 The outputs are not byte-identical to the paper's, because bugs were fixed since, such as the parsing that split
 Amazon list fields into characters. The code of the published numbers is the git tag `paper-reproduction`:
 [docs/paper_reproduction.md](https://github.com/socialfoundations/preferences-as-text/blob/main/docs/paper_reproduction.md).
