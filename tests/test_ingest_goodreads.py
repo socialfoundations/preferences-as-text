@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 
 import pandas as pd
-import pytest
 
 from llms_for_md.sources import goodreads
 from scripts.tools.ingest_goodreads_data import GENRES, ingest
@@ -47,8 +46,6 @@ def test_ingest(tmp_path):
         books = source.items.set_index("item_id")
         assert books.authors["01"] == [{"author_id": "a"}] and source.authors == {"a": "Author"}
         assert books.genres["01"] == {"fiction": 3}
-    with pytest.raises(FileExistsError):
-        ingest(tmp_path, db_path)
 
 
 def test_paper_download_list():

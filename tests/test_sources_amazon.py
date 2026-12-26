@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ import pytest
 
 duckdb = pytest.importorskip("duckdb")
 
+import ingest_amazon_data  # noqa: E402
 from ingest_amazon_data import _create_tables_if_not_exist, ingest  # noqa: E402
 from scripts.tools.ingest_goodreads_data import ingest as ingest_goodreads  # noqa: E402
 from textprefbench.errors import InputError, IntegrityError  # noqa: E402
@@ -120,8 +122,9 @@ def test_tmp_dir_copy(tmp_path, fixture_db):
 def test_databases_and_copies_go_only_to_ignored_folders(tmp_path, fixture_db):
     """A source database or its copy holds reviews and source user ids, and so do its side files (DuckDB's WAL until
     a checkpoint): in a clone of the repository, both ingest scripts and `local_copy` refuse a folder git does not
-    ignore, whatever the file name, before they write. Elsewhere new folders are 0700 and files, side files included,
-    0600, also under umask 022, and git sees none of them, also after an interrupted ingest."""
+    ignore, whatever the file name, before they write. Elsewhere new folders are 0700 and files 0600, also under umask
+    022, and git sees none of them; an interrupted ingest leaves no database, only its folder that only the owner can
+    open, with the side files."""
     clone = make_clone(tmp_path / "clone")
     (clone / ".gitignore").write_text("/data/\n*.db\n")
     umask = os.umask(0o022)
@@ -141,10 +144,39 @@ def test_databases_and_copies_go_only_to_ignored_folders(tmp_path, fixture_db):
                        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
     finally:
         os.umask(umask)
-    made = {path: path.stat().st_mode & 0o777 for path in [clone / "data", *(clone / "data").rglob("*")]}
-    assert {clone / "data" / "db" / "amazon.duckdb", clone / "data" / "db" / "killed.db.wal", copy,
-            copy.with_name(copy.name + ".lock")} <= set(made)
+    (staged,) = (clone / "data" / "db").glob(".killed.db.*")
+    assert sorted(path.name for path in staged.iterdir()) == ["killed.db", "killed.db.wal"]
+    made = {path: path.stat().st_mode & 0o777 for path in [clone / "data", *(clone / "data").rglob("*")]
+            if path.parent != staged}
+    assert {clone / "data" / "db" / "amazon.duckdb", staged, copy, copy.with_name(copy.name + ".lock")} == {
+        path for path in made if path.parent.name in ("db", "tmp")}
     assert made == {path: 0o700 if path.is_dir() else 0o600 for path in made}
     seen = subprocess.run(["git", "-C", str(clone), "ls-files", "--others", "--exclude-standard"],
                           capture_output=True, text=True, check=True).stdout.split()
     assert seen == [".gitignore", "textprefbench/pyproject.toml"]
+
+
+def test_ingest_writes_only_new_databases_and_keeps_the_umask(tmp_path, monkeypatch):
+    """An existing database is refused, also one with another name (a hard link), which would show what is added; a
+    new one is private by its folder, not by the process umask, which threads that write other files share."""
+    db = tmp_path / "db" / "amazon.db"
+    umasks, load = [], ingest_amazon_data._ingest_pairs
+
+    def ingest_pairs(pairs, path):
+        umasks.append(os.umask(0o022))
+        os.umask(umasks[-1])
+        load(pairs, path)
+
+    monkeypatch.setattr(ingest_amazon_data, "_ingest_pairs", ingest_pairs)
+    umask = os.umask(0o022)
+    try:
+        ingest(FIXTURE_DIR, db)
+    finally:
+        os.umask(umask)
+    assert umasks == [0o022] and stat.S_IMODE(db.stat().st_mode) == 0o600 and list(db.parent.iterdir()) == [db]
+    os.link(db, tmp_path / "other.db")
+    written = db.read_bytes()
+    for write in (ingest, ingest_goodreads):
+        with pytest.raises(InputError, match="exists: write the database to a new path"):
+            write(FIXTURE_DIR, db)
+    assert (tmp_path / "other.db").read_bytes() == written and list(db.parent.iterdir()) == [db]

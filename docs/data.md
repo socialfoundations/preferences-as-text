@@ -14,7 +14,8 @@ Run commands from the repository root and export `LLMS_FOR_MD_DB_DIR` in your sh
 that supports database locking and has space for both the database and temporary files. The databases and their
 copies in a temporary folder (`--use-tmp-dir`) hold reviews and source user ids. In a clone of the repository, the
 importers and the copies refuse a folder that git does not ignore, since side files go there too; `databases/` is
-ignored. The files they create can be read by the owner alone; an existing database keeps its mode.
+ignored. The importers refuse an existing database: they build a new one, with its side files, in a folder that only
+the owner can open, and give it its name once it is complete. Databases and copies can be read by the owner alone.
 
 ## Amazon
 
@@ -23,8 +24,8 @@ Download and decompress the **raw** review and metadata files from
 database. A product's `main_category` can differ from its source file. For example, most Digital Music
 products come from `CDs_and_Vinyl`.
 
-Place the nine pairs `<Category>.jsonl` and `meta_<Category>.jsonl` in `downloads/amazon/` and use a fresh
-database path. The importer appends every matched pair, including any extra categories in that directory.
+Place the nine pairs `<Category>.jsonl` and `meta_<Category>.jsonl` in `downloads/amazon/`. The importer loads
+every matched pair, including any extra categories in that directory, into one new database.
 
 ```text
 All_Beauty   Amazon_Fashion  Books          CDs_and_Vinyl  Digital_Music

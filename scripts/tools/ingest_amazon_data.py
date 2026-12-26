@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Load the Amazon Reviews 2023 JSON Lines files into one DuckDB database (tables ``review`` and ``product``).
+"""Load the Amazon Reviews 2023 JSON Lines files into a new DuckDB database (tables ``review`` and ``product``).
 
 Each category is a pair of files, ``<Category>.jsonl`` (reviews) and ``meta_<Category>.jsonl`` (metadata); the rows of
 all pairs in --data-dir go into the same two tables (each keeps its ``main_category``).
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import duckdb
 
-from llms_for_md.sources import private_database
+from llms_for_md.sources import new_database
 
 
 def _discover_category_pairs(data_dir: Path) -> list[tuple[str, Path, Path]]:
@@ -160,8 +160,9 @@ def ingest(data_dir: Path, db_path: Path) -> None:
         print(f"  {cat}: {rev.name} + {meta.name}")
 
     print(f"\nOpening database at {db_path} ...")
-    with private_database(db_path) as path:
+    with new_database(db_path) as path:
         _ingest_pairs(pairs, path)
+    print(f"Database saved to: {db_path}")
 
 
 def _ingest_pairs(pairs, db_path: Path) -> None:
@@ -180,7 +181,6 @@ def _ingest_pairs(pairs, db_path: Path) -> None:
         print("\nIngestion complete")
         for table in ("review", "product"):
             print(f"  {table}: {con.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]:,} rows")
-        print(f"Database saved to: {db_path}")
     finally:
         con.close()
 
@@ -191,6 +191,6 @@ if __name__ == "__main__":
     parser.add_argument("--data-dir", type=Path, required=True,
                         help="Directory containing *.jsonl and meta_*.jsonl files")
     parser.add_argument("--db-path", type=Path, required=True,
-                        help="Output DuckDB database path (created if it does not exist)")
+                        help="Path of the new DuckDB database")
     args = parser.parse_args()
     ingest(data_dir=args.data_dir, db_path=args.db_path)

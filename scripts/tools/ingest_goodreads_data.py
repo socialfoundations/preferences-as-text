@@ -9,7 +9,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from llms_for_md.sources import private_database
+from llms_for_md.sources import new_database
 
 GENRES = ("fantasy_paranormal", "history_biography", "mystery_thriller_crime")
 
@@ -66,8 +66,7 @@ def kept_interactions(directory, genre, books):
 def ingest(data_dir: Path, db_path: Path, genres=GENRES):
     if not genres or not set(genres).issubset(GENRES):
         raise ValueError(f"Choose one or more of {GENRES}")
-    with private_database(db_path) as path:
-        path.touch(exist_ok=False)  # Never append to an existing database.
+    with new_database(db_path) as path:
         _ingest(data_dir, path, genres)
 
 
