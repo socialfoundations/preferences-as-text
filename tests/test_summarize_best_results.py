@@ -736,7 +736,7 @@ def test_dedup_and_group(results, expected):
 @pytest.mark.parametrize("values, best", [
     pytest.param([0.70, 0.80], 0.80, id="picks_highest"),
     pytest.param([None, 0.60], Unselectable, id="refuses_to_rank_without_the_metric"),
-    pytest.param([None], None, id="all_none_returns_none"),
+    pytest.param([None], None, id="the_only_config_needs_no_metric"),
 ])
 def test_best_from_split(values, best):
     configs = {(f"fp{i}",): {"metric_value": v, "config_description": "-", "result": {}} for i, v in enumerate(values)}
@@ -745,7 +745,7 @@ def test_best_from_split(values, best):
             _best_from_split(configs, "user_wise_auc", "Test", "val", False)
         return
     _, entry = _best_from_split(configs, "user_wise_auc", "Test", "val", False)
-    assert (None if entry is None else entry["metric_value"]) == best
+    assert entry in configs.values() and entry["metric_value"] == best
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
@@ -778,6 +778,14 @@ def test_test_scores_never_choose_among_configurations():
     two = one + [_make_eval_stats(CF, T, 0.6, {"model_kwargs": {"factors": 3}}, prefix="2026-01-02")]
     with pytest.raises(Unselectable, match="2 test configurations and no validation results"):
         find_best_results(two, "user_wise_auc")
+
+
+def test_a_model_with_one_configuration_is_selected_without_the_metric():
+    """A model's only configuration needs no ranking: without the selection metric (no predictions CSV for NDCG) it is
+    still selected, not left out as if it had not been run."""
+    for split in (V, T):
+        rows = find_best_results([_make_eval_stats(CF, split, 0.5)], "user_wise_ndcg_at_10")
+        assert [row["selected_on"] for row in rows] == ["validation" if split == V else "test"]
 
 
 class TestCollectMetrics:

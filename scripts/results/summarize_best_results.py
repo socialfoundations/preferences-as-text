@@ -781,20 +781,19 @@ def _dedup_and_group(annotated):
 
 
 def _best_from_split(configs, metric, mtk, split_name, verbose):
-    """Pick the config with the highest metric value from *configs*; Unselectable if one of several lacks it, and for
-    several test configs (of a model without validation results: test scores never choose)."""
-    if split_name == "test" and len(configs) > 1:
+    """The config with the highest metric value of *configs*, or the only one, which needs no ranking (also without
+    the metric); Unselectable if one of several lacks it, and for several test configs (of a model without validation
+    results: test scores never choose)."""
+    if len(configs) == 1:
+        return next(iter(configs.items()))
+    if split_name == "test":
         raise Unselectable(f"{mtk} has {len(configs)} test configurations and no validation results: evaluate them "
                            "on validation, or filter all but one out")
-    valid = {fp: e for fp, e in configs.items() if e["metric_value"] is not None}
-    if len(configs) > 1 and len(valid) < len(configs):
-        raise Unselectable(f"{len(configs) - len(valid)} of the {len(configs)} {split_name} configurations of {mtk} "
-                           f"have no {metric} (no predictions CSV) to rank them by")
-    if not valid:
-        print(f"  WARNING: {mtk}: its {split_name} config lacks {metric}", file=sys.stderr)
-        return None, None
-    best_fp = max(valid, key=lambda fp: valid[fp]["metric_value"])
-    return best_fp, valid[best_fp]
+    if missing := sum(e["metric_value"] is None for e in configs.values()):
+        raise Unselectable(f"{missing} of the {len(configs)} {split_name} configurations of {mtk} have no {metric} "
+                           "(no predictions CSV) to rank them by")
+    best_fp = max(configs, key=lambda fp: configs[fp]["metric_value"])
+    return best_fp, configs[best_fp]
 
 
 def _is_val_test_pairs(entry):
@@ -920,15 +919,13 @@ def find_best_results(all_results, metric, verbose=False, config_filters=None,
         if val_configs:
             best_fp, best_val = _best_from_split(
                 val_configs, metric, mtk, "val", verbose)
-            if best_val is None:
-                continue
             best_test, had_train_variant = _find_test_match(
                 best_fp, best_val, test_configs, cross_split_index, mtk)
             if best_test is None and test_configs:  # the next-best val config that matches test
                 _, matched_val, matched_test, had_train_variant = _fallback_next_best(
                     val_configs, test_configs, cross_split_index, mtk, metric, best_fp)
                 warning = (f"  WARNING: {mtk}: best val config ({best_val['config_description']}, "
-                           f"{metric}={best_val['metric_value']:.4f}) has no matching test config")
+                           f"{metric}={_fmt(best_val['metric_value'])}) has no matching test config")
                 if matched_val is None:
                     print(f"{warning} and no fallback found", file=sys.stderr)
                 else:
@@ -945,8 +942,6 @@ def find_best_results(all_results, metric, verbose=False, config_filters=None,
         elif test_configs:
             _, best_test = _best_from_split(
                 test_configs, metric, mtk, "test", verbose)
-            if best_test is None:
-                continue
             output_rows.append(_output_row(mtk, None, best_test, n_configs, primary_db_hashes, verbose))
 
         elif verbose:
