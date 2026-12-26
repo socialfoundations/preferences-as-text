@@ -11,7 +11,7 @@ import pytest
 
 from textprefbench import metrics
 from textprefbench.errors import InputError
-from textprefbench.metrics import evaluate, paper_argsort, per_user, summarise, user_metrics
+from textprefbench.metrics import evaluate, argsort_numpy_2_3_5, per_user, summarise, user_metrics
 
 
 def cutoffs(k):
@@ -214,13 +214,13 @@ def test_paper_ties_match_reference_order():
                 39, 49, 46, 36, 41, 19, 6, 1, 3, 2, 13, 12, 43, 42, 33, 32, 22, 23, 14, 4, 44, 24, 34,
                 27, 7, 17, 47, 37]
     for dtype in (np.float32, np.float64):
-        assert paper_argsort(scores.astype(dtype)).tolist() == expected
-    assert paper_argsort(np.ones(50)).tolist() == list(range(50))
+        assert argsort_numpy_2_3_5(scores.astype(dtype)).tolist() == expected
+    assert argsort_numpy_2_3_5(np.ones(50)).tolist() == list(range(50))
     rng = np.random.default_rng(42)
     for count in (1, 49, 50, 51):
         for _ in range(50):
             values = rng.integers(10, size=count)
-            assert np.array_equal(values[paper_argsort(values)], np.sort(values))
+            assert np.array_equal(values[argsort_numpy_2_3_5(values)], np.sort(values))
 
 
 # The tied lists of PAPER_SIZES (RandomState(n): n scores in quarters) and the SHA-256 of their np.argsort orders
@@ -235,28 +235,28 @@ def test_paper_ties_of_other_lengths_match_numpy_2_3_5():
     digest = hashlib.sha256()
     for n in PAPER_SIZES:
         values = np.random.RandomState(n).randint(0, max(2, n // 4), n).astype(np.float64) / 4
-        order = paper_argsort(values)
+        order = argsort_numpy_2_3_5(values)
         assert order.dtype == np.intp and np.array_equal(values[order], np.sort(values)), n
         digest.update(order.astype("<i8").tobytes())
     assert digest.hexdigest() == PAPER_ORDERS_SHA256
-    assert paper_argsort(np.array([3.0])).tolist() == [0] and paper_argsort(np.array([])).tolist() == []
+    assert argsort_numpy_2_3_5(np.array([3.0])).tolist() == [0] and argsort_numpy_2_3_5(np.array([])).tolist() == []
     long = np.zeros(257)
-    np.testing.assert_array_equal(paper_argsort(long), np.argsort(long))  # beyond the replayed lengths
+    np.testing.assert_array_equal(argsort_numpy_2_3_5(long), np.argsort(long))  # beyond the replayed lengths
     with_inf = np.array([1.0, np.inf, 1.0, 0.0])
-    np.testing.assert_array_equal(paper_argsort(with_inf), np.argsort(with_inf))
+    np.testing.assert_array_equal(argsort_numpy_2_3_5(with_inf), np.argsort(with_inf))
 
 
-def test_paper_argsort_replays_only_the_dtypes_numpy_2_3_5_sorts_with_its_network():
+def test_argsort_numpy_2_3_5_replays_only_the_dtypes_numpy_2_3_5_sorts_with_its_network():
     """NumPy 2.3.5 sorts bool, 8- and 16-bit numbers with its introsort, not the AVX2 network: no replay for them.
     The same ties as float64 or int32 are replayed, and the package's metrics cast scores to float64."""
     scores = np.array([1, 0, 1, 1, 0, 0, 1, 0, 1, 1] * 3)
-    replayed = paper_argsort(scores.astype(np.float64))
+    replayed = argsort_numpy_2_3_5(scores.astype(np.float64))
     assert not np.array_equal(replayed, np.argsort(scores, kind="stable"))  # the ties do get reordered
     for dtype in (np.int32, np.int64, np.uint32, np.uint64, np.float32):
-        np.testing.assert_array_equal(paper_argsort(scores.astype(dtype)), replayed)
+        np.testing.assert_array_equal(argsort_numpy_2_3_5(scores.astype(dtype)), replayed)
     for dtype in (np.bool_, np.int8, np.int16, np.uint8, np.uint16, np.float16):
         values = scores.astype(dtype)
-        np.testing.assert_array_equal(paper_argsort(values), np.argsort(values))
+        np.testing.assert_array_equal(argsort_numpy_2_3_5(values), np.argsort(values))
     labels = np.array([1, 0] * 15)
     assert (user_metrics(labels, scores.astype(np.int8), ties="numpy-2.3.5")
             == user_metrics(labels, scores.astype(np.float64), ties="numpy-2.3.5"))

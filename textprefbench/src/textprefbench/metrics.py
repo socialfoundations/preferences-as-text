@@ -28,15 +28,15 @@ _DEGENERATE = "every user needs at least one positive and one negative candidate
 Spec = tuple[str, str, int]  # (name, kind, k); k = 0 for auc and mrr
 
 
-# ── the paper's tie order ───────────────────────────────────────────────────
+# ── the tie order of NumPy 2.3.5 ─────────────────────────────────────────────────
 
-PAPER_MAX_ITEMS = 256  # the longest list whose NumPy 2.3.5 (AVX2) order paper_argsort replays
+NUMPY_2_3_5_MAX_ITEMS = 256  # the longest list whose NumPy 2.3.5 (AVX2) order argsort_numpy_2_3_5 replays
 # The dtypes NumPy 2.3.5 argsorts with its AVX2 bitonic network; it sorts the others with its own introsort.
-_PAPER_DTYPES = frozenset(np.dtype(name) for name in ("float32", "float64", "int32", "int64", "uint32", "uint64"))
+_NUMPY_2_3_5_DTYPES = frozenset(np.dtype(name) for name in ("float32", "float64", "int32", "int64", "uint32", "uint64"))
 
 
 @functools.lru_cache(maxsize=None)
-def _paper_comparisons(n: int) -> tuple[tuple[int, int], ...]:
+def _network_comparisons(n: int) -> tuple[tuple[int, int], ...]:
     """The compare-exchange pairs (i, j), i < j, of NumPy 2.3.5's (AVX2) bitonic argsort of an n-item list (n <=
     256): over the next power of two of lanes, the missing ones +infinity (never moved, so left out); each merge
     compares mirrored elements first, then pairs at decreasing distances."""
@@ -52,20 +52,20 @@ def _paper_comparisons(n: int) -> tuple[tuple[int, int], ...]:
     return tuple(pairs)
 
 
-def paper_argsort(scores: np.ndarray) -> np.ndarray:
+def argsort_numpy_2_3_5(scores: np.ndarray) -> np.ndarray:
     """Ascending argsort in the tie order of NumPy 2.3.5 (AVX2), with any NumPy on any CPU, for finite lists of 2 to
-    256 numbers of `_PAPER_DTYPES`: tied lists replay its compare-exchange sequence. Other inputs (longer, not
+    256 numbers of `_NUMPY_2_3_5_DTYPES`: tied lists replay its compare-exchange sequence. Other inputs (longer, not
     finite, or a dtype NumPy 2.3.5 sorts without that network, such as bool or float16) get `np.argsort`, whose tie
     order depends on the NumPy version and the CPU: cast to float64 first, as the paper did."""
     scores = np.asarray(scores)
-    if (scores.ndim != 1 or not 1 < len(scores) <= PAPER_MAX_ITEMS or scores.dtype not in _PAPER_DTYPES
+    if (scores.ndim != 1 or not 1 < len(scores) <= NUMPY_2_3_5_MAX_ITEMS or scores.dtype not in _NUMPY_2_3_5_DTYPES
             or not np.isfinite(scores).all()):
         return np.argsort(scores)
     values = scores.tolist()
     if len(set(values)) == len(values):
         return np.argsort(scores)
     order = list(range(len(values)))
-    for i, j in _paper_comparisons(len(values)):
+    for i, j in _network_comparisons(len(values)):
         if values[order[i]] > values[order[j]]:
             order[i], order[j] = order[j], order[i]
     return np.asarray(order, dtype=np.intp)
@@ -182,7 +182,7 @@ def _average(labels: np.ndarray, scores: np.ndarray, specs: tuple[Spec, ...]) ->
     return values
 
 
-def _ndcg_paper(ranked: np.ndarray, labels: np.ndarray, k: int) -> float:
+def _ndcg_in_order(ranked: np.ndarray, labels: np.ndarray, k: int) -> float:
     """NDCG@k of labels in a given rank order: gain 2^label - 1, discount log2(rank + 1), as the paper computed it
     (`_ndcg_at_k` of llms_for_md/utils/user_wise_metrics.py at the tag `paper-reproduction`)."""
     ranked = ranked[:k]
@@ -193,12 +193,12 @@ def _ndcg_paper(ranked: np.ndarray, labels: np.ndarray, k: int) -> float:
 
 
 def _replayed(labels: np.ndarray, scores: np.ndarray, specs: tuple[Spec, ...], negated: bool) -> list[float]:
-    """Metrics of one user in a `numpy-2.3.5` mode; float labels and scores in row order. `numpy-2.3.5` (the paper's
-    tables): NDCG on `paper_argsort(-s)`, precision@k and recall@k on `paper_argsort(s)[-k:]` (precision divided by
-    min(k, n)), MRR on `paper_argsort(s)[::-1]`. `negated` (`numpy-2.3.5-negated`, the paper's per-user files): all
-    on `paper_argsort(-s)`, precision divided by k."""
-    descending = labels[paper_argsort(-scores)]
-    top_first = descending if negated else labels[paper_argsort(scores)[::-1]]
+    """Metrics of one user in a `numpy-2.3.5` mode; float labels and scores in row order. `numpy-2.3.5`: NDCG on
+    `argsort_numpy_2_3_5(-s)`, precision@k and recall@k on `argsort_numpy_2_3_5(s)[-k:]` (precision divided by
+    min(k, n)), MRR on `argsort_numpy_2_3_5(s)[::-1]`. `negated` (`numpy-2.3.5-negated`): all on
+    `argsort_numpy_2_3_5(-s)`, precision divided by k."""
+    descending = labels[argsort_numpy_2_3_5(-scores)]
+    top_first = descending if negated else labels[argsort_numpy_2_3_5(scores)[::-1]]
     values = []
     for spec in specs:
         _, kind, k = spec
@@ -206,7 +206,7 @@ def _replayed(labels: np.ndarray, scores: np.ndarray, specs: tuple[Spec, ...], n
             order = np.lexsort((labels, -scores))
             values += _average(labels[order], scores[order], (spec,))
         elif kind == "ndcg":
-            values.append(_ndcg_paper(descending, labels, k))
+            values.append(_ndcg_in_order(descending, labels, k))
         elif kind == "mrr":
             values.append(1.0 / float(np.flatnonzero(top_first == 1)[0] + 1))
         else:

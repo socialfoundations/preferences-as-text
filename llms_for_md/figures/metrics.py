@@ -1,8 +1,8 @@
 """Per-user metrics of the paper's tables and figures, on one user's predictions (columns score, label, class_pred).
 
 The ranking metrics are `textprefbench.metrics` in the tie mode of the paper's tables (`numpy-2.3.5`: NDCG on
-`paper_argsort(-score)`, precision@k and recall@k on `paper_argsort(score)[-k:]`, MRR on
-`paper_argsort(score)[::-1]`; ties depend on the row order), with the paper's values for a user without a positive
+`argsort_numpy_2_3_5(-score)`, precision@k and recall@k on `argsort_numpy_2_3_5(score)[-k:]`, MRR on
+`argsort_numpy_2_3_5(score)[::-1]`; ties depend on the row order), with the paper's values for a user without a positive
 or a negative (`llms_for_md.utils.user_wise_metrics.paper_user_metrics`). The label metrics come from scikit-learn;
 the calibration error stays here.
 """

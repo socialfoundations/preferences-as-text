@@ -673,7 +673,7 @@ def test_check_skips_fits_without_the_extra(fake_benchmark, fake_linked, monkeyp
     refit += baselines.check(bench, ["categorical_mlp"], ["amazon_x"], options=baselines.Options(refit=True))
     assert [c.status for c in refit] == ["skipped"] * 4
     # The first library of the extra that is missing: sklearn.neural_network here, scipy.sparse in a core install.
-    assert "paper settings for amazon_movies_tv" in refit[0].detail
+    assert "tuned settings for amazon_movies_tv" in refit[0].detail
     assert "is not installed: pip install './textprefbench[baselines]'" in refit[2].detail
 
 

@@ -65,7 +65,7 @@ the about 990 users of a split). The input is cut in this order:
 
 | Step | Cut | Down to |
 |---|---|---|
-| 1 | the user's review texts | 500 characters (the paper's profiles used reviews of at least 500 characters) |
+| 1 | the user's review texts | 500 characters |
 | 2 | the item details after title and author or brand (genres and summary; categories, price, features and description) | nothing |
 | 3 | the review texts | nothing |
 | 4 | the reviews' likes and comments, or helpful votes and "Verified purchase" | nothing |
@@ -90,8 +90,7 @@ The vllm backend counts tokens with the model's tokenizer. The api and stub back
 112 users shortened), so for them the limit is approximate: the shortened prompts have 92,686 to 126,403 Qwen3
 tokens. The limit is part of the run's settings, and the answer rows of a shortened input hold `fitted`
 ([runs](runs.md)). `preview --profiler` shows the shortened chat (counted with the model's Hugging Face tokenizer for
-vllm with `--model`, else estimated). The published profiles were written from inputs not shortened this way (the
-paper's API client cut the end of the few prompts over the model's input limit).
+vllm with `--model`, else estimated). The published profiles were written from inputs not shortened this way.
 
 ## Profile runs
 

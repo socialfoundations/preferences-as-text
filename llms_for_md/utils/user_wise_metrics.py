@@ -1,7 +1,7 @@
 """User-wise metric loaders for plot scripts.
 
 The per-user metrics are ROC AUC, NDCG@10, MRR, Recall@10 and Precision@10, computed by `textprefbench.metrics` in
-the tie mode of the paper's per-user files (`numpy-2.3.5-negated`: ranks from `paper_argsort(-scores)`, which
+the tie mode of the paper's per-user files (`numpy-2.3.5-negated`: ranks from `argsort_numpy_2_3_5(-scores)`, which
 depends on the row order of the predictions CSV).
 
 For ``user_wise_auc`` the value is already stored in ``eval_stats.json::eval_metrics`` (see

@@ -173,7 +173,7 @@ OTHER_SIZES = (7, 20, 37, 100)
 
 def metric_list(i: int) -> tuple[list[int], list[float]]:
     """(labels, scores) of list i, from RandomState(i): mostly 50 items (the paper's candidate lists, whose ties
-    paper_argsort replays) with the score kinds of the paper's models; every tenth list has one class only (the
+    argsort_numpy_2_3_5 replays) with the score kinds of the paper's models; every tenth list has one class only (the
     paper's wrappers keep a value for it, the package refuses it), and every tenth other size has distinct scores
     (the old code ranks ties of other sizes in the installed NumPy's order, which depends on the CPU)."""
     rng = np.random.RandomState(i)
@@ -256,9 +256,9 @@ def _metric_inputs(lists: list) -> dict:
 
 
 def old_metrics(old_code: Path, workdir: Path, n: int = LISTS) -> dict:
-    """The old functions on `metric_lists(n)`: per-user file metrics (`user_wise`, ties of paper_argsort(-s)), the
+    """The old functions on `metric_lists(n)`: per-user file metrics (`user_wise`, ties of argsort_numpy_2_3_5(-s)), the
     notebook metrics of the tables (`notebook`), the pooled eval-stats metrics on [1-p, p] (`pooled`, lists with
-    scores in [0, 1]) and the digest of both paper_argsort orders of every 50-item list (`argsort`)."""
+    scores in [0, 1]) and the digest of both argsort_numpy_2_3_5 orders of every 50-item list (`argsort`)."""
     lists = metric_lists(n)
     path = Path(workdir) / f"metric_lists_{n}.json"
     path.write_text(json.dumps(lists))
@@ -277,8 +277,8 @@ def new_metrics(n: int = LISTS, *, paper: bool | None = None) -> dict:
     for group, ties in (("user_wise", "numpy-2.3.5-negated"), ("notebook", "numpy-2.3.5")):
         values = [None if one_class(y) else metrics.user_metrics(y, s, metrics=METRICS, ties=ties) for y, s in lists]
         out["package"][group] = {m: [None if v is None else v[m] for v in values] for m in METRICS}
-    orders = [[metrics.paper_argsort(np.asarray(s)).tolist(), metrics.paper_argsort(-np.asarray(s)).tolist()]
-              for _, s in lists if len(s) == 50]
+    replay = metrics.argsort_numpy_2_3_5
+    orders = [[replay(np.asarray(s)).tolist(), replay(-np.asarray(s)).tolist()] for _, s in lists if len(s) == 50]
     out["package"]["argsort"] = digest(orders)
     if paper if paper is not None else paper_layer_missing() is None:
         out["paper"] = _paper_metrics(lists)
@@ -317,7 +317,7 @@ def compare_metrics(new: dict, old: dict, *, rel: float = 0.0) -> list[str]:
     list (and gives None on the others); the paper's wrappers equal them on every list."""
     if (new["lists"], new["inputs"]) != (old["lists"], old["inputs"]):
         return [f"inputs differ: {new['inputs']} ({new['lists']} lists) vs {old['inputs']} ({old['lists']})"]
-    problems = [] if new["package"]["argsort"] == old["argsort"] else ["paper_argsort orders differ"]
+    problems = [] if new["package"]["argsort"] == old["argsort"] else ["argsort_numpy_2_3_5 orders differ"]
     one = [one_class(labels) for labels, _ in metric_lists(new["lists"])]
     problems += _compare_ranking("package", new["package"], old, one, rel)
     if new["paper"]:

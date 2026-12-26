@@ -62,7 +62,7 @@ def test_fit_checks_labels():
 
 def test_benchmark_mlp_on_a_synthetic_download(fake_benchmark):
     bench = data.Benchmark(fake_benchmark)
-    with pytest.raises(InputError, match="no paper settings"):
+    with pytest.raises(InputError, match="no tuned settings"):
         mlp.benchmark_mlp(bench, "amazon_x")
     candidates, scores, settings = mlp.benchmark_mlp(bench, "amazon_x", "train", alpha=1e-3,
                                                      negatives_per_positive=2, hidden=(8,))

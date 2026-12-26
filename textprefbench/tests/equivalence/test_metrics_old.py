@@ -1,7 +1,7 @@
 """Metrics against the paper's code at the tag paper-reproduction (run in a subprocess): per-user file metrics
 (utils/user_wise_metrics.py, `numpy-2.3.5-negated`), the tables' notebook metrics (notebooks/utils/metrics.py,
-`numpy-2.3.5`), the pooled eval-stats metrics (metrics.compute_metrics) and paper_argsort, on 1,000 seeded tied and
-untied lists (equivalence_cases.metric_list): bit for bit, through the package and through the paper's wrappers."""
+`numpy-2.3.5`), the pooled eval-stats metrics (metrics.compute_metrics) and argsort_numpy_2_3_5, on 1,000 seeded tied
+and untied lists (equivalence_cases.metric_list): bit for bit, through the package and through the paper's wrappers."""
 from __future__ import annotations
 
 from pathlib import Path

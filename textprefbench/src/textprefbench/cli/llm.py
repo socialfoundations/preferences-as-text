@@ -250,8 +250,8 @@ def _configure_evaluate(parser: argparse.ArgumentParser) -> None:
                        help="candidates file (user_id, item_id, label) for a predictions file, as the benchmark's "
                             "evaluate.py; reads nothing else")
     group.add_argument("--ties", choices=metrics.TIE_MODES, default="average",
-                       help="average: expected value over the orders of tied scores (default); numpy-2.3.5: the "
-                            "paper's tables; numpy-2.3.5-negated: the paper's per-user files")
+                       help="average: expected value over the orders of tied scores (default); numpy-2.3.5 or "
+                            "numpy-2.3.5-negated: NumPy 2.3.5's tie order (see metrics)")
     group.add_argument("--metrics", type=_metric_list, default=metrics.DEFAULT_METRICS, metavar="LIST",
                        help="comma-separated metrics: auc, ndcg@k, mrr, precision@k, recall@k (default: "
                             f"{','.join(metrics.DEFAULT_METRICS)})")

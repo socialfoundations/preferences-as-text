@@ -77,7 +77,7 @@ def benchmark_mlp(bench: Benchmark, dataset: str, split: str = "test", *, alpha:
     datasets.check_split(split)
     paper = PAPER_SETTINGS.get(dataset)
     if paper is None and (alpha is None or negatives_per_positive is None):
-        raise InputError(f"{dataset} has no paper settings: pass alpha and negatives_per_positive")
+        raise InputError(f"{dataset} has no tuned settings: pass alpha and negatives_per_positive")
     alpha = paper[0] if alpha is None else alpha
     negatives_per_positive = paper[1] if negatives_per_positive is None else negatives_per_positive
     hidden = tuple(hidden)

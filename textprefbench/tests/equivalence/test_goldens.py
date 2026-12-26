@@ -42,7 +42,7 @@ def test_comparison_names_a_changed_value(metrics_golden):
     found = cases.compare_metrics(new, changed, rel=cases.REL)
     assert len(found) == 1 and found[0].startswith("package.user_wise.ndcg@10[0]: "), found
     changed = {**metrics_golden, "argsort": "0" * 16}
-    assert cases.compare_metrics(new, changed) == ["paper_argsort orders differ"]
+    assert cases.compare_metrics(new, changed) == ["argsort_numpy_2_3_5 orders differ"]
     assert "inputs differ" in cases.compare_metrics(new, {**metrics_golden, "inputs": "x"})[0]
 
 

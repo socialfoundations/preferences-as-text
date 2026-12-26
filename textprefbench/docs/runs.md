@@ -144,8 +144,7 @@ writes:
 Folders written by `prefs-bench` 0.1 to 0.3, the runner this package replaces, evaluate as they are: their `run.json`
 names the SHA-256 of the `MANIFEST.json` they ran with, and the package knows every published one plus the
 unpublished one of the leaderboard's open-weight runs. Runs scored by the first scoring rule (prefs-bench 0.1 and
-0.2; no `scoring` key in `run.json`) evaluate but do not resume: start them again in another `--out`. prefs-bench 0.3
-is in `benchmark_runner/` at the tag `paper-reproduction` of the repository.
+0.2; no `scoring` key in `run.json`) evaluate but do not resume: start them again in another `--out`.
 
 ## Leaderboard rows
 

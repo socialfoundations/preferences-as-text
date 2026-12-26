@@ -34,14 +34,14 @@ them to a dataset directory built from the source databases.
 
 A user's 50 candidates often hold tied scores (a text model answers in tenths, popularity counts
 repeat). The paper's ranking metrics took ties in the order of `numpy.argsort` in NumPy 2.3.5 on AVX2 CPUs, which
-depends on the row order of the predictions. `textprefbench.metrics.paper_argsort` replays that order with any NumPy
+depends on the row order of the predictions. `textprefbench.metrics.argsort_numpy_2_3_5` replays that order with any NumPy
 on any machine for finite lists of up to 256 scores; longer lists use the installed NumPy, whose order can depend on
 the version and the CPU.
 
 | Where | Tie mode | Rule |
 |---|---|---|
-| Tables (`llms_for_md.figures.metrics`) | `numpy-2.3.5` | NDCG on `paper_argsort(-score)`; precision@k and recall@k on `paper_argsort(score)[-k:]`; MRR on `paper_argsort(score)[::-1]` |
-| Per-user metrics (`llms_for_md.utils.user_wise_metrics`) | `numpy-2.3.5-negated` | all four on `paper_argsort(-score)` |
+| Tables (`llms_for_md.figures.metrics`) | `numpy-2.3.5` | NDCG on `argsort_numpy_2_3_5(-score)`; precision@k and recall@k on `argsort_numpy_2_3_5(score)[-k:]`; MRR on `argsort_numpy_2_3_5(score)[::-1]` |
+| Per-user metrics (`llms_for_md.utils.user_wise_metrics`) | `numpy-2.3.5-negated` | all four on `argsort_numpy_2_3_5(-score)` |
 | The benchmark (`textprefbench evaluate`) | `average` | the expectation over all orders of the tied items |
 
 AUC uses average ranks for ties, so it is the same in every mode. `reproduce_paper.py --ties numpy-2.3.5` (the

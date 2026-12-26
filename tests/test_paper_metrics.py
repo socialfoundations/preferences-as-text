@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from sklearn.metrics import roc_auc_score
-from textprefbench.metrics import paper_argsort
+from textprefbench.metrics import argsort_numpy_2_3_5
 
 import multi_llm_metrics
 import multi_llm_winrate_figures as winrate_figures
@@ -23,7 +23,7 @@ from llms_for_md.utils.user_wise_metrics import (
 
 
 def old_ndcg(labels, scores, k=10, *, negated=True):
-    order = paper_argsort(-scores)
+    order = argsort_numpy_2_3_5(-scores)
     ranked = labels[order][:k]
     discounts = np.log2(np.arange(1, ranked.size + 1) + 1)
     dcg = float(np.sum((2 ** ranked - 1) / discounts))
@@ -33,7 +33,7 @@ def old_ndcg(labels, scores, k=10, *, negated=True):
 
 
 def old_top(labels, scores, k, negated):
-    return labels[paper_argsort(-scores)][:k] if negated else labels[paper_argsort(scores)[-k:]]
+    return labels[argsort_numpy_2_3_5(-scores)][:k] if negated else labels[argsort_numpy_2_3_5(scores)[-k:]]
 
 
 def old_precision(labels, scores, k=10, *, negated=True):
@@ -47,7 +47,7 @@ def old_recall(labels, scores, k=10, *, negated=True):
 
 
 def old_mrr(labels, scores, *, negated=True):
-    ranked = labels[paper_argsort(-scores)] if negated else labels[paper_argsort(scores)[::-1]]
+    ranked = labels[argsort_numpy_2_3_5(-scores)] if negated else labels[argsort_numpy_2_3_5(scores)[::-1]]
     hits = np.where(ranked == 1)[0]
     return 0.0 if hits.size == 0 else 1.0 / float(hits[0] + 1)
 
@@ -135,13 +135,13 @@ def test_calibration_error():
 
 
 def test_pooled_metrics_precision_at_k_is_the_ascending_tail():
-    """precision_at_10 = mean label of paper_argsort(p)[-10:], as the paper's compute_metrics; the other metrics
+    """precision_at_10 = mean label of argsort_numpy_2_3_5(p)[-10:], as the paper's compute_metrics; the other metrics
     from the probability pairs."""
     for labels, scores in lists(seed=2):
         y_true = np.stack([1 - labels, labels], axis=1).astype(np.int64)
         y_pred = np.stack([1 - scores, scores], axis=1)
         res = compute_metrics(y_true, y_pred, precision_at_k=10)
-        assert res["precision_at_10"] == np.mean(labels[paper_argsort(np.asarray(scores))[-10:]])
+        assert res["precision_at_10"] == np.mean(labels[argsort_numpy_2_3_5(np.asarray(scores))[-10:]])
         assert list(res) == ["accuracy", "auc", "avg_confidence", "cross_entropy", "precision_at_10"]
     res = compute_metrics(np.array([[0, 1], [1, 0]]), np.array([[0.4, 0.6], [0.4, 0.6]]))
     assert res == pytest.approx({"accuracy": 0.5, "auc": 0.5, "avg_confidence": 0.5,

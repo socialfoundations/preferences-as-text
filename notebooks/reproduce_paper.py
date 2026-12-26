@@ -1,7 +1,7 @@
 """Rebuild the paper plots and results tables from the extracted paper-results.tar.gz.
 
 `--ties numpy-2.3.5` (the default) ranks tied scores in the order NumPy 2.3.5 sorted them for the paper
-(`textprefbench.metrics.paper_argsort`), so the tables match the paper cell for cell. `--ties average` takes the
+(`textprefbench.metrics.argsort_numpy_2_3_5`), so the tables match the paper cell for cell. `--ties average` takes the
 expectation over tie orders (the benchmark's convention) and reports how many cells still match; runs whose
 predictions the archive does not hold keep their stored means, which use the paper's order.
 """

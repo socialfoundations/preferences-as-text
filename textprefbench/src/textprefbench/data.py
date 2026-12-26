@@ -113,7 +113,8 @@ class Benchmark:
         if rel not in self.manifest["files"]:
             step = _STEPS.get(table, "scripts/build_dataset.py")
             raise InputError(f"{self.root} has no {table} table for {dataset} ({split}) in MANIFEST.json: download "
-                             f"the benchmark again, or, in a paper dataset directory, write it with {step}")
+                             f"the benchmark again, or, in a dataset directory built from source data, write it "
+                             f"with {step}")
         return _to_pandas(self._arrow(rel, table), columns, rel)
 
     def candidates(self, dataset: str, split: str, *, max_users: int | None = None, seed: int = 0,
@@ -436,10 +437,10 @@ class Benchmark:
         rel = datasets.table_path(dataset, table, split)
         command = datasets.link_command(_LINK_COMMAND[table], dataset, self.linked)
         if self.linked is None and rel not in self.manifest["files"]:
-            paper = (" (a paper dataset directory holds item_text and item_metadata once rebuilt with "
-                     "scripts/build_dataset.py)" if table in ("item_text", "item_metadata") else "")
+            built = (" (a dataset directory built from source data holds item_text and item_metadata once "
+                     "rebuilt with scripts/build_dataset.py)" if table in ("item_text", "item_metadata") else "")
             return (f"{table} of {dataset} ({split}) comes from a link output: run {command} and pass --linked "
-                    f"DIR{paper}")
+                    f"DIR{built}")
         if self.linked is not None and not (self.linked / rel).is_file():
             return f"{self.linked} has no {rel}: run {command}"
         return None

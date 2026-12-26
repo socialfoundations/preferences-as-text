@@ -468,7 +468,7 @@ def _missing_fit(bench: Benchmark, found: Method, dataset: str, split: str, opti
     if found.key == "clicks_1m" and dataset not in CLICKS_1M:
         return _no_clicks_1m_settings(dataset)
     if found.key == "categorical_mlp" and dataset not in mlp.PAPER_SETTINGS:
-        return f"categorical_mlp has paper settings for {', '.join(mlp.PAPER_SETTINGS)} only, not {dataset}"
+        return f"categorical_mlp has tuned settings for {', '.join(mlp.PAPER_SETTINGS)} only, not {dataset}"
     if found.key == "clicks_1m" and (missing := bench.missing_linked(dataset, "interactions", "pool")):
         return missing
     if found.key in ("item_als", "item_als_alpha40"):

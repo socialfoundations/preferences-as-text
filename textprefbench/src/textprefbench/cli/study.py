@@ -1,5 +1,5 @@
-"""Commands `tags` (item tags from own profiles, the categorical representation) and `tune` (the paper's
-hyperparameter tuning: grid, fit, select, collect)."""
+"""Commands `tags` (item tags from own profiles, the categorical representation) and `tune` (hyperparameter
+tuning: grid, fit, select, collect)."""
 from __future__ import annotations
 
 import argparse
@@ -60,7 +60,7 @@ def _configure_tags(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--split", action="append", choices=SPLITS, metavar="SPLIT",
                        help="vocabulary to match: test or train; repeat for both (default: both)")
     group.add_argument("--k", type=_common.positive, default=item_tags.K, metavar="N",
-                       help=f"tags per item (default: {item_tags.K}, as the paper and the benchmark)")
+                       help=f"tags per item (default: {item_tags.K}, as in the benchmark's item tags)")
     group.add_argument("--embedder", default=item_tags.EMBEDDER, metavar="ID",
                        help="sentence-transformers model, a Hugging Face id or a folder (default: "
                             f"{item_tags.EMBEDDER})")
@@ -139,7 +139,7 @@ def _add_grid_choice(parser: argparse.ArgumentParser, *, many: bool) -> None:
                            help=f"method: {', '.join(tune.METHODS)}; repeat for several (default: all)")
         group.add_argument("--max-interactions", action="append", type=_max_interactions, metavar="N|none",
                            help="training cap of the cf grids, in pool interactions (`none`: the whole pool); repeat "
-                                "for several (default: 100000 and 1000000, as Table 1)")
+                                "for several (default: 100000 and 1000000)")
     else:
         group.add_argument("--method", choices=tune.METHODS, required=True, metavar="M",
                            help=f"method: {', '.join(tune.METHODS)}")
@@ -188,8 +188,7 @@ def _configure_select(parser: argparse.ArgumentParser) -> None:
     _add_grid_choice(parser, many=True)
     group = parser.add_argument_group("select")
     group.add_argument("--metric", choices=tune.REPORT_METRICS, default=tune.SELECTION_METRIC,
-                       help=f"selection metric, mean over the train users (default: {tune.SELECTION_METRIC}, the "
-                            "paper's)")
+                       help=f"selection metric, mean over the train users (default: {tune.SELECTION_METRIC})")
     group.add_argument("--partial", action="store_true", help="select among the configs fitted so far")
     group.add_argument("--threads", type=_threads, default=0, metavar="N",
                        help="threads of the cf test fit (default: 0, all cores)")
@@ -280,8 +279,8 @@ def select_command(args: argparse.Namespace) -> None:
     for found in grids:
         for dataset in names:
             if args.max_interactions is None and _other_cap_only(found, dataset, grids, fitted):
-                print(f"{dataset} {found.name}: no train result, skipped (by default both Table 1 caps are "
-                      "selected; choose caps with --max-interactions)", file=sys.stderr)
+                print(f"{dataset} {found.name}: no train result, skipped (by default both caps, 100000 and "
+                      "1000000, are selected; choose caps with --max-interactions)", file=sys.stderr)
                 continue
             before = _earlier_selection(args.out / found.name / dataset / "selected.json")
             selected = tune.select(bench, found, dataset, args.out, profiles=profiles, tags=tags, metric=args.metric,
@@ -345,7 +344,7 @@ def collect_command(args: argparse.Namespace) -> int | None:
 
 def _table(rows: list[baselines.Scored], names: list[str]) -> str:
     """One Markdown table per metric: rows by datasets, test means with the train means in brackets; a cell of a
-    selection by another metric than the paper's, or among part of the grid (`--partial`), says so in square
+    selection by another metric than SELECTION_METRIC, or among part of the grid (`--partial`), says so in square
     brackets, and a mean over fewer users than the most of its column (a text run made with --max-users) names its
     number of users."""
     def note(row: baselines.Scored) -> str:
