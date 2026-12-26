@@ -15,6 +15,7 @@ import re
 import socket
 import ssl
 import sys
+import threading
 import traceback
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -49,6 +50,7 @@ _SOCKET_ERRORS = (ConnectionError, TimeoutError, socket.gaierror, ssl.SSLError) 
 _UNREACHABLE = frozenset({errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN, errno.EHOSTDOWN})
 _checked: dict[tuple, str] = {}  # fileio.content_key -> sha256 of files checked by this process
 _ERROR_TEXT_CHARS = 300  # error text kept in a RunStopped message
+_HUB_SETTINGS = threading.Lock()  # held by a call into huggingface_hub while it changes the client's global settings
 
 
 def download(*, revision: str | None = None, local_dir: Path | None = None,
@@ -463,22 +465,24 @@ def _hub_settings(offline: bool) -> Iterator[None]:
     """For one call: with `offline`, huggingface_hub's own offline flag on (`local_files_only` alone does not keep
     it off the network: 2.x fetches a list of agents for request headers unless `constants.HF_HUB_OFFLINE`, read
     from $HF_HUB_OFFLINE only at import, is set); progress bars only on a terminal (in a log each update adds a
-    line), unless HF_HUB_DISABLE_PROGRESS_BARS decides."""
+    line), unless HF_HUB_DISABLE_PROGRESS_BARS decides. Both are process-wide, so calls from several threads take
+    turns (`_HUB_SETTINGS`)."""
     from huggingface_hub import constants
     from huggingface_hub.utils import are_progress_bars_disabled, disable_progress_bars, enable_progress_bars
 
-    before = constants.HF_HUB_OFFLINE
-    quiet = not (getattr(sys.stderr, "isatty", lambda: False)() or "HF_HUB_DISABLE_PROGRESS_BARS" in os.environ
-                 or are_progress_bars_disabled())
-    constants.HF_HUB_OFFLINE = before or offline
-    if quiet:
-        disable_progress_bars()
-    try:
-        yield
-    finally:
-        constants.HF_HUB_OFFLINE = before
+    with _HUB_SETTINGS:
+        before = constants.HF_HUB_OFFLINE
+        quiet = not (getattr(sys.stderr, "isatty", lambda: False)() or "HF_HUB_DISABLE_PROGRESS_BARS" in os.environ
+                     or are_progress_bars_disabled())
+        constants.HF_HUB_OFFLINE = before or offline
         if quiet:
-            enable_progress_bars()
+            disable_progress_bars()
+        try:
+            yield
+        finally:
+            constants.HF_HUB_OFFLINE = before
+            if quiet:
+                enable_progress_bars()
 
 
 def _failure(error: BaseException, revision: str) -> InputError | RunStopped | OSError | None:

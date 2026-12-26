@@ -7,7 +7,9 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -730,6 +732,33 @@ def test_is_offline(monkeypatch):
     for value, expected in (("1", True), ("true", True), ("ON", True), ("0", False), ("", False)):
         monkeypatch.setenv("HF_HUB_OFFLINE", value)
         assert hub.is_offline() is expected and hub.is_offline(False) is False
+
+
+def test_calls_into_the_hub_take_turns_with_its_global_settings():
+    """The Hub client's offline flag and progress bars are process-wide: a call in another thread waits for an offline
+    one, sees its own setting, and both end as they began."""
+    from huggingface_hub import constants
+    from huggingface_hub.utils import are_progress_bars_disabled
+
+    before = constants.HF_HUB_OFFLINE, are_progress_bars_disabled()
+    inside, other, seen = threading.Event(), threading.Event(), []
+
+    def offline_call():
+        inside.set()
+        other.wait(0.5)  # set only if the other call could run now
+        seen.append(("offline", constants.HF_HUB_OFFLINE))
+
+    def online_call():
+        other.set()
+        seen.append(("online", constants.HF_HUB_OFFLINE))
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(hub._hub_call, offline_call, hub.TESTED_REVISION, True)
+        assert inside.wait(5)
+        pool.submit(hub._hub_call, online_call, hub.TESTED_REVISION).result()
+        first.result()
+    assert seen == [("offline", True), ("online", before[0])]
+    assert (constants.HF_HUB_OFFLINE, are_progress_bars_disabled()) == before
 
 
 @pytest.mark.parametrize("terminal", [False, True])
