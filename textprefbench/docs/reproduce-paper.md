@@ -3,8 +3,8 @@
 The [paper](https://arxiv.org/abs/2612.27582) runs the [full study](study.md) on the benchmark's users and
 published profiles, with its own candidate lists, held-out interactions, catalogue and train-cap draws, which the
 benchmark does not publish. Its setup is a dataset directory `D` per dataset that holds them, built from the source
-data (the repository's
-[dataset folders for the package](https://github.com/socialfoundations/preferences-as-text/blob/main/docs/paper_reproduction.md#dataset-folders-for-the-package)),
+data with the repository's scripts and their install
+([dataset folders for the package](https://github.com/socialfoundations/preferences-as-text/blob/main/docs/paper_reproduction.md#dataset-folders-for-the-package)),
 and these commands, from the root of a clone:
 
 ```bash

@@ -86,9 +86,11 @@ six datasets, whose capped runs reused the uncapped candidates.
 
 The package's [paper setup](https://socialfoundations.github.io/preferences-as-text/textprefbench/reproduce-paper/)
 reads a dataset directory built from the source databases ([data](data.md)) with the published profiles, which are
-the paper's. For one dataset:
+the paper's. The scripts below need the repository installed, with DuckDB for the Amazon sources; the full install
+also installs the package with the extras of that page. For one dataset, from the repository root:
 
 ```bash
+python -m pip install -r requirements/full.txt
 python scripts/build_dataset.py --db-path DB --category history_biography --dataset goodreads_history_biography \
     --out data/datasets/profiling/goodreads_history_biography --use-tmp-dir
 textprefbench link profiler-inputs goodreads_history_biography --raw sources --out linked --download
@@ -104,7 +106,7 @@ dataset's folder in `scripts/jobs/` (here `goodreads_history-and-biography_gpt-5
 job adds the other caps of the CF ablation). `--use-tmp-dir` copies the database to the temporary folder (`TMPDIR`)
 first, for file systems without locks. The import takes the place of step 1: `--published` writes the benchmark's
 profiles under the source's user ids, through the users table of the link output.
-`data/datasets/goodreads_history_biography` is the folder `D` of that page.
+Run that page's commands with `data/datasets/goodreads_history_biography` in place of `D`.
 
 ## Differences from the tag
 
