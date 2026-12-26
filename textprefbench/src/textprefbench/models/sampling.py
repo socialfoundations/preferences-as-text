@@ -115,9 +115,9 @@ def benchmark_training_pairs(bench: Benchmark, dataset: str, split: str, negativ
     Options of any dataset: `exclude_from_negatives="interactions"` leaves out only the user's interactions (its
     positives, and its held-out interactions with `heldout_positives`), so that a negative may be one of its
     candidates; `shuffle_pairs` shuffles each user's pairs with the draw's generator (`training_pairs`), which changes
-    the next users' draws. Both together give the paper sampler's draws, popularity-weighted or uniform, except for a
-    user whose pool runs out (that sampler took the whole pool in order) or whose items left all have one nonzero
-    count (it drew those with `p`)."""
+    the next users' draws. Both together give the paper sampler's draws, popularity-weighted or uniform, up to the
+    first user whose pool runs out (that sampler took the whole pool in order, without a draw) or whose items left all
+    have one nonzero count (it drew those with `p`); the later users' draws differ too."""
     datasets.check_split(split)
     if sampling not in SAMPLINGS:
         raise InputError(f"unknown sampling {sampling!r}: use {' or '.join(SAMPLINGS)}")

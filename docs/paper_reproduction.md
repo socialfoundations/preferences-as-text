@@ -154,9 +154,11 @@ popularity weights (all of them when there are too few), and the pairs are shuff
 but the stored MLP runs of the paper's Table 1 (all six datasets) trained on pairs made without it
 (`val_test_pairs_popularity_weighted_<n>x.pkl`). `main` uses the same positives, catalogue, weights and per-user
 shuffle (the `heldout` and `catalogue` tables): pairs made without `--exclude-eval-candidates`, those of Table 1,
-are the paper's row for row, popularity-weighted or uniform (the shared sampler is checked against the tag's by
-`textprefbench/tests/equivalence`; the script against the stored `val_test_pairs_popularity_weighted_5x` files of
-Goodreads History and Movies & TV). Pairs made with `--exclude-eval-candidates` (which never draws an excluded candidate instead
+are the paper's row for row, popularity-weighted or uniform, up to the first user whose pool of items left runs out
+(the tag took that pool in order, without a draw) or whose items left all have the same nonzero popularity (the tag
+drew those with weights); the later users' draws differ too. The shared sampler is checked against the tag's by
+`textprefbench/tests/equivalence`, the script against the stored `val_test_pairs_popularity_weighted_5x` files of
+Goodreads History and Movies & TV. Pairs made with `--exclude-eval-candidates` (which never draws an excluded candidate instead
 of drawing again) have the paper's counts but other draws. The package's `tune` draws the pairs of Table 1 with
 `--negatives-from catalogue --heldout-positives --exclude-from-negatives interactions --shuffle-pairs`; its default
 never draws one of the user's candidates and puts the positives first, which changes the draws.
