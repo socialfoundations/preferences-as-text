@@ -2,8 +2,9 @@
 extra). The user-facing rules are in docs/models.md ("API endpoints").
 
 Invariants: worker threads send one request per call; LiteLLM sends each call through one HTTP client owned by the
-backend, which sends only the first request of a call, only to the endpoint, and follows no redirect; no retries
-(`ONCE`); the key is bound to the call function and redacted from logs. Three outcomes of a call:
+backend, which sends only the first request of a call, only to the endpoint, with the chosen key as its only credential
+(whatever the OpenAI client takes from the environment), and follows no redirect; no retries (`ONCE`); the key is
+bound to the call function and redacted from logs. Three outcomes of a call:
 - a reply (the response has a choice), scored only if it ended on its own (`_finish`);
 - a refusal (an error about this request: REFUSALS, or a 4xx not in FAILURE_STATUSES): a Reply with finish_reason
   "error" and no text, which uses an attempt. A 4xx that may come from the settings is held back until a reply of the
@@ -50,6 +51,7 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")  # the hosts --base-url may reac
 POLL_WAIT_S = 1.0  # longest wait of `poll` between checks
 API_KEY_ENV = "TEXTPREFBENCH_API_KEY"  # the variable read for the key of a --base-url endpoint
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_CREDENTIAL = re.compile(r"auth|key|token", re.IGNORECASE)  # the names of the headers that may hold a credential
 # Errors of a call about the request itself, whatever the settings (LiteLLM's classes; HTTP 413: payload too large).
 REFUSALS = ("ContextWindowExceededError", "ContentPolicyViolationError")
 REFUSAL_STATUSES = (413,)
@@ -447,6 +449,7 @@ class ChatAPIBackend:
         self.queue_limit = QUEUE_PER_WORKER * workers + 2 * max_consecutive_failures
         self._client: Any = None  # llm_api_client.APIClient once started
         self._http: Any = None  # the HTTP client that sends the calls (`_provider_client`)
+        self._auth: dict[str, str] = {}  # the one credential header of its requests
         self._lock = threading.Condition()
         self._ready: collections.deque[Request] = collections.deque()  # to send now, in submit order
         self._delayed: list[tuple[float, int, Request]] = []  # heap of (when to send again, order, request)
@@ -642,6 +645,8 @@ class ChatAPIBackend:
             verify = ssl.create_default_context(cafile=cafile) if cafile else True
         except OSError as error:
             raise InputError(f"the CA bundle {cafile} cannot be read ({error.strerror or error})") from None
+        self._auth = {"api-key": bound["api_key"]} if self.provider == "azure" else {
+            "Authorization": f"Bearer {bound['api_key']}"}
         http = self._http = httpx.Client(timeout=self.timeout_s, follow_redirects=False, verify=verify, event_hooks={
             "request": [self._send_hook], "response": [self._response_hook]})
         if self.provider == "azure":
@@ -651,7 +656,8 @@ class ChatAPIBackend:
 
     def _send_hook(self, request) -> None:
         """Send a request only if it is the first of a call of this backend (LiteLLM sends one again within a call
-        after some errors of the endpoint) and goes to the endpoint."""
+        after some errors of the endpoint) and goes to the endpoint, with the chosen key as its only credential: the
+        OpenAI client may add another one from the environment (OpenAI 2.x: $AZURE_OPENAI_AD_TOKEN, before the key)."""
         if getattr(_CALL, "backend", None) is not self:
             _refuse(f"the backend's HTTP client refused a request outside the calls of the backend: check "
                     f"{self._hint()}; rerun to resume")
@@ -664,6 +670,9 @@ class ChatAPIBackend:
         if _origin(request.url) != self._destination:
             _refuse(f"the backend's HTTP client refused a request to another endpoint than {self.endpoint}: check "
                     f"{self._hint()}; rerun to resume")
+        for name in [name for name in request.headers if _CREDENTIAL.search(name)]:
+            del request.headers[name]
+        request.headers.update(self._auth)
         _CALL.sent = True
 
     def _response_hook(self, response) -> None:

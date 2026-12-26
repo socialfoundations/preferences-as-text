@@ -1217,14 +1217,16 @@ def test_real_client_resend_counts_against_max_requests(backends, monkeypatch, l
 @pytest.fixture
 def sends(backends, monkeypatch, real_litellm):
     """httpx's (and httpx2's) send, patched: `respond(request)` answers; `made` keeps (sent by a backend of the test,
-    host, path)."""
+    host, path), `credentials` the headers that may hold one."""
     import httpx
 
-    record = SimpleNamespace(made=[], respond=None)
+    record = SimpleNamespace(made=[], respond=None, credentials=[])
 
     def send(client, request, *args, **kwargs):
         owned = any(backend._send_hook in client.event_hooks["request"] for backend in backends.made)
         record.made.append((owned, request.url.host, request.url.path))
+        record.credentials.append({name.lower(): value for name, value in request.headers.items()
+                                   if re.search("auth|key|token", name, re.IGNORECASE)})
         if record.respond is not None:
             return record.respond(request)
         return _response(request, 200, completion("[[6]]"))
@@ -1256,6 +1258,19 @@ def test_every_provider_sends_through_the_backend_client(backends, sends, model)
     reply, = drain(backend)
     assert sends.made == [(True, urlsplit(backend.endpoint).hostname, sends.made[0][2])]
     assert reply.finish_reason == "stop" and tasks.read_score(reply, backend.settings, backend)[0]["score"] == 0.6
+
+
+@pytest.mark.parametrize("model", ["openai/gpt-4o", "azure/gpt-5"])
+@pytest.mark.parametrize("base_url", [None, "https://api.example.org/v1"])
+def test_the_chosen_key_is_the_only_credential_sent(backends, sends, monkeypatch, model, base_url):
+    """Whatever the OpenAI client finds in the environment: OpenAI 2.x sends $AZURE_OPENAI_AD_TOKEN, if set, in
+    place of an Azure key."""
+    monkeypatch.setenv("AZURE_OPENAI_AD_TOKEN", "ambient-token")
+    monkeypatch.setenv("TEXTPREFBENCH_API_KEY", KEY)
+    backend = backends.real(model, base_url=base_url, max_requests=1)
+    backend.submit([request("a")])
+    drain(backend)
+    assert sends.credentials == [{"api-key": KEY} if model.startswith("azure") else {"authorization": f"Bearer {KEY}"}]
 
 
 @pytest.mark.parametrize("model", ["openai/gpt-4o", "azure/gpt-5"])
