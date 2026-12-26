@@ -2,8 +2,9 @@
 
 One grouped bar per (component, LLM): user-wise AUC, P@10 and NDCG@10 with 95% bootstrap CIs over users, computed
 from the selected runs' ``*predictions*.csv``. The selected runs are read from the ``## Run Directories`` table of
-each tree's ``all-selected-models*_sel-ndcg-at-10/SUMMARY.md`` (written by ``summarize_best_results.py``). Missing
-runs are skipped with a message.
+each tree's ``all-selected-models*_sel-ndcg-at-10/SUMMARY.md`` (written by ``summarize_best_results.py``) and checked
+against the selection folder (``selected_runs`` of ``llms_for_md.utils.user_wise_metrics``). A component the selection
+has no run for is skipped with a message.
 
 Usage (from the repository root):
     python scripts/analysis/multi_llm_metrics.py --split test
@@ -20,8 +21,8 @@ import pandas as pd
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from llms_for_md.utils.user_wise_metrics import (  # noqa: E402
-    RUN_DIRECTORIES, SeveralRuns, check_same_candidates, run_predictions_csv, summary_rows, user_metric)
+from llms_for_md.utils import user_wise_metrics  # noqa: E402
+from llms_for_md.utils.user_wise_metrics import check_same_candidates, run_predictions_csv, user_metric  # noqa: E402
 import multi_llm_winrate_figures as W  # noqa: E402
 
 V_1M = "all-selected-models-cf-train-interactions-1M_sel-ndcg-at-10"
@@ -60,12 +61,6 @@ def cf_tree_of(tree_name: str) -> str:
     return next((cf for cf, llm, _ in W.MODELS.values() if llm == tree_name), tree_name)
 
 
-def run_dirs_from_summary(variant_dir: Path, split: str) -> dict:
-    """model-row label -> run dir basename (or None) from the SUMMARY.md run-directory table."""
-    column = "Validation" if split == "validation" else "Test"
-    return {row["Model"]: row.get(column) for row in summary_rows(variant_dir / "SUMMARY.md", RUN_DIRECTORIES)}
-
-
 def per_user(pred_csv: str) -> pd.DataFrame:
     df = pd.read_csv(pred_csv, usecols=["user_id", "label", "score"])
     rows = {}
@@ -89,18 +84,15 @@ def selected_runs(model: str, tree: str, cf_tree: str, split: str, v1: str, v2: 
         source = cf_tree if comp.startswith("CF (") or comp == "Popularity" else tree
         variant = Path(source) / split / (v1 if vkey == "v1" else v2)
         if variant not in tables:
-            summary = variant / "SUMMARY.md"
-            tables[variant] = run_dirs_from_summary(variant, split) if summary.exists() else {}
-        hits = [(k, r) for k, r in tables[variant].items() if re.match(pat, k) and r]
+            tables[variant] = user_wise_metrics.selected_runs(variant) or {}
+        hits = [(k, r) for k, r in tables[variant].items() if re.match(pat, k)]
         if not hits:
             print(f"[skip] {model:16s} {comp:22s} no {split} run in {variant.name}")
             continue
         label, run = hits[0]
-        preds = run_predictions_csv(variant / run)
-        if preds is None:
-            print(f"[skip] {model:16s} {comp:22s} {run}: no matching predictions")
-            continue
-        runs.append((comp, label, run, preds, source != tree))
+        if (preds := run_predictions_csv(run)) is None:
+            raise ValueError(f"{run} holds no predictions of its run: select again")
+        runs.append((comp, label, run.name, preds, source != tree))
     check_same_candidates(*(preds for *_, preds, _ in runs))  # all components, also the shared CF and popularity
     return runs
 
@@ -173,7 +165,7 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
         df = collect(args.split, np.random.default_rng(args.seed), results_root, multi_llm_root)
-    except SeveralRuns as error:
+    except ValueError as error:  # a selection it cannot read, or runs on other candidates
         sys.exit(f"error: {error}")
     stem = out_dir / f"multi_llm_movies_tv_{args.split}"
     df.to_csv(f"{stem}.csv", index=False)

@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 from llms_for_md.pipeline import site_config
-from llms_for_md.utils.user_wise_metrics import RUN_DIRECTORIES, summary_rows
+from llms_for_md.utils.user_wise_metrics import selected_runs
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -61,13 +61,10 @@ def mlp_trees(results_root: Path, multi_llm_results_root: Path) -> dict[str, tup
 
 
 def selected_mlp_run(tree: str) -> str | None:
-    """Test run dir (via the selection directory) of the validation-selected MLP row in SUMMARY.md."""
-    summary = Path(tree) / "test" / V_1M / "SUMMARY.md"
-    if not summary.exists():
-        return None
-    run = next((row.get("Test") for row in summary_rows(summary, RUN_DIRECTORIES)
-                if row["Model"].startswith("Supervised Tabular (interaction_mlp)")), None)
-    return None if run is None else str(Path(tree) / "test" / V_1M / run)
+    """Test run dir (via the selection directory, checked: `selected_runs`) of the validation-selected MLP row."""
+    runs = selected_runs(Path(tree) / "test" / V_1M) or {}
+    run = next((run for model, run in runs.items() if model.startswith("Supervised Tabular (interaction_mlp)")), None)
+    return None if run is None else str(run)
 
 
 def add_root_arguments(parser: argparse.ArgumentParser) -> None:

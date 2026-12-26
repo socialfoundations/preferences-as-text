@@ -35,8 +35,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from llms_for_md.utils.user_wise_metrics import (
-    RUN_DIRECTORIES, SeveralRuns, run_eval_stats, selected_models_dirname, summary_rows)
+from llms_for_md.utils.user_wise_metrics import run_eval_stats, selected_models_dirname, selected_runs
 
 DATASETS = [
     "goodreads_fantasy-and-paranormal_gpt-5",
@@ -48,12 +47,10 @@ DATASETS = [
 ]
 
 
-def _parse_summary_md(summary_path: Path) -> dict[str, str]:
-    """model -> run folder of a selection's SUMMARY.md Run Directories table, in its test or validation column (from
-    the path); runs of another database hash (_STALE-DB-) and '-' left out."""
-    column = "Test" if "test" in summary_path.parts else "Validation"
-    return {row["Model"]: run for row in summary_rows(summary_path, RUN_DIRECTORIES)
-            if (run := row.get(column)) and "STALE-DB" not in run}
+def _selected(root: Path) -> dict[str, str]:
+    """model -> run folder of the selection `root` (`selected_runs`: checked against its SUMMARY.md, runs of another
+    database hash left out); {} where there is no selection."""
+    return {model: run.name for model, run in (selected_runs(root) or {}).items()}
 
 
 def _find_step0_log(dataset_root: Path) -> Path | None:
@@ -139,10 +136,7 @@ def _extract_dataset(dataset_root: Path, selection_metric: str = "user_wise_auc"
         print(f"WARNING: {dataset_root.name}: no selection directory {variant}; found {', '.join(found) or 'none'} "
               "(pass --symlinks-dir and --selection-metric)", file=sys.stderr)
     val_root = dataset_root / "validation" / variant
-    test_summary = test_root / "SUMMARY.md"
-    val_summary = val_root / "SUMMARY.md"
-    test_runs = _parse_summary_md(test_summary) if test_summary.exists() else {}
-    val_runs = _parse_summary_md(val_summary) if val_summary.exists() else {}
+    test_runs, val_runs = _selected(test_root), _selected(val_root)
     out["_test_runs"] = test_runs
     out["_val_runs"] = val_runs
 
@@ -315,7 +309,7 @@ def main() -> None:
             continue
         try:
             stats = _extract_dataset(d, args.selection_metric, args.symlinks_dir)
-        except SeveralRuns as error:
+        except ValueError as error:  # a selection it cannot read
             sys.exit(f"error: {error}")
         results.append(stats)
 

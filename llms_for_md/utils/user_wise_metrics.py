@@ -256,29 +256,36 @@ def run_eval_stats(run_dir: Path) -> Path | None:
     return files[0] if files else None
 
 
-def selected_eval_stats(folder: Path) -> list[Path] | None:
-    """The eval stats of the runs a selection folder (of `summarize_best_results.py`, in validation/ or test/:
-    SUMMARY.md and a link per selected run folder) selects: of each run folder its SUMMARY.md lists for the folder's
-    split, but the _STALE-DB- ones, the run it holds directly (`run_eval_stats`), never one in a folder below it. A
-    ValueError when the folder and its SUMMARY.md disagree (a listed run folder missing, or without a run, or of
-    another split; one not listed), an OSError for one it cannot read. None for a folder that is no selection."""
+def selected_runs(folder: Path) -> dict[str, Path] | None:
+    """{model row: run folder} of a selection folder (of `summarize_best_results.py`, in validation/ or test/:
+    SUMMARY.md and a link per selected run folder): each run folder its SUMMARY.md lists for the folder's split, but
+    the _STALE-DB- ones. A ValueError when the folder and its SUMMARY.md disagree (a listed run folder missing, or
+    without a run of that split (`run_eval_stats`); one not listed), an OSError for one it cannot read. None for a
+    folder that is no selection."""
     folder = Path(folder)
     if not (folder / "SUMMARY.md").is_file():
         return None
     split = folder.parent.name
     if split not in ("validation", "test"):
         raise ValueError(f"{folder} is a selection outside a validation/ or test/ folder: select again")
-    listed = {run for row in summary_rows(folder / "SUMMARY.md", RUN_DIRECTORIES)
+    listed = {row["Model"]: run for row in summary_rows(folder / "SUMMARY.md", RUN_DIRECTORIES)
               if (run := row.get(split.title())) and "_STALE-DB-" not in run}
     found = {entry.name for entry in folder.iterdir() if entry.is_dir() and "_STALE-DB-" not in entry.name}
-    if listed != found:
+    if (names := set(listed.values())) != found:
         raise ValueError(f"{folder} does not hold the run folders its SUMMARY.md lists (missing: "
-                         f"{sorted(listed - found)}, not listed: {sorted(found - listed)}): select again")
-    runs = [run_eval_stats(folder / name) for name in sorted(listed)]
-    for name, stats in zip(sorted(listed), runs):
+                         f"{sorted(names - found)}, not listed: {sorted(found - names)}): select again")
+    for name in sorted(found):
+        stats = run_eval_stats(folder / name)
         if stats is None or json.loads(stats.read_text()).get("eval_split", split) != split:
             raise ValueError(f"{folder / name} holds no {split} run: select again")
-    return runs
+    return {model: folder / run for model, run in listed.items()}
+
+
+def selected_eval_stats(folder: Path) -> list[Path] | None:
+    """The eval stats of the runs a selection folder selects (`selected_runs`): of each run folder, the run it holds
+    directly (`run_eval_stats`), never one in a folder below it. None for a folder that is no selection."""
+    runs = selected_runs(folder)
+    return None if runs is None else [run_eval_stats(path) for path in sorted(set(runs.values()))]
 
 
 def find_predictions_csv(eval_stats_path: Path) -> Path | None:

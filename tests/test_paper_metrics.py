@@ -251,9 +251,34 @@ def _selected_tree(root, runs):
     variant = root / "test" / "sel"
     for k, rows in enumerate(runs.values()):
         (variant / f"run{k}").mkdir(parents=True)
+        (variant / f"run{k}" / "x_eval_stats.json").write_text("{}")
         _predictions(variant / f"run{k}" / "x_predictions.csv", rows, k)
     write_selection(variant, [(label, None, f"run{k}") for k, label in enumerate(runs)])
     return str(root)
+
+
+def test_multi_llm_readers_read_only_the_runs_a_selection_holds(tmp_path, monkeypatch):
+    """The multi-LLM tables and win-rate figures read a selection as the figures do (`selected_runs`): a run of
+    another database (_STALE-DB-, listed by --include-stale-db) is no run, and a listed run that is missing or of
+    another split stops them."""
+    rows = [(u, f"i{u}{k}", int(k < 2)) for u in ("a", "b") for k in range(6)]
+    mlp = "Supervised Tabular (interaction_mlp)"
+    tree = Path(_selected_tree(tmp_path / "t", {"LLM (x)": rows, mlp: rows}))
+    variant = tree / "test" / "sel"
+    (variant / "run1").rename(variant / "run1_STALE-DB-abc")
+    write_selection(variant, [("LLM (x)", None, "run0"), (mlp, None, "run1_STALE-DB-abc")])
+    monkeypatch.setattr(winrate_figures, "V_1M", "sel")
+    tables = lambda: multi_llm_metrics.selected_runs("m", tree, tree, "test", "sel", "sel")  # noqa: E731
+    assert winrate_figures.selected_mlp_run(str(tree)) is None and [run[1] for run in tables()] == ["LLM (x)"]
+    write_selection(variant, [("LLM (x)", None, "run0"), (mlp, None, "run0")])
+    assert winrate_figures.selected_mlp_run(str(tree)) == str(variant / "run0")
+    (variant / "run0" / "x_eval_stats.json").write_text('{"eval_split": "validation"}')
+    for read in (lambda: winrate_figures.selected_mlp_run(str(tree)), tables):
+        with pytest.raises(ValueError, match="holds no test run"):
+            read()
+    (variant / "run0").rename(variant / "gone")
+    with pytest.raises(ValueError, match="missing"):
+        tables()
 
 
 @pytest.mark.parametrize("reverse", [False, True])

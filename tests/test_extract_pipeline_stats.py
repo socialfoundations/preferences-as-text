@@ -114,6 +114,9 @@ def test_summary_rows(tmp_path, text, section, expected):
 @pytest.mark.parametrize("split, expected", [("test", {"LLM (gpt-5)": "llm"}),
                                              ("validation", {"Popularity (all)": "pv"})])
 def test_run_reader_skips_missing_and_stale_runs(tmp_path, split, expected):
-    (tmp_path / split).mkdir()
-    (tmp_path / split / "SUMMARY.md").write_text(SELECTION)
-    assert stats._parse_summary_md(tmp_path / split / "SUMMARY.md") == expected
+    folder = tmp_path / split / "sel"
+    for run in [*expected.values(), "pt_STALE-DB-abc"]:
+        (folder / run).mkdir(parents=True)
+        (folder / run / "x_eval_stats.json").write_text("{}")
+    (folder / "SUMMARY.md").write_text(SELECTION)
+    assert stats._selected(folder) == expected
