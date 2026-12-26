@@ -341,8 +341,8 @@ def test_an_unusable_table_destination_is_refused_before_the_requests_and_the_mo
 
 def test_a_file_that_cannot_be_the_table_is_refused_before_the_requests(built, monkeypatch, tmp_path, capsys):
     """A file where the profiles table or its user_order goes that the directory does not list: one that is no
-    Parquet file, or no permutation, costs no request; the table of an earlier run that stopped before its MANIFEST
-    entry is compared at the write and kept."""
+    Parquet file, or no permutation (or not the one it writes), costs no request; the table of an earlier run that
+    stopped before its MANIFEST entry is compared at the write and kept."""
     out = tmp_path / "dataset"
     assert build(built["db"], out) == 0
     table = out / datasets.table_path(DATASET, "profiles", "test")
@@ -357,6 +357,9 @@ def test_a_file_that_cannot_be_the_table_is_refused_before_the_requests(built, m
     np.save(order, np.array([0, 1, 1], dtype=np.uint16))
     assert profile(out, tmp_path / "run") == 2 and requests == []
     assert "exists and is not a user_order" in capsys.readouterr().err
+    np.save(order, np.array([1, 0], dtype=np.uint16))  # a permutation, but not the rows in order, which it writes
+    assert profile(out, tmp_path / "run") == 2 and requests == []
+    assert "holds another user order than the profile rows in order" in capsys.readouterr().err
     order.unlink()
     assert profile(out, tmp_path / "run") == 0 and requests
     assert Benchmark(out).table(DATASET, "profiles", "test").equals(Benchmark(built["out"]).table(

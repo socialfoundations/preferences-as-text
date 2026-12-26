@@ -120,6 +120,16 @@ def run_profiles(bench, args: argparse.Namespace) -> tuple[pd.DataFrame, int]:
     return table, sum(task.fitted(user) is not None for user in users)
 
 
+def check_identity_order(path: Path) -> None:
+    """InputError if the user_order at `path` (a permutation, by `datasets.check_destination`) is not the rows in
+    order, the only one this script writes: the write would refuse it after the requests."""
+    import numpy as np
+
+    if path.exists() and not np.array_equal(order := np.load(path, allow_pickle=False), np.arange(len(order))):
+        raise InputError(f"{path} holds another user order than the profile rows in order, which this script writes: "
+                         "move it away, or build a new directory with scripts/build_dataset.py")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     basic_logging(args)
@@ -133,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.max_users is None:  # the directory and the files of the table, before any request
                 datasets.check_destination(args.dataset_dir, args.dataset, [("profiles", args.split)],
                                            flag="--dataset-dir")
+                check_identity_order(args.dataset_dir / datasets.user_order_path(args.dataset, args.split))
             else:  # a test run writes no table
                 fileio.check_private(args.dataset_dir, "--dataset-dir", "write it elsewhere")
             table, n_fitted = run_profiles(bench, args)
