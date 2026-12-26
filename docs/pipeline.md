@@ -154,6 +154,8 @@ done
 ```
 
 Each selection directory contains a `SUMMARY.md`. Keep seed replicates in separate results directories because
-selection retains the newest run per configuration. Once all six datasets are ready, build
+selection retains the newest run per configuration. Of several variants of one model in a test selection (LLMs, MLP
+scoring functions), the figures show the one of the best validation score, and refuse a validation selection they
+cannot read or one without a variant: test scores never choose. Once all six datasets are ready, build
 [Table 1](experiments/table1_base_models.md), [Figs. 1 and 4](experiments/fig1_fig4_cf_scaling.md) and
 [Fig. 5](experiments/fig5_ensembles.md).

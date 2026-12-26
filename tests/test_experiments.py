@@ -19,11 +19,12 @@ from textprefbench.text import prompts
 
 import _goodreads_fixtures as fx
 import test_goodreads_eval_golden as golden
-from _fakes import GATEWAY, install_api
+from _fakes import GATEWAY, install_api, write_selection
 from llms_for_md import experiments, protocol
 from llms_for_md.figures import plotting
 from llms_for_md.pipeline.eval_artifacts import save_user_interactions_eval_artifacts
 from llms_for_md.sources import goodreads
+from llms_for_md.utils.user_wise_metrics import SeveralRuns
 
 TINY = "goodreads_tiny"
 FIXTURE = "goodreads_test_genre"   # the golden fixture's dataset (test_goodreads_eval_golden.DATASET)
@@ -330,6 +331,41 @@ def test_llm_results_are_the_text_row_of_the_figures(fixture_bench, tmp_path, ca
     bundle = plotting.load_results_bundle(dataset_name=results, create_images_dir=False)
     assert bundle.llm_model_key == experiments.LLM_CLASS_NAME
     assert set(bundle.model_predictions) == {"CollaborativeFilteringClassifier", experiments.LLM_CLASS_NAME}
+
+
+def test_test_results_never_choose_among_variants(tmp_path):
+    """Of two LLM variants that rank in opposite orders on validation and test, a test selection shows the
+    validation winner. A validation selection it cannot read (a folder of several runs) or one without a variant
+    is an error, never a choice by the test metric."""
+    root = tmp_path / "goodreads_history-and-biography_gpt-5"
+    rows = pd.DataFrame({"user_id": ["u"] * 4, "item_id": list("abcd"), "label": [1, 1, 0, 0]})
+
+    def save(split: str, model: str, good: bool, prefix: str) -> None:
+        save_user_interactions_eval_artifacts(
+            candidates=rows, scores=np.array([.9, .8, .2, .1] if good else [.1, .2, .8, .9]),
+            num_profile_interactions={"u": 5}, data_details={}, results_dir=root / split / model,
+            classifier_details={"class_name": experiments.LLM_CLASS_NAME, "model_name": f"openai/{model}"},
+            results_file_prefix=prefix, eval_split=split)
+
+    for split in ("validation", "test"):
+        for model in ("first", "second"):
+            save(split, model, (model == "first") == (split == "validation"), model)
+            (root / split / "sel" / model).parent.mkdir(exist_ok=True)
+            (root / split / "sel" / model).symlink_to(root / split / model, target_is_directory=True)
+        write_selection(root / split / "sel", [("LLM (first)", "first", "first"), ("LLM (second)", "second", "second")])
+
+    def winner() -> str:
+        bundle = plotting.load_results_bundle(dataset_name=root / "test" / "sel", results_base_dir=root,
+                                              create_images_dir=False)
+        return bundle.model_results[experiments.LLM_CLASS_NAME]["classifier_details"]["model_name"]
+
+    assert winner() == "openai/first"
+    save("validation", "first", False, "another")
+    with pytest.raises(SeveralRuns):
+        winner()
+    (root / "validation" / "sel" / "first").unlink()
+    with pytest.raises(ValueError, match="no validation user_wise_auc for the .* variant"):
+        winner()
 
 
 def _paper_subsample(users: list[str], n: int, seed: int) -> list[str]:

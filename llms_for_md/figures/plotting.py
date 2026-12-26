@@ -415,11 +415,12 @@ def build_model_results(
     selection_metric: str = "user_wise_auc",
 ) -> dict[str, dict]:
     """One result per classifier class name: of several variants (`_variant_id`), the one with the best
-    *validation* selection metric. A test bundle passes ``val_results_list`` so that test results never select;
-    without it (a validation bundle) the in-bundle metric is that validation metric."""
+    *validation* selection metric. A test bundle passes ``val_results_list`` (empty without validation results) so
+    that test results never select: a ValueError if a variant to choose from has no validation metric. Without it
+    (a validation bundle) the in-bundle metric is that validation metric."""
     # Build val metric lookup: (class_name, variant_id) -> selection_metric
     val_metric: dict[tuple[str, tuple], float] = {}
-    if val_results_list:
+    if val_results_list is not None:
         for vr in val_results_list:
             cd = vr.get("classifier_details") or {}
             cn = cd.get("class_name")
@@ -439,18 +440,19 @@ def build_model_results(
 
     def selection_key(result: dict) -> tuple[float, str]:
         cd = result.get("classifier_details") or {}
-        cn = cd.get("class_name", "")
-        vid = _variant_id(cd)
-        # Prefer the validation metric for this variant when available
-        metric = val_metric.get((cn, vid))
-        if metric is None:
+        if val_results_list is None:
             metric = _selection_metric(result, selection_metric)
+        else:
+            metric = val_metric.get((cd.get("class_name", ""), _variant_id(cd)), float("-inf"))
+            if not np.isfinite(metric):
+                raise ValueError(f"no validation {selection_metric} for the {cd.get('class_name')} variant "
+                                 f"{_variant_id(cd)}: test results never select among variants")
         # Tie-break with results_file_prefix for stability
         return (metric, result.get("results_file_prefix", ""))
 
     model_results: dict[str, dict] = {}
     for class_name, candidates in grouped.items():
-        model_results[class_name] = max(candidates, key=selection_key)
+        model_results[class_name] = max(candidates, key=selection_key) if len(candidates) > 1 else candidates[0]
     return model_results
 
 
@@ -920,19 +922,15 @@ def save_fig(fig: plt.Figure, name: str, *, images_dir: Path, eval_split: str | 
 
 def _load_parallel_val_results(results_root_dir: Path) -> list[dict] | None:
     """Eval stats of the parallel validation folder (the closest ``test``/``train`` path part renamed), for the
-    validation selection in `build_model_results`; None for a validation bundle or without that folder."""
+    validation selection in `build_model_results` ([] without that folder; a folder it cannot read is an error);
+    None for a validation bundle or a folder of no split."""
     p = Path(results_root_dir).resolve()
     parts = list(p.parts)
     # Walk down from the deepest ancestor so the closest "test" wins.
     for i in range(len(parts) - 1, -1, -1):
         if parts[i] in ("test", "train"):
             val_path = Path(*parts[:i], "validation", *parts[i + 1:])
-            if val_path.is_dir():
-                try:
-                    return find_and_parse_result_files(val_path)
-                except Exception:
-                    return None
-            return None
+            return find_and_parse_result_files(val_path) if val_path.is_dir() else []
         if parts[i] == "validation":
             return None  # already a validation bundle
     return None
