@@ -153,13 +153,14 @@ def _guarded(send):
     return guarded
 
 
-def check_api_key_env(base_url: str | None, api_key_env: str) -> None:
-    """Refuse --api-key-env without --base-url, where the key is in the provider's own variable (PROVIDERS), and a
-    variable it names (other than API_KEY_ENV, which may be unset for a server without a key) that is not set."""
+def check_api_key_env(base_url: str | None, api_key_env: str, *, given: bool = False) -> None:
+    """Refuse --api-key-env without --base-url, where the key is in the provider's own variable (PROVIDERS). With
+    `given` (the command line names the variable), also a variable that is not set: the backend would send the key
+    "EMPTY", as for a server without a key (API_KEY_ENV unset)."""
     if base_url is None and api_key_env != API_KEY_ENV:
         raise InputError("--api-key-env applies with --base-url; without it the key is read from the provider's own "
                          "variable (e.g. OPENAI_API_KEY)")
-    if base_url is not None and api_key_env != API_KEY_ENV and not os.environ.get(api_key_env):
+    if given and base_url is not None and api_key_env != API_KEY_ENV and not os.environ.get(api_key_env):
         raise InputError(f"--api-key-env {api_key_env}: ${api_key_env} is not set: export the endpoint's key in it, "
                          f"or leave --api-key-env out for a server that needs no key")
 

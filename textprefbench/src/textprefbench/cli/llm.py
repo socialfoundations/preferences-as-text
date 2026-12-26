@@ -144,7 +144,7 @@ def _check_backend_options(args: argparse.Namespace) -> None:
             raise InputError(f"{', '.join(flags)} {'applies' if len(flags) == 1 else 'apply'} to --backend "
                              f"{backend}{hint}")
     if args.backend == "api":
-        check_api_key_env(args.base_url, args.api_key_env)
+        check_api_key_env(args.base_url, args.api_key_env, given=True)
 
 
 def _execute(args: argparse.Namespace, bench: Benchmark, settings: llm_settings.Settings,
