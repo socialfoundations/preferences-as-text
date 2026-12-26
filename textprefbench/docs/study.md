@@ -106,8 +106,8 @@ an earlier text rendering and tag rule (GPU numerics differ too): compare own ta
 | `popularity`, `tag_overlap` | 1 | no settings |
 
 The cap is the number of pool interactions CF trains on: 100,000 and 1,000,000 by default (`--max-interactions`,
-repeatable; `none` for the whole pool). `tune fit` fits one cap (1,000,000 by default). With the default caps, `tune select` skips (with a note)
-a cap without results when the other cap has them. CF is the `clicks_1m` path of the baselines: whole pool users in
+repeatable; `none` for the whole pool). `tune fit` fits one cap (1,000,000 by default). With the default caps,
+`tune select` skips (with a note) a cap without results when the other cap has them. CF is the `clicks_1m` path of the baselines: whole pool users in
 a seeded random order up to the cap, the evaluated users' history folded in. The MLP is the benchmark's categorical
 MLP (learning rate 1e-3, at most 500 epochs, early stopping on 10%, both classes weighted equally, one thread). Every
 fit uses `--seed` (0).
