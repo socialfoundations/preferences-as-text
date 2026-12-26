@@ -170,7 +170,8 @@ def _add_grid_choice(parser: argparse.ArgumentParser, *, many: bool) -> None:
     group.add_argument("--exclude-from-negatives", choices=tune.OPTIONS["exclude_from_negatives"][1],
                        default="candidates",
                        help="never draw as a negative the user's interactions and candidates (default), or only its "
-                            "interactions (then a negative can be one of its candidates)")
+                            "positives and, with --heldout-positives, held-out interactions (then a negative can be "
+                            "one of its candidates)")
     group.add_argument("--shuffle-pairs", action="store_true",
                        help="shuffle each user's pairs with the generator of the draw, which changes the next "
                             "users' draws (default: positives first)")
