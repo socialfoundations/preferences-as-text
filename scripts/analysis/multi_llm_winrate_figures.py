@@ -91,7 +91,7 @@ def main() -> None:
                         help="Output directory (default: <multi-LLM results root>/multi_llm).")
     args = parser.parse_args()
     results_root, multi_llm_root = resolve_roots(args)
-    out_dir = str(args.out_dir or multi_llm_root / "multi_llm")
+    out_dir = str(Path(args.out_dir or multi_llm_root / "multi_llm").expanduser().resolve())  # the plotter runs in REPO
     base = [PY, str(REPO / "notebooks/plot_cf_scaling_curve.py"), "--win-rate-grid-multi-model", "--splits", "test",
             "--x-axis-mode", "interactions", "--selection-metric", "user_wise_ndcg_at_10",
             "--multi-model-out-dir", out_dir]
