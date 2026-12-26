@@ -360,6 +360,9 @@ def test_a_file_that_cannot_be_the_table_is_refused_before_the_requests(built, m
     np.save(order, np.array([1, 0], dtype=np.uint16))  # a permutation, but not the rows in order, which it writes
     assert profile(out, tmp_path / "run") == 2 and requests == []
     assert "holds another user order than the profile rows in order" in capsys.readouterr().err
+    np.save(order, np.arange(len(Benchmark(out).profiler_inputs(DATASET, "test")) + 1, dtype=np.uint16))  # too long
+    assert profile(out, tmp_path / "run") == 2 and requests == []
+    assert "holds another user order than the profile rows in order" in capsys.readouterr().err
     order.unlink()
     assert profile(out, tmp_path / "run") == 0 and requests
     assert Benchmark(out).table(DATASET, "profiles", "test").equals(Benchmark(built["out"]).table(
