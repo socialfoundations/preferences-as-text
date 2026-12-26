@@ -296,34 +296,22 @@ def test_missing_files_of_any_dataset_stop_before_the_first_is_linked(linking, t
     assert "or rerun with --download" in err and not list(out.rglob("*.parquet"))
 
 
-def test_verify_checks_the_outputs_of_link_reviews(linking, review_digests, tmp_path, capsys,
-                                                   monkeypatch):
-    """A folder of `link reviews` outputs only is checkable, and a changed reviews file is found."""
+def test_verify_and_a_rerun_check_the_outputs_of_link_reviews(linking, review_digests, tmp_path, capsys, monkeypatch):
+    """A folder of `link reviews` outputs only is checkable, and a changed reviews file is found; one cut short (a
+    full disk, a killed copy) is reported by a rerun as by `verify`, before the upstream files are read."""
     with_review_reference(monkeypatch, linking, review_digests)
     out = tmp_path / "out"
-    code, _, err = textprefbench(capsys, "link", "reviews", "goodreads_x", "--raw", linking.raw, "--out", out,
-                                 "--data", linking.root)
+    args = ["link", "reviews", "goodreads_x", "--raw", linking.raw, "--out", out, "--data", linking.root]
+    code, _, err = textprefbench(capsys, *args)
     assert code == 0, err
     path = out / "goodreads_x-both-reviews.parquet"
     rows = pq.ParquetFile(path).metadata.num_rows
     code, text, err = textprefbench(capsys, "link", "verify", "--out", out, "--data", linking.root)
     assert code == 0 and text.startswith(f"Verified 1 table ({rows:,} rows) by content digest."), err
-    table = pq.read_table(path)
-    pq.write_table(table.slice(1), path)
+    data = path.read_bytes()
+    pq.write_table(pq.read_table(path).slice(1), path)
     code, _, err = textprefbench(capsys, "link", "verify", "--out", out, "--data", linking.root)
     assert code == 2 and f"{path} differs from the reference (rows or content digest)" in err
-
-
-def test_a_rerun_on_a_damaged_reviews_file_says_to_delete_it(linking, review_digests, tmp_path, capsys,
-                                                             monkeypatch):
-    """A reviews output cut short (a full disk, a killed copy) is reported by a rerun as by `verify`, before the
-    upstream files are read."""
-    with_review_reference(monkeypatch, linking, review_digests)
-    out = tmp_path / "out"
-    args = ["link", "reviews", "goodreads_x", "--raw", linking.raw, "--out", out, "--data", linking.root]
-    assert textprefbench(capsys, *args)[0] == 0
-    path = out / "goodreads_x-both-reviews.parquet"
-    data = path.read_bytes()
     path.chmod(0o600)
     path.write_bytes(data[:len(data) // 2])
     monkeypatch.setattr(rebuild.review_tables, "profile_reviews", lambda *a: pytest.fail("read the upstream files"))
