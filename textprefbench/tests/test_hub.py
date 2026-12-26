@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -759,6 +760,33 @@ def test_calls_into_the_hub_take_turns_with_its_global_settings():
         first.result()
     assert seen == [("offline", True), ("online", before[0])]
     assert (constants.HF_HUB_OFFLINE, are_progress_bars_disabled()) == before
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+@pytest.mark.filterwarnings("ignore:This process .* is multi-threaded")
+def test_a_child_forked_during_a_hub_call_calls_with_the_settings_from_before(monkeypatch):
+    """The thread of the call is not in the child, which must neither wait for it nor keep its offline setting."""
+    from huggingface_hub import constants
+    from huggingface_hub.utils import are_progress_bars_disabled
+
+    monkeypatch.setattr(sys, "stderr", SimpleNamespace(isatty=lambda: False, write=sys.__stderr__.write))
+    before = constants.HF_HUB_OFFLINE, are_progress_bars_disabled()
+    inside, release = threading.Event(), threading.Event()
+    with ThreadPoolExecutor(1) as pool:
+        call = pool.submit(hub._hub_call, lambda: inside.set() or release.wait(10), hub.TESTED_REVISION, True)
+        assert inside.wait(5)
+        child = os.fork()
+        if child == 0:
+            code = 1
+            try:
+                signal.alarm(10)
+                code = 0 if hub._hub_call(lambda: constants.HF_HUB_OFFLINE, hub.TESTED_REVISION) == before[0] and (
+                    constants.HF_HUB_OFFLINE, are_progress_bars_disabled()) == before else 2
+            finally:
+                os._exit(code)
+        release.set()
+        call.result()
+    assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
 
 
 @pytest.mark.parametrize("terminal", [False, True])

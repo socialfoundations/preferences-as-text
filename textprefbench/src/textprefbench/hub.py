@@ -51,6 +51,20 @@ _UNREACHABLE = frozenset({errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN,
 _checked: dict[tuple, str] = {}  # fileio.content_key -> sha256 of files checked by this process
 _ERROR_TEXT_CHARS = 300  # error text kept in a RunStopped message
 _HUB_SETTINGS = threading.Lock()  # held by a call into huggingface_hub while it changes the client's global settings
+_undo: list[Callable[[], None]] = []  # what restores the settings of the call that holds _HUB_SETTINGS
+
+
+def _after_fork() -> None:
+    """In a forked child: a new lock and the settings from before the call that held it at the fork (that call's
+    thread is not in the child)."""
+    global _HUB_SETTINGS
+    _HUB_SETTINGS = threading.Lock()
+    while _undo:
+        _undo.pop()()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork)
 
 
 def download(*, revision: str | None = None, local_dir: Path | None = None,
@@ -474,15 +488,21 @@ def _hub_settings(offline: bool) -> Iterator[None]:
         before = constants.HF_HUB_OFFLINE
         quiet = not (getattr(sys.stderr, "isatty", lambda: False)() or "HF_HUB_DISABLE_PROGRESS_BARS" in os.environ
                      or are_progress_bars_disabled())
+
+        def undo() -> None:
+            constants.HF_HUB_OFFLINE = before
+            if quiet:
+                enable_progress_bars()
+
+        _undo.append(undo)  # from before the changes until after their undoing: a child forked at any point undoes them
         constants.HF_HUB_OFFLINE = before or offline
         if quiet:
             disable_progress_bars()
         try:
             yield
         finally:
-            constants.HF_HUB_OFFLINE = before
-            if quiet:
-                enable_progress_bars()
+            undo()
+            _undo.clear()  # the one entry: calls take turns
 
 
 def _failure(error: BaseException, revision: str) -> InputError | RunStopped | OSError | None:
