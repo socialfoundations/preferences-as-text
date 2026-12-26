@@ -362,6 +362,25 @@ def test_shard_folders_and_reply_files_are_checked_before_any_request(root, tmp_
     assert record.clients == [] and not list(out.rglob(ANSWERS)) and "--backend api sends" not in err
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may write any file")
+def test_a_finished_run_with_read_only_replies_is_read_but_an_open_one_is_refused(root, tmp_path, capsys):
+    """A finished shard is only read (an archived run, or a colleague's): its reply files are not opened to write.
+    A shard with open keys is refused before any request if its reply files cannot be appended to."""
+    out = tmp_path / "out"
+    args = ["run", "--data", root, "--backend", "stub", "--out", out, "--dataset", "goodreads_x", "--max-users", 2]
+    assert textprefbench(capsys, *args)[0] == 0
+    for path in out.rglob("*.jsonl"):
+        path.chmod(0o444)
+    code, text, err = textprefbench(capsys, *args)
+    assert code == 0 and "goodreads_x: already complete (20 pairs)" in text, err
+    answers = next(out.rglob(ANSWERS))
+    answers.chmod(0o644)
+    answers.write_text("".join(answers.read_text().splitlines(keepends=True)[:-1]))  # one pair open again
+    answers.chmod(0o444)
+    code, text, err = textprefbench(capsys, *args)
+    assert code == 2 and "cannot write" in err and "backend ready" not in text, err
+
+
 # --- the API backend and its confirmation ------------------------------------------------------------------------
 
 

@@ -206,10 +206,10 @@ def run(work: Sequence[tuple[Task, RunFolder]], backend_factory: Callable[[], Ba
 
 
 def check_folders(work: Sequence[tuple[Task, RunFolder]]) -> None:
-    """InputError unless every shard folder is a place for replies (`RunFolder.check_location`) and none is the folder
-    of another shard (through a symbolic link)."""
-    for _, folder in work:
-        folder.check_location()
+    """InputError unless every shard folder is a place for replies (`RunFolder.check_location`, with the reply files
+    of shards with open keys) and none is the folder of another shard (through a symbolic link)."""
+    for task, folder in work:
+        folder.check_location(replies=any(folder.open(key) for key in task.keys()))
     if len({folder.folder.resolve() for _, folder in work}) < len(work):
         raise InputError("two shards of this command have one shard folder (through a symbolic link): remove the link, "
                          "or write the run to another folder")
