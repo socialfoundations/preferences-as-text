@@ -9,6 +9,7 @@ import sys
 import tarfile
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import fakes
 import llm_fakes
@@ -114,8 +115,7 @@ def test_run_with_fake_vllm(root, tmp_path, capsys, monkeypatch):
 
 
 def test_a_date_setting_reaches_the_template_as_text(root, tmp_path, capsys, monkeypatch):
-    """--set template.current_date=2026-12-23 (a TOML date) runs and is saved as text; the same unquoted date in a
-    --settings file is refused before the model loads."""
+    """A TOML date given with --set is saved as text; the same date in a --settings file is refused."""
     record = install_vllm(monkeypatch, lambda text, n: "</think>[[7]]")
     out = tmp_path / "out"
     args = ["run", "--data", root, "--model", "org/m", "--out", out, "--max-users", 1, "--dataset", "amazon_x"]
@@ -129,9 +129,8 @@ def test_a_date_setting_reaches_the_template_as_text(root, tmp_path, capsys, mon
 
 
 def test_a_resumed_shard_with_a_shorter_context_says_its_settings_are_fixed(root, tmp_path, capsys, monkeypatch):
-    """With engine.max_model_len = -1 the context is what the GPUs give. A shard resumed on a smaller one cannot take
-    the advice of a first session (other settings in the same --out): the error says to resume on GPUs with a long
-    enough context, or to start a new run folder."""
+    """With engine.max_model_len -1 the context is what the GPUs give: a shard resumed on a smaller one cannot take
+    the advice of a first session."""
     args = ["run", "--data", root, "--model", "org/m", "--out", tmp_path / "out", "--max-users", 2, "--dataset",
             "amazon_x", "--set", "engine.max_model_len=-1", "--set", "sampling.max_tokens=8"]
     calls = []
@@ -235,75 +234,64 @@ def test_a_full_disk_stops_a_run_and_a_rerun_resumes(root, tmp_path, capsys, mon
     assert code == 0 and len(written) == 1, err
 
 
-def test_trust_remote_code_needs_the_flag(root, tmp_path, capsys, monkeypatch):
-    install_vllm(monkeypatch, lambda text, n: "[[7]]")
-    code, _, err = textprefbench(capsys, "run", "--data", root, "--model", "org/m", "--out", tmp_path / "out",
-                                 "--set", "engine.trust_remote_code=true")
-    assert code == 2 and "--trust-remote-code" in err and not (tmp_path / "out").exists()
+def refused(argv, message, command="run", out=None, env=(), modules=()):
+    """A row of test_run_refusals: `argv` split at spaces (LINKED: the link output); `out` "download": ROOT/runs."""
+    return pytest.param(command, argv, message, out, dict(env), dict(modules))
 
 
-@pytest.mark.parametrize("argv, message", [
-    (["--backend", "vllm"], "--backend vllm needs --model"),
-    (["--backend", "api"], "--backend api needs --model"),
-    (["--backend", "vllm", "--model", "m", "--base-url", URL], "--base-url applies to --backend api"),
-    (["--backend", "api", "--model", "openai/m", "--gpus", "2"], "--gpus applies to --backend vllm"),
-    (["--backend", "stub", "--trust-remote-code", "--max-requests", "3"], "--trust-remote-code applies to --backend "
-                                                                          "vllm"),
-    (["--backend", "stub", "--seed", "7"], "--seed applies to --backend vllm"),
-    (["--backend", "api", "--model", "openai/m", "--seed", "5"], "--seed applies to --backend vllm; the API's seed is "
-                                                                 "a request field: --set request.seed=N"),
-    (["--backend", "stub", "--yes", "--workers", "3"], "--workers, --yes apply to --backend api"),
-    (["--backend", "vllm", "--model", "m", "--timeout", "5", "--api-key-env", "K"], "--api-key-env, --timeout apply "
-                                                                                    "to --backend api"),
-    (["--backend", "vllm", "--model", "m", "--max-rpm", "5", "--max-tpm", "9"], "--max-rpm, --max-tpm apply"),
-    (["--backend", "api", "--model", "openai/m", "--api-key-env", "FOO"], "--api-key-env applies with --base-url; "
-                                                                          "without it the key is read from the "),
-    (["--backend", "api", "--model", "openai/m", "--offline"], "--backend api sends requests to an endpoint over the "
-                                                               "network: leave out --offline"),
-    (["--backend", "api", "--model", "openai/m", "--base-url", "http://example.org/v1"], "--base-url: use HTTPS"),
-    (["--backend", "stub", "--dataset", "amazon_y"], "did you mean amazon_x?"),
-    (["--backend", "stub", "--set", "request.api_key=x"], "hold no endpoint or credential"),
-    (["--backend", "stub", "--set", "request.extra_body={a=[{api_key='MARKER'}]}"], "hold no endpoint or credential"),
-    (["--backend", "api", "--model", "openai/m", "--set", "request.fallbacks=[{model='m',api_key='MARKER'}]"],
-     "request.fallbacks: the backend sends each request once"),
+API = "--backend api --model openai/m"
+
+
+@pytest.mark.parametrize("command, argv, message, out, env, modules", [
+    refused("--backend vllm", "--backend vllm needs --model"),
+    refused("--backend api", "--backend api needs --model"),
+    refused(f"--backend vllm --model m --base-url {URL}", "--base-url applies to --backend api"),
+    refused(f"{API} --gpus 2", "--gpus applies to --backend vllm"),
+    refused("--backend stub --trust-remote-code --max-requests 3", "--trust-remote-code applies to --backend vllm"),
+    refused("--backend stub --seed 7", "--seed applies to --backend vllm"),
+    refused(f"{API} --seed 5", "--seed applies to --backend vllm; the API's seed is a request field: --set "
+                               "request.seed=N"),
+    refused("--backend stub --yes --workers 3", "--workers, --yes apply to --backend api"),
+    refused("--backend vllm --model m --timeout 5 --api-key-env K", "--api-key-env, --timeout apply to --backend api"),
+    refused("--backend vllm --model m --max-rpm 5 --max-tpm 9", "--max-rpm, --max-tpm apply"),
+    refused(f"{API} --api-key-env FOO", "--api-key-env applies with --base-url; without it the key is read from the "),
+    refused(f"{API} --offline", "--backend api sends requests to an endpoint over the network: leave out --offline"),
+    refused(f"{API} --base-url http://example.org/v1", "--base-url: use HTTPS"),
+    refused("--backend stub --dataset amazon_y", "did you mean amazon_x?"),
+    refused("--backend stub --set request.api_key=x", "hold no endpoint or credential"),
+    refused("--backend stub --set request.extra_body={a=[{api_key='MARKER'}]}", "hold no endpoint or credential"),
+    refused(f"{API} --set request.fallbacks=[{{model='m',api_key='MARKER'}}]",
+            "request.fallbacks: the backend sends each request once"),
+    refused("--model org/m --set engine.trust_remote_code=true", "--trust-remote-code"),
+    refused(f"{API} --base-url {URL} --max-users 2 --yes",  # before any confirmation
+            "and HF_HUB_OFFLINE is set: unset it for this command", env={"HF_HUB_OFFLINE": "1"}),
+    *(refused(f"--backend {backend} --model openai/m --max-users 1",
+              f"{module} is not installed: pip install './textprefbench[{extra}]'", modules={module: None})
+      for backend, module, extra in [("vllm", "vllm", "vllm"), ("api", "llm_api_client", "api")]),
+    refused("--backend stub", "--linked", "profile"),
+    refused("--backend stub", "is inside the benchmark download", out="download"),
+    refused("--backend stub --linked LINKED", "is inside the benchmark download", "profile", "download"),
 ])
-def test_run_refusals(root, tmp_path, capsys, monkeypatch, argv, message):
+def test_run_refusals(root, tmp_path, capsys, monkeypatch, command, argv, message, out, env, modules):
+    """Before any model loads, request is sent, question is asked or folder is made."""
+    engines = install_vllm(monkeypatch, lambda text, n: pytest.fail("asked the model")).engines
     install_api(monkeypatch, lambda kwargs: pytest.fail("sent a request"))  # the [api] extra, in any install
-    code, out, err = textprefbench(capsys, "run", "--data", root, "--out", tmp_path / "out", *argv)
-    assert code == 2 and message in err and "MARKER" not in out + err, err
-    assert not (tmp_path / "out").exists()
-
-
-def test_api_is_refused_when_hf_hub_offline_is_set(root, tmp_path, capsys, monkeypatch):
-    install_api(monkeypatch, lambda kwargs: pytest.fail("sent a request"))
-    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
-    code, _, err = textprefbench(capsys, *api_run(root, tmp_path / "out", "--yes"))
-    assert code == 2 and "and HF_HUB_OFFLINE is set: unset it for this command" in err
-    assert not (tmp_path / "out").exists()
-
-
-@pytest.mark.parametrize("backend, module, extra", [("vllm", "vllm", "vllm"), ("api", "llm_api_client", "api")])
-def test_a_missing_extra_stops_before_any_work(root, tmp_path, capsys, monkeypatch, backend, module, extra):
-    monkeypatch.setitem(sys.modules, module, None)  # not importable
     monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("asked to confirm"))
-    code, _, err = textprefbench(capsys, "run", "--data", root, "--backend", backend, "--model", "openai/m",
-                                 "--out", tmp_path / "out", "--max-users", 1)
-    assert code == 2 and f"{module} is not installed: pip install './textprefbench[{extra}]'" in err
-    assert not (tmp_path / "out").exists()
-
-
-def test_out_inside_the_download_is_refused(root, capsys):
-    for command in (["run"], ["profile", "--linked", fakes.linked_dir(root)]):
-        code, _, err = textprefbench(capsys, *command, "--data", root, "--backend", "stub", "--out", root / "runs")
-        assert code == 2 and "is inside the benchmark download" in err
-    assert not (root / "runs").exists()
+    for name, value in modules.items():
+        monkeypatch.setitem(sys.modules, name, value)  # not importable
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    out = root / "runs" if out == "download" else tmp_path / "out"
+    code, text, err = textprefbench(capsys, command, "--data", root, "--out", out,
+                                    *(fakes.linked_dir(root) if arg == "LINKED" else arg for arg in argv.split()))
+    assert code == 2 and message in err and "MARKER" not in text + err, err
+    assert not out.exists() and engines == []
 
 
 @pytest.mark.parametrize("command", ["run", "profile"])
 @pytest.mark.parametrize("placed", ["copy", "link"])
 def test_a_shard_folder_inside_the_link_output_is_refused(root, tmp_path, capsys, command, placed):
-    """A dataset folder of --out that is the link output, or a link to it, is refused before a reply is written,
-    although --out itself is outside it."""
+    """A dataset folder of --out that is the link output, or a link to it, although --out is outside it."""
     out = tmp_path / "out"
     linked = shutil.copytree(fakes.linked_dir(root), out / ("amazon_x" if placed == "copy" else "L"))
     if placed == "link":
@@ -430,9 +418,8 @@ def test_profile_export_and_run_with_own_profiles(root, tmp_path, capsys, monkey
 
 
 def test_the_order_of_the_published_profile_rows_binds_every_sample_of_a_score_run(tmp_path, capsys):
-    """The published profile rows under user_order decide the sample, also with own profiles: rows of the first two
-    sampled users swapped keep the sample's users but not their order, so a sampled run neither resumes nor
-    evaluates on fewer users, nor does a full run on fewer users; a full run is still evaluated in full."""
+    """The published profile rows decide the sample, also with own profiles: two swapped, a sampled run neither
+    resumes nor evaluates on fewer users, nor does a full run; a full run is evaluated in full."""
     import pyarrow.parquet as pq
 
     root = fakes.make_dataset_dir(tmp_path / "bench", datasets=["amazon_x"], baselines=False)
@@ -495,8 +482,7 @@ def test_a_dataset_that_cannot_be_exported_does_not_stop_the_others(root, tmp_pa
 
 
 def test_profile_with_fake_vllm_uses_the_profile_defaults(root, tmp_path, capsys, monkeypatch):
-    """`profile` loads the engine with the model's own context (max_model_len -1), `run` with the scoring default;
-    the preflight then checks the length the engine reports against max_prompt_tokens + sampling.max_tokens."""
+    """`profile` loads the model's own context (max_model_len -1), `run` the scoring default."""
     record = install_vllm(monkeypatch, lambda text, n: "Likes x.\n[x, y]</think>Likes x.\n[x, y]",
                           max_model_len=131072)
     code, text, _ = textprefbench(capsys, "profile", "--data", root, "--linked", fakes.linked_dir(root), "--split",
@@ -512,8 +498,7 @@ def test_profile_with_fake_vllm_uses_the_profile_defaults(root, tmp_path, capsys
 
 
 def test_a_refused_profile_command_can_be_repeated_with_the_advised_length(root, tmp_path, capsys, monkeypatch):
-    """The preflight refuses before any session is saved, so the same --out takes the --set the message names:
-    without a prompt limit, the prompts' own lengths."""
+    """The preflight refuses before any session is saved, so the same --out takes the advised --set."""
     reply = lambda text, n: "Likes x.\n[x, y]</think>Likes x.\n[x, y]"  # noqa: E731
     install_vllm(monkeypatch, reply, max_model_len=16384 + 20)
     args = ["profile", "--data", root, "--linked", fakes.linked_dir(root), "--split", "train", "--max-users", 2,
@@ -529,8 +514,7 @@ def test_a_refused_profile_command_can_be_repeated_with_the_advised_length(root,
 
 
 def one_long_user(tmp_path) -> tuple[Benchmark, list[str], str]:
-    """A fake download whose goodreads_x train users have short rendered profiler inputs, but one with 30 long
-    reviews: (the benchmark, the inputs in table order, the public id of that user)."""
+    """A fake download whose goodreads_x train users have short profiler inputs but one: (bench, inputs, its id)."""
     root = make_download(tmp_path / "bench")
     rows = len(pd.read_parquet(fakes.linked_dir(root) / table_path("goodreads_x", "profiler_inputs", "train")))
     texts = [goodreads_user(reviews=(2000,) * 30)] + [goodreads_user(reviews=(40, 60))] * (rows - 1)
@@ -551,8 +535,7 @@ def profile_args(bench: Benchmark, out, limit: int) -> list:
 
 
 def test_profile_shortens_the_inputs_over_the_limit(tmp_path, capsys, monkeypatch):
-    """The user whose prompt exceeds max_prompt_tokens (by the model's tokenizer) gets a shortened input, the others
-    their prompts as without a limit; the answer rows and export record it; a resume with another limit is refused."""
+    """Only the prompt over max_prompt_tokens (by the model's tokenizer) is shortened; rows and export record it."""
     bench, texts, user = one_long_user(tmp_path)
     limit = (fake_tokens(texts[0]) + fake_tokens(texts[1])) // 2
     expected = fit.fit_input("goodreads", texts[0], limit, fake_tokens)
@@ -572,8 +555,7 @@ def test_profile_shortens_the_inputs_over_the_limit(tmp_path, capsys, monkeypatc
 
 
 def test_a_user_too_long_in_every_form_is_refused_before_any_request(tmp_path, capsys, monkeypatch):
-    """The refusal names the user's row of the profiler inputs (not the id: a dataset directory has the source's) and
-    the limit that takes it; nothing is claimed or sent, so the same --out takes that limit."""
+    """Named by its row (a dataset directory has the source's ids), with the limit that takes it."""
     bench, texts, user = one_long_user(tmp_path)
     record = install_vllm(monkeypatch, lambda text, n: "Likes x.\n[x, y]</think>Likes x.\n[x, y]",
                           max_model_len=16384 + 10000)
@@ -677,97 +659,166 @@ def test_evaluate_with_a_candidates_file_is_the_benchmark_script(root, predictio
     assert code == 0 and "evaluated on 5 of 12 users" in text and "n_users: 5" in text
 
 
-def test_evaluate_never_writes_over_what_it_reads(root, stub_run, predictions, tmp_path, capsys):
-    """An output that is PATH, --candidates or another output (also through a symlink or a hard link), a file of the
-    run folder, or a predictions file of the folder PATH is refused before anything is written."""
-    candidates = candidates_file(root, tmp_path)
-    scores = tmp_path / "p.parquet"
-    os.link(predictions / "amazon_x.parquet", scores)
-    (tmp_path / "alias.parquet").symlink_to(candidates)
-    before = scores.read_bytes()
-    for argv, message in [
-        ([scores, "--candidates", candidates, "--save", scores], "--save {} is the same file as the input"),
-        ([scores, "--candidates", candidates, "--per-user", tmp_path / "alias.parquet"],
-         "is the same file as --candidates"),
-        ([scores, "--candidates", candidates, "--save", predictions / "amazon_x.parquet"],
-         "is the same file as the input"),
-        ([scores, "--candidates", candidates, "--save", tmp_path / "m", "--per-user", tmp_path / "m"],
-         "is the same file as --save"),
-        ([predictions, "--data", root, "--per-user", predictions / "goodreads_x.csv"], "inside the predictions folder"),
-        ([stub_run, "--data", root, "--save", stub_run / "run-test.json"], "inside the run folder"),
-        ([stub_run, "--data", root, "--export", stub_run / "amazon_x"], "inside the run folder"),
-    ]:
-        code, _, err = textprefbench(capsys, "evaluate", *argv)
-        assert code == 2 and message.format(argv[-1]) in err and err.endswith("write it elsewhere\n"), (argv, err)
-    assert scores.read_bytes() == before and not (tmp_path / "m").exists()
-    copy = tmp_path / "copy"
-    shutil.copytree(predictions, copy)
-    code, _, err = textprefbench(capsys, "evaluate", copy, "--data", root, "--max-users", 5, "--save", copy / "m.json")
-    assert code == 0 and (copy / "m.json").is_file(), err   # not a predictions file: a summary may go next to them
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 
 
-def test_evaluate_never_replaces_a_link_of_what_it_reads(root, stub_run, predictions, tmp_path, capsys):
-    """An output at the name of a link in the run folder or among the predictions of the folder PATH is refused,
-    also where the link leads out of the folder: an atomic replace would put the output in the input's place."""
-    run, scores = tmp_path / "run", tmp_path / "scores"
-    shutil.copytree(stub_run, run)
-    shutil.copytree(predictions, scores)
-    links = [next(run.rglob("answers.jsonl")), scores / "amazon_x.parquet"]
-    for n, link in enumerate(links):
-        link.rename(tmp_path / f"moved-{n}")
-        link.symlink_to(tmp_path / f"moved-{n}")
-    before = [link.read_bytes() for link in links]
-    for argv, message in [([run, "--save", links[0]], "inside the run folder"),
-                          ([run, "--per-user", links[0]], "inside the run folder"),
-                          ([scores, "--save", links[1]], "inside the predictions folder")]:
-        code, _, err = textprefbench(capsys, "evaluate", *argv, "--data", root)
-        assert code == 2 and message in err, (argv, err)
-    assert all(link.is_symlink() for link in links) and [link.read_bytes() for link in links] == before
-    code, _, err = textprefbench(capsys, "evaluate", run, "--data", root)
-    assert code == 0, err
-
-
-def test_evaluate_never_writes_where_a_folder_link_of_the_run_leads(root, stub_run, tmp_path, capsys):
-    """An output in a dataset folder that the run reaches through a link is refused, at its name in the run folder
-    and where the link leads, as is the file a link there leads to."""
-    run, elsewhere = tmp_path / "run", tmp_path / "elsewhere"
-    shutil.copytree(stub_run, run)
+def linked_run(folder, stub_run):
+    """A copy of `stub_run` in `folder`/run with a link out of it for an answers file, the amazon_x folder and a
+    kept.json: (the run, the paths of the links)."""
+    run, elsewhere = shutil.copytree(stub_run, folder / "run"), folder / "elsewhere"
+    answers = run / "goodreads_x" / "test" / "part-0-of-2" / ANSWERS
+    answers.rename(folder / "moved")
+    answers.symlink_to(folder / "moved")
     elsewhere.mkdir()
     (run / "amazon_x").rename(elsewhere / "amazon_x")
     (run / "amazon_x").symlink_to(elsewhere / "amazon_x", target_is_directory=True)
-    part = next((run / "amazon_x" / "test").glob("part-*"))
-    (part / "kept.json").symlink_to(tmp_path / "kept.json")
-    (tmp_path / "kept.json").write_text("kept")
-    files = sorted(elsewhere.rglob("*"))
-    before = [file.read_bytes() for file in files if file.is_file()]
-    real = elsewhere / "amazon_x" / "test" / part.name
-    for save in (part / ANSWERS, real / ANSWERS, real / "run.json", real / "new.json", tmp_path / "kept.json"):
-        code, _, err = textprefbench(capsys, "evaluate", run, "--data", root, "--save", save)
-        assert code == 2 and "inside the run folder" in err, (save, err)
-    assert sorted(elsewhere.rglob("*")) == files and [file.read_bytes() for file in files if file.is_file()] == before
-    assert (tmp_path / "kept.json").read_text() == "kept"
-    code, _, err = textprefbench(capsys, "evaluate", run, "--data", root)
-    assert code == 0, err
+    name = next((run / "amazon_x" / "test").glob("part-*")).name
+    (run / "amazon_x" / "test" / name / "kept.json").symlink_to(folder / "kept.json")
+    (folder / "kept.json").write_text("kept")
+    return run, {"answers": answers, "part": run / "amazon_x" / "test" / name,
+                 "real": elsewhere / "amazon_x" / "test" / name}
 
 
-@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
-def test_evaluate_outputs_that_name_users_go_where_git_ignores(root, stub_run, predictions, tmp_path, capsys):
-    """In a clone of the repository, --per-user and --export (user ids: source ids in a dataset directory) go only to
-    places git ignores; --save (no ids) may go anywhere."""
+@pytest.fixture(scope="module")
+def layout(root, stub_run, predictions, tmp_path_factory):
+    """The inputs and destinations of evaluate's refusals, shared by its rows (which write nothing)."""
+    folder = tmp_path_factory.mktemp("layout")
+    run, links = linked_run(folder, stub_run)
+    scores = shutil.copytree(predictions, folder / "scores")
+    (scores / "amazon_x.parquet").rename(folder / "moved-scores")
+    (scores / "amazon_x.parquet").symlink_to(folder / "moved-scores")
+    (folder / "neither").mkdir()
+    candidates = candidates_file(root, folder / "neither")
+    os.link(predictions / "amazon_x.parquet", folder / "p.parquet")
+    (folder / "alias.parquet").symlink_to(candidates)
+    (folder / "loop").symlink_to(folder / "loop")
+    clone = folder / "clone"
+    if shutil.which("git"):
+        fakes.make_clone(clone, ["/scores/"])
+        (clone / "visible").mkdir()
+        (clone / "scores").mkdir()
+        (clone / "scores" / "amazon_x.parquet").symlink_to(clone / "visible" / "amazon_x.parquet")
+    (folder / "ro").mkdir(mode=0o555)
+    paths = {"L": folder, "run": run, **links, "scores": scores, "c": candidates, "neither": folder / "neither",
+             "stub": stub_run, "pred": predictions, "root": root, "clone": clone, "ro": folder / "ro"}
+    yield SimpleNamespace(paths=paths, trees=[folder, stub_run, predictions, root],
+                          protected=not os.access(folder / "ro", os.W_OK))
+    (folder / "ro").chmod(0o755)
+
+
+def snapshot(*trees) -> dict:
+    """Every path under `trees` (links not followed, .git not entered): bytes, link target or None."""
+    found = {}
+    for tree in trees:
+        for entry in os.scandir(tree):
+            if entry.is_symlink():
+                found[entry.path] = ("link", os.readlink(entry.path))
+            elif entry.is_dir():
+                found[entry.path] = None
+                if entry.name != ".git":
+                    found.update(snapshot(entry.path))
+            else:
+                found[entry.path] = ("file", Path(entry.path).read_bytes())
+    return found
+
+
+def refuse(argv, *parts, elsewhere=False, git=False, protected=False):
+    """A row of test_evaluate_refuses_destinations: exit 2 (or InputError) naming `parts`."""
+    return pytest.param(argv, parts, elsewhere, protected, marks=[needs_git] if git else [])
+
+
+SCORES = ["{L}/p.parquet", "--candidates", "{c}"]  # a hard link of {pred}/amazon_x.parquet
+RUN, STUB = ["{run}", "--data", "{root}"], ["{stub}", "--data", "{root}"]
+
+
+def python_export(name):
+    """results.evaluate of the stub run with export=`name` (formatted with the layout's paths)."""
+    return lambda paths: results.evaluate(Benchmark(paths["root"]), paths["stub"], "test", ["amazon_x"],
+                                          export=Path(name.format(**paths)))
+
+
+@pytest.mark.parametrize("argv, parts, elsewhere, protected", [
+    # an input or another output (also through a symbolic or a hard link), a file of the run or the predictions
+    refuse([*SCORES, "--save", "{L}/p.parquet"], "--save {L}/p.parquet is the same file as the input", elsewhere=True),
+    refuse([*SCORES, "--per-user", "{L}/alias.parquet"], "is the same file as --candidates", elsewhere=True),
+    refuse([*SCORES, "--save", "{pred}/amazon_x.parquet"], "is the same file as the input", elsewhere=True),
+    refuse([*SCORES, "--save", "{L}/m", "--per-user", "{L}/m"], "is the same file as --save", elsewhere=True),
+    refuse(["{pred}", "--data", "{root}", "--per-user", "{pred}/goodreads_x.csv"], "inside the predictions folder",
+           elsewhere=True),
+    refuse([*STUB, "--save", "{stub}/run-test.json"], "inside the run folder", elsewhere=True),
+    refuse([*STUB, "--export", "{stub}/amazon_x"], "inside the run folder", elsewhere=True),
+    # a link of the inputs, also one out of their folder: an atomic replace would put the output in the input's place
+    refuse([*RUN, "--save", "{answers}"], "inside the run folder"),
+    refuse([*RUN, "--per-user", "{answers}"], "inside the run folder"),
+    refuse(["{scores}", "--data", "{root}", "--save", "{scores}/amazon_x.parquet"], "inside the predictions folder"),
+    # in a dataset folder the run reaches through a link (at either name), and the file a link there leads to
+    *(refuse([*RUN, "--save", save], "inside the run folder") for save in (
+        "{part}/answers.jsonl", "{real}/answers.jsonl", "{real}/run.json", "{real}/new.json", "{L}/kept.json")),
+    # in a clone, outputs that name users (source ids in a dataset directory) only where git ignores
+    refuse(["{pred}", "--data", "{root}", "--max-users", "5", "--per-user", "{clone}/users.csv"],
+           "--per-user {clone}/users.csv is inside a clone", "not ignored by git", git=True),
+    refuse([*STUB, "--max-users", "5", "--export", "{clone}/out"], "--export {clone}/out is inside a clone",
+           "not ignored by git", git=True),
+    refuse(python_export("{clone}/raw"), "not ignored by git", git=True),
+    refuse(python_export("{clone}/scores"), "leads out of", git=True),
+    *(refuse([*STUB, "--export", "{L}/exports", flag, "{L}/exports/amazon_x.parquet"],
+             "is the same file as --export (amazon_x)") for flag in ("--save", "--per-user")),
+    # PyArrow names no file
+    refuse([*STUB, "--export", "{ro}"], "cannot write {ro}/amazon_x.parquet", protected=True),
+    refuse([*STUB, "--save", "{L}/loop/m.json"], "is not a valid path"),
+    refuse([*STUB, "--partial"], "--partial applies to prediction files"),
+    refuse([*STUB, "--save", "{root}/m.json"], "is inside the benchmark download"),
+    refuse([*STUB, "--export", "{root}/scores"], "is inside the benchmark download"),
+    refuse(python_export("{root}/scores"), "export .* is inside the benchmark download"),
+    refuse([*STUB, "--max-users", "6"], "scored 5 users of amazon_x: use --max-users 5 or fewer"),
+    refuse(["{L}/missing", "--data", "{root}"], "no such run folder or predictions file"),
+    refuse(["{neither}", "--data", "{root}"], "holds neither a run"),
+    refuse(["{pred}", "--data", "{root}", "--export", "{L}/x"], "--export writes the scores of a run folder"),
+    # --candidates reads no benchmark
+    *(refuse(["{pred}/amazon_x.parquet", "--candidates", "{c}", flag, value], f"{flag} needs the benchmark")
+      for flag, value in [("--max-users", "5"), ("--data", "{root}"), ("--split", "train"), ("--revision", "main"),
+                          ("--dataset", "amazon_x")]),
+    refuse(["{pred}", "--candidates", "{c}"], "takes one predictions file"),
+    refuse(["{pred}/amazon_x.parquet", "--candidates", "{L}/c.txt"], "no such file"),
+])
+def test_evaluate_refuses_destinations(layout, capsys, argv, parts, elsewhere, protected):
+    """Refused before anything is written: every file and link of the layout stays as it was."""
+    if protected and not layout.protected:
+        pytest.skip("runs as a user who may write anywhere")
+    before = snapshot(*layout.trees)
+    if callable(argv):
+        with pytest.raises(InputError, match=parts[0]):
+            argv(layout.paths)
+    else:
+        code, _, err = textprefbench(capsys, "evaluate", *(arg.format(**layout.paths) for arg in argv))
+        assert code == 2 and all(part.format(**layout.paths) in err for part in parts), err
+        assert err.endswith("write it elsewhere\n") or not elsewhere, err
+    assert snapshot(*layout.trees) == before
+
+
+def test_evaluate_writes_where_it_may(root, stub_run, predictions, tmp_path, capsys):
+    """A summary next to predictions, other files of an export folder, a run with links evaluated in full."""
+    copy, exports = shutil.copytree(predictions, tmp_path / "copy"), tmp_path / "exports"
+    run, _ = linked_run(tmp_path, stub_run)
+    for argv in ([copy, "--max-users", 5, "--save", copy / "m.json"], [run],
+                 [stub_run, "--export", exports, "--per-user", exports / "users.csv", "--save", exports / "m.json"]):
+        code, _, err = textprefbench(capsys, "evaluate", *argv, "--data", root)
+        assert code == 0, (argv, err)
+    assert (copy / "m.json").is_file() and (exports / "amazon_x.parquet").read_bytes()[:4] == b"PAR1"
+    assert (exports / "users.csv").is_file() and (exports / "m.json").is_file()
+
+
+@needs_git
+def test_evaluate_outputs_that_name_users_go_where_git_ignores(root, stub_run, tmp_path, capsys):
+    """--save (no ids) may go anywhere in a clone."""
     clone = fakes.make_clone(tmp_path / "clone", ["/scores/"])
-    for argv, flag in [([predictions, "--per-user", clone / "users.csv"], "--per-user"),
-                       ([stub_run, "--export", clone / "out"], "--export")]:
-        code, _, err = textprefbench(capsys, "evaluate", *argv, "--data", root, "--max-users", 5)
-        assert code == 2 and f"{flag} {argv[-1]} is inside a clone" in err and "not ignored by git" in err, err
-    assert sorted(path.name for path in clone.iterdir()) == [".git", ".gitignore", "textprefbench"]
     code, _, err = textprefbench(capsys, "evaluate", stub_run, "--data", root, "--export", clone / "scores",
                                  "--per-user", clone / "scores" / "users.csv", "--save", clone / "m.json")
     assert code == 0 and (clone / "scores" / "users.csv").is_file() and (clone / "m.json").is_file(), err
 
 
 def test_evaluate_outputs_follow_the_exit_contract(predictions, root, tmp_path, capsys, monkeypatch, readonly_dir):
-    """A folder that cannot be written or a file where a folder is needed is an input error (2), a full disk a stop
-    (3) that keeps the file there; missing parents are made, also with --candidates."""
+    """Unwritable destinations exit 2, a full disk 3 (keeping the file); missing parents are made."""
     candidates = candidates_file(root, tmp_path)
     argv = ["evaluate", predictions / "amazon_x.parquet", "--candidates", candidates]
     code, _, err = textprefbench(capsys, *argv, "--per-user", tmp_path / "new" / "users.csv",
@@ -792,8 +843,7 @@ def test_evaluate_outputs_follow_the_exit_contract(predictions, root, tmp_path, 
 
 
 def test_evaluate_per_user_keeps_the_compression_of_its_name(root, stub_run, predictions, tmp_path, capsys):
-    """--per-user is compressed or archived as pandas infers from its name (a zip member named after it),
-    written through a temporary file, from a run and with --candidates; pandas reads it back."""
+    """As pandas infers from the name (a zip member named after it), through a temporary file."""
     candidates = candidates_file(root, tmp_path)
     names = ["users.csv.gz", "users.csv.tar.gz", "users.csv.zip"]
     for argv in ([stub_run, "--data", root], [predictions / "amazon_x.parquet", "--candidates", candidates]):
@@ -807,93 +857,12 @@ def test_evaluate_per_user_keeps_the_compression_of_its_name(root, stub_run, pre
         assert zipfile.ZipFile(path).namelist() == ["users.csv"]
 
 
-def test_evaluate_outputs_never_overwrite_an_export(root, stub_run, tmp_path, capsys):
-    """--save or --per-user on a file that --export writes is refused before anything is written; another file in
-    the export folder is not."""
-    exports = tmp_path / "exports"
-    for flag in ("--save", "--per-user"):
-        code, _, err = textprefbench(capsys, "evaluate", stub_run, "--data", root, "--export", exports, flag,
-                                     exports / "amazon_x.parquet")
-        assert code == 2 and "is the same file as --export (amazon_x)" in err and not exports.exists(), err
-    code, _, err = textprefbench(capsys, "evaluate", stub_run, "--data", root, "--export", exports, "--per-user",
-                                 exports / "users.csv", "--save", exports / "m.json")
-    assert code == 0 and (exports / "amazon_x.parquet").read_bytes()[:4] == b"PAR1", err
-
-
-def test_evaluate_unwritable_destinations_are_input_errors(root, stub_run, tmp_path, capsys, readonly_dir):
-    """An --export folder that cannot be written (PyArrow names no file) and a --save through a loop of links exit
-    2, naming the destination."""
-    (tmp_path / "loop").symlink_to(tmp_path / "loop")
-    code, _, err = textprefbench(capsys, "evaluate", stub_run, "--data", root, "--save", tmp_path / "loop" / "m.json")
-    assert code == 2 and "is not a valid path" in err, err
-    folder, protected = readonly_dir
-    if protected:
-        code, _, err = textprefbench(capsys, "evaluate", stub_run, "--data", root, "--export", folder)
-        assert code == 2 and f"cannot write {folder / 'amazon_x.parquet'}" in err, err
-
-
-@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
-def test_python_evaluate_exports_only_where_git_ignores(root, stub_run, tmp_path):
-    clone = fakes.make_clone(tmp_path / "clone", ["/scores/"])
-    bench = Benchmark(root)
-    with pytest.raises(InputError, match="not ignored by git"):
-        results.evaluate(bench, stub_run, "test", ["amazon_x"], export=clone / "raw")
-    (clone / "visible").mkdir()
-    (clone / "scores").mkdir()
-    (clone / "scores" / "amazon_x.parquet").symlink_to(clone / "visible" / "amazon_x.parquet")
-    with pytest.raises(InputError, match="leads out of"):
-        results.evaluate(bench, stub_run, "test", ["amazon_x"], export=clone / "scores")
-    assert not (clone / "raw").exists() and os.listdir(clone / "visible") == []
-    with pytest.raises(InputError, match="export .* is inside the benchmark download"):
-        results.evaluate(bench, stub_run, "test", ["amazon_x"], export=root / "scores")
-    assert not (root / "scores").exists()
-
-
 def test_evaluate_reads_literal_na_ids_from_csv(tmp_path, capsys):
     """"NA" is an id of a custom CSV, not a missing value."""
     (tmp_path / "p.csv").write_text("user_id,item_id,score\nu,x,1\nu,y,0\nNA,x,0\nNA,y,1\n")
     (tmp_path / "c.csv").write_text("user_id,item_id,label\nu,x,1\nu,y,0\nNA,x,1\nNA,y,0\n")
     code, text, err = textprefbench(capsys, "evaluate", tmp_path / "p.csv", "--candidates", tmp_path / "c.csv")
     assert code == 0 and "auc: 0.500000" in text and "n_users: 2" in text, err
-
-
-@pytest.mark.parametrize("extra, message", [
-    (["--partial"], "--partial applies to prediction files"),
-    (["--save", "{root}/m.json"], "is inside the benchmark download"),
-    (["--export", "{root}/scores"], "is inside the benchmark download"),
-    (["--max-users", "6"], "scored 5 users of amazon_x: use --max-users 5 or fewer"),
-])
-def test_evaluate_run_refusals(root, stub_run, capsys, extra, message):
-    code, _, err = textprefbench(capsys, "evaluate", stub_run, "--data", root,
-                                 *[value.format(root=root) for value in extra])
-    assert code == 2 and message in err, err
-
-
-def test_evaluate_other_refusals(root, stub_run, predictions, tmp_path, capsys):
-    candidates = candidates_file(root, tmp_path, max_users=None)
-    for argv, message in [
-        ([tmp_path / "missing"], "no such run folder or predictions file"),
-        ([tmp_path], "holds neither a run"),
-        ([predictions, "--export", tmp_path / "x"], "--export writes the scores of a run folder"),
-    ]:
-        code, _, err = textprefbench(capsys, "evaluate", *argv, "--data", root)
-        assert code == 2 and message in err, (argv, err)
-    for extra, message in [  # --candidates reads no benchmark
-        (["--max-users", 5], "--max-users needs the benchmark"),
-        (["--data", root], "--data needs the benchmark"),
-        (["--split", "train"], "--split needs the benchmark"),
-        (["--revision", "main"], "--revision needs the benchmark"),
-        (["--dataset", "amazon_x"], "--dataset needs the benchmark"),
-    ]:
-        code, _, err = textprefbench(capsys, "evaluate", predictions / "amazon_x.parquet", "--candidates", candidates,
-                                     *extra)
-        assert code == 2 and message in err, (extra, err)
-    for argv, message in [
-        ([predictions, "--candidates", candidates], "takes one predictions file"),
-        ([predictions / "amazon_x.parquet", "--candidates", tmp_path / "c.txt"], "no such file"),
-    ]:
-        code, _, err = textprefbench(capsys, "evaluate", *argv)
-        assert code == 2 and message in err, (argv, err)
 
 
 def test_evaluate_a_smaller_sample_and_other_metrics(root, stub_run, capsys):
