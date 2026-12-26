@@ -95,33 +95,71 @@ def training_pairs(positives: pd.DataFrame, excluded: pd.DataFrame, items: pd.In
 
 
 def benchmark_training_pairs(bench: Benchmark, dataset: str, split: str, negatives_per_positive: float,
-                             seed: int = 0, *, sampling: Sampling = "popularity") -> pd.DataFrame:
+                             seed: int = 0, *, sampling: Sampling = "popularity", negatives_from: str = "items",
+                             heldout_positives: bool = False) -> pd.DataFrame:
     """The benchmark MLP's training pairs for evaluating `split` (HF categorical_mlp.training_pairs): one
     RandomState(seed) over the users of `datasets.training_splits(split)` in `user_order`; positives the history (and
     the positive train candidates when evaluating test; test labels are never read); history and candidates never
-    negatives, drawn by popularity or uniformly (`sampling="random"`). The paper's test pairs differ (docs/study.md)."""
+    negatives, drawn by popularity or uniformly (`sampling="random"`) from the items table.
+
+    Options of a dataset directory built from source data, which holds the tables they read: `negatives_from`
+    "catalogue" draws from the catalogue table, weighted by its `popularity`; `heldout_positives` adds each split's
+    held-out interactions (`heldout/<split>`) to the items never drawn as negatives and, when evaluating test, makes
+    the train users' held-out interactions positives (in place of their positive candidates)."""
     datasets.check_split(split)
     if sampling not in SAMPLINGS:
         raise InputError(f"unknown sampling {sampling!r}: use {' or '.join(SAMPLINGS)}")
-    items = bench.items(dataset)
-    item_index = pd.Index(items.item_id.to_numpy(dtype=object), dtype=object)
-    weights = popularity_weights(items.rating_count.to_numpy(dtype=float),
-                                 TEMPERATURE if sampling == "popularity" else math.inf)
+    item_index, counts = negative_pool(bench, dataset, negatives_from)
+    weights = popularity_weights(counts, TEMPERATURE if sampling == "popularity" else math.inf)
     rng = np.random.RandomState(check_seed(seed))
     frames = []
     for source in datasets.training_splits(split):
         use_labels = source == "train" and split == "test"
         history = bench.history(dataset, source)[["user_id", "item_id"]]
+        heldout = _heldout(bench, dataset, source) if heldout_positives else history.iloc[:0]
         if use_labels:
             candidates = bench.candidates(dataset, source)
-            positives = pd.concat([history, candidates.loc[candidates.label == 1, ["user_id", "item_id"]]])
+            added = heldout if heldout_positives else candidates.loc[candidates.label == 1, ["user_id", "item_id"]]
+            positives = pd.concat([history, added]).drop_duplicates(ignore_index=True)
         else:
             candidates = bench.table(dataset, "candidates", source, columns=["user_id", "item_id"])
             positives = history
-        frames.append(training_pairs(positives, pd.concat([history, candidates[["user_id", "item_id"]]]),
+        frames.append(training_pairs(positives, pd.concat([history, candidates[["user_id", "item_id"]], heldout]),
                                      item_index, weights, negatives_per_positive=negatives_per_positive,
                                      users=bench.user_order(dataset, source), rng=rng))
     return pd.concat(frames, ignore_index=True)
+
+
+NEGATIVE_POOLS = ("items", "catalogue")  # where benchmark_training_pairs draws negatives from
+
+
+def negative_pool(bench: Benchmark, dataset: str, negatives_from: str = "items") -> tuple[pd.Index, np.ndarray]:
+    """(item ids, popularity counts) of the items negatives are drawn from: the items table and its rating_count, or
+    the catalogue table of a dataset directory and its popularity."""
+    if negatives_from not in NEGATIVE_POOLS:
+        raise InputError(f"unknown negatives_from {negatives_from!r}: use {' or '.join(NEGATIVE_POOLS)}")
+    if negatives_from == "items":
+        items = bench.items(dataset)
+        return pd.Index(items.item_id.to_numpy(dtype=object), dtype=object), items.rating_count.to_numpy(dtype=float)
+    _require(bench, dataset, "catalogue", "items", "--negatives-from catalogue")
+    catalogue = bench.table(dataset, "catalogue", "items", columns=["item_id", "popularity"])
+    index = pd.Index(catalogue.item_id.to_numpy(dtype=object), dtype=object)
+    if not index.is_unique or index.isna().any():
+        raise InputError(f"the catalogue table of {dataset} lists an item twice or without id: rebuild it")
+    return index, catalogue.popularity.to_numpy(dtype=float)
+
+
+def _heldout(bench: Benchmark, dataset: str, split: str) -> pd.DataFrame:
+    """user_id, item_id of the heldout table of `split` (InputError naming the option without it)."""
+    _require(bench, dataset, "heldout", split, "--heldout-positives")
+    return bench.table(dataset, "heldout", split, columns=["user_id", "item_id"])
+
+
+def _require(bench: Benchmark, dataset: str, table: str, split: str, option: str) -> None:
+    """InputError naming `option` when `bench` has no `table` of `split` for `dataset`."""
+    if datasets.table_path(dataset, table, split) not in bench.manifest["files"]:
+        raise InputError(f"{option} reads the {table} table ({split}), which {bench.root} has not for {dataset}: pass "
+                         "a dataset directory built from source data, or leave the option out")
 
 
 def _items_by_user(pairs: pd.DataFrame, users: pd.Index, items: pd.Index, what: str, *,

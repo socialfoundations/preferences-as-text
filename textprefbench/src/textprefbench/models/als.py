@@ -18,7 +18,7 @@ from textprefbench.errors import (
     check_seed,
     require,
 )
-from textprefbench.models.matrix import check_columns, positions, threadpool_limits, unary_matrix
+from textprefbench.models.matrix import check_columns, index, positions, threadpool_limits, unary_matrix
 
 if TYPE_CHECKING:
     from textprefbench.data import Benchmark
@@ -26,6 +26,8 @@ if TYPE_CHECKING:
 WEIGHTS_FACTORS = 100  # columns of the shipped weights
 WEIGHTS_SETTINGS = {"factors": WEIGHTS_FACTORS, "regularization": 0.01, "iterations": 15, "seed": 0}
 WEIGHTS_ALPHAS = (1, 40)
+MATRIX_ORDERS = ("appearance", "sorted")  # of pool_model's rows and columns: first appearance, or sorted ids
+CAP_USERS = ("draw", "table")  # which pool users a capped fit trains on: cap_pool's draw, or a train_caps table
 
 
 @dataclass
@@ -120,16 +122,26 @@ def cap_pool(pool: pd.DataFrame, max_interactions: int, seed: int = 0) -> pd.Dat
 
 
 def pool_model(pool: pd.DataFrame, *, factors: int, regularization: float, alpha: float, iterations: int,
-               max_interactions: int | None, seed: int = 0, threads: int = 0) -> tuple[ALSModel, int]:
+               max_interactions: int | None, seed: int = 0, threads: int = 0, users: pd.Index | None = None,
+               matrix_order: str = "appearance") -> tuple[ALSModel, int]:
     """(an items-only model, its number of training rows): ALS fitted on the (user_id, item_id) rows of `pool`,
-    capped to whole users by `cap_pool` (None: the whole pool), users and items in order of first appearance (the
-    benchmark's clicks_1m). A fold-in needs only the item factors: the pool users' factors are not kept."""
+    capped to whole users by `cap_pool` (None: the whole pool), or the rows of the pool users `users` when given
+    (then `max_interactions` is not applied); users and items in order of first appearance (the benchmark's
+    clicks_1m), or sorted with `matrix_order="sorted"` (the order sets the random initialisation). A fold-in needs
+    only the item factors: the pool users' factors are not kept."""
     check_columns(pool, ("user_id", "item_id"), "pool")
+    if matrix_order not in MATRIX_ORDERS:
+        raise InputError(f"unknown matrix_order {matrix_order!r}: use {' or '.join(MATRIX_ORDERS)}")
     pairs = pool[["user_id", "item_id"]]
-    if max_interactions is not None:
+    if users is not None:
+        if missing := len(pd.Index(users).difference(pd.Index(pairs.user_id.unique()))):  # counted: source ids
+            raise InputError(f"{missing} of the {len(users)} train users are not pool users: pass users of this pool")
+        pairs = pairs[pairs.user_id.isin(users)].reset_index(drop=True)
+    elif max_interactions is not None:
         pairs = cap_pool(pairs, max_interactions, seed=seed)
+    order = {"users": index(pairs.user_id), "items": index(pairs.item_id)} if matrix_order == "sorted" else {}
     model = fit(pairs, factors=factors, regularization=regularization, alpha=alpha, iterations=iterations, seed=seed,
-                threads=threads)
+                threads=threads, **order)
     return ALSModel(users=pd.Index([], dtype=object), items=model.items,
                     user_factors=np.empty((0, model.settings["factors"]), dtype=np.float32),
                     item_factors=model.item_factors, settings=model.settings), len(pairs)
@@ -154,17 +166,42 @@ _pool_models: dict[tuple, tuple[ALSModel, int]] = {}  # the last pool model of t
 
 
 def benchmark_scores(bench: Benchmark, dataset: str, split: str, candidates: pd.DataFrame, *, threads: int = 0,
-                     **settings) -> tuple[np.ndarray, int]:
+                     cap_users: str = "draw", **settings) -> tuple[np.ndarray, int]:
     """(scores of `candidates`, the pool rows fitted): `pool_model` on the pool of `bench` (a link output's
     interactions/pool) with `settings`, then the split's history (the users' profile items) folded in with
-    `fold_in_scores`. The pool model of the last call is kept, so the two splits of a dataset share one fit."""
-    key = (*bench.key(), dataset, identity.canonical_json(settings), threads)
+    `fold_in_scores`. `cap_users` "table": a capped fit trains on the pool users of the dataset directory's
+    `train_caps/n_train_interactions-<cap>` table instead of `cap_pool`'s draw. The pool model of the last call is
+    kept, so the two splits of a dataset share one fit."""
+    if cap_users not in CAP_USERS:
+        raise InputError(f"unknown cap_users {cap_users!r}: use {' or '.join(CAP_USERS)}")
+    key = (*bench.key(), dataset, identity.canonical_json({**settings, "cap_users": cap_users}), threads)
     if key not in _pool_models:
+        users = cap_table_users(bench, dataset, settings.get("max_interactions")) if cap_users == "table" else None
         _pool_models.clear()
-        _pool_models[key] = pool_model(bench.pool(dataset), threads=threads, **settings)
+        _pool_models[key] = pool_model(bench.pool(dataset), threads=threads, users=users, **settings)
     model, n_interactions = _pool_models[key]
     history = bench.history(dataset, split)[["user_id", "item_id"]]
     return fold_in_scores(model, history, candidates, threads=threads), n_interactions
+
+
+def cap_table(max_interactions: int | None) -> str:
+    """The split name of the train_caps table of a cap: "n_train_interactions-<cap>"."""
+    if max_interactions is None:
+        raise InputError("--cap-users table needs a training cap (--max-interactions N): the train_caps tables are "
+                         "per cap")
+    return f"n_train_interactions-{check_int(max_interactions, 'max_interactions', minimum=1)}"
+
+
+def cap_table_users(bench: Benchmark, dataset: str, max_interactions: int | None) -> pd.Index:
+    """The pool users of the train_caps table of `max_interactions` (InputError without it)."""
+    split = cap_table(max_interactions)
+    if datasets.table_path(dataset, "train_caps", split) not in bench.manifest["files"]:
+        raise InputError(f"--cap-users table reads train_caps/{split}, which {bench.root} has not for {dataset}: pass "
+                         "a dataset directory built from source data with that cap, or leave the option out")
+    users = bench.table(dataset, "train_caps", split, columns=["user_id"]).user_id
+    if not users.is_unique or users.isna().any():
+        raise InputError(f"train_caps/{split} of {dataset} lists a user twice or without id: rebuild it")
+    return pd.Index(users.to_numpy(dtype=object), dtype=object)
 
 
 def load_weights(bench: Benchmark, dataset: str, alpha: int) -> ALSModel:

@@ -111,11 +111,12 @@ def add_inputs(parser: argparse.ArgumentParser, *, profiler: bool = False) -> No
     group = parser.add_argument_group("inputs")
     if profiler:
         group.add_argument("--linked", type=Path, metavar="DIR", required=True,
-                           help="output of `textprefbench link profiler-inputs` (or rebuild): the users' profiler "
-                                "inputs")
+                           help="output of `textprefbench link profiler-inputs` (or rebuild), or the --data dataset "
+                                "directory: the users' profiler inputs")
         return
     group.add_argument("--linked", type=Path, metavar="DIR",
-                       help="output of `textprefbench link`: the items' original text with up to five reviews")
+                       help="output of `textprefbench link`, or the --data dataset directory: the items' original "
+                            "text with up to five reviews")
     group.add_argument("--profiles", type=Path, metavar="DIR",
                        help="own profiles: a `textprefbench profile` folder, or a folder of "
                             "<dataset>/profiles-<split>.parquet")

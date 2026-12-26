@@ -78,10 +78,14 @@ A link output (`--linked`, or `load(linked=...)`) adds the tables `item_text` (o
 reviews), `item_metadata` (the item fields of the full benchmark, among them `text_concise`), `profiler_inputs`,
 `profile_interactions` and, after `link rebuild`, `pool`; each is checked by content ([linking](linking.md)).
 `bench.profiles(ds, split, own=ProfileSet(P))` and `bench.item_tags(ds, vocabulary, own=TagSet(T))` read own profiles
-and own item tags (`textprefbench tags`) instead of the published ones; own item tags must tag every item of the
-items table.
+and own item tags (`textprefbench tags`) instead of the published ones; own item tags must tag at least every item of
+the items table.
 
 ## Dataset directories
 
 Any folder with a `MANIFEST.json` and tables in this layout opens as a benchmark (`--data DIR`), with any dataset
-names; `datasets.write_dataset` writes one. Such a folder has no pinned revision and fetches nothing.
+names; `datasets.write_dataset` writes one. Such a folder has no pinned revision and fetches nothing. When it also
+holds the tables of a link output (`item_text`, `item_metadata`, `profiler_inputs`, `interactions/pool`), pass it as
+`--linked DIR` too (`load(DIR, linked=DIR)`): they are then read from the folder and checked by its `MANIFEST.json`.
+A folder built from source data can hold tables the benchmark does not publish, which some options read:
+`tags --items catalogue` and the [tuning options](study.md#options-for-a-dataset-directory).

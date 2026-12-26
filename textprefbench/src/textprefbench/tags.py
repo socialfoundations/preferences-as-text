@@ -41,12 +41,13 @@ _PROVENANCE_ONLY = ("version", "versions", "device", "dtype", "seconds")  # not 
 # The identity keys both vocabularies of one tag set share: a model is selected on train and tested on test, so the
 # items must be described the same way in both.
 SHARED_SETTINGS = ("format", "k", "n_items", "embedder", "embedder_revision", "embedder_commit", "batch_size",
-                   "encode_batch", "query_prompt", "item_text")
+                   "encode_batch", "query_prompt", "item_text", "items", "catalogue")
 _WORK = ".work"
 # The exact names of embed_items' chunk files and of their temporaries (fileio.write_atomic): only these are removed.
 _CHECKPOINT = re.compile(r"emb-[0-9a-f]{16}-\d+\.npy|\.emb-[0-9a-f]{16}-\d+\.npy\.[0-9a-f]{32}\.tmp")
 COLUMNS = ("item_id", "vocabulary", "tags")  # of an item tags table and of its digest
 _VERSIONS = ("torch", "transformers", "sentence-transformers", "numpy")  # recorded in a derive's provenance
+ITEM_SETS = ("items", "catalogue")  # the items a derive tags: those of the items table, or of the catalogue table
 
 
 @dataclass(frozen=True)
@@ -208,8 +209,9 @@ def tag_texts(bench: Benchmark, dataset: str, items: Sequence[str] | None = None
                if source == "amazon" else None)
     for name, values in (("item_text", text), ("item_metadata", concise)):
         if values is not None and (missing := [item for item in items if item not in values.index][:1]):
-            raise InputError(f"{dataset}: item {missing[0]} has no {name}: rebuild the link output with "
-                             f"{datasets.link_command('items', dataset, bench.linked)}")
+            fix = (f"rebuild the link output with {datasets.link_command('items', dataset, bench.linked)}"
+                   if bench.linked is not None else f"use a dataset directory whose {name} holds every item to tag")
+            raise InputError(f"{dataset}: item {missing[0]} has no {name}: {fix}")
     texts = [render.tag_text(source, text[item], None if concise is None else concise[item]) for item in items]
     if empty := sum(not value.strip() for value in texts):
         raise InputError(f"{dataset}: {empty} items have an empty tag text")
@@ -277,17 +279,18 @@ def _match(dataset: str, embedder: Embedder, texts: pd.Series, words: dict[str, 
 
 def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, profiles: ProfileSet | None = None,
            splits: Sequence[str] = datasets.SPLITS, k: int = K, batch_size: int = BATCH_SIZE,
-           allow_missing: bool = False, steal: bool = False) -> list[Path]:
+           allow_missing: bool = False, steal: bool = False, items: str = "items") -> list[Path]:
     """Write `<out>/<ds>/item_tags-<split>.parquet` (item_id, vocabulary, tags) and its provenance `.json` (with the
-    table digest) for `splits`; returns the Parquet paths. A split of the same identity is kept; another identity,
-    or a split not written now with other SHARED_SETTINGS, is an InputError ("use another --out"). Embeddings are
-    checkpointed in `<out>/<ds>/.work`, removed once both vocabularies are written. One writer per dataset folder (a
-    lock; `steal`: of a job that is gone). Tags of own profiles may quote private text: `out` is checked with
-    `link.tables.check_locations`, its new folders made 0700 and its tables 0600."""
+    table digest) for `splits`, tagging the items of `items` (ITEM_SETS: the items table, or the catalogue table of
+    a dataset directory that has one); returns the Parquet paths. A split of the same identity is kept; another
+    identity, or a split not written now with other SHARED_SETTINGS, is an InputError ("use another --out").
+    Embeddings are checkpointed in `<out>/<ds>/.work`, removed once both vocabularies are written. One writer per
+    dataset folder (a lock; `steal`: of a job that is gone). Tags of own profiles may quote private text: `out` is
+    checked with `link.tables.check_locations`, its new folders made 0700 and its tables 0600."""
     from textprefbench.llm.store import ShardLock
 
     folder = _check_destination(bench, dataset, out, splits)
-    texts, wanted, words = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing)
+    texts, wanted, words = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing, items)
     fileio.make_private_dirs(folder)  # after the inputs are checked: a refused derive leaves no folder
     with ShardLock(folder, steal=steal):
         _check_other_splits(folder, dataset, wanted)
@@ -312,13 +315,13 @@ def derive(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, pro
 
 def pending(bench: Benchmark, dataset: str, out: Path, embedder: Embedder, *, profiles: ProfileSet | None = None,
             splits: Sequence[str] = datasets.SPLITS, k: int = K, batch_size: int = BATCH_SIZE,
-            allow_missing: bool = False) -> list[str]:
+            allow_missing: bool = False, items: str = "items") -> list[str]:
     """The splits `derive` would still write under `out`, after checking its inputs, the identity of files already
     there and where it writes them (with its lock and checkpoint folder): the checks of `derive` before the embedder
     loads (`embedder` may be `describe_embedder`'s, without a model). Its commit is checked only when known: `derive`
     checks it again with the loaded model. With none left, it says on stderr that the tags are already there."""
     folder = _check_destination(bench, dataset, out, ())
-    _, wanted, _ = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing)
+    _, wanted, _ = _wanted(bench, dataset, embedder, profiles, splits, k, batch_size, allow_missing, items)
     unknown = ("embedder_commit",) if embedder.commit is None else ()
     _check_other_splits(folder, dataset, wanted, unknown=unknown)
     todo = [split for split in wanted if not _kept(folder, dataset, split, wanted[split], unknown=unknown,
@@ -359,18 +362,38 @@ def _check_work(work: Path) -> None:
 
 
 def _wanted(bench: Benchmark, dataset: str, embedder: Embedder, profiles: ProfileSet | None,
-            splits: Sequence[str], k: int, batch_size: int, allow_missing: bool) -> tuple[pd.Series, dict, dict]:
+            splits: Sequence[str], k: int, batch_size: int, allow_missing: bool,
+            items: str = "items") -> tuple[pd.Series, dict, dict]:
     """(the tag texts sorted by item_id, split -> the identity of its derive, split -> its vocabulary), with the
     inputs checked."""
     batch_size = check_int(batch_size, "batch_size", minimum=1)
     k = check_int(k, "k", minimum=1)
-    texts = tag_texts(bench, dataset).sort_index()
+    texts = tag_texts(bench, dataset, tag_items(bench, dataset, items)).sort_index()
     wanted, vocabularies = {}, {}
     for split in _splits(splits):
         words, inputs = split_vocabulary(bench, dataset, split, profiles, allow_missing)
         wanted[split] = _identity(bench, dataset, split, embedder, texts, words, inputs, k, batch_size)
+        if items != "items":  # recorded only when not the default, so earlier tag sets keep their identity
+            wanted[split] = {**wanted[split], "items": items,
+                             "catalogue": bench.input_digest(dataset, "catalogue", "items")}
         vocabularies[split] = words
     return texts, wanted, vocabularies
+
+
+def tag_items(bench: Benchmark, dataset: str, items: str = "items") -> list[str] | None:
+    """The item ids a derive of `items` (ITEM_SETS) tags: None for the items table (`tag_texts`' default), the
+    catalogue table's ids for "catalogue" (InputError without that table)."""
+    if items not in ITEM_SETS:
+        raise InputError(f"unknown item set {items!r}: use {' or '.join(ITEM_SETS)}")
+    if items == "items":
+        return None
+    if datasets.table_path(dataset, "catalogue", "items") not in bench.manifest["files"]:
+        raise InputError(f"--items catalogue tags the items of a catalogue table, which {bench.root} has not for "
+                         f"{dataset}: pass a dataset directory built from source data, or leave --items out")
+    found = bench.table(dataset, "catalogue", "items", columns=["item_id"]).item_id
+    if not found.is_unique or found.isna().any():
+        raise InputError(f"the catalogue table of {dataset} lists an item twice or without id: rebuild it")
+    return found.tolist()
 
 
 def _tag_frame(split: str, item_ids: Sequence[str], tag_lists: Sequence) -> pd.DataFrame:

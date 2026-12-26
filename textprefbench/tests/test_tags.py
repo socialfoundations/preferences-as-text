@@ -438,7 +438,7 @@ def test_tag_set_checks_its_files(linked_bench, tmp_path):
     pq.write_table(table.slice(1), path)  # an item missing: the catalogue check of Benchmark.item_tags
     meta = path.with_suffix(".json")
     meta.write_text(json.dumps(json.loads(meta.read_text()) | {"table": identity.table_digest(table.slice(1))}))
-    with pytest.raises(InputError, match="tag other items than the items table"):
+    with pytest.raises(InputError, match="do not tag every item of the items table"):
         linked_bench.item_tags("amazon_x", "test", own=tags.TagSet(tmp_path / "tags"))
     with pytest.raises(InputError, match="not a folder"):
         tags.TagSet(tmp_path / "nowhere")

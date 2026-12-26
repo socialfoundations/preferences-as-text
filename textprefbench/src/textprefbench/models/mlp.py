@@ -15,7 +15,7 @@ from textprefbench import datasets
 from textprefbench.errors import InputError, check_int, check_number, check_seed, require
 from textprefbench.models import tag_features
 from textprefbench.models.matrix import positions, threadpool_limits
-from textprefbench.models.sampling import Sampling, benchmark_training_pairs
+from textprefbench.models.sampling import Sampling, benchmark_training_pairs, negative_pool
 
 if TYPE_CHECKING:
     from scipy.sparse import csr_matrix
@@ -69,11 +69,14 @@ def predict(model: MLPClassifier, X: csr_matrix, *, threads: int = 1) -> np.ndar
 def benchmark_mlp(bench: Benchmark, dataset: str, split: str = "test", *, alpha: float | None = None,
                   negatives_per_positive: float | None = None, hidden: tuple[int, ...] = (128,),
                   seed: int = 0, sampling: Sampling = "popularity", profiles: ProfileSet | None = None,
-                  tags: TagSet | None = None, allow_missing: bool = False) -> tuple[pd.DataFrame, np.ndarray, dict]:
+                  tags: TagSet | None = None, allow_missing: bool = False, negatives_from: str = "items",
+                  heldout_positives: bool = False) -> tuple[pd.DataFrame, np.ndarray, dict]:
     """(candidates in file order, float64 scores aligned with them, fit settings) of the MLP fitted on
-    `sampling.benchmark_training_pairs` (HF categorical_mlp.fit_and_score), one thread. `alpha` and
-    `negatives_per_positive` default to PAPER_SETTINGS; the settings name `sampling` only when it is "random".
-    Features: `tag_features.benchmark_features`. Predictions run in `user_order` batches, as the reference run."""
+    `sampling.benchmark_training_pairs` (HF categorical_mlp.fit_and_score; `negatives_from` and `heldout_positives`
+    pass through), one thread. `alpha` and `negatives_per_positive` default to PAPER_SETTINGS; the settings name
+    `sampling` only when it is "random", and the two options only when set. Features:
+    `tag_features.benchmark_features`, whose item tags must tag every item negatives are drawn from. Predictions run
+    in `user_order` batches, as the reference run."""
     datasets.check_split(split)
     paper = PAPER_SETTINGS.get(dataset)
     if paper is None and (alpha is None or negatives_per_positive is None):
@@ -83,7 +86,14 @@ def benchmark_mlp(bench: Benchmark, dataset: str, split: str = "test", *, alpha:
     hidden = tuple(hidden)
     space, users, items = tag_features.benchmark_features(bench, dataset, split, profiles=profiles, tags=tags,
                                                           allow_missing=allow_missing)
-    pairs = benchmark_training_pairs(bench, dataset, split, negatives_per_positive, seed, sampling=sampling)
+    if negatives_from != "items":
+        drawn = negative_pool(bench, dataset, negatives_from)[0]
+        if untagged := int((~drawn.isin(items.ids)).sum()):
+            raise InputError(f"--negatives-from {negatives_from} draws negatives from {len(drawn)} items of {dataset}, "
+                             f"{untagged} of which the item tags of {split} do not tag: derive tags of those items "
+                             f"with `textprefbench tags --items {negatives_from}` and pass --tags")
+    pairs = benchmark_training_pairs(bench, dataset, split, negatives_per_positive, seed, sampling=sampling,
+                                     negatives_from=negatives_from, heldout_positives=heldout_positives)
     y = pairs.label.to_numpy()
     with threadpool_limits(1):
         model = fit(tag_features.pair_features(users, items, pairs), y, hidden=hidden, alpha=alpha, seed=seed)
@@ -98,4 +108,8 @@ def benchmark_mlp(bench: Benchmark, dataset: str, split: str = "test", *, alpha:
                 "n_tags": len(space.tags), "epochs": int(model.n_iter_)}
     if sampling != "popularity":  # the published rows (HF categorical_mlp) have no sampling key
         settings = {**settings, "sampling": sampling}
+    if negatives_from != "items":
+        settings = {**settings, "negatives_from": negatives_from}
+    if heldout_positives:
+        settings = {**settings, "heldout_positives": True}
     return candidates, scores, settings

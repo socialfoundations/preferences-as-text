@@ -43,7 +43,7 @@ def configure(command: str, parser: argparse.ArgumentParser) -> None:
     group.add_argument("--refit", action="store_true",
                        help="fit categorical_mlp instead of reading its published predictions")
     group.add_argument("--linked", type=Path, metavar="DIR",
-                       help="an output of `textprefbench link rebuild`, for clicks_1m")
+                       help="an output of `textprefbench link rebuild`, or the --data dataset directory, for clicks_1m")
     group.add_argument("--runs", action="append", default=[], type=_common.run_folder, metavar="KEY=DIR",
                        help="score a saved run as method KEY (text_<name>), e.g. --runs text_mymodel=runs/mymodel; "
                             "repeat for several")

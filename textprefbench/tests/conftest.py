@@ -185,6 +185,15 @@ def fake_benchmark_copy(fake_benchmark: Path, fake_linked: Path, tmp_path: Path)
     return copy
 
 
+@pytest.fixture(scope="session")
+def source_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A dataset directory as one built from source data (`fakes.make_source_dir`, one Amazon and one Goodreads
+    dataset), made from a download of its own. Read only."""
+    root = tmp_path_factory.mktemp("source")
+    bench = fakes.make_dataset_dir(root / "bench", linked=True)
+    return fakes.make_source_dir(root / "source", bench, datasets=("amazon_x", "goodreads_x"))
+
+
 @pytest.fixture
 def fresh_memo(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fits are memoised per process: a test that uses this starts without them."""

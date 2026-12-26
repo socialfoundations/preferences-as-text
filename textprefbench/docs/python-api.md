@@ -132,6 +132,9 @@ rows = tune.collect(bench, "out/study")                  # baselines.Scored rows
 `tags.vocabulary`, `tags.tag_texts` and `tags.item_tag_table` are the parts of `derive`; `tags.pending` with
 `tags.describe_embedder()` runs its checks and lists the splits still to write without loading the model, as the
 `tags` command does before the load. `tune.score` scores one config on one split, `tune.inputs` names what it reads.
-`bench` needs a link output with the pool for the CF grids.
+`bench` needs a link output with the pool for the CF grids. `tune.grid` and `tune.grids` take the
+[options for a dataset directory](study.md#options-for-a-dataset-directory) as keywords (`tune.OPTIONS`:
+`cap_users="table"`, `matrix_order="sorted"`, `negatives_from="catalogue"`, `heldout_positives=True`), and
+`tags.derive(..., items="catalogue")` tags the catalogue.
 
 Every writer of user ids, profiles, replies and tags follows the [rules for private outputs](runs.md#private-outputs).

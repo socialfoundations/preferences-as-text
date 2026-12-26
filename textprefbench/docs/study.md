@@ -84,7 +84,10 @@ nothing left to write is not touched.
   (one left by a job stopped just after that write can be deleted).
 - A stopped job resumes, and a rerun with the same inputs keeps the files. A Parquet that is not the table its .json
   names is derived again, and refused by `--tags` and `TagSet`; one that cannot be read stops the command and is kept.
-- Other inputs or settings need another `--out` (both vocabularies need the same `--k`, embedder and batch size).
+- Other inputs or settings need another `--out` (both vocabularies need the same `--k`, embedder, batch size and
+  `--items`).
+- `--items catalogue` tags every item of a dataset directory's `catalogue` table (its item text must cover them), as
+  `tune --negatives-from catalogue` needs.
 - The package reads own tags through `--tags T` (`TagSet` in Python); `TagSet(T).table(dataset)` gives both
   vocabularies in the layout of the benchmark's `item_tags` table.
 
@@ -113,6 +116,20 @@ MLP training pairs: on the train split, the train users' history items are the p
 never drawn as negatives. On the test split, the positives are the history items of train and test users plus the
 train users' positive candidates. The negatives are drawn from the benchmark's items. This is the benchmark's rule by
 design (the other held-out items are not part of it): the published rows of `categorical_mlp` use it.
+
+### Options for a dataset directory
+
+A [dataset directory](data.md#dataset-directories) built from source data can hold tables the benchmark does not
+publish. These options read them, or change how CF fits. They go on `tune grid`, `tune fit` and `tune select`;
+`tune grid` writes them into each fit command, and `tune select` names the options that differ from those of the
+train results. Results with other options need another `--out`.
+
+| Option | Method | Does | Reads |
+|---|---|---|---|
+| `--cap-users table` | cf | trains on the pool users of the table instead of the seeded draw up to the cap | `train_caps/n_train_interactions-<cap>` |
+| `--matrix-order sorted` | cf | matrix rows and columns sorted by id instead of first appearance (the order sets the random initialisation) | nothing |
+| `--negatives-from catalogue` | mlp | draws negatives from the catalogue, weighted by its `popularity`; the item tags must tag it (`tags --items catalogue`) | `catalogue` |
+| `--heldout-positives` | mlp | each split's held-out interactions are never negatives, and the train users' are positives of the test fit (instead of their positive candidates) | `heldout/<split>` |
 
 ### Selection
 

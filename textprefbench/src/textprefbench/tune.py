@@ -30,7 +30,7 @@ from textprefbench import datasets, fileio, identity, metrics
 from textprefbench._version import __version__
 from textprefbench.errors import InputError, IntegrityError, check_int, check_seed
 from textprefbench.link.tables import check_locations
-from textprefbench.models import als, mlp, simple, tag_features
+from textprefbench.models import als, mlp, sampling, simple, tag_features
 from textprefbench.tags import profile_inputs, profiles_digest
 
 if TYPE_CHECKING:
@@ -57,6 +57,14 @@ CF_SETTINGS = ("factors", "regularization", "alpha", "iterations", "max_interact
 SETTINGS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "cf": CF_SETTINGS, "cf_default": CF_SETTINGS,
     "mlp": ("hidden", "alpha", "negatives_per_positive", "sampling", "seed")})
+# Options for a dataset directory built from source data, which holds the tables they read: setting -> (default, its
+# values, the methods it applies to). A grid records one in its fixed values only when it is not the default, so
+# that grids without them keep their config ids and digests.
+OPTIONS: Mapping[str, tuple[object, tuple, tuple[str, ...]]] = MappingProxyType({
+    "cap_users": ("draw", als.CAP_USERS, CF_METHODS),
+    "matrix_order": ("appearance", als.MATRIX_ORDERS, CF_METHODS),
+    "negatives_from": ("items", sampling.NEGATIVE_POOLS, ("mlp",)),
+    "heldout_positives": (False, (False, True), ("mlp",))})
 SELECTION_METRIC = "ndcg@10"  # the paper's Table 1: user-wise NDCG@10 on the validation users
 REPORT_METRICS = ("auc", "ndcg@10", "mrr", "recall@10")  # the columns of Table 1
 ALL_USERS = "all"  # the grid name part of an uncapped CF grid
@@ -96,7 +104,8 @@ class Grid:
             raise InputError(f"grid {self.method}: the axis {empty[0]} has no values")
         if (expected := SETTINGS.get(self.method)) is not None:
             given = {*self.axes, *self.fixed}
-            if unknown := sorted(given - set(expected)):
+            optional = {name for name, (_, _, methods) in OPTIONS.items() if self.method in methods}
+            if unknown := sorted(given - set(expected) - optional):
                 raise InputError(f"grid {self.method}: {unknown[0]} is not a setting of {self.method}: use "
                                  f"{', '.join(expected)}")
             if missing := [key for key in expected if key not in given]:
@@ -135,27 +144,47 @@ class Grid:
                                                        "fixed": dict(self.fixed)})).hexdigest()
 
 
-def grid(method: str, *, max_interactions: int | None = 1_000_000, seed: int = 0) -> Grid:
-    """The paper's grid of `method`: cf (154 points), cf_default (1), mlp (160), popularity and tag_overlap (1,
-    no settings). `max_interactions`: the training cap of the CF grids (None: the whole pool); ignored otherwise.
-    `seed`: of the fits (the benchmark's 0; the paper used 123)."""
+def grid(method: str, *, max_interactions: int | None = 1_000_000, seed: int = 0, **options: object) -> Grid:
+    """The grid of `method`: cf (154 points), cf_default (1), mlp (160), popularity and tag_overlap (1, no
+    settings). `max_interactions`: the training cap of the CF grids (None: the whole pool); ignored otherwise.
+    `seed`: of the fits (the benchmark's 0). `options`: OPTIONS, each kept by the methods it applies to and
+    recorded only when not its default."""
     seed = check_seed(seed)
+    chosen = check_options(options, method)
     if method in CF_METHODS:
         if max_interactions is not None:
             max_interactions = check_int(max_interactions, "max_interactions", minimum=1)
-        fixed = {"max_interactions": max_interactions, "seed": seed}
+        if chosen.get("cap_users") == "table":
+            als.cap_table(max_interactions)  # a train_caps table per cap: refused without one
+        fixed = {"max_interactions": max_interactions, "seed": seed, **chosen}
         if method == "cf":
             return Grid(method, CF_AXES, fixed)
         return Grid(method, {}, {**CF_DEFAULT, **fixed})
     if method == "mlp":
-        return Grid(method, MLP_AXES, {"seed": seed})
+        return Grid(method, MLP_AXES, {"seed": seed, **chosen})
     return Grid(method)
 
 
-def grids(methods: Sequence[str] = METHODS, *, caps: Sequence[int | None] = TABLE1_CAPS, seed: int = 0) -> list[Grid]:
-    """The grids of `methods`, CF ones once per training cap of `caps`."""
-    return [grid(method, max_interactions=cap, seed=seed) for method in dict.fromkeys(methods)
+def grids(methods: Sequence[str] = METHODS, *, caps: Sequence[int | None] = TABLE1_CAPS, seed: int = 0,
+          **options: object) -> list[Grid]:
+    """The grids of `methods`, CF ones once per training cap of `caps`, with the OPTIONS `options`."""
+    return [grid(method, max_interactions=cap, seed=seed, **options) for method in dict.fromkeys(methods)
             for cap in (caps if method in CF_METHODS else [None])]
+
+
+def check_options(options: Mapping[str, object], method: str | None = None) -> dict:
+    """The OPTIONS of `options` that are not their default and apply to `method` (all methods if None); InputError
+    for an unknown option or value."""
+    chosen = {}
+    for name, value in options.items():
+        if name not in OPTIONS:
+            raise InputError(f"unknown option {name!r}: use {', '.join(OPTIONS)}")
+        default, values, methods = OPTIONS[name]
+        if not any(value is allowed or (type(value) is type(allowed) and value == allowed) for allowed in values):
+            raise InputError(f"{name} must be one of {', '.join(map(str, values))}, not {value!r}")
+        if value != default and (method is None or method in methods):
+            chosen[name] = value
+    return chosen
 
 
 # --- scoring ---------------------------------------------------------------------------------------------------
@@ -173,7 +202,8 @@ def score(bench: Benchmark, config: Config, dataset: str, split: str, *, profile
         candidates, scores, settings = mlp.benchmark_mlp(
             bench, dataset, split, alpha=values["alpha"], negatives_per_positive=values["negatives_per_positive"],
             hidden=tuple(values["hidden"]), seed=values["seed"], sampling=values["sampling"], profiles=profiles,
-            tags=tags, allow_missing=allow_missing)
+            tags=tags, allow_missing=allow_missing, negatives_from=values.get("negatives_from", "items"),
+            heldout_positives=values.get("heldout_positives", False))
         return candidates, scores, {key: settings[key] for key in ("n_pairs", "n_positive", "n_tags", "epochs")}
     candidates = bench.candidates(dataset, split)
     if config.method in CF_METHODS:
@@ -215,7 +245,26 @@ def inputs(bench: Benchmark, config: Config, dataset: str, split: str, *, profil
                                        else bench.input_digest(dataset, "item_tags", "items"))
         if allow_missing and profiles is not None:
             found["missing_profiles"] = "allowed"  # users without an own profile get no tags
-    return dict(sorted(found.items()))
+    return dict(sorted({**found, **option_inputs(bench, config, dataset, split)}.items()))
+
+
+def option_inputs(bench: Benchmark, config: Config, dataset: str, split: str) -> dict:
+    """The digests of the tables the OPTIONS of `config` read (train_caps/<cap>, catalogue, heldout/<split>);
+    InputError naming the option when the dataset has no such table."""
+    values, tables = config.values, []
+    if values.get("cap_users") == "table":
+        tables.append(("--cap-users table", "train_caps", als.cap_table(values["max_interactions"])))
+    if values.get("negatives_from") == "catalogue":
+        tables.append(("--negatives-from catalogue", "catalogue", "items"))
+    if values.get("heldout_positives"):
+        tables += [("--heldout-positives", "heldout", source) for source in _profile_splits(config.method, split)]
+    found = {}
+    for option, table, part in tables:
+        if datasets.table_path(dataset, table, part) not in bench.manifest["files"]:
+            raise InputError(f"{option} reads the table {table}/{part}, which {bench.root} has not for {dataset}: "
+                             "pass a dataset directory built from source data that holds it, or leave the option out")
+        found[f"{table}/{part}" if part != "items" else table] = bench.input_digest(dataset, table, part)
+    return found
 
 
 def _profile_splits(method: str, split: str) -> list[str]:
@@ -302,6 +351,10 @@ def select(bench: Benchmark, grid: Grid, dataset: str, out: Path, *, profiles: P
         found.append((config, saved))
     cap = (f", or choose the training caps to select with --max-interactions (this grid's: "
            f"{grid.fixed.get('max_interactions') or 'none'})" if grid.method in CF_METHODS else "")
+    if not found and (differ := _other_options(out, grid, dataset)):
+        flags = ", ".join("--" + name.replace("_", "-") for name in differ)
+        raise InputError(f"the train results of {grid.name} on {dataset} under {out} were fitted with other options "
+                         f"({flags} differ): pass the options of their `tune grid`")
     if missing and not partial:
         raise InputError(f"{len(missing)} of {len(configs)} configs of {grid.name} on {dataset} have no train result "
                          f"(first {missing[0]}): run `textprefbench tune fit` for them, or pass --partial{cap}")
@@ -328,6 +381,19 @@ def select(bench: Benchmark, grid: Grid, dataset: str, out: Path, *, profiles: P
                 "test": test.relative_to(Path(out) / grid.name / dataset).as_posix()}
     fileio.write_json_atomic(Path(out) / grid.name / dataset / "selected.json", selected)
     return selected
+
+
+def _other_options(out: Path, grid: Grid, dataset: str) -> list[str]:
+    """The seed and OPTIONS in which a train result of the grid's method under `out` differs from `grid` (empty if
+    there is none): a config fitted with other options has another id, so `select` would not find it."""
+    folder = Path(out) / grid.name / dataset / "train"
+    keys = ("seed", *OPTIONS)
+    for path in sorted(folder.glob("*.json")) if fileio.is_dir(folder) else []:
+        saved = fileio.read_json(path)
+        if isinstance(saved, dict) and saved.get("method") == grid.method and isinstance(saved.get("config"), dict):
+            return identity.differing({key: saved["config"].get(key) for key in keys},
+                                      {key: grid.fixed.get(key) for key in keys})
+    return []
 
 
 def selection(selected: Mapping[str, Any]) -> dict:

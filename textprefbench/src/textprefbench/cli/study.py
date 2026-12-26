@@ -3,6 +3,7 @@ tuning: grid, fit, select, collect)."""
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import shlex
 import sys
@@ -47,7 +48,8 @@ def _configure_tags(parser: argparse.ArgumentParser) -> None:
     _common.add_data(parser)
     group = parser.add_argument_group("inputs")
     group.add_argument("--linked", type=Path, metavar="DIR", required=True,
-                       help="output of `textprefbench link items` (or rebuild): the item text to embed")
+                       help="output of `textprefbench link items` (or rebuild), or the --data dataset directory: the "
+                            "item text to embed")
     group.add_argument("--profiles", type=Path, metavar="DIR",
                        help="own profiles (default: the published ones): the vocabularies come from their tags")
     group.add_argument("--allow-missing-profiles", action="store_true",
@@ -59,6 +61,9 @@ def _configure_tags(parser: argparse.ArgumentParser) -> None:
                        help="dataset to tag; repeat for several (default: all present; one GPU job each is faster)")
     group.add_argument("--split", action="append", choices=SPLITS, metavar="SPLIT",
                        help="vocabulary to match: test or train; repeat for both (default: both)")
+    group.add_argument("--items", choices=item_tags.ITEM_SETS, default="items",
+                       help="items to tag: those of the items table (default), or of the catalogue table of a dataset "
+                            "directory that has one")
     group.add_argument("--k", type=_common.positive, default=item_tags.K, metavar="N",
                        help=f"tags per item (default: {item_tags.K}, as in the benchmark's item tags)")
     group.add_argument("--embedder", default=item_tags.EMBEDDER, metavar="ID",
@@ -88,14 +93,15 @@ def tags_command(args: argparse.Namespace) -> None:
         revision = None if args.embedder_revision in ("none", "") else args.embedder_revision
     embedder = item_tags.describe_embedder(args.embedder, revision=revision)
     todo = [item_tags.pending(bench, dataset, args.out, embedder, profiles=profiles, splits=splits, k=args.k,
-                              batch_size=args.batch_size, allow_missing=args.allow_missing_profiles)
+                              batch_size=args.batch_size, allow_missing=args.allow_missing_profiles, items=args.items)
             for dataset in names]  # fails before the (long) model load
     if any(todo):
         embedder = item_tags.open_embedder(args.embedder, revision=revision, device=args.device)
     for dataset, left in zip(names, todo):
         found = [item_tags.tags_path(args.out, dataset, split) for split in splits] if not left else item_tags.derive(
             bench, dataset, args.out, embedder, profiles=profiles, splits=splits, k=args.k,
-            batch_size=args.batch_size, allow_missing=args.allow_missing_profiles, steal=args.steal_lock)
+            batch_size=args.batch_size, allow_missing=args.allow_missing_profiles, steal=args.steal_lock,
+            items=args.items)
         for path in found:  # a dataset with nothing left to write is not locked: its folder may be read-only
             print(f"{dataset}: item tags in {path}")
 
@@ -121,7 +127,8 @@ def _add_inputs(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--dataset", action="append", metavar="NAME",
                        help="dataset; repeat for several (default: all present)")
     group.add_argument("--linked", type=Path, metavar="DIR",
-                       help="output of `textprefbench link rebuild`: the pool interactions (needed by cf grids)")
+                       help="output of `textprefbench link rebuild`, or the --data dataset directory: the pool "
+                            "interactions (needed by cf grids)")
     group.add_argument("--profiles", type=Path, metavar="DIR",
                        help="own profiles of both splits (default: the published ones), for mlp and tag_overlap")
     group.add_argument("--tags", type=Path, metavar="DIR",
@@ -146,6 +153,19 @@ def _add_grid_choice(parser: argparse.ArgumentParser, *, many: bool) -> None:
         group.add_argument("--max-interactions", type=_max_interactions, default=1_000_000, metavar="N|none",
                            help="training cap of a cf grid (`none`: the whole pool; default: 1000000)")
     group.add_argument("--seed", type=int, default=0, metavar="N", help="seed of the fits (default: 0)")
+    group = parser.add_argument_group("options for a dataset directory built from source data (the tables they read)")
+    group.add_argument("--cap-users", choices=tune.OPTIONS["cap_users"][1], default="draw",
+                       help="cf: train on the pool users of a seeded draw up to the cap (default), or of the table "
+                            "train_caps/n_train_interactions-<cap>")
+    group.add_argument("--matrix-order", choices=tune.OPTIONS["matrix_order"][1], default="appearance",
+                       help="cf: rows and columns of the matrix in order of first appearance (default) or sorted by "
+                            "id; the order sets the random initialisation")
+    group.add_argument("--negatives-from", choices=tune.OPTIONS["negatives_from"][1], default="items",
+                       help="mlp: draw training negatives from the items table (default) or the catalogue table, "
+                            "weighted by its popularity; the item tags must tag them (`tags --items catalogue`)")
+    group.add_argument("--heldout-positives", action="store_true",
+                       help="mlp: the held-out interactions (table heldout/<split>) are never negatives, and those "
+                            "of the train users are positives of the test fit")
 
 
 def _add_fit_options(group: argparse._ArgumentGroup) -> None:
@@ -199,7 +219,7 @@ def _configure_collect(parser: argparse.ArgumentParser) -> None:
     group = parser.add_argument_group("collect")
     group.add_argument("--out", type=Path, metavar="DIR", required=True, help="folder of the study (`tune --out`)")
     group.add_argument("--linked", type=Path, metavar="DIR",
-                       help="the link output the text runs used (`run --linked`)")
+                       help="the link output the text runs used (`run --linked`), or the --data dataset directory")
     group.add_argument("--runs", action="append", default=[], type=_common.run_folder, metavar="KEY=DIR",
                        help="add a text run as row KEY (text_<name>), e.g. --runs text_mymodel=runs/study; repeat")
     group.add_argument("--save", type=Path, metavar="FILE",
@@ -218,7 +238,7 @@ def grid_command(args: argparse.Namespace) -> None:
     grids = _grids(args)
     _check_results(args, bench, names, [(found, found.configs()) for found in grids])  # as the commands check them
     for found in grids:  # every grid before the first command
-        _check_method_inputs(bench, names, found.method, profiles, tags, args.allow_missing_profiles, ("train",))
+        _check_method_inputs(bench, names, found, profiles, tags, args.allow_missing_profiles, ("train",))
     for found in grids:
         configs = found.configs()
         n_parts = min(args.parts or 0, len(configs))
@@ -240,7 +260,7 @@ def fit_command(args: argparse.Namespace) -> None:
     """Fit the chosen configs of the grid on split train, per dataset."""
     bench, profiles, tags = _open(args)
     names = data.datasets(bench, args.dataset)
-    found = tune.grid(args.method, max_interactions=args.max_interactions, seed=args.seed)
+    found = tune.grid(args.method, max_interactions=args.max_interactions, seed=args.seed, **_options(args))
     configs = found.configs()
     if args.config:
         configs = [found.config(config_id) for config_id in dict.fromkeys(args.config)]
@@ -248,7 +268,7 @@ def fit_command(args: argparse.Namespace) -> None:
         index, count = args.part
         configs = [config for config in configs if config.index % count == index]
     _check_results(args, bench, names, [(found, configs)])
-    _check_method_inputs(bench, names, found.method, profiles, tags, args.allow_missing_profiles, ("train",))
+    _check_method_inputs(bench, names, found, profiles, tags, args.allow_missing_profiles, ("train",))
     for dataset in names:
         for config in configs:
             path = tune.fit(bench, found, config, dataset, args.out, profiles=profiles, tags=tags,
@@ -273,7 +293,7 @@ def select_command(args: argparse.Namespace) -> None:
     names = data.datasets(bench, args.dataset)
     grids = _grids(args)
     for found in grids:
-        _check_method_inputs(bench, names, found.method, profiles, tags, args.allow_missing_profiles)
+        _check_method_inputs(bench, names, found, profiles, tags, args.allow_missing_profiles)
     fitted = {(found.name, dataset): _fitted(args.out, found, dataset)
               for found in grids if found.method in tune.CF_METHODS for dataset in names}
     for found in grids:
@@ -382,13 +402,16 @@ def _open(args: argparse.Namespace) -> tuple[Benchmark, llm_profiles.ProfileSet 
     return bench, profiles, tags
 
 
-def _check_method_inputs(bench: Benchmark, names: list[str], method: str,
+def _check_method_inputs(bench: Benchmark, names: list[str], grid: tune.Grid,
                          profiles: llm_profiles.ProfileSet | None, tags: item_tags.TagSet | None,
                          allow_missing: bool = False, splits: Sequence[str] = SPLITS) -> None:
-    """Refuse a method whose inputs are missing or do not belong together, before any command or fit: for the tag
-    methods, own profiles that miss users and item tags of other profiles, in `splits` (train for `tune grid` and
-    `tune fit`, so that train tuning can start before the test profiles exist; both for `tune select`, which fits
-    on test); for cf, the pool interactions (not read)."""
+    """Refuse a grid whose inputs are missing or do not belong together, before any command or fit: the tables of
+    its options; for the tag methods, own profiles that miss users and item tags of other profiles, in `splits`
+    (train for `tune grid` and `tune fit`, so that train tuning can start before the test profiles exist; both for
+    `tune select`, which fits on test); for cf, the pool interactions (not read)."""
+    method = grid.method
+    for dataset, split in itertools.product(names, splits):
+        tune.option_inputs(bench, grid.configs()[0], dataset, split)
     if method in ("mlp", "tag_overlap"):
         if profiles is not None and tags is None:
             raise InputError(f"{method} with own profiles needs own item tags from them: run `textprefbench tags "
@@ -407,7 +430,12 @@ def _check_method_inputs(bench: Benchmark, names: list[str], method: str,
 
 def _grids(args: argparse.Namespace) -> list:
     caps = args.max_interactions or list(tune.TABLE1_CAPS)
-    return tune.grids(args.method or tune.METHODS, caps=list(dict.fromkeys(caps)), seed=args.seed)
+    return tune.grids(args.method or tune.METHODS, caps=list(dict.fromkeys(caps)), seed=args.seed, **_options(args))
+
+
+def _options(args: argparse.Namespace) -> dict:
+    """The tune.OPTIONS of the command line."""
+    return {name: getattr(args, name, default) for name, (default, _, _) in tune.OPTIONS.items()}
 
 
 def _fit_argv(args: argparse.Namespace, bench: Benchmark, dataset: str, found) -> list[str]:
@@ -427,13 +455,22 @@ def _fit_argv(args: argparse.Namespace, bench: Benchmark, dataset: str, found) -
     if found.method in tune.CF_METHODS:
         cap = found.fixed["max_interactions"]
         argv += ["--max-interactions", "none" if cap is None else str(cap)]
-    argv += ["--seed", str(args.seed)]
+    argv += ["--seed", str(args.seed), *_option_argv(args, found.method)]
     if args.threads:
         argv += ["--threads", str(args.threads)]
     if args.ties != "average":
         argv += ["--ties", args.ties]
     if args.save_predictions:
         argv.append("--save-predictions")
+    return argv
+
+
+def _option_argv(args: argparse.Namespace, method: str) -> list[str]:
+    """The flags of the options of `method` that are not their default, as `tune fit` takes them."""
+    argv = []
+    for name, value in tune.check_options(_options(args), method).items():
+        flag = "--" + name.replace("_", "-")
+        argv += [flag] if value is True else [flag, str(value)]
     return argv
 
 

@@ -47,12 +47,13 @@ def baselines_extra():
 def small_grids(monkeypatch):
     grid = tune.grid
 
-    def small(method, *, max_interactions=1_000_000, seed=0):
+    def small(method, *, max_interactions=1_000_000, seed=0, **options):
+        chosen = tune.check_options(options, method)
         if method == "cf":
-            return tune.Grid("cf", SMALL["cf"].axes, {"max_interactions": max_interactions, "seed": seed})
+            return tune.Grid("cf", SMALL["cf"].axes, {"max_interactions": max_interactions, "seed": seed, **chosen})
         if method == "mlp":
-            return tune.Grid("mlp", SMALL["mlp"].axes, {"seed": seed})
-        return grid(method, max_interactions=max_interactions, seed=seed)
+            return tune.Grid("mlp", SMALL["mlp"].axes, {"seed": seed, **chosen})
+        return grid(method, max_interactions=max_interactions, seed=seed, **options)
 
     monkeypatch.setattr(tune, "grid", small)
 

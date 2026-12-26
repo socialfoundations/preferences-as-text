@@ -47,7 +47,8 @@ _LINK_COMMAND = {"item_text": "items", "item_metadata": "items", "users": "profi
 
 class Benchmark:
     """A benchmark download or dataset directory (`root`, holding MANIFEST.json); `linked` = an output of
-    `textprefbench link` (original item text, reviews and profiler inputs)."""
+    `textprefbench link` (original item text, reviews and profiler inputs), or `root` itself for a dataset directory
+    that holds those tables (then `self.linked` is None: they are read from `root`, checked by MANIFEST.json)."""
 
     root: Path
     linked: Path | None
@@ -69,6 +70,8 @@ class Benchmark:
         if linked is not None and not Path(linked).is_dir():
             raise InputError(f"--linked {linked} is not a folder: pass the --out folder of `textprefbench link`")
         self.linked = Path(linked).resolve() if linked is not None else None
+        if self.linked == self.root:
+            self.linked = None
         self.revision = hub.resolved_revision(self.root)
         self.offline = hub.is_offline()
         present = {rel.split("/")[2] for rel in manifest["files"] if rel.startswith("data/") and rel.count("/") >= 4}
@@ -168,14 +171,15 @@ class Benchmark:
 
     def item_tags(self, dataset: str, vocabulary: str, *, own: TagSet | None = None) -> pd.Series:
         """item_id -> list of tags, from the tag vocabulary of one split ("test" or "train"): the published item
-        tags, or `own` ones (`textprefbench tags`), which must tag exactly the items of the items table."""
+        tags, or `own` ones (`textprefbench tags`), which must tag every item of the items table (more items, such
+        as those of `tags --items catalogue`, are kept)."""
         datasets.check_split(vocabulary, "vocabulary")
         if own is not None:
             found = own.item_tags(dataset, vocabulary)
-            items = self.items(dataset).item_id
-            if len(found) != len(items) or not found.index.isin(items).all():
-                raise InputError(f"the own item tags of {dataset} ({vocabulary}) in {own.root} tag other items than "
-                                 "the items table: derive them again with `textprefbench tags` for this benchmark")
+            if not self.items(dataset).item_id.isin(found.index).all():
+                raise InputError(f"the own item tags of {dataset} ({vocabulary}) in {own.root} do not tag every item "
+                                 "of the items table: derive them again with `textprefbench tags` for this "
+                                 "benchmark")
             return found
         frame = self.table(dataset, "item_tags", "items")
         frame = frame[frame.vocabulary == vocabulary]

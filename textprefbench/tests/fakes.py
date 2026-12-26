@@ -204,6 +204,72 @@ def own_inputs(bench, root: Path, datasets: Sequence[str]) -> tuple:
     return profiles, tags.TagSet(root / "tags")
 
 
+SOURCE_CAPS = (40, 120)  # the train caps of `make_source_dir`: train_caps/n_train_interactions-<cap>
+EXTRA_ITEMS = 6  # catalogue items of `make_source_dir` outside the items table
+
+
+def make_source_dir(root: Path, bench: Path, *, datasets: Sequence[str] = ("amazon_x",)) -> Path:
+    """Write to `root` (and return it) a dataset directory as one built from source data: the core tables of the
+    download `bench` (which needs its link output, `make_dataset_dir(linked=True)`), with the tables of a link
+    output held in the folder itself (item_text, item_metadata, profiler_inputs with public ids, interactions/pool)
+    and the tables only such a folder has: `catalogue` (item_id, popularity: the items and EXTRA_ITEMS more, with
+    item text), `heldout/<split>` (each user's positive candidates and one more item of the items table that is
+    neither in the history nor a candidate), and `train_caps/n_train_interactions-<cap>` (user_id: whole pool
+    users in file order until their rows reach the cap) for each cap of SOURCE_CAPS."""
+    from textprefbench.data import Benchmark
+
+    source = Benchmark(bench, linked=reference_link_output(Path(bench)))
+    for dataset in datasets:
+        tables = {(table, split): source.table(dataset, table, split)
+                  for table in ("candidates", "profiles", "history") for split in layout.SPLITS}
+        items = source.items(dataset)
+        tables["items", "items"] = items
+        tables["item_tags", "items"] = source.table(dataset, "item_tags", "items")
+        tables["item_descriptions", "items"] = source.table(dataset, "item_descriptions", "items")
+        extra = [f"{dataset}-extra-{n}" for n in range(EXTRA_ITEMS)]
+        text = source.item_text(dataset)
+        tables["item_text", "items"] = pd.DataFrame({
+            "item_id": pd.Series([*text.index, *extra], dtype=object),
+            "text_full": pd.Series([*text.tolist(), *(f"Extra item {n}." for n in range(EXTRA_ITEMS))], dtype=object)})
+        if layout.source_of(dataset) == "amazon":
+            concise = source.item_metadata(dataset, ["text_concise"])
+            tables["item_metadata", "items"] = pd.DataFrame({
+                "item_id": pd.Series([*concise.item_id, *extra], dtype=object),
+                "text_concise": pd.Series([*concise.text_concise, *(f"Extra {n}" for n in range(EXTRA_ITEMS))],
+                                          dtype=object)})
+        tables["catalogue", "items"] = pd.DataFrame({
+            "item_id": pd.Series([*items.item_id, *extra], dtype=object),
+            "popularity": np.concatenate([items.rating_count.to_numpy(dtype=np.int64) + 1,
+                                          np.arange(1, EXTRA_ITEMS + 1, dtype=np.int64) * 50])})
+        for split in layout.SPLITS:
+            inputs = source.profiler_inputs(dataset, split)
+            tables["profiler_inputs", split] = pd.DataFrame({"user_id": pd.Series(inputs.index, dtype=object),
+                                                             "profiler_input": inputs.to_numpy(dtype=object)})
+            tables["heldout", split] = _heldout(source, dataset, split, items.item_id.tolist())
+        pool = source.pool(dataset)
+        tables["interactions", "pool"] = pool
+        sizes = pool.groupby("user_id", sort=False).size()
+        for cap in SOURCE_CAPS:
+            n_users = int(np.searchsorted(np.cumsum(sizes.to_numpy()), cap)) + 1
+            tables["train_caps", f"n_train_interactions-{cap}"] = pd.DataFrame(
+                {"user_id": pd.Series(sizes.index[:n_users], dtype=object)})
+        orders = {split: np.load(source.file(layout.user_order_path(dataset, split)), allow_pickle=False)
+                  for split in layout.SPLITS}
+        layout.write_dataset(root, dataset, tables, user_order=orders)
+    return Path(root)
+
+
+def _heldout(bench, dataset: str, split: str, items: list[str]) -> pd.DataFrame:
+    """user_id, item_id: each user's positive candidates, then the first item of `items` that is neither in the
+    user's history nor among its candidates."""
+    candidates = bench.candidates(dataset, split)
+    seen = pd.concat([bench.history(dataset, split), candidates])[["user_id", "item_id"]].groupby("user_id").item_id
+    known = {user: set(found) for user, found in seen}
+    rows = candidates.loc[candidates.label == 1, ["user_id", "item_id"]].values.tolist()
+    rows += [[user, next(item for item in items if item not in known[user])] for user in candidates.user_id.unique()]
+    return pd.DataFrame(rows, columns=["user_id", "item_id"], dtype=object)
+
+
 def make_raw_sources(root: Path, bench: Path, *, archives: bool = False) -> Path:
     """Write the fake upstream files of a download made by `make_dataset_dir` to `root/amazon/` and
     `root/goodreads/` (the layout of `link --raw`) and return `root`.
