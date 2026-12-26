@@ -164,15 +164,14 @@ def run(work: Sequence[tuple[Task, RunFolder]], backend_factory: Callable[[], Ba
     loads a model) and read again once locked; every shard's prompts pass the backend's preflight before any session
     is saved, so a refused command claims no run. InputError if a task's prompt limit is not that of `settings` (the
     run would record a limit it did not apply), if the settings the backend sends (`llm.settings.checked`) are not
-    those a shard folder records, or if a run folder is not a place for replies (`RunFolder.check_location`). Shard
+    those a shard folder records, or if the shard folders are not places for replies (`check_folders`). Shard
     folders are created 0700 and their reply files 0600: replies may quote private text.
     """
     for task, _ in work:
         if (limit := getattr(task, "max_prompt_tokens", 0)) != settings.max_prompt_tokens:
             raise InputError(f"the {task.name} task has the prompt limit {limit} and the settings max_prompt_tokens "
                              f"{settings.max_prompt_tokens}: make the task with the settings' max_prompt_tokens")
-    for _, folder in work:
-        folder.check_location()
+    check_folders(work)
     open_work = [(task, folder) for task, folder in work if not _complete(task, folder)]
     if not open_work:
         return
@@ -204,6 +203,16 @@ def run(work: Sequence[tuple[Task, RunFolder]], backend_factory: Callable[[], Ba
             folder.add_session(session)
             execute(task, folder, backend, settings)
             lock.close()
+
+
+def check_folders(work: Sequence[tuple[Task, RunFolder]]) -> None:
+    """InputError unless every shard folder is a place for replies (`RunFolder.check_location`) and none is the folder
+    of another shard (through a symbolic link)."""
+    for _, folder in work:
+        folder.check_location()
+    if len({folder.folder.resolve() for _, folder in work}) < len(work):
+        raise InputError("two shards of this command have one shard folder (through a symbolic link): remove the link, "
+                         "or write the run to another folder")
 
 
 def _sent_settings(backend: Backend, settings: Settings, folders: Sequence[RunFolder]) -> Settings:

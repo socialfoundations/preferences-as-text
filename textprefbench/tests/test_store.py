@@ -64,7 +64,7 @@ def test_cut_partial_line(tmp_path):
 
 @pytest.mark.parametrize("unsafe", [store.ANSWERS, store.REASONING])
 @pytest.mark.parametrize("kind, message", [
-    ("link out", "leads out of .* through a symbolic link"),
+    ("link out", "is a symbolic link"),
     ("link in", "is a symbolic link"),
     ("hard link", "has another name"),
 ])

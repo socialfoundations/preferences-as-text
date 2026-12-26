@@ -392,7 +392,8 @@ class RunFolder:
     def check_location(self) -> None:
         """InputError unless the run folder may hold replies (private text): with `bench`, outside the download, its
         link output, a cache and the package, the shard folder too (a link or a protected folder could place it
-        there); in a clone of the repository only where git ignores it; no link from the shard folder out of it."""
+        there); in a clone of the repository only where git ignores it; no link from the shard folder out of it; reply
+        files that `writer` may append to (`fileio.open_private`)."""
         if self.bench is not None:
             from textprefbench.link.tables import check_locations, check_outside
 
@@ -401,6 +402,9 @@ class RunFolder:
         else:
             check_private(self.out, "the run folder")
         check_private(self.folder, "the run folder", within=self.out)
+        for name in (ANSWERS, REASONING):
+            if (descriptor := fileio.open_private(self.folder / name, create=False)) is not None:
+                os.close(descriptor)
 
     @contextlib.contextmanager
     def writer(self) -> Iterator[Callable[..., None]]:

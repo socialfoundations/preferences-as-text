@@ -343,6 +343,25 @@ def test_export_files_are_checked_before_any_request(root, tmp_path, capsys, mon
     assert record.clients == [] and not (report.parent / "test").exists()
 
 
+@pytest.mark.parametrize("placed", ["dataset", "split", "shard", "pipe"])
+def test_shard_folders_and_reply_files_are_checked_before_any_request(root, tmp_path, capsys, monkeypatch, placed):
+    """Two datasets whose shards share a folder through a link at any level, or a reply file that no write may
+    open (a named pipe), stop the command before it asks to send: no request, no saved reply."""
+    record = install_api(monkeypatch, lambda kwargs: testing.fake_completion("[[6]]"))
+    out = tmp_path / "out"
+    level = {"dataset": "", "split": "test"}.get(placed, "test/part-0-of-1")
+    (shared := out / "goodreads_x" / level).mkdir(parents=True)
+    if placed == "pipe":
+        os.mkfifo(shared / "reasoning.jsonl")
+    else:
+        (out / "amazon_x" / level).parent.mkdir(parents=True, exist_ok=True)
+        (out / "amazon_x" / level).symlink_to(shared, target_is_directory=True)
+    code, _, err = textprefbench(capsys, "run", "--data", root, "--backend", "api", "--model", "openai/m",
+                                 "--base-url", URL, "--out", out, "--max-users", 2, "--yes")
+    assert code == 2 and ("reasoning.jsonl is not a file" if placed == "pipe" else "one shard folder") in err, err
+    assert record.clients == [] and not list(out.rglob(ANSWERS)) and "--backend api sends" not in err
+
+
 # --- the API backend and its confirmation ------------------------------------------------------------------------
 
 

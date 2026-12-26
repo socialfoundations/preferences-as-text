@@ -170,6 +170,7 @@ def _execute(args: argparse.Namespace, bench: Benchmark, settings: llm_settings.
                                          attempts=args.attempts, task=task.name, linked=linked,
                                          own_profiles=own_profiles)
         work.append((task, store.RunFolder(args.out, description, planned, task.keys(), task, bench=bench)))
+    runner.check_folders(work)  # before the confirmation, as runner.run does again
     if args.backend == "api" and not _confirm(args, work, sent, backend.endpoint):
         return None
     runner.run(work, lambda: backend, settings, steal_lock=args.steal_lock)
