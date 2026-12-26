@@ -3,9 +3,9 @@ extra). The user-facing rules are in docs/models.md ("API endpoints").
 
 Invariants: worker threads send one request per call; LiteLLM sends each call through one HTTP client owned by the
 backend, which sends only the first request of a call, only to the endpoint (never through a proxy to a local
-server), with the chosen key as its only credential (whatever the OpenAI client takes from the environment), and
-follows no redirect; no retries (`ONCE`); the key is bound to the call function and redacted from logs. Three
-outcomes of a call:
+server), with the chosen key as its only credential (whatever the OpenAI client takes from the environment; the
+OpenAI account only to OpenAI), and follows no redirect; no retries (`ONCE`); the key is bound to the call function
+and redacted from logs. Three outcomes of a call:
 - a reply (the response has a choice), scored only if it ended on its own (`_finish`);
 - a refusal (an error about this request: REFUSALS, or a 4xx not in FAILURE_STATUSES): a Reply with finish_reason
   "error" and no text, which uses an attempt. A 4xx that may come from the settings is held back until a reply of the
@@ -52,6 +52,8 @@ POLL_WAIT_S = 1.0  # longest wait of `poll` between checks
 API_KEY_ENV = "TEXTPREFBENCH_API_KEY"  # the variable read for the key of a --base-url endpoint
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _CREDENTIAL = re.compile(r"auth|key|token", re.IGNORECASE)  # the names of the headers that may hold a credential
+# and of those naming the OpenAI account of $OPENAI_ORG_ID and $OPENAI_PROJECT_ID, sent only to OpenAI's own endpoint
+_ACCOUNT = re.compile(rf"{_CREDENTIAL.pattern}|^openai-(organization|project)$", re.IGNORECASE)
 # Errors of a call about the request itself, whatever the settings (LiteLLM's classes; HTTP 413: payload too large).
 REFUSALS = ("ContextWindowExceededError", "ContentPolicyViolationError")
 REFUSAL_STATUSES = (413,)
@@ -440,6 +442,7 @@ class ChatAPIBackend:
         self.endpoint, self._root = check_base_url(root, flag["base_url"] if base_url is not None
                                                    else f"${AZURE_BASE_ENV}")
         self._destination = _origin(urlsplit(self._root))  # requests go to it only
+        self._dropped = _CREDENTIAL if (self.provider, base_url) == ("openai", None) else _ACCOUNT  # headers
         self.key_env = (api_key_env or API_KEY_ENV) if base_url is not None else PROVIDERS[self.provider][1]
         self._settings = checked(settings, "api")  # what is sent: a later change of `settings` changes nothing
         self.model, self.base_url, self.api_key_env = model, base_url, api_key_env
@@ -659,7 +662,8 @@ class ChatAPIBackend:
     def _send_hook(self, request) -> None:
         """Send a request only if it is the first of a call of this backend (LiteLLM sends one again within a call
         after some errors of the endpoint) and goes to the endpoint, with the chosen key as its only credential: the
-        OpenAI client may add another one from the environment (OpenAI 2.x: $AZURE_OPENAI_AD_TOKEN, before the key)."""
+        OpenAI client may add another one from the environment (OpenAI 2.x: $AZURE_OPENAI_AD_TOKEN, before the key),
+        and the OpenAI account (`_ACCOUNT`), which only OpenAI's own endpoint gets."""
         if getattr(_CALL, "backend", None) is not self:
             _refuse(f"the backend's HTTP client refused a request outside the calls of the backend: check "
                     f"{self._hint()}; rerun to resume")
@@ -672,7 +676,7 @@ class ChatAPIBackend:
         if _origin(request.url) != self._destination:
             _refuse(f"the backend's HTTP client refused a request to another endpoint than {self.endpoint}: check "
                     f"{self._hint()}; rerun to resume")
-        for name in [name for name in request.headers if _CREDENTIAL.search(name)]:
+        for name in [name for name in request.headers if self._dropped.search(name)]:
             del request.headers[name]
         request.headers.update(self._auth)
         _CALL.sent = True

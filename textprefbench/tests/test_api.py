@@ -1204,7 +1204,7 @@ def test_real_client_resend_counts_against_max_requests(backends, monkeypatch, l
 @pytest.fixture
 def sends(backends, monkeypatch, real_litellm):
     """httpx's (and httpx2's) send, patched: `respond(request)` answers; `made` keeps (sent by a backend of the test,
-    host, path), `credentials` the headers that may hold one."""
+    host, path), `credentials` the headers that may hold one or name an OpenAI account."""
     import httpx
 
     record = SimpleNamespace(made=[], respond=None, credentials=[])
@@ -1213,7 +1213,7 @@ def sends(backends, monkeypatch, real_litellm):
         owned = any(backend._send_hook in client.event_hooks["request"] for backend in backends.made)
         record.made.append((owned, request.url.host, request.url.path))
         record.credentials.append({name.lower(): value for name, value in request.headers.items()
-                                   if re.search("auth|key|token", name, re.IGNORECASE)})
+                                   if re.search("auth|key|token|^openai-", name, re.IGNORECASE)})
         if record.respond is not None:
             return record.respond(request)
         return _response(request, 200, completion("[[6]]"))
@@ -1251,13 +1251,18 @@ def test_every_provider_sends_through_the_backend_client(backends, sends, model)
 @pytest.mark.parametrize("base_url", [None, "https://api.example.org/v1"])
 def test_the_chosen_key_is_the_only_credential_sent(backends, sends, monkeypatch, model, base_url):
     """Whatever the OpenAI client finds in the environment: OpenAI 2.x sends $AZURE_OPENAI_AD_TOKEN, if set, in
-    place of an Azure key."""
+    place of an Azure key, and the OpenAI account of $OPENAI_ORG_ID and $OPENAI_PROJECT_ID to any endpoint; only
+    OpenAI's own gets the account."""
     monkeypatch.setenv("AZURE_OPENAI_AD_TOKEN", "ambient-token")
+    monkeypatch.setenv("OPENAI_ORG_ID", "org-ambient")
+    monkeypatch.setenv("OPENAI_PROJECT_ID", "proj-ambient")
     monkeypatch.setenv("TEXTPREFBENCH_API_KEY", KEY)
     backend = backends.real(model, base_url=base_url, max_requests=1)
     backend.submit([request("a")])
     drain(backend)
-    assert sends.credentials == [{"api-key": KEY} if model.startswith("azure") else {"authorization": f"Bearer {KEY}"}]
+    account = {"openai-organization": "org-ambient", "openai-project": "proj-ambient"}
+    assert sends.credentials == [{"api-key": KEY} if model.startswith("azure") else {
+        "authorization": f"Bearer {KEY}", **(account if base_url is None else {})}]
 
 
 @pytest.mark.parametrize("model", ["openai/gpt-4o", "azure/gpt-5"])
