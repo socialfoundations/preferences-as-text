@@ -1001,7 +1001,7 @@ def test_a_pairs_destination_is_checked_before_the_draw(built, tmp_path, monkeyp
 def test_a_failed_pairs_record_is_written_by_a_rerun(built, tmp_path, monkeypatch, capsys, code, status):
     """A failed write of the JSON record after the pairs: 3 (full disk), 2 (cannot be written) or 74, in one line. A
     rerun writes only the record once it finds the same pairs in the Parquet file; other pairs there are refused, and
-    --overwrite removes the old record before it replaces the pairs."""
+    --overwrite moves the old record away before it replaces the pairs, and back if it cannot replace them."""
     args = ("--user-source", "validation", "--no-eval-interactions")
     write = generate_train_tabular_pairs.fileio.write_atomic
 
@@ -1026,12 +1026,25 @@ def test_a_failed_pairs_record_is_written_by_a_rerun(built, tmp_path, monkeypatc
     fail_record("--overwrite", "--seed", "1")
     assert not record.exists() and path.read_bytes() != written
     assert pairs(built["out"], tmp_path, *args, "--seed", "1") == 0 and json.loads(record.read_text())["seed"] == 1
+    old = {place: place.read_bytes() for place in (path, record)}
+    replace = os.replace
+
+    def fail_pairs(source, target):
+        if Path(target) == path:
+            raise os_error(code, target)
+        replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_pairs)
+        assert pairs(built["out"], tmp_path, *args, "--overwrite", "--seed", "2") == status
+    assert_one_error_line(capsys.readouterr().err)
+    assert {place: place.read_bytes() for place in (path, record)} == old and sorted(tmp_path.iterdir()) == sorted(old)
 
 
 def test_a_pairs_record_without_its_pairs_is_kept(built, tmp_path, monkeypatch, capsys):
     """A record without its pairs is refused before the draw unless --overwrite; a failed write with --overwrite
-    keeps it too (it goes only once the new pairs are written in full). A named pipe at a destination is refused
-    before the draw (a reader would block on it)."""
+    keeps it too (it moves away only once the new pairs are written in full, and back if they are not). A named pipe
+    at a destination is refused before the draw (a reader would block on it)."""
     args = ("--user-source", "validation", "--no-eval-interactions")
     name = "val_pairs_popularity_weighted_2x_profile-only.parquet"
     path = tmp_path / name
@@ -1052,21 +1065,21 @@ def test_a_pairs_record_without_its_pairs_is_kept(built, tmp_path, monkeypatch, 
             raise os_error("ENOSPC", destination)
         return write(destination, fn)
 
-    unlink = Path.unlink
+    replace = os.replace
 
-    def locked(self, *a, **k):
-        if self == record:
-            raise os_error("EACCES", self)
-        return unlink(self, *a, **k)
+    def locked(source, target):
+        if Path(source) == record:
+            raise os_error("EACCES", source)
+        replace(source, target)
 
     with monkeypatch.context() as patch:
         patch.setattr(generate_train_tabular_pairs.fileio, "write_atomic", full)
         assert pairs(built["out"], tmp_path, *args, "--overwrite") == 3
     assert record.read_bytes() == b"other bytes" and not path.exists()
     with monkeypatch.context() as patch:
-        patch.setattr(Path, "unlink", locked)
+        patch.setattr(os, "replace", locked)
         assert pairs(built["out"], tmp_path, *args, "--overwrite") == 2
-    assert f"cannot remove {record} (" in capsys.readouterr().err
+    assert f"cannot move {record} (" in capsys.readouterr().err
     assert record.read_bytes() == b"other bytes" and not path.exists()
     assert pairs(built["out"], tmp_path, *args, "--overwrite") == 0
     assert json.loads(record.read_text())["n_positive"] == int(pd.read_parquet(path).label.sum())
