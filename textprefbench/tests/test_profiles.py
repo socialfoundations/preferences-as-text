@@ -55,10 +55,11 @@ def writer(bench, failing=()):
     return answer
 
 
-def profile_run(bench, out, *, max_users=5, shards=1, attempts=2, monkeypatch, failing=()):
+def profile_run(bench, out, *, max_users=5, shards=1, parts=None, attempts=2, monkeypatch, failing=()):
+    """A profile run of the API writer: the shards `parts` (default: all) of `shards`."""
     install_api(monkeypatch, writer(bench, failing))
     options = settings.load(MODEL, "api")
-    for index in range(shards):
+    for index in range(shards) if parts is None else parts:
         task = profiles.profile_task(bench, DS, SPLIT, max_users=max_users, shard=(index, shards))
         run_task(bench, out, DS, SPLIT, task, lambda: ChatAPIBackend(MODEL, options), backend="api", model=MODEL,
                  options=options, max_users=max_users, shard=(index, shards), attempts=attempts)
@@ -98,8 +99,7 @@ def test_a_user_without_profiler_input_names_the_link_command(bench, monkeypatch
 
 
 def test_a_prompt_limit_shortens_only_the_inputs_over_it(bench):
-    """Prompts within max_prompt_tokens are the same as without a limit; a longer one holds the fitted input, and its
-    replies' rows record that. Counted here as the api and stub backends count, the whole long prompt once."""
+    """Prompts within max_prompt_tokens stay byte for byte; the long one holds the fitted input its rows record."""
     rows = len(bench.profiler_inputs(DS, SPLIT))
     texts = [goodreads_user(reviews=(2000,) * 10)] + [goodreads_user(reviews=(40, 60))] * (rows - 1)
     write_profiler_inputs(bench.root, DS, SPLIT, texts)
@@ -149,10 +149,8 @@ def test_read_profile():
 
 
 def test_users_of_the_profiler_inputs(bench, out, monkeypatch):
-    """`users="profiler_inputs"` asks the users of the profiler inputs in file order (a dataset directory has no
-    sampling order before its profiles); the run records that rule as inputs without profiles (user_order stays, as
-    it maps the link output's rows to public users), and `profile_frame` gives the table of the users that got a
-    profile, as `export` writes it."""
+    """In file order (a dataset directory has no sampling order before its profiles), recorded as inputs without
+    profiles but with user_order (which maps the link output's rows to public users); `profile_frame` is the export."""
     order = bench.profiler_inputs(DS, SPLIT).index.tolist()
     task = profiles.profile_task(bench, DS, SPLIT, max_users=3, shard=(0, 1), users="profiler_inputs")
     assert task.keys() == [(user,) for user in order[:3]] != profiles.profile_task(
@@ -182,9 +180,8 @@ def test_users_of_the_profiler_inputs(bench, out, monkeypatch):
 
 
 def test_profiler_inputs_of_a_link_output_bind_the_public_users_they_map_to(bench, out):
-    """A link output's row k is the public user profiles.user_id[user_order[k]]: a run of its profiler inputs in
-    file order records those ids (the published profiles are not its input), so that profile rows in another order
-    with the same user_order do not resume the old answers under other users."""
+    """Row k of a link output is the public user profiles.user_id[user_order[k]]: profile rows in another order with
+    the same user_order do not resume the old answers under other users."""
     def run():
         options = settings.load("stub", "stub", task="profile")
         task = profiles.profile_task(bench, DS, SPLIT, max_users=None, shard=(0, 1), users="profiler_inputs",
@@ -209,8 +206,7 @@ def test_profiler_inputs_of_a_link_output_bind_the_public_users_they_map_to(benc
 
 
 def test_a_profile_run_of_all_users_is_bound_to_the_user_order(bench, out, monkeypatch):
-    """Without --max-users the user order still maps the link output's profiler inputs to public users and orders
-    the shards: another order is refused on resume and on export, not given the old profiles."""
+    """Without --max-users the user order still maps profiler inputs to public users and orders the shards."""
     profile_run(bench, out, max_users=None, shards=2, monkeypatch=monkeypatch)
     rel = datasets.user_order_path(DS, SPLIT)
     np.save(bench.root / rel, np.roll(np.load(bench.root / rel), 1), allow_pickle=False)
@@ -267,23 +263,42 @@ def test_export(bench, out, monkeypatch):
         llm_fakes.task(bench, DS, SPLIT, max_users=5, own_profiles=ProfileSet(out))
 
 
-def test_export_needs_a_complete_profile_run(bench, out, monkeypatch):
-    with pytest.raises(Incomplete, match="not started"):
-        profiles.export(out, DS, SPLIT, bench=bench)
-    install_api(monkeypatch, writer(bench))
-    options = settings.load(MODEL, "api")
-    task = profiles.profile_task(bench, DS, SPLIT, max_users=4, shard=(0, 2))
-    run_task(bench, out, DS, SPLIT, task, lambda: ChatAPIBackend(MODEL, options), backend="api", model=MODEL,
-             options=options, max_users=4, shard=(0, 2))
-    with pytest.raises(Incomplete, match="shard 1/2 not started"):
-        profiles.export(out, DS, SPLIT, bench=bench)
-    other = profiles.profile_task(bench, DS, SPLIT, max_users=4, shard=(1, 2))
-    folder = shard_folder(bench, out, DS, SPLIT, other, backend="api", model=MODEL, options=options, max_users=4,
-                          shard=(1, 2))
+def first_of_two_shards(bench, out, monkeypatch):
+    profile_run(bench, out, max_users=4, shards=2, parts=[0], monkeypatch=monkeypatch)
+
+
+def second_shard_unanswered(bench, out, monkeypatch):
+    first_of_two_shards(bench, out, monkeypatch)
+    task = profiles.profile_task(bench, DS, SPLIT, max_users=4, shard=(1, 2))
+    folder = shard_folder(bench, out, DS, SPLIT, task, backend="api", model=MODEL, options=settings.load(MODEL, "api"),
+                          max_users=4, shard=(1, 2), attempts=2)
     folder.add_session({"started": "now", "backend": "api", "model_path": MODEL})
-    with pytest.raises(Incomplete, match=r"incomplete: 2 of 4 users still need a profile; rerun `textprefbench "
-                                         r"profile` to finish"):
+
+
+def a_score_run(bench, out, monkeypatch):
+    task = llm_fakes.task(bench, DS, SPLIT, max_users=2)
+    run_task(bench, out, DS, SPLIT, task, StubBackend, backend="stub", model="stub",
+             options=settings.load("stub", "stub"), max_users=2)
+
+
+def every_user_failed(bench, out, monkeypatch):
+    """No file ProfileSet would refuse: export itself fails."""
+    profile_run(bench, out, max_users=3, monkeypatch=monkeypatch, failing=set(bench.sample_users(DS, SPLIT, 3)))
+
+
+@pytest.mark.parametrize("setup, error, message", [
+    (lambda bench, out, monkeypatch: None, Incomplete, "not started"),
+    (first_of_two_shards, Incomplete, "shard 1/2 not started"),
+    (second_shard_unanswered, Incomplete, r"incomplete: 2 of 4 users still need a profile; rerun `textprefbench "
+                                          r"profile` to finish"),
+    (a_score_run, InputError, "holds a score run: export takes profile runs"),
+    (every_user_failed, InputError, "no profile for any of 3 users"),
+])
+def test_export_refusals(bench, out, monkeypatch, setup, error, message):
+    setup(bench, out, monkeypatch)
+    with pytest.raises(error, match=message):
         profiles.export(out, DS, SPLIT, bench=bench)
+    assert not profiles.profiles_path(out, DS, SPLIT).exists()
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
@@ -299,15 +314,6 @@ def test_export_writes_only_to_private_folders(bench, tmp_path, monkeypatch):
     with pytest.raises(InputError, match="not ignored by git"):
         profiles.export(out, DS, SPLIT, bench=bench)
     assert not out.exists()
-
-
-def test_export_refuses_score_runs(bench, out):
-    options = settings.load("stub", "stub")
-    task = llm_fakes.task(bench, DS, SPLIT, max_users=2)
-    run_task(bench, out, DS, SPLIT, task, StubBackend, backend="stub", model="stub", options=options,
-             max_users=2)
-    with pytest.raises(InputError, match="holds a score run: export takes profile runs"):
-        profiles.export(out, DS, SPLIT, bench=bench)
 
 
 def test_own_profiles_end_to_end(bench, tmp_path, monkeypatch):
@@ -408,15 +414,6 @@ def test_profile_set_missing_files(tmp_path):
         ProfileSet(tmp_path).table(DS, SPLIT)
 
 
-def test_export_refuses_a_run_without_any_profile(bench, out, monkeypatch):
-    """No file ProfileSet would refuse: export fails when every user failed."""
-    sampled = bench.sample_users(DS, SPLIT, 3).tolist()
-    profile_run(bench, out, max_users=3, monkeypatch=monkeypatch, failing=set(sampled))
-    with pytest.raises(InputError, match="no profile for any of 3 users"):
-        profiles.export(out, DS, SPLIT, bench=bench)
-    assert not profiles.profiles_path(out, DS, SPLIT).exists()
-
-
 def test_export_names_answer_after_when_no_reply_reached_it(tmp_path):
     """Replies that ended on their own but never reached the answer part point to answer_after, not to more attempts."""
     run = {"attempts": 1, "answer_after": "</think>"}
@@ -432,8 +429,7 @@ def test_export_names_answer_after_when_no_reply_reached_it(tmp_path):
 
 
 def test_export_strips_the_answer_and_records_the_commit(bench, out, monkeypatch):
-    """A reasoning writer's answer starts with blank lines after the marker: profile_text has none. A vLLM
-    writer's weights commit is recorded."""
+    """A reasoning writer's answer starts with blank lines after the marker; a vLLM writer has a commit."""
     install_api(monkeypatch, lambda kwargs: testing.fake_completion("<think>hmm</think>\n\n Likes noir.\n[noir, x]\n"))
     options = settings.load(MODEL, "api", overrides=['answer_after="</think>"'])
     task = profiles.profile_task(bench, DS, SPLIT, max_users=2, shard=(0, 1))
@@ -452,29 +448,22 @@ STRING_VIEW_FILE = Path(__file__).parent / "fixtures" / "profiles" / "string_vie
 
 def test_profile_set_reads_a_string_view_file(tmp_path):
     """Profiles with text columns as string_view (pyarrow 27, as pandas 3 or Polars may write them) read in every
-    supported pyarrow: older releases (at least up to 18.1) read such columns as string, newer ones as string_view."""
+    supported pyarrow: older releases (at least up to 18.1) read such columns as string, newer ones as string_view;
+    then the same for a file this pyarrow writes, where it can."""
     write(tmp_path / "plain" / DS / f"profiles-{SPLIT}.parquet", GOOD)
+    plain = ProfileSet(tmp_path / "plain").digest(DS, SPLIT)
     (tmp_path / "view" / DS).mkdir(parents=True)
     shutil.copyfile(STRING_VIEW_FILE, tmp_path / "view" / DS / f"profiles-{SPLIT}.parquet")
     found = ProfileSet(tmp_path / "view")
-    assert found.table(DS, SPLIT).astype(object).equals(GOOD.astype(object))
-    assert found.digest(DS, SPLIT) == ProfileSet(tmp_path / "plain").digest(DS, SPLIT)
-
-
-def test_profile_set_reads_string_view_columns(tmp_path):
-    path = tmp_path / DS / f"profiles-{SPLIT}.parquet"
-    write(path, GOOD)
-    plain = ProfileSet(tmp_path).digest(DS, SPLIT)
-    other = tmp_path / "view"
-    (other / DS).mkdir(parents=True)
-    try:  # the input: string_view columns written by this pyarrow
-        view = pa.Table.from_pandas(GOOD, preserve_index=False)
-        view = view.cast(pa.schema([("user_id", pa.string_view()), ("profile_text", pa.string_view()),
-                                    ("tags", pa.list_(pa.string_view())), ("writer_model", pa.string_view())]))
-        pq.write_table(view, other / DS / f"profiles-{SPLIT}.parquet")
+    assert found.table(DS, SPLIT).astype(object).equals(GOOD.astype(object)) and found.digest(DS, SPLIT) == plain
+    (tmp_path / "own" / DS).mkdir(parents=True)
+    try:
+        view = pa.Table.from_pandas(GOOD, preserve_index=False).cast(pa.schema([
+            ("user_id", pa.string_view()), ("profile_text", pa.string_view()), ("tags", pa.list_(pa.string_view())),
+            ("writer_model", pa.string_view())]))
+        pq.write_table(view, tmp_path / "own" / DS / f"profiles-{SPLIT}.parquet")
     except (AttributeError, pa.ArrowNotImplementedError) as error:
-        pytest.skip(f"pyarrow {pa.__version__} cannot write string_view to Parquet ({error}); "
-                    "test_profile_set_reads_a_string_view_file covers it")
-    found = ProfileSet(other)
+        pytest.skip(f"pyarrow {pa.__version__} cannot write string_view to Parquet ({error}); the fixture file read")
+    found = ProfileSet(tmp_path / "own")
     assert found.table(DS, SPLIT).astype(object).equals(GOOD.astype(object))
     assert found.digest(DS, SPLIT) == plain and found.writer_model(DS, SPLIT) == "me/m"

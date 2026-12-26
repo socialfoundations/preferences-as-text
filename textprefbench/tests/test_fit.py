@@ -102,30 +102,30 @@ def test_shorten():
 
 
 DETAILS = "Genres: Fantasy, Romance | Summary: a long story | told twice"
+LONG_WORDS = ["x" * 50, "x" * 30 + " and more words"]
 
 
-@pytest.mark.parametrize(("cap", "expected"), [
-    (99, DETAILS), (len(DETAILS), DETAILS),
-    (54, "Genres: Fantasy, Romance | Summary: a long story ..."),  # whole parts, then the marker
-    (40, "Genres: Fantasy, Romance | Summary: a..."),  # the last kept part cut at a word
-    (31, "Genres: Fantasy, Romance ..."),  # "Summary:..." would keep only its label
-    (27, "Genres: Fantasy,..."), (24, "Genres: Fantasy,..."),  # a part that fits whole but leaves no room for a marker
-    (9, "..."), (0, "..."),  # "Genres:..." would keep only its label: all left out
+@pytest.mark.parametrize("details, cap, expected", [
+    (DETAILS, 99, DETAILS), (DETAILS, len(DETAILS), DETAILS),
+    (DETAILS, 54, "Genres: Fantasy, Romance | Summary: a long story ..."),  # whole parts, then the marker
+    (DETAILS, 40, "Genres: Fantasy, Romance | Summary: a..."),  # the last kept part cut at a word
+    (DETAILS, 31, "Genres: Fantasy, Romance ..."),  # "Summary:..." would keep only its label
+    # a part that fits whole but leaves no room for a marker
+    (DETAILS, 27, "Genres: Fantasy,..."), (DETAILS, 24, "Genres: Fantasy,..."),
+    (DETAILS, 9, "..."), (DETAILS, 0, "..."),  # "Genres:..." would keep only its label: all left out
+    # a line break of the summary left an empty part: no separator at the end
+    ("Summary: a b | | c d e f", 23, "Summary: a b | | c d..."), ("Summary: a b | | c d e f", 20, "Summary: a b ..."),
+    ("Summary: a b | | c d e f", 19, "Summary: a b ..."), ("Genres: x | | | yyyyyy zzzzzz", 17, "Genres: x ..."),
+    # within a long first word: a hard cut
+    *(("Summary: " + text, cap, cut) for text in LONG_WORDS
+      for cap, cut in [(13, "Summary: x..."), (41, "Summary: " + "x" * 29 + "...")]),
 ])
-def test_details_keep_whole_parts_and_cut_only_the_last(cap, expected):
-    assert fit._shorten_details(DETAILS, cap, render.DETAILS["goodreads"]) == expected
+def test_details_keep_whole_parts_and_cut_only_the_last(details, cap, expected):
+    assert fit._shorten_details(details, cap, render.DETAILS["goodreads"]) == expected
     assert fit._shorten_details("", cap, render.DETAILS["goodreads"]) == ""
 
 
-def test_details_with_an_empty_part_end_without_a_separator():
-    labels = render.DETAILS["goodreads"]
-    details = "Summary: a b | | c d e f"  # a line break of the summary left an empty part
-    assert [fit._shorten_details(details, cap, labels) for cap in (23, 20, 19)] == [
-        "Summary: a b | | c d...", "Summary: a b ...", "Summary: a b ..."]
-    assert fit._shorten_details("Genres: x | | | yyyyyy zzzzzz", 17, labels) == "Genres: x ..."
-
-
-@pytest.mark.parametrize("text", ["x" * 50, "x" * 30 + " and more words"])
+@pytest.mark.parametrize("text", LONG_WORDS)
 def test_a_detail_part_with_a_long_first_word_is_cut_hard(text):
     labels = render.DETAILS["goodreads"]
     details = "Summary: " + text
@@ -133,8 +133,6 @@ def test_a_detail_part_with_a_long_first_word_is_cut_hard(text):
     for cap in range(13, len(details)):
         found = fit._shorten_details(details, cap, labels)
         assert found == "Summary: " + fit.shorten(text, cap - len("Summary: ")) and found.endswith(render.CUT)
-    assert [fit._shorten_details(details, cap, labels) for cap in (13, 41)] == [
-        "Summary: x...", "Summary: " + "x" * 29 + "..."]  # within the first word: a hard cut
 
 
 def test_a_price_is_kept_whole_or_left_out():

@@ -61,6 +61,11 @@ def save(bench, out, rows, dataset=DS, shard="0/1", place=None, **changes):
     return folder
 
 
+def save_all(bench, out, **changes):
+    """A complete run of every dataset (save); its shard folders."""
+    return [save(bench, out, both_users(bench, dataset), dataset=dataset, **changes) for dataset in DATASETS]
+
+
 def evaluate(bench, out, *datasets, max_users=None):
     """{dataset: (result row, final scores in candidate order)}."""
     export = out.parent / f"{out.name}-scores"
@@ -105,31 +110,52 @@ def test_shards_are_combined(bench, tmp_path):
     assert (row["n_pairs"], row["truncated_requests"], row["mean_output_tokens"]) == (4, 0, 1.0)
 
 
-@pytest.mark.parametrize("extra, message", [
-    (lambda p: [(p[2][0], "a9999999", 1, 0.5)], "outside"),  # not a candidate
-    (lambda p: [(*p[3], 2, 0.5)], "attempt 2"),  # after a score
-    (lambda p: [(*p[2], 1, None)], "attempt 1"),  # twice
-    (lambda p: [(*p[0], 1, 0.5)], "attempt 1"),
-    (lambda p: [("x", "y", 1, 1.7)], "score 1.7"),
-    (lambda p: [("x", "y", 1, float("nan"))], "score nan"),
+def saved(rows=both_users, **changes):
+    """A save() of `rows(bench)` with `changes`, for test_runs_that_are_refused."""
+    return lambda bench, out: save(bench, out, rows(bench), **changes)
+
+
+def without_run_json(bench, out):
+    folder = save(bench, out, both_users(bench))
+    (folder / "run.json").rename(folder / "moved.json")
+
+
+@pytest.mark.parametrize("saves, changes, message", [
+    pytest.param([saved(second_user, shard="0/2"), saved(first_user, shard="1/2")], {}, "outside", id="swapped shards"),
+    pytest.param([saved(max_users=1)], {"max_users": 1}, "outside", id="beyond the user limit"),
+    pytest.param([saved(shard="0/2"), saved(second_user, shard="1/2")], {}, "attempt 1", id="overlapping shards"),
+    pytest.param([saved(first_user, shard="0/2"), saved(second_user, shard="1/2"),
+                  saved(lambda bench: both_users(bench, DATASETS[1]), dataset=DATASETS[1], scoring=2)], {}, "scoring",
+                 id="the old scoring rule mixed with the new"),
+    pytest.param([saved(benchmark_manifest_sha256="0" * 64)], {},
+                 "names benchmark manifest 000000000000, unknown to textprefbench", id="an unknown manifest"),
+    pytest.param([lambda bench, out: save(bench, out, both_users(bench), inputs={
+        **bench.inputs(DS, "test"), "candidates": "sha256:" + "0" * 64})], {},
+        r"another version of the benchmark than --data \(candidates of amazon_x", id="other candidates"),
+    pytest.param([without_run_json], {}, "run.json", id="answers without run.json"),
+    *(pytest.param([saved(lambda bench, extra=extra: [*both_users(bench), *extra(pairs(bench))])], {}, message,
+                   id=f"damaged answers: {message}") for extra, message in [
+        (lambda p: [(p[2][0], "a9999999", 1, 0.5)], "outside"),  # not a candidate
+        (lambda p: [(*p[3], 2, 0.5)], "attempt 2"),  # after a score
+        (lambda p: [(*p[2], 1, None)], "attempt 1"),  # twice
+        (lambda p: [(*p[0], 1, 0.5)], "attempt 1"),
+        (lambda p: [("x", "y", 1, 1.7)], "score 1.7"),
+        (lambda p: [("x", "y", 1, float("nan"))], "score nan")]),
+    # parts of different runs
+    *(pytest.param([saved(first_user, shard="0/2"), saved(second_user, **changes)], {}, message, id=f"parts: {message}")
+      for changes, message in [
+        ({"shard": "0/3"}, "shards"),
+        ({"shard": "1/2", "template": "low"}, "template"),
+        ({"dataset": DATASETS[1], "template": "low"}, "template"),  # another dataset of the same run
+        ({"shard": "1/2", "sessions": [{"model_path": "m", "seed": 1, "engine": {}, "sampling": "T=1"}]}, "seed"),
+        ({"place": f"{DS}/test/part-1-of-2"}, "belongs in"),
+        ({"shard": "1/2", "sessions": []}, "sessions")]),
 ])
-def test_damaged_answers_are_refused(bench, tmp_path, extra, message):
-    save(bench, tmp_path / "out", [*both_users(bench), *extra(pairs(bench))])
+def test_runs_that_are_refused(bench, tmp_path, saves, changes, message):
+    for write in saves:
+        write(bench, tmp_path / "out")
     with pytest.raises(InputError, match=message):
-        evaluate(bench, tmp_path / "out")
-
-
-def test_swapped_shards_are_refused(bench, tmp_path):
-    save(bench, tmp_path / "out", second_user(bench), shard="0/2")
-    save(bench, tmp_path / "out", first_user(bench), shard="1/2")
-    with pytest.raises(InputError, match="outside"):
-        evaluate(bench, tmp_path / "out")
-
-
-def test_rows_beyond_the_user_limit_are_refused(bench, tmp_path):
-    save(bench, tmp_path / "out", both_users(bench), max_users=1)
-    with pytest.raises(InputError, match="outside"):
-        evaluate(bench, tmp_path / "out", max_users=1)
+        evaluate(bench, tmp_path / "out", **changes)
 
 
 def test_a_full_run_can_be_evaluated_on_fewer_users(bench, tmp_path):
@@ -146,55 +172,6 @@ def test_a_sample_is_evaluated_on_at_most_its_users(bench, tmp_path):
     assert evaluate(bench, tmp_path / "out")[DS][0]["n_users"] == 1  # the run's own limit by default
     with pytest.raises(InputError, match="scored 1 user of amazon_x: use --max-users 1 or fewer"):
         evaluate(bench, tmp_path / "out", max_users=2)
-
-
-def test_runs_of_the_old_scoring_rule_are_evaluated_but_not_mixed(bench, tmp_path):
-    save(bench, tmp_path / "out", first_user(bench), shard="0/2")
-    save(bench, tmp_path / "out", second_user(bench), shard="1/2")
-    assert evaluate(bench, tmp_path / "out")[DS][1] == [0.1, 0.5, 0.3, 0.6]
-    other = DATASETS[1]
-    save(bench, tmp_path / "out", both_users(bench, other), dataset=other, scoring=2)
-    with pytest.raises(InputError, match="scoring"):
-        evaluate(bench, tmp_path / "out")
-
-
-def test_overlapping_shards_are_refused(bench, tmp_path):
-    save(bench, tmp_path / "out", both_users(bench), shard="0/2")
-    save(bench, tmp_path / "out", second_user(bench), shard="1/2")
-    with pytest.raises(InputError, match="attempt 1"):
-        evaluate(bench, tmp_path / "out")
-
-
-@pytest.mark.parametrize("changes, message", [
-    ({"shard": "0/3"}, "shards"),
-    ({"shard": "1/2", "template": "low"}, "template"),
-    ({"dataset": DATASETS[1], "template": "low"}, "template"),  # another dataset of the same run
-    ({"shard": "1/2", "sessions": [{"model_path": "m", "seed": 1, "engine": {}, "sampling": "T=1"}]}, "seed"),
-    ({"place": f"{DS}/test/part-1-of-2"}, "belongs in"),
-    ({"shard": "1/2", "sessions": []}, "sessions"),
-])
-def test_parts_of_different_runs_are_refused(bench, tmp_path, changes, message):
-    save(bench, tmp_path / "out", first_user(bench), shard="0/2")
-    save(bench, tmp_path / "out", second_user(bench), **changes)
-    with pytest.raises(InputError, match=message):
-        evaluate(bench, tmp_path / "out")
-
-
-def test_answers_without_their_settings_are_refused(bench, tmp_path):
-    folder = save(bench, tmp_path / "out", both_users(bench))
-    (folder / "run.json").rename(folder / "moved.json")
-    with pytest.raises(InputError, match="run.json"):
-        evaluate(bench, tmp_path / "out")
-
-
-def test_another_benchmark_version_is_refused(bench, tmp_path):
-    save(bench, tmp_path / "old", both_users(bench), benchmark_manifest_sha256="0" * 64)
-    with pytest.raises(InputError, match="names benchmark manifest 000000000000, unknown to textprefbench"):
-        evaluate(bench, tmp_path / "old")
-    inputs = {**bench.inputs(DS, "test"), "candidates": "sha256:" + "0" * 64}
-    save(bench, tmp_path / "new", both_users(bench), inputs=inputs)
-    with pytest.raises(InputError, match=r"another version of the benchmark than --data \(candidates of amazon_x"):
-        evaluate(bench, tmp_path / "new")
 
 
 def test_a_commit_that_adds_results_keeps_a_run(bench, tmp_path):
@@ -266,9 +243,8 @@ ROW_KEYS = ["attempts", "item_text", "labels", "model", "n_pairs", "reasoning", 
 def test_leaderboard_entry_of_a_vllm_run(bench, tmp_path):
     session = {"model_path": "/models/Org--Model-7B", "seed": 0, "engine": {}, "sampling": SAMPLING,
                "model_commit": "abc123"}
-    for dataset in DATASETS:
-        save(bench, tmp_path / "out", both_users(bench, dataset), dataset=dataset,
-             attempts=2, template={"reasoning_effort": "high"}, model="Org--Model-7B", sessions=[session])
+    save_all(bench, tmp_path / "out", attempts=2, template={"reasoning_effort": "high"}, model="Org--Model-7B",
+             sessions=[session])
     entry = results.leaderboard_entry(bench, tmp_path / "out")
     settings = entry["settings"]
     assert list(settings) == ROW_KEYS
@@ -295,27 +271,23 @@ def test_sampling_values_keep_signs_and_exponents(capsys):
     assert "sampling temperature=inf is not a number" in capsys.readouterr().err
 
 
-def test_leaderboard_entry_of_an_api_run(bench, tmp_path):
-    for dataset in DATASETS:
-        folder = save(bench, tmp_path / "out", both_users(bench, dataset),
-                      dataset=dataset, backend="api", model="openai/gpt-6-luna", max_users=2,
-                      request={"temperature": 1.0, "seed": 0, "reasoning_effort": "low"},
-                      sessions=[{"model_path": "openai/gpt-6-luna"}])
-        (folder / store.REASONING).write_text(json.dumps({"model": "gpt-6-luna-2026"}) + "\n")
+@pytest.mark.parametrize("changes, returned, expected", [
+    ({"model": "openai/gpt-6-luna", "max_users": 2, "request": {"temperature": 1.0, "seed": 0,
+                                                                "reasoning_effort": "low"}}, "gpt-6-luna-2026",
+     {"model": "openai/gpt-6-luna", "model_returned": ["gpt-6-luna-2026"], "sampling": {"temperature": 1.0},
+      "seed": 0, "reasoning": {"reasoning_effort": "low"}, "users": 2, "revision": "absent"}),
+    ({"model": "openai/m", "request": {"temperature": 1.0}}, None,
+     {"model": "openai/m", "reasoning": "the provider's default (none sent)", "seed": None}),
+])
+def test_leaderboard_entry_of_an_api_run(bench, tmp_path, capsys, changes, returned, expected):
+    """`returned`: the model the endpoint named, in the reasoning file."""
+    for folder in save_all(bench, tmp_path / "out", backend="api", sessions=[{"model_path": changes["model"]}],
+                           **changes):
+        if returned:
+            (folder / store.REASONING).write_text(json.dumps({"model": returned}) + "\n")
     settings = results.leaderboard_entry(bench, tmp_path / "out")["settings"]
-    assert settings["model"] == "openai/gpt-6-luna" and settings["model_returned"] == ["gpt-6-luna-2026"]
-    assert settings["sampling"] == {"temperature": 1.0} and settings["seed"] == 0
-    assert settings["reasoning"] == {"reasoning_effort": "low"}
-    assert settings["users"] == 2 and "revision" not in settings
-
-
-def test_an_api_run_without_reasoning_fields(bench, tmp_path, capsys):
-    for dataset in DATASETS:
-        save(bench, tmp_path / "out", both_users(bench, dataset), dataset=dataset,
-             backend="api", model="openai/m", request={"temperature": 1.0}, sessions=[{"model_path": "openai/m"}])
-    settings = results.leaderboard_entry(bench, tmp_path / "out")["settings"]
-    assert settings["reasoning"] == "the provider's default (none sent)" and settings["seed"] is None
-    assert settings["model"] == "openai/m" and "warning" not in capsys.readouterr().err
+    assert {key: settings.get(key, "absent") for key in expected} == expected
+    assert "warning" not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("path, commit, given, model, revision", [
@@ -330,9 +302,7 @@ def test_the_revision_and_model_of_a_row(bench, tmp_path, monkeypatch, capsys, p
     (tmp_path / "checkpoints" / "Model-7B").mkdir(parents=True)
     session = {"model_path": path, "seed": 0, "engine": {}, "sampling": SAMPLING, "model_commit": commit}
     name = path.rstrip("/").split("/")[-1] if "snapshots" not in path else "models--Org--Model-7B"
-    for dataset in DATASETS:
-        save(bench, tmp_path / "out", both_users(bench, dataset), dataset=dataset,
-             model=name, sessions=[session])
+    save_all(bench, tmp_path / "out", model=name, sessions=[session])
     settings = results.leaderboard_entry(bench, tmp_path / "out", revision=given)["settings"]
     assert (settings["model"], settings.get("revision")) == (model, revision)
     assert ("records no revision of the model" in capsys.readouterr().err) == (revision is None)
