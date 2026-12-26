@@ -537,13 +537,19 @@ def profile_args(bench: Benchmark, out, limit: int) -> list:
 
 
 def test_profile_shortens_the_inputs_over_the_limit(tmp_path, capsys, monkeypatch):
-    """Only the prompt over max_prompt_tokens (by the model's tokenizer) is shortened; rows and export record it."""
+    """Only the prompt over max_prompt_tokens (by the model's tokenizer) is shortened; rows and export record it, the
+    record (which names the users) private in a folder others can read."""
     bench, texts, user = one_long_user(tmp_path)
     limit = (fake_tokens(texts[0]) + fake_tokens(texts[1])) // 2
     expected = fit.fit_input("goodreads", texts[0], limit, fake_tokens)
     record = install_vllm(monkeypatch, lambda text, n: "Likes x.\n[x, y]</think>Likes x.\n[x, y]",
                           max_model_len=16384 + limit)
-    code, out, err = textprefbench(capsys, *profile_args(bench, tmp_path / "p", limit))
+    (tmp_path / "p/goodreads_x").mkdir(parents=True, mode=0o755)
+    umask = os.umask(0o022)
+    try:
+        code, out, err = textprefbench(capsys, *profile_args(bench, tmp_path / "p", limit))
+    finally:
+        os.umask(umask)
     assert code == 0 and f"(1 of {len(texts)} users from shortened profiler inputs)" in out, err
     assert sorted(chat[-1]["content"] for chat in record.engines[0].asked) == sorted([expected.text, *texts[1:]])
     rows = list(iter_jsonl(tmp_path / "p/goodreads_x/train/part-0-of-1" / ANSWERS))
@@ -551,6 +557,7 @@ def test_profile_shortens_the_inputs_over_the_limit(tmp_path, capsys, monkeypatc
     assert expected.fitted_tokens <= limit < expected.tokens
     sidecar = json.loads((tmp_path / "p/goodreads_x/profiles-train.json").read_text())
     assert (sidecar["n_fitted"], sidecar["fitted"]) == (1, {user: expected.record()})
+    assert (tmp_path / "p/goodreads_x/profiles-train.json").stat().st_mode & 0o777 == 0o600
     assert sidecar["settings"]["max_prompt_tokens"] == limit
     code, _, err = textprefbench(capsys, *profile_args(bench, tmp_path / "p", limit + 1))
     assert code == 2 and "holds a run with a different max_prompt_tokens" in err

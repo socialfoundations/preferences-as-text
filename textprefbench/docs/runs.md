@@ -121,7 +121,7 @@ writes:
 
 | Output | Holds | May go |
 |---|---|---|
-| run folder: `run --out`, `profile --out` (`store.RunFolder`), with the export `profiles-<split>.parquet` (`profiles.export`) | replies, reasoning, your own profiles | by the rules above, also each folder the run writes in it: a dataset folder of `--out` that is the link output, or a link to it, is refused |
+| run folder: `run --out`, `profile --out` (`store.RunFolder`), with the export `profiles-<split>.parquet` and `.json` (`profiles.export`) | replies, reasoning, your own profiles, the users with shortened inputs | by the rules above, also each folder the run writes in it: a dataset folder of `--out` that is the link output, or a link to it, is refused |
 | `evaluate --export`, `--per-user` (`results.evaluate(export=...)`) | scores and user ids | by the rules above; each file is checked, and a link out of `--export` is refused |
 | `baselines --export` | scores and user ids | by the rules above; two of its files that a link makes one are refused before scoring |
 | `tags --out` (`tags.derive`) | item tags, which may quote your own profiles | by the rules above ([run the full study](study.md#item-tags)) |

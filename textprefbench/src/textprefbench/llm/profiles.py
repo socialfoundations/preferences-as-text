@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from textprefbench import datasets as layout
 from textprefbench._version import __version__
 from textprefbench.errors import Incomplete, InputError, IntegrityError, check_int, counted
-from textprefbench.fileio import iter_jsonl, write_json_atomic, write_table_private
+from textprefbench.fileio import iter_jsonl, write_json_private, write_table_private
 from textprefbench.llm.store import ANSWERS, Attempts
 from textprefbench.llm.tasks import Task, check_shard, reader
 from textprefbench.text import fit, parse, prompts
@@ -258,13 +258,13 @@ def export(out: Path, dataset: str, split: str, *, bench: Benchmark) -> Path:
     _check_profiles(arrow, path)
     write_table_private(arrow, path, within=out)
     fitted = _fitted(runs, sampled)
-    write_json_atomic(path.with_suffix(".json"), {
+    write_json_private(path.with_suffix(".json"), {
         "writer_model": frame.writer_model.iloc[0], "model_commit": recorded_commit(run_sessions(runs)),
         "dataset": dataset, "split": split, "max_users": run.get("max_users"),
         "settings": {key: run[key] for key in SETTINGS if key in run}, "prompt": inputs.get("prompt"),
         "profiler_inputs": inputs.get("profiler_inputs"), "n_users": len(sampled),
         "n_failed": len(sampled) - len(frame), "n_fitted": len(fitted), "fitted": fitted,
-        "version": __version__})
+        "version": __version__}, within=out)
     return path
 
 
