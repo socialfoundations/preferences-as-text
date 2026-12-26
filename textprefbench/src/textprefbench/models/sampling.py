@@ -1,5 +1,6 @@
 """The training-negatives sampler of the tag MLP, for the benchmark and the paper: popularity-weighted draws without
 replacement. (The candidate draw of the paper's protocol keeps its own sampler: it defines the candidate sets.)
+A change to the draws of the same seed raises `tune.REVISIONS["mlp"]`.
 """
 from __future__ import annotations
 

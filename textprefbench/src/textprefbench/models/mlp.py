@@ -1,6 +1,7 @@
 """The tag MLP of the benchmark (`categorical_mlp`) and the paper ([baselines] extra): scikit-learn's MLPClassifier
 on the pair features [u * v, |u - v|], early stopping, balanced classes. Fits reproduce only with one thread and the
-same BLAS (the reduction order changes the floating-point results).
+same BLAS (the reduction order changes the floating-point results). A change to the fits of the same settings
+raises `tune.REVISIONS["mlp"]`.
 """
 from __future__ import annotations
 

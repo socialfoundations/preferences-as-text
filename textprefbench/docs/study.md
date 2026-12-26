@@ -189,9 +189,9 @@ users: `--out` is a [private output](runs.md#private-outputs), and `tune grid` a
 | `means`, `summary` | unrounded means; AUC, NDCG@10, MRR and Recall@10 with 95% intervals |
 | software, CPU | of the fit |
 
-Results with other inputs refuse to mix, and so do results of an earlier revision of a method's fitting code (one
-that changed what the same settings give): `fit` and `select` name the inputs that differ. Fit those again into
-another `--out`.
+Results with other inputs refuse to mix: `select` names the inputs that differ. `fit`, `select` and `collect` refuse
+results of an earlier revision of a method's fitting code (one that changed what the same settings give): fit and
+select those again into another `--out`.
 
 ## Costs
 

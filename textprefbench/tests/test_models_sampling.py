@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from textprefbench import data
+from textprefbench import data, tune
 from textprefbench.errors import InputError
 from textprefbench.models import sampling
 
@@ -46,6 +46,14 @@ def test_sample_negatives_is_one_weighted_choice():
     rng = np.random.RandomState(1)
     assert len(sampling.sample_negatives(rng, weights, 3, np.arange(8))) == 0
     assert rng.random() == np.random.RandomState(1).random()  # nothing to draw: no RNG call
+
+
+def test_the_draws_are_pinned_with_the_mlp_code_revision():
+    # A change that alters these draws must raise tune.REVISIONS["mlp"] (and update them here), so that `tune` refuses
+    # the results of the earlier code
+    drawn = [sampling.sample_negatives(np.random.RandomState(0), weights, 4, np.array([1])).tolist()
+             for weights in (np.ones(8), np.arange(8.0))]
+    assert (tune.REVISIONS["mlp"], drawn) == (2, [[7, 3, 2, 4], [6, 4, 5, 7]])
 
 
 def test_popular_items_are_drawn_more_often():

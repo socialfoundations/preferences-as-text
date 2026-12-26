@@ -69,7 +69,8 @@ OPTIONS: Mapping[str, tuple[object, tuple, tuple[str, ...]]] = MappingProxyType(
     "shuffle_pairs": (False, (False, True), ("mlp",))})
 INPUT_SETTINGS = ("max_interactions", *OPTIONS)  # fixed in a grid: one grid has one set of inputs and options
 # method -> the revision of its fitting code, in the inputs of its results from 2 on: raise it when a change alters
-# the results of the same settings, so that `fit` and `select` refuse the earlier code's results (config ids stay).
+# the results of the same settings, so that `fit`, `select` and `collect` refuse the earlier code's results (config
+# ids stay; `_read_result`).
 # mlp 2: negatives of equal weight drawn uniformly without `p` (`sampling.sample_negatives`).
 REVISIONS: Mapping[str, int] = MappingProxyType({"mlp": 2})
 SELECTION_METRIC = "ndcg@10"  # the paper's Table 1: user-wise NDCG@10 on the validation users
@@ -511,8 +512,7 @@ def _fit_split(bench: Benchmark, grid: Grid, config: Config, dataset: str, split
     if path.is_file():
         saved = _read_result(path)
         if {key: saved.get(key) for key in wanted} != wanted:
-            differ = identity.differing({**saved.get("inputs", {}), **{key: saved.get(key) for key in wanted}},
-                                        {**used, **wanted})
+            differ = identity.differing({key: saved.get(key) for key in wanted}, wanted)
             raise InputError(f"{path} holds a result of other inputs or settings ({', '.join(differ)} differ): use "
                              "another --out")
         if _kept(path, save_predictions):
@@ -556,7 +556,14 @@ def _predictions_kept(path: Path, saved: dict) -> bool:
 
 
 def _read_result(path: Path) -> dict:
-    return _read_json(path, "tune-result")
+    """The tune-result at `path`; one of another revision of its method's fitting code (REVISIONS) is an InputError, so
+    that no fit, select or collect mixes it with the current code's results."""
+    saved = _read_json(path, "tune-result")
+    found = saved.get("inputs")
+    if not isinstance(found, dict) or found.get("code_revision") != REVISIONS.get(saved.get("method")):
+        raise InputError(f"{path} is not a result of this textprefbench's {saved.get('method')} code (an earlier "
+                         "revision gives other results for the same settings): fit and select again into another --out")
+    return saved
 
 
 def _read_json(path: Path, kind: str) -> dict:
