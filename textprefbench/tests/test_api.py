@@ -419,6 +419,8 @@ def test_a_backend_for_another_model_is_refused(monkeypatch, bench, tmp_path):
 
 def test_stop_after_second_failure(monkeypatch, bench, tmp_path):
     """A request that fails twice stops the run; the replies in hand are saved, and a rerun resumes."""
+    for name in PROXY_ENV:  # a proxy would add its advice to the message
+        monkeypatch.delenv(name, raising=False)
     task = score_task(bench, 2)
     bad = task.chat(task.keys()[3])[1]["content"]
     install_api(monkeypatch, lambda kwargs: None if user_text(kwargs) == bad else testing.fake_completion("[[4]]"))
