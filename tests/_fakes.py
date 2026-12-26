@@ -1,9 +1,10 @@
-"""Stand-ins and checks shared by the paper's tests: a fake `llm_api_client`, a selection's SUMMARY.md and
-operating-system errors."""
+"""Stand-ins and checks shared by the paper's tests: a fake `llm_api_client`, a selection's SUMMARY.md, a clone of
+the repository and operating-system errors."""
 from __future__ import annotations
 
 import errno
 import os
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -65,6 +66,15 @@ def selection(rows) -> str:
 
 def write_selection(folder: Path, rows) -> None:
     (folder / "SUMMARY.md").write_text(selection(rows))
+
+
+def make_clone(root: Path) -> Path:
+    """A git work tree that passes for a clone of the repository, ignoring data/ and results/ as its .gitignore."""
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / "textprefbench").mkdir(parents=True)
+    (root / "textprefbench" / "pyproject.toml").write_text("")
+    (root / ".gitignore").write_text("/data/\n/results/\n")
+    return root
 
 
 def os_error(code: str, path) -> OSError:

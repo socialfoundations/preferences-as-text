@@ -15,6 +15,8 @@ from pathlib import Path
 
 import duckdb
 
+from llms_for_md.sources import private_database
+
 
 def _discover_category_pairs(data_dir: Path) -> list[tuple[str, Path, Path]]:
     """(category, reviews file, metadata file) of each ``meta_<Category>.jsonl`` with its reviews file."""
@@ -158,7 +160,11 @@ def ingest(data_dir: Path, db_path: Path) -> None:
         print(f"  {cat}: {rev.name} + {meta.name}")
 
     print(f"\nOpening database at {db_path} ...")
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with private_database(db_path) as path:
+        _ingest_pairs(pairs, path)
+
+
+def _ingest_pairs(pairs, db_path: Path) -> None:
     con = duckdb.connect(str(db_path))
     try:
         _create_tables_if_not_exist(con)

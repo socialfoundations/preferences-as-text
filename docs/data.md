@@ -11,7 +11,10 @@ For the [replication data on Zenodo](https://doi.org/10.5281/zenodo.25304576), u
 
 Only fresh runs require the source databases.
 Run commands from the repository root and export `LLMS_FOR_MD_DB_DIR` in your shell first. Choose a local disk
-that supports database locking and has space for both the database and temporary files.
+that supports database locking and has space for both the database and temporary files. The databases and their
+copies in a temporary folder (`--use-tmp-dir`) hold reviews and source user ids: in a clone of the repository the
+importers and the copies refuse a file git does not ignore (such as `databases/`), and create files the owner alone
+can read.
 
 ## Amazon
 

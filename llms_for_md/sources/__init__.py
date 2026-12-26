@@ -99,8 +99,8 @@ def local_copy(db_path: Path | str, tmp_dir: Path | str | None, *, refresh: bool
     """`db_path`, or its copy in `tmp_dir`, for file systems without locks. The copy is reused while the source keeps
     the size, times and inode recorded in `<copy>.source`, written only for a source settled
     (`textprefbench.fileio.SETTLED_S`) before the copy began, so a changed or other database is never read in its
-    place. `refresh`: copy again. Copies are atomic and private (0600); processes copying one database take turns
-    (`<copy>.lock`, where locks work)."""
+    place. `refresh`: copy again. Copies are atomic and private (`private_database`); processes copying one database
+    take turns (`<copy>.lock`, where locks work)."""
     db_path = Path(db_path).expanduser()
     if not db_path.is_file():
         raise InputError(f"{db_path} is not a database file: pass the path of the source database")
@@ -120,26 +120,40 @@ def local_copy(db_path: Path | str, tmp_dir: Path | str | None, *, refresh: bool
             return not refresh and stamp.read_text() == version(stat) and copy.stat().st_size == stat.st_size
         return False
 
-    if reusable():
-        return copy
-    copy.parent.mkdir(parents=True, exist_ok=True)
-    with _locked(copy.with_name(copy.name + ".lock")):
-        if reusable():  # made by another process while this one waited
+    with private_database(copy, "the copy"):
+        if reusable():
             return copy
-        stamp.unlink(missing_ok=True)
-        before, start = source.stat(), time.time()
+        with _locked(copy.with_name(copy.name + ".lock")):
+            if reusable():  # made by another process while this one waited
+                return copy
+            stamp.unlink(missing_ok=True)
+            before, start = source.stat(), time.time()
 
-        def copy_whole(partial: Path) -> None:
-            fileio.create_private(partial)
-            shutil.copyfile(source, partial)
-            if version(source.stat()) != version(before) or os.stat(partial).st_size != before.st_size:
-                raise InputError(f"{db_path} changed while it was copied to {copy.parent}, or the copy is short: "
-                                 "check the free space there and run again")
+            def copy_whole(partial: Path) -> None:
+                fileio.create_private(partial)
+                shutil.copyfile(source, partial)
+                if version(source.stat()) != version(before) or os.stat(partial).st_size != before.st_size:
+                    raise InputError(f"{db_path} changed while it was copied to {copy.parent}, or the copy is short: "
+                                     "check the free space there and run again")
 
-        fileio.write_atomic(copy, copy_whole)
-        if start - max(before.st_mtime, before.st_ctime) >= fileio.SETTLED_S:
-            stamp.write_text(version(before))
+            fileio.write_atomic(copy, copy_whole)
+            if start - max(before.st_mtime, before.st_ctime) >= fileio.SETTLED_S:
+                stamp.write_text(version(before))
     return copy
+
+
+@contextlib.contextmanager
+def private_database(db_path: Path | str, flag: str = "--db-path") -> Iterator[Path]:
+    """`db_path` resolved, for writing a source database or its copy (reviews and source user ids): refused in a clone
+    of the repository that does not ignore it (`textprefbench.fileio.check_private`); missing folders are made 0700,
+    and files created in the block, side files included, 0600."""
+    path = fileio.check_private(Path(db_path).expanduser(), flag, "write it elsewhere", file=True)
+    fileio.make_private_dirs(path.parent)
+    umask = os.umask(0o077)
+    try:
+        yield path
+    finally:
+        os.umask(umask)
 
 
 @contextlib.contextmanager

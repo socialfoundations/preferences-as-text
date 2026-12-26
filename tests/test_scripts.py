@@ -28,7 +28,7 @@ from textprefbench.llm.backends import estimate_tokens
 from textprefbench.text import prompts
 
 import _goodreads_fixtures as fx
-from _fakes import AZURE, assert_one_error_line, install_api, os_error, write_selection
+from _fakes import AZURE, assert_one_error_line, install_api, make_clone, os_error, write_selection
 import build_dataset
 import cluster_user_tags_validation_fit
 import extract_pipeline_stats
@@ -645,15 +645,6 @@ def test_a_stopped_llm_eval_exits_with_3(profiled, tmp_path, monkeypatch, capsys
     fake_api(monkeypatch, lambda messages: "[[7]]")
     assert run_eval.main(llm_argv(profiled, tmp_path / "r", tmp_path / "run", "--param", "max_requests=1")) == 3
     assert "--param max_requests reached" in capsys.readouterr().err  # the option of run_eval.py
-
-
-def make_clone(root: Path) -> Path:
-    """A git work tree that passes for a clone of the repository, ignoring data/ and results/ as its .gitignore."""
-    subprocess.run(["git", "init", "-q", str(root)], check=True)
-    (root / "textprefbench").mkdir(parents=True)
-    (root / "textprefbench" / "pyproject.toml").write_text("")
-    (root / ".gitignore").write_text("/data/\n/results/\n")
-    return root
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")

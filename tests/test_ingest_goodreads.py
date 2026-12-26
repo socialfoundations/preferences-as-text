@@ -1,6 +1,7 @@
 """Check the compressed source path and the interface used by the paper pipeline."""
 import gzip
 import json
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -31,7 +32,12 @@ def test_ingest(tmp_path):
               dict(event, review_id="day", read_at="Tue Jan 02 00:00:00 -0700 2018"),
               dict(event, review_id="unknown", started_at=""), dict(event, review_id="unread", is_read=False))
     db_path = tmp_path / "goodreads" / "goodreads.db"
-    ingest(tmp_path, db_path)
+    umask = os.umask(0o022)
+    try:
+        ingest(tmp_path, db_path)
+    finally:
+        os.umask(umask)
+    assert (db_path.stat().st_mode & 0o777, db_path.parent.stat().st_mode & 0o777) == (0o600, 0o700)  # source ids
     for genre in GENRES:
         source = goodreads.load(db_path, genre)
         reviews = source.interactions.set_index("review_id")

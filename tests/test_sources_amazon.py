@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -9,10 +11,12 @@ import pytest
 duckdb = pytest.importorskip("duckdb")
 
 from ingest_amazon_data import _create_tables_if_not_exist, ingest  # noqa: E402
+from scripts.tools.ingest_goodreads_data import ingest as ingest_goodreads  # noqa: E402
 from textprefbench.errors import InputError, IntegrityError  # noqa: E402
 from textprefbench.text.amazon import AmazonMetadataError  # noqa: E402
 
 from _amazon_fixtures import FIXTURE_DIR  # noqa: E402
+from _fakes import make_clone  # noqa: E402
 from llms_for_md.sources import amazon, local_copy  # noqa: E402
 
 PRODUCT = ("INSERT INTO product (parent_asin, title, main_category, rating_number, features, description, categories, "
@@ -108,3 +112,27 @@ def test_tmp_dir_copy(tmp_path, fixture_db):
     source = amazon.load(fixture_db, "All Beauty", tmp_dir=tmp_path / "tmp")
     copy = local_copy(fixture_db, tmp_path / "tmp")
     assert copy.parent == tmp_path / "tmp" and copy.read_bytes() == fixture_db.read_bytes() and len(source.items) > 0
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_databases_and_copies_go_only_to_ignored_folders(tmp_path, fixture_db):
+    """A source database or its copy holds reviews and source user ids: in a clone of the repository, both ingest
+    scripts and `local_copy` refuse a file git does not ignore, whatever its suffix, before they write. Elsewhere
+    new folders are 0700 and files, side files included, 0600, also under umask 022."""
+    clone = make_clone(tmp_path / "clone")
+    umask = os.umask(0o022)
+    try:
+        for name in ("a.duckdb", "a.sqlite"):
+            for write in (ingest, ingest_goodreads):
+                with pytest.raises(InputError, match="not ignored by git"):
+                    write(FIXTURE_DIR, clone / "scratch" / name)
+        with pytest.raises(InputError, match="not ignored by git"):
+            local_copy(fixture_db, clone / "scratch")
+        assert not (clone / "scratch").exists()
+        ingest(FIXTURE_DIR, clone / "data" / "db" / "amazon.duckdb")
+        copy = local_copy(fixture_db, clone / "data" / "tmp")
+    finally:
+        os.umask(umask)
+    made = {path: path.stat().st_mode & 0o777 for path in [clone / "data", *(clone / "data").rglob("*")]}
+    assert {clone / "data" / "db" / "amazon.duckdb", copy, copy.with_name(copy.name + ".lock")} <= set(made)
+    assert made == {path: 0o700 if path.is_dir() else 0o600 for path in made}
