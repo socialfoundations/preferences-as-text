@@ -1170,6 +1170,61 @@ def test_cluster_tags(built, tmp_path, monkeypatch):
     assert set(clusters["train"].values()) <= {0, 1}
 
 
+class PublishedDownload:
+    """A download with published profiles and a link output whose users table names each profile user's source
+    id (`user_order` order), as `import_paper_profiles.published_table` reads them."""
+
+    def __init__(self, root: Path, sources: dict[str, list[str]]):
+        self.linked, self.sources, self.checked = root, sources, []
+        for split, users in sources.items():
+            path = root / datasets.table_path(DATASET, "users", split)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame({"user_id": users}).to_parquet(path, index=False)
+
+    def input_digest(self, dataset, table, split):
+        self.checked.append((table, split))
+        return "linked:x"
+
+    def user_order(self, dataset, split):
+        return np.array([f"public-{split}-{k}" for k in range(len(self.sources[split]))], dtype=object)
+
+    def profiles(self, dataset, split):
+        users = self.user_order(dataset, split)
+        return pd.DataFrame({"user_id": users, "profile_text": [f"Published {u}" for u in users],
+                             "tags": [[u, "tag"] for u in users], "writer_model": "gpt-x"})
+
+
+def test_import_published_profiles(built, tmp_path, monkeypatch, capsys):
+    """--published writes the benchmark's profiles under the source's ids, in profiler-input order; a published user
+    without a profiler input in the directory is refused; --profiles-from then draws the profiled users' candidates."""
+    assert build(built["db"], tmp_path / "first") == 0
+    folder = Benchmark(tmp_path / "first")
+    order = {split: folder.profiler_inputs(DATASET, split).index.astype(str).tolist() for split in datasets.SPLITS}
+    sources = {split: users[1:][::-1] for split, users in order.items()}  # the first user has no published profile
+    download = PublishedDownload(tmp_path / "linked", sources)
+    monkeypatch.setattr(Benchmark, "open", classmethod(lambda cls, data=None, linked=None: download))
+    args = ["--dataset-dir", str(tmp_path / "first"), "--dataset", DATASET, "--published", str(tmp_path / "linked")]
+    assert import_paper_profiles.main([*args, "--profiles", f"test={tmp_path / 'x.json'}"]) == 2
+    assert "leave out --profiles" in capsys.readouterr().err
+    assert import_paper_profiles.main(args) == 0
+    assert sorted(download.checked) == [("users", "test"), ("users", "train")]
+    for split in datasets.SPLITS:
+        profiles = Benchmark(tmp_path / "first").table(DATASET, "profiles", split)
+        assert profiles.user_id.tolist() == order[split][1:]
+        public = {source: f"public-{split}-{k}" for k, source in enumerate(sources[split])}
+        assert profiles.profile_text.tolist() == [f"Published {public[u]}" for u in profiles.user_id]
+        assert all(list(tags) == [public[u], "tag"] for u, tags in zip(profiles.user_id, profiles.tags))
+        assert profiles.writer_model.eq("gpt-x").all()
+    assert build(built["db"], tmp_path / "final", "--profiles-from", str(tmp_path / "first")) == 0
+    assert set(Benchmark(tmp_path / "final").table(DATASET, "candidates", "test").user_id) <= set(order["test"][1:])
+    download.sources["test"] = [*download.sources["test"], "someone else"]
+    download.__init__(tmp_path / "linked", download.sources)
+    assert build(built["db"], tmp_path / "other") == 0
+    other = ["--dataset-dir", str(tmp_path / "other"), "--dataset", DATASET, "--published", str(tmp_path / "linked")]
+    assert import_paper_profiles.main(other) == 2
+    assert "1 published user of" in capsys.readouterr().err
+
+
 def test_import_paper_profiles(built, tmp_path, capsys):
     """The paper's profile and item-tag files go into a directory as they are; --profiles-from then draws the
     candidates of the profiled users."""

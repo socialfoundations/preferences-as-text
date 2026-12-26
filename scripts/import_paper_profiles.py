@@ -18,6 +18,14 @@ file gets no tags).
 The files must be keyed by the source's user and item ids, as the runs wrote them. The copies in the public
 archive `paper-inputs.tar.gz` are not: their ids are dataset-specific aliases, which no public table maps back to
 the source, so they cannot be imported.
+
+Without those files, `--published LINKED` writes the benchmark's published profiles (the paper's, for its profiled
+users) of both splits: LINKED is an output of `textprefbench link profiler-inputs DATASET` (or `link rebuild`) for
+the benchmark download (`--data`, default: the one textprefbench finds), whose users table names the source id of
+each profile user. Users in the directory's profiler-input order; writer_model as published.
+
+    python scripts/import_paper_profiles.py --dataset-dir data/datasets/profiling/goodreads_history_biography \\
+        --dataset goodreads_history_biography --published linked
 """
 from __future__ import annotations
 
@@ -48,6 +56,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="the paper's profiles file of a split (repeatable)")
     parser.add_argument("--item-tags", type=_split_path, action="append", default=[], metavar="SPLIT=PATH",
                         help="the paper's item-tag file of a split's vocabulary (both splits, or none)")
+    parser.add_argument("--published", type=Path, metavar="LINKED",
+                        help="write the benchmark's published profiles of both splits instead of --profiles: LINKED "
+                             "is a `textprefbench link profiler-inputs` output of the dataset (its users table)")
+    parser.add_argument("--data", type=Path, metavar="DIR",
+                        help="with --published: the benchmark download (default: $TEXTPREFBENCH_DATA, or the "
+                             "Hugging Face cache)")
     add_job_options(parser, log_level=None)
     return parser
 
@@ -99,6 +113,32 @@ def profiles_table(bench, dataset: str, split: str, path: Path) -> pd.DataFrame:
                          "writer_model": pd.Series([path.stem] * len(users), dtype=object)})
 
 
+def published_table(bench, folder, dataset: str, split: str) -> pd.DataFrame:
+    """user_id (the source's), profile_text, tags, writer_model: the published profiles of the download `bench`,
+    whose link output `bench.linked` has the users table (row k: the source id of `user_order[k]`, checked against
+    the reference), for the users of the dataset directory `folder`, in its profiler-input order. Every published
+    user must be there; counts only in messages (the ids are the source's)."""
+    bench.input_digest(dataset, "users", split)  # the users table, checked by content
+    rel = datasets.table_path(dataset, "users", split)
+    source = datasets.read_parquet(bench.linked / rel, columns=["user_id"]).column("user_id").to_pylist()
+    public = bench.user_order(dataset, split).tolist()
+    if len(source) != len(public) or len(set(source)) != len(source):
+        raise InputError(f"{rel} under {bench.linked} does not list each of the {len(public)} published users of "
+                         f"{dataset} ({split}) once: rebuild it with `textprefbench link profiler-inputs {dataset}`")
+    public_of = dict(zip(map(str, source), public))
+    order = folder.profiler_inputs(dataset, split).index.astype(str).tolist()
+    if missing := len(set(public_of) - set(order)):
+        verb = "has" if missing == 1 else "have"
+        raise InputError(f"{counted(missing, 'published user')} of {dataset} ({split}) {verb} no profiler input in "
+                         f"{folder.root}: pass the step-0 directory of this dataset (the paper's split)")
+    users = [user for user in order if user in public_of]
+    published = bench.profiles(dataset, split).set_index("user_id").loc[[public_of[user] for user in users]]
+    return pd.DataFrame({"user_id": pd.Series(users, dtype=object),
+                         "profile_text": pd.Series(published.profile_text.tolist(), dtype=object),
+                         "tags": pd.Series([list(tags) for tags in published.tags], dtype=object),
+                         "writer_model": pd.Series(published.writer_model.tolist(), dtype=object)})
+
+
 def item_tags_table(bench, dataset: str, files: dict[str, Path]) -> pd.DataFrame:
     """item_id, vocabulary, tags: every catalogue item of the directory (the items of the items table first, in its
     order, then the other catalogue items in catalogue order) per vocabulary (train first)."""
@@ -119,21 +159,35 @@ def item_tags_table(bench, dataset: str, files: dict[str, Path]) -> pd.DataFrame
     return pd.concat(frames, ignore_index=True)
 
 
+def checked_files(args: argparse.Namespace) -> tuple[dict[str, Path], dict[str, Path]]:
+    """(split -> profiles file, split -> item-tag file) of the command line, its combinations checked."""
+    profiles, tag_files = dict(args.profiles), dict(args.item_tags)
+    if len(profiles) != len(args.profiles) or len(tag_files) != len(args.item_tags):
+        raise InputError("give each split at most once per option")
+    if tag_files and set(tag_files) != set(datasets.SPLITS):
+        raise InputError("--item-tags needs both vocabularies (train and test): the table is written once")
+    if args.published is not None and profiles:
+        raise InputError("--published writes the profiles of both splits: leave out --profiles")
+    if args.data is not None and args.published is None:
+        raise InputError("--data applies with --published")
+    if not profiles and not tag_files and args.published is None:
+        raise InputError("nothing to import: pass --profiles, --published and/or --item-tags")
+    return profiles, tag_files
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     from textprefbench.data import Benchmark
 
     try:
-        profiles, tag_files = dict(args.profiles), dict(args.item_tags)
-        if len(profiles) != len(args.profiles) or len(tag_files) != len(args.item_tags):
-            raise InputError("give each split at most once per option")
-        if tag_files and set(tag_files) != set(datasets.SPLITS):
-            raise InputError("--item-tags needs both vocabularies (train and test): the table is written once")
-        if not profiles and not tag_files:
-            raise InputError("nothing to import: pass --profiles and/or --item-tags")
+        profiles, tag_files = checked_files(args)
         bench = Benchmark(args.dataset_dir)
         tables = {("profiles", split): profiles_table(bench, args.dataset, split, path)
                   for split, path in profiles.items()}
+        if args.published is not None:
+            download = Benchmark.open(args.data, linked=args.published)
+            tables |= {("profiles", split): published_table(download, bench, args.dataset, split)
+                       for split in datasets.SPLITS}
         if tag_files:
             tables["item_tags", "items"] = item_tags_table(bench, args.dataset, tag_files)
         datasets.write_dataset(args.dataset_dir, args.dataset, tables)
