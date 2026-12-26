@@ -145,9 +145,13 @@ def local_copy(db_path: Path | str, tmp_dir: Path | str | None, *, refresh: bool
 @contextlib.contextmanager
 def private_database(db_path: Path | str, flag: str = "--db-path") -> Iterator[Path]:
     """`db_path` resolved, for writing a source database or its copy (reviews and source user ids): refused in a clone
-    of the repository that does not ignore it (`textprefbench.fileio.check_private`); missing folders are made 0700,
-    and files created in the block, side files included, 0600."""
-    path = fileio.check_private(Path(db_path).expanduser(), flag, "write it elsewhere", file=True)
+    of the repository that does not ignore its folder (`textprefbench.fileio.check_private`), where its side files
+    (journal, WAL, spill folder, lock, stamp) go too; missing folders are made 0700, and files created in the block
+    0600."""
+    db_path = Path(db_path).expanduser()
+    path = fileio.check_private(db_path, flag, "write it elsewhere", file=True, git_ignored=False)
+    for folder in dict.fromkeys([path.parent, fileio.resolved(db_path.parent, flag)]):
+        fileio.check_private(folder, flag, "write it in a folder git ignores")
     fileio.make_private_dirs(path.parent)
     umask = os.umask(0o077)
     try:

@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -116,13 +118,15 @@ def test_tmp_dir_copy(tmp_path, fixture_db):
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 def test_databases_and_copies_go_only_to_ignored_folders(tmp_path, fixture_db):
-    """A source database or its copy holds reviews and source user ids: in a clone of the repository, both ingest
-    scripts and `local_copy` refuse a file git does not ignore, whatever its suffix, before they write. Elsewhere
-    new folders are 0700 and files, side files included, 0600, also under umask 022."""
+    """A source database or its copy holds reviews and source user ids, and so do its side files (DuckDB's WAL until
+    a checkpoint): in a clone of the repository, both ingest scripts and `local_copy` refuse a folder git does not
+    ignore, whatever the file name, before they write. Elsewhere new folders are 0700 and files, side files included,
+    0600, also under umask 022, and git sees none of them, also after an interrupted ingest."""
     clone = make_clone(tmp_path / "clone")
+    (clone / ".gitignore").write_text("/data/\n*.db\n")
     umask = os.umask(0o022)
     try:
-        for name in ("a.duckdb", "a.sqlite"):
+        for name in ("a.duckdb", "a.sqlite", "a.db"):
             for write in (ingest, ingest_goodreads):
                 with pytest.raises(InputError, match="not ignored by git"):
                     write(FIXTURE_DIR, clone / "scratch" / name)
@@ -131,8 +135,16 @@ def test_databases_and_copies_go_only_to_ignored_folders(tmp_path, fixture_db):
         assert not (clone / "scratch").exists()
         ingest(FIXTURE_DIR, clone / "data" / "db" / "amazon.duckdb")
         copy = local_copy(fixture_db, clone / "data" / "tmp")
+        killed = ("import os, sys, ingest_amazon_data as m; m._load_products_into_db = lambda con, path: os._exit(9); "
+                  "m.ingest(m.Path(sys.argv[1]), m.Path(sys.argv[2]))")  # killed after the reviews are in
+        subprocess.run([sys.executable, "-c", killed, str(FIXTURE_DIR), str(clone / "data" / "db" / "killed.db")],
+                       env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
     finally:
         os.umask(umask)
     made = {path: path.stat().st_mode & 0o777 for path in [clone / "data", *(clone / "data").rglob("*")]}
-    assert {clone / "data" / "db" / "amazon.duckdb", copy, copy.with_name(copy.name + ".lock")} <= set(made)
+    assert {clone / "data" / "db" / "amazon.duckdb", clone / "data" / "db" / "killed.db.wal", copy,
+            copy.with_name(copy.name + ".lock")} <= set(made)
     assert made == {path: 0o700 if path.is_dir() else 0o600 for path in made}
+    seen = subprocess.run(["git", "-C", str(clone), "ls-files", "--others", "--exclude-standard"],
+                          capture_output=True, text=True, check=True).stdout.split()
+    assert seen == [".gitignore", "textprefbench/pyproject.toml"]
