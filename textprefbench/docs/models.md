@@ -54,7 +54,7 @@ pins torch and transformers itself.
 | Topic | Rule |
 |---|---|
 | GPUs | the model is split over all visible GPUs, or `--gpus N` |
-| Seed | `--seed` seeds the engine (0); an API request takes its seed from `--set request.seed=N`, and each backend refuses the other's options, also given with their default (`--workers` with vllm, `--seed 0` with api) |
+| Seed | `--seed` seeds the engine (0); an API request takes its seed from `--set request.seed=N`, and each backend refuses the other's options, also given with their default (`--workers 16` with vllm, `--seed 0` with api) |
 | Reproducibility | not exact across sessions even with the same seed: sampling follows the model's generation config and vLLM's batching is not batch-invariant (two runs of the quick start: mean NDCG@10 0.2906 and 0.2846) |
 | Length check | before the first request, prompts longer than `engine.max_model_len` minus `sampling.max_tokens` are refused with their count and the `engine.max_model_len` they need (`profile`: once shortened to `max_prompt_tokens`) |
 | Engine errors | settings vLLM refuses when it builds the engine (such as a `max_model_len` above the model's) stop the command with vLLM's message |

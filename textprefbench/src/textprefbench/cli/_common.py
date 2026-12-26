@@ -134,9 +134,12 @@ def add_settings(group: argparse._ArgumentGroup) -> None:
                        help="override one setting, e.g. --set sampling.max_tokens=8192; repeat for several")
 
 
+BACKEND_DEFAULTS = {"seed": 0, "max_rpm": 500, "max_tpm": 2_000_000, "workers": 16, "timeout": 600}  # set once checked
+
+
 def add_backend(parser: argparse.ArgumentParser) -> argparse._ArgumentGroup:
     """The backend and its options (vllm, api, stub). The default `backend_options`: {backend: the Actions of the
-    options that only it reads}; those without a default of their own are None (or False) unless given."""
+    options that only it reads}, all None (or False) unless given; BACKEND_DEFAULTS are set once checked."""
     group = parser.add_argument_group("backend")
     add_settings(group)
     group.add_argument("--attempts", type=positive, default=5, metavar="N",
@@ -157,13 +160,13 @@ def add_backend(parser: argparse.ArgumentParser) -> argparse._ArgumentGroup:
                                  help="OpenAI-compatible endpoint (https, or http on localhost)"),
                 api.add_argument("--api-key-env", metavar="NAME",
                                  help=f"environment variable holding the API key (default: {API_KEY_ENV})"),
-                api.add_argument("--max-rpm", type=positive, default=500, metavar="N",
+                api.add_argument("--max-rpm", type=positive, metavar="N",
                                  help="requests per minute (default: 500)"),
-                api.add_argument("--max-tpm", type=positive, default=2_000_000, metavar="N",
+                api.add_argument("--max-tpm", type=positive, metavar="N",
                                  help="tokens per minute (default: 2,000,000)"),
-                api.add_argument("--workers", type=positive, default=16, metavar="N",
+                api.add_argument("--workers", type=positive, metavar="N",
                                  help="requests in flight at once (default: 16)"),
-                api.add_argument("--timeout", type=positive, default=600, metavar="S",
+                api.add_argument("--timeout", type=positive, metavar="S",
                                  help="seconds before one request counts as failed (default: 600)"),
                 api.add_argument("--max-requests", type=positive, metavar="N", help="stop after this many requests"),
                 api.add_argument("--yes", action="store_true",

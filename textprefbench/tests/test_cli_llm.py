@@ -254,6 +254,8 @@ API = "--backend api --model openai/m"
     refused("--backend stub --yes --workers 3", "--workers, --yes apply to --backend api"),
     refused("--backend vllm --model m --timeout 5 --api-key-env K", "--api-key-env, --timeout apply to --backend api"),
     refused("--backend vllm --model m --max-rpm 5 --max-tpm 9", "--max-rpm, --max-tpm apply"),
+    refused("--backend stub --max-rpm 500 --max-tpm 2000000 --workers 16 --timeout 600",  # their defaults
+            "--max-rpm, --max-tpm, --workers, --timeout apply to --backend api"),
     *(refused(f"{API} --api-key-env {name}", "--api-key-env applies with --base-url; without it the key is read from "
               "the provider's own") for name in ("FOO", "TEXTPREFBENCH_API_KEY")),
     # before any confirmation, never quoting the value: a key given in place of its variable's name
@@ -281,7 +283,8 @@ API = "--backend api --model openai/m"
 def test_run_refusals(root, tmp_path, capsys, monkeypatch, command, argv, message, out, env, modules):
     """Before any model loads, request is sent, question is asked or folder is made."""
     engines = install_vllm(monkeypatch, lambda text, n: pytest.fail("asked the model")).engines
-    install_api(monkeypatch, lambda kwargs: pytest.fail("sent a request"))  # the [api] extra, in any install
+    sent = []  # a failed request, which ends the run at once (pytest.fail would stop only the worker thread)
+    install_api(monkeypatch, sent.append)  # the [api] extra, in any install
     monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("asked to confirm"))
     for name, value in modules.items():
         monkeypatch.setitem(sys.modules, name, value)  # not importable
@@ -291,7 +294,7 @@ def test_run_refusals(root, tmp_path, capsys, monkeypatch, command, argv, messag
     code, text, err = textprefbench(capsys, command, "--data", root, "--out", out,
                                     *(fakes.linked_dir(root) if arg == "LINKED" else arg for arg in argv.split()))
     assert code == 2 and message in err and "MARKER" not in text + err, err
-    assert not out.exists() and engines == []
+    assert not out.exists() and engines == [] and sent == []
 
 
 @pytest.mark.parametrize("command", ["run", "profile"])

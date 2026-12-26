@@ -260,9 +260,9 @@ def test_option_groups_defaults():
     assert (args.dataset, args.split, args.max_users) == (None, "test", None)
     assert (args.linked, args.profiles) == (None, None)
     assert (args.backend, args.attempts, args.shard, args.overrides, args.steal_lock) == ("vllm", 5, (0, 1), [], False)
-    assert (args.gpus, args.seed, args.trust_remote_code) == (None, None, False)  # None: not given (seed 0)
+    assert (args.gpus, args.seed, args.trust_remote_code) == (None, None, False)  # None: not given
     assert (args.base_url, args.api_key_env, args.max_rpm, args.max_tpm, args.workers, args.timeout,
-            args.max_requests, args.yes) == (None, None, 500, 2_000_000, 16, 600, None, False)
+            args.max_requests, args.yes) == (None, None, None, None, None, None, None, False)
     args = parser.parse_args(["--dataset", "a", "--dataset", "b", "--set", "x.y=1", "--set", "z=2", "--shard", "2/3"])
     assert args.dataset == ["a", "b"] and args.overrides == ["x.y=1", "z=2"] and args.shard == (2, 3)
 
