@@ -154,10 +154,11 @@ def not_ignored(tree: Path, path: Path, *, folder: bool = True) -> str | None:
 def check_private(path: Path, flag: str = "--out", fix: str = "choose a folder outside it", *, file: bool = False,
                   within: Path | None = None, replace: bool = False, git_ignored: bool = True) -> Path:
     """`path` resolved, checked as a place to write, InputError if it leads out of `within` through a symbolic link,
-    if a folder (`file` False) is a file, if a file is a folder or, where it does not exist yet (always with
-    `replace`), its nearest existing folder is not one this user can write, or, with `git_ignored` (outputs with
-    private text), if it is in a clone of the textprefbench repository that does not ignore it: a clone of the
-    public repository must never commit such outputs. A file is checked at every place of `destinations`.
+    if a folder (`file` False) is a file, if a file is a folder or another special file (a named pipe, a device) or,
+    where it does not exist yet (always with `replace`), its nearest existing folder is not one this user can write,
+    or, with `git_ignored` (outputs with private text), if it is in a clone of the textprefbench repository that does
+    not ignore it: a clone of the public repository must never commit such outputs. A file is checked at every place
+    of `destinations`.
 
     Writers of private text check their folders before a model loads or a request is sent, and each file as they
     write it."""
@@ -171,6 +172,8 @@ def check_private(path: Path, flag: str = "--out", fix: str = "choose a folder o
     for place in places if file else ():
         if place.is_dir():
             raise InputError(f"{label} is a folder: {fix}")
+        if place.exists() and not place.is_file():  # a named pipe or a device: a writer must not replace it
+            raise InputError(f"{label} is not a file: {fix}")
         if replace or not place.exists():
             folder = next(folder for folder in place.parents if folder.exists())
             if not folder.is_dir() or not os.access(folder, os.W_OK | os.X_OK):

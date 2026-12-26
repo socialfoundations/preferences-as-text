@@ -87,7 +87,7 @@ def test_tags_writes_the_tag_sets(root, tmp_path, capsys, fake_embedder):
 @pytest.mark.needs_file_modes
 @pytest.mark.parametrize("case", ["link out", "read-only", "damaged, read-only", "linked checkpoints",
                                   "read-only checkpoints", "folder at the lock", "lock linked to nothing",
-                                  "unreadable lock", "done, read-only"])
+                                  "unreadable lock", "pipe at the table", "done, read-only"])
 def test_tags_checks_the_files_of_every_dataset_before_the_load(root, tmp_path, capsys, fake_embedder, case):
     """Any dataset's unusable tag file, folder, checkpoint or lock stops `tags` before the embedder loads."""
     out, folder = tmp_path / "tags", tmp_path / "tags" / "goodreads_x"
@@ -104,6 +104,7 @@ def test_tags_checks_the_files_of_every_dataset_before_the_load(root, tmp_path, 
      "lock linked to nothing": lambda: (folder / ".lock").symlink_to(folder / "missing"),
      "unreadable lock": lambda: os.close(os.open(folder / ".lock", os.O_CREAT | os.O_WRONLY, 0)),
      "read-only checkpoints": lambda: (folder / ".work").mkdir(mode=0o555),
+     "pipe at the table": lambda: os.mkfifo(tags.tags_path(out, "goodreads_x", "test")),  # never replaced
      }.get(case, lambda: folder.chmod(0o555))()
     try:
         code, out_text, err = textprefbench(capsys, *argv)
@@ -116,7 +117,8 @@ def test_tags_checks_the_files_of_every_dataset_before_the_load(root, tmp_path, 
         assert "goodreads_x (test): item tags already in" in err
         return
     message = {"link out": "leads out of", "linked checkpoints": ".work is a link", "folder at the lock": "is a folder",
-               "lock linked to nothing": "symbolic link to a missing file", "unreadable lock": "Permission denied"
+               "lock linked to nothing": "symbolic link to a missing file", "unreadable lock": "Permission denied",
+               "pipe at the table": "item_tags-test.parquet is not a file"
                }.get(case, "is not a folder this user can write")
     assert code == 2 and message in err and out_text == "", err
     assert fake_embedder == [] and not (out / "amazon_x").exists() and not (tmp_path / "elsewhere.parquet").exists()

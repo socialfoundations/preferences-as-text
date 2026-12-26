@@ -359,6 +359,16 @@ def test_a_named_pipe_in_place_of_a_json_file_is_refused_without_blocking(tmp_pa
         read()
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_private_write_refuses_a_named_pipe_and_keeps_it(tmp_path):
+    """A writer checks its file again as it writes: a pipe made there since is refused, not replaced."""
+    pipe = tmp_path / "item_tags-test.parquet"
+    os.mkfifo(pipe)
+    with pytest.raises(InputError, match="item_tags-test.parquet is not a file"):
+        fileio.write_private(pipe, lambda temporary: temporary.write_bytes(b"table"))
+    assert stat.S_ISFIFO(os.lstat(pipe).st_mode) and os.listdir(tmp_path) == [pipe.name]
+
+
 def test_holder_gone_only_in_this_host_and_pid_namespace():
     """A dead pid means a gone holder only on this host and PID namespace: in a container or batch job of the same host
     name, another namespace's pids mean nothing here. A live pid a later process took (another start time) is gone."""
