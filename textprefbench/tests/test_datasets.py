@@ -169,8 +169,8 @@ JUNK = (b"old unfinished data", b"")
         *JUNK, npy(np.zeros((3, 2))), npy(np.array([0, 1, 1], dtype=np.uint16)),
         npy(np.array([0, 1, 5], dtype=np.uint16)), npy(np.arange(3, dtype=np.uint32)),
         npy(np.arange(3, dtype=np.uint16), savez=True), b"PK\x03\x04...")],
-    pytest.param("table", None, "test.parquet exists and is not a regular file", marks=needs_fifo),
-    pytest.param("lock", None, "MANIFEST.lock exists and is not a regular file", marks=needs_fifo),
+    pytest.param("table", None, "test.parquet is not a file", marks=needs_fifo),
+    pytest.param("lock", None, "MANIFEST.lock is not a file", marks=needs_fifo),
     ("table", "candidates", "test.parquet exists and is not a profiles table .column profile_text"),
 ])
 def test_check_destination_refuses_an_existing_file_of_another_kind(tmp_path, where, content, match):
