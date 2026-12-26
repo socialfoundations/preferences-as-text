@@ -28,7 +28,7 @@ NDCG@10, five tags per item and the embedder are the package's defaults. `azure/
 
 | Step | Work per dataset |
 |---|---|
-| `run` | about 50,000 test pairs: up to about 100,000 GPT-5 requests with `--attempts 2` |
+| `run` | about 50,000 test pairs: up to about 100,000 GPT-5 requests with `--attempts 2`, at most about 200,000 calls (a request that fails in transport is sent once more); `--max-requests N` caps the calls |
 | `tags --items catalogue` | every catalogue item (166,869 in goodreads_history_biography): 2.4 hours on one A100 with Qwen3-Embedding-0.6B, longer with the default 8B embedder; a progress line every 8,150 items |
 | `sh runs/fits.txt` | 472 fits: 308 CF (up to 1,000 factors on 1,000,000 interactions), 160 one-thread MLP, 4 more ([costs](study.md#costs)) |
 

@@ -70,11 +70,11 @@ local run does.
 
 | Option | Default | Does |
 |---|---|---|
-| `--max-requests N` | none | stops after N requests (exit 3); a rerun continues |
+| `--max-requests N` | none | stops after N calls, resends included (exit 3); a rerun continues |
 | `--workers N` | 16 | requests at once |
 | `--max-rpm N`, `--max-tpm N` | 500, 2,000,000 | requests and prompt tokens per minute |
 | `--timeout S` | 600 | seconds one request may take |
-| `--attempts N` | 5 | requests per pair until one gives a score; must stay the same for a run folder |
+| `--attempts N` | 5 | requests per pair until one gives a score, each sent at most twice (once more after a transport failure); must stay the same for a run folder |
 
 The limits may change between sessions of a run; `--base-url` may not. The api settings send temperature 1.0 and
 no seed or token limit: add `--set request.seed=N` or `--set request.max_completion_tokens=N`, and
