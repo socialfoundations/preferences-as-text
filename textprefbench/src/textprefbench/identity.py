@@ -148,7 +148,7 @@ def _tag(arrow_type: pa.DataType) -> str:
         return "bool"
     if datasets.is_list_type(arrow_type):
         return f"list<{_tag(arrow_type.value_type)}>"
-    raise TypeError(f"table_digest: unsupported column type {arrow_type}")
+    raise TypeError(f"table_digest: unsupported column type {datasets.type_name(arrow_type)}")
 
 
 def _blocks(chunks: Iterable[pa.Array]) -> Iterator[pa.Array]:

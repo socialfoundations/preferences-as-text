@@ -155,7 +155,8 @@ def test_manifest_columns_are_checked(fake_benchmark_copy):
 
 
 @pytest.mark.parametrize("table, split", [("profiles", "test"), ("item_tags", "items")])
-@pytest.mark.parametrize("tags", [["MARKER x"] * 9, [[["MARKER"]]] * 9], ids=["text", "nested lists"])
+@pytest.mark.parametrize("tags", [["MARKER x"] * 9, [[["MARKER"]]] * 9, [{"MARKER": 1.0}] * 9, [[{"MARKER": 1}]] * 9],
+                         ids=["text", "nested lists", "mapping", "lists of mappings"])
 def test_text_columns_are_checked_by_type_before_reading(fake_benchmark_copy, table, split, tags):
     """A table whose MANIFEST.json entry lists no columns (a dataset directory of your own): by type, never quoting a
     value (tags may hold private text)."""

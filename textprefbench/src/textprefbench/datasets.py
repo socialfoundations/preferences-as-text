@@ -135,6 +135,19 @@ def is_list_type(arrow_type: pa.DataType) -> bool:
     return pa.types.is_list(arrow_type) or pa.types.is_large_list(arrow_type) or pa.types.is_fixed_size_list(arrow_type)
 
 
+def type_name(arrow_type: pa.DataType) -> str:
+    """An Arrow type as text without the names of its fields (struct<int64, int64>): the fields of a mapping column
+    are its keys, which may be private text, such as the tags of a {tag: weight} mapping."""
+    import pyarrow as pa
+
+    if pa.types.is_dictionary(arrow_type):
+        return f"dictionary<{type_name(arrow_type.value_type)}>"
+    if not arrow_type.num_fields:
+        return str(arrow_type)
+    fields = ", ".join(type_name(arrow_type.field(index).type) for index in range(arrow_type.num_fields))
+    return f"{str(arrow_type).partition('<')[0]}<{fields}>"
+
+
 def read_own(path: Path, fix: str) -> pa.Table:
     """The own table at `path`; InputError (naming `fix`) for a file that is not a Parquet table. A failed system call
     (`fileio.failed_call`: not a bad table) passes unchanged."""
@@ -173,9 +186,9 @@ def check_text_types(arrow: pa.Table, where: object, columns: Mapping[str, str])
     for name in sorted(set(columns) & set(arrow.column_names), key=lambda name: (columns[name] != "string", name)):
         kind = arrow.schema.field(name).type  # text columns first
         if columns[name] == "string" and not is_string_type(kind):
-            raise InputError(f"{where}: {name} must be text, not {kind}")
+            raise InputError(f"{where}: {name} must be text, not {type_name(kind)}")
         if columns[name].startswith("list") and not (is_list_type(kind) and is_string_type(kind.value_type)):
-            raise InputError(f"{where}: {name} must be lists of text, not {kind}")
+            raise InputError(f"{where}: {name} must be lists of text, not {type_name(kind)}")
 
 
 class TableFolder:
@@ -472,8 +485,8 @@ def to_arrow(frame: pd.DataFrame, table: str | None = None, *, where: str = "tab
                for field, column in zip(arrow.schema, arrow.columns)]
     arrow = pa.table(columns, names=arrow.column_names)
     for name, expected in declared_columns.items():
-        if (have := str(arrow.schema.field(name).type)) != expected:
-            raise InputError(f"{where}: column {name} must be {expected}, not {have}")
+        if str(have := arrow.schema.field(name).type) != expected:
+            raise InputError(f"{where}: column {name} must be {expected}, not {type_name(have)}")
     return arrow.replace_schema_metadata(None)
 
 
@@ -498,7 +511,8 @@ def _cast_column(column: pa.ChunkedArray, field: pa.Field, declared: pa.DataType
     try:
         return column.cast(target, safe=True)
     except (pa.ArrowInvalid, pa.ArrowNotImplementedError, pa.ArrowTypeError):
-        raise InputError(f"{where}: column {field.name} ({field.type}) does not fit {target}") from None
+        raise InputError(f"{where}: column {field.name} ({type_name(field.type)}) does not fit "
+                         f"{type_name(target)}") from None
 
 
 def _unconvertible(frame: pd.DataFrame) -> str:

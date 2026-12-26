@@ -232,6 +232,10 @@ def test_conversion_errors_name_no_value():
     with pytest.raises(InputError) as raised:
         datasets.to_arrow(candidates().assign(label=[1, 0, 0, 1234567]), "candidates", where="t")
     assert "1234567" not in str(raised.value) and "column label (int64) does not fit int8" in str(raised.value)
+    with pytest.raises(InputError) as raised:  # the keys of a mapping are the field names of its Arrow type
+        datasets.to_arrow(profiles().assign(tags=[[{marker: 1}]] * 3), "profiles", where="t")
+    assert marker not in str(raised.value) and "column tags must be list<element: string>, not list<struct<int64>>" \
+        in str(raised.value)
 
 
 @pytest.mark.parametrize("code, error", [(errno.ENOSPC, RunStopped), (errno.EDQUOT, RunStopped),

@@ -160,10 +160,11 @@ def test_table_digest_golden():
 
 
 def test_table_digest_types_and_empty():
-    for column in (pa.array([1], pa.uint64()), pa.array([0], pa.timestamp("s")), pa.array([{"a": 1}]),
+    for column in (pa.array([1], pa.uint64()), pa.array([0], pa.timestamp("s")), pa.array([{"MARKER": 1}]),
                    pa.array([None], pa.null())):
-        with pytest.raises(TypeError, match="unsupported column type"):
+        with pytest.raises(TypeError, match="unsupported column type") as raised:
             identity.table_digest(pa.table({"c": column}))
+        assert "MARKER" not in str(raised.value)  # a mapping's keys, which may be private text
     with pytest.raises(TypeError, match="unique"):
         identity.table_digest(pa.table([pa.array([1]), pa.array([2])], names=["a", "a"]))
     empty = pa.table({"a": pa.array([], pa.string())})
