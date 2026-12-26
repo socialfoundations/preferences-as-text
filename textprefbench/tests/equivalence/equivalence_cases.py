@@ -394,10 +394,9 @@ def prompt_databases(workdir: Path) -> dict[str, Path]:
 
         # A file both DuckDBs read (the older one's storage version): the ingest adds to it.
         oldest = min(_minor_version(duckdb.__version__), _minor_version(_old_version("duckdb")))
-        duckdb.connect(str(dbs["amazon"]),
-                       config={"storage_compatibility_version": "v{}.{}.0".format(*oldest)}).close()
-        with contextlib.redirect_stdout(io.StringIO()):  # the ingest prints the table schemas
-            ingest.ingest(REPO_ROOT / "tests" / "data" / "amazon", dbs["amazon"])
+        with ingest.new_database(dbs["amazon"]) as path, contextlib.redirect_stdout(io.StringIO()):
+            duckdb.connect(str(path), config={"storage_compatibility_version": "v{}.{}.0".format(*oldest)}).close()
+            ingest._ingest_pairs(ingest._discover_category_pairs(REPO_ROOT / "tests" / "data" / "amazon"), path)
     return dbs
 
 
