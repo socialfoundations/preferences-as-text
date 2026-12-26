@@ -722,9 +722,9 @@ def snapshot(*trees) -> dict:
     return found
 
 
-def refuse(argv, *parts, elsewhere=False, git=False, protected=False):
-    """A row of test_evaluate_refuses_destinations: exit 2 (or InputError) naming `parts`."""
-    return pytest.param(argv, parts, elsewhere, protected, marks=[needs_git] if git else [])
+def refuse(name, argv, *parts, elsewhere=False, git=False, protected=False):
+    """A row `name` of test_evaluate_refuses_destinations: exit 2 (or InputError) naming `parts`."""
+    return pytest.param(argv, parts, elsewhere, protected, marks=[needs_git] if git else [], id=name)
 
 
 SCORES = ["{L}/p.parquet", "--candidates", "{c}"]  # a hard link of {pred}/amazon_x.parquet
@@ -739,47 +739,60 @@ def python_export(name):
 
 @pytest.mark.parametrize("argv, parts, elsewhere, protected", [
     # an input or another output (also through a symbolic or a hard link), a file of the run or the predictions
-    refuse([*SCORES, "--save", "{L}/p.parquet"], "--save {L}/p.parquet is the same file as the input", elsewhere=True),
-    refuse([*SCORES, "--per-user", "{L}/alias.parquet"], "is the same file as --candidates", elsewhere=True),
-    refuse([*SCORES, "--save", "{pred}/amazon_x.parquet"], "is the same file as the input", elsewhere=True),
-    refuse([*SCORES, "--save", "{L}/m", "--per-user", "{L}/m"], "is the same file as --save", elsewhere=True),
-    refuse(["{pred}", "--data", "{root}", "--per-user", "{pred}/goodreads_x.csv"], "inside the predictions folder",
+    refuse("save-is-the-input", [*SCORES, "--save", "{L}/p.parquet"],
+           "--save {L}/p.parquet is the same file as the input", elsewhere=True),
+    refuse("per-user-is-a-link-of-candidates", [*SCORES, "--per-user", "{L}/alias.parquet"],
+           "is the same file as --candidates", elsewhere=True),
+    refuse("save-is-a-hard-link-of-the-input", [*SCORES, "--save", "{pred}/amazon_x.parquet"],
+           "is the same file as the input", elsewhere=True),
+    refuse("per-user-is-save", [*SCORES, "--save", "{L}/m", "--per-user", "{L}/m"], "is the same file as --save",
            elsewhere=True),
-    refuse([*STUB, "--save", "{stub}/run-test.json"], "inside the run folder", elsewhere=True),
-    refuse([*STUB, "--export", "{stub}/amazon_x"], "inside the run folder", elsewhere=True),
+    refuse("per-user-in-the-predictions", ["{pred}", "--data", "{root}", "--per-user", "{pred}/goodreads_x.csv"],
+           "inside the predictions folder", elsewhere=True),
+    refuse("save-in-the-run", [*STUB, "--save", "{stub}/run-test.json"], "inside the run folder", elsewhere=True),
+    refuse("export-in-the-run", [*STUB, "--export", "{stub}/amazon_x"], "inside the run folder", elsewhere=True),
     # a link of the inputs, also one out of their folder: an atomic replace would put the output in the input's place
-    refuse([*RUN, "--save", "{answers}"], "inside the run folder"),
-    refuse([*RUN, "--per-user", "{answers}"], "inside the run folder"),
-    refuse(["{scores}", "--data", "{root}", "--save", "{scores}/amazon_x.parquet"], "inside the predictions folder"),
+    refuse("save-is-a-link-of-the-answers", [*RUN, "--save", "{answers}"], "inside the run folder"),
+    refuse("per-user-is-a-link-of-the-answers", [*RUN, "--per-user", "{answers}"], "inside the run folder"),
+    refuse("save-is-a-link-of-the-predictions",
+           ["{scores}", "--data", "{root}", "--save", "{scores}/amazon_x.parquet"], "inside the predictions folder"),
     # in a dataset folder the run reaches through a link (at either name), and the file a link there leads to
-    *(refuse([*RUN, "--save", save], "inside the run folder") for save in (
-        "{part}/answers.jsonl", "{real}/answers.jsonl", "{real}/run.json", "{real}/new.json", "{L}/kept.json")),
+    *(refuse(f"save-through-a-folder-link-{name}", [*RUN, "--save", save], "inside the run folder")
+      for name, save in [("part-answers", "{part}/answers.jsonl"), ("real-answers", "{real}/answers.jsonl"),
+                         ("real-run", "{real}/run.json"), ("real-new", "{real}/new.json"),
+                         ("linked-file", "{L}/kept.json")]),
     # in a clone, outputs that name users (source ids in a dataset directory) only where git ignores
-    refuse(["{pred}", "--data", "{root}", "--max-users", "5", "--per-user", "{clone}/users.csv"],
+    refuse("per-user-in-a-clone",
+           ["{pred}", "--data", "{root}", "--max-users", "5", "--per-user", "{clone}/users.csv"],
            "--per-user {clone}/users.csv is inside a clone", "not ignored by git", git=True),
-    refuse([*STUB, "--max-users", "5", "--export", "{clone}/out"], "--export {clone}/out is inside a clone",
-           "not ignored by git", git=True),
-    refuse(python_export("{clone}/raw"), "not ignored by git", git=True),
-    refuse(python_export("{clone}/scores"), "leads out of", git=True),
-    *(refuse([*STUB, "--export", "{L}/exports", flag, "{L}/exports/amazon_x.parquet"],
+    refuse("export-in-a-clone", [*STUB, "--max-users", "5", "--export", "{clone}/out"],
+           "--export {clone}/out is inside a clone", "not ignored by git", git=True),
+    refuse("python-export-in-a-clone", python_export("{clone}/raw"), "not ignored by git", git=True),
+    refuse("python-export-leads-out-of-a-clone", python_export("{clone}/scores"), "leads out of", git=True),
+    *(refuse(f"{flag[2:]}-is-an-export-file",
+             [*STUB, "--export", "{L}/exports", flag, "{L}/exports/amazon_x.parquet"],
              "is the same file as --export (amazon_x)") for flag in ("--save", "--per-user")),
     # PyArrow names no file
-    refuse([*STUB, "--export", "{ro}"], "cannot write {ro}/amazon_x.parquet", protected=True),
-    refuse([*STUB, "--save", "{L}/loop/m.json"], "is not a valid path"),
-    refuse([*STUB, "--partial"], "--partial applies to prediction files"),
-    refuse([*STUB, "--save", "{root}/m.json"], "is inside the benchmark download"),
-    refuse([*STUB, "--export", "{root}/scores"], "is inside the benchmark download"),
-    refuse(python_export("{root}/scores"), "export .* is inside the benchmark download"),
-    refuse([*STUB, "--max-users", "6"], "scored 5 users of amazon_x: use --max-users 5 or fewer"),
-    refuse(["{L}/missing", "--data", "{root}"], "no such run folder or predictions file"),
-    refuse(["{neither}", "--data", "{root}"], "holds neither a run"),
-    refuse(["{pred}", "--data", "{root}", "--export", "{L}/x"], "--export writes the scores of a run folder"),
+    refuse("export-unwritable", [*STUB, "--export", "{ro}"], "cannot write {ro}/amazon_x.parquet", protected=True),
+    refuse("save-through-a-link-loop", [*STUB, "--save", "{L}/loop/m.json"], "is not a valid path"),
+    refuse("partial-of-a-run", [*STUB, "--partial"], "--partial applies to prediction files"),
+    refuse("save-in-the-download", [*STUB, "--save", "{root}/m.json"], "is inside the benchmark download"),
+    refuse("export-in-the-download", [*STUB, "--export", "{root}/scores"], "is inside the benchmark download"),
+    refuse("python-export-in-the-download", python_export("{root}/scores"),
+           "export .* is inside the benchmark download"),
+    refuse("more-users-than-scored", [*STUB, "--max-users", "6"],
+           "scored 5 users of amazon_x: use --max-users 5 or fewer"),
+    refuse("missing-run", ["{L}/missing", "--data", "{root}"], "no such run folder or predictions file"),
+    refuse("neither-run-nor-predictions", ["{neither}", "--data", "{root}"], "holds neither a run"),
+    refuse("export-of-predictions", ["{pred}", "--data", "{root}", "--export", "{L}/x"],
+           "--export writes the scores of a run folder"),
     # --candidates reads no benchmark
-    *(refuse(["{pred}/amazon_x.parquet", "--candidates", "{c}", flag, value], f"{flag} needs the benchmark")
+    *(refuse(f"candidates-with-{flag[2:]}", ["{pred}/amazon_x.parquet", "--candidates", "{c}", flag, value],
+             f"{flag} needs the benchmark")
       for flag, value in [("--max-users", "5"), ("--data", "{root}"), ("--split", "train"), ("--revision", "main"),
                           ("--dataset", "amazon_x")]),
-    refuse(["{pred}", "--candidates", "{c}"], "takes one predictions file"),
-    refuse(["{pred}/amazon_x.parquet", "--candidates", "{L}/c.txt"], "no such file"),
+    refuse("candidates-with-a-folder", ["{pred}", "--candidates", "{c}"], "takes one predictions file"),
+    refuse("candidates-missing", ["{pred}/amazon_x.parquet", "--candidates", "{L}/c.txt"], "no such file"),
 ])
 def test_evaluate_refuses_destinations(layout, capsys, argv, parts, elsewhere, protected):
     """Refused before anything is written: every file and link of the layout stays as it was."""
@@ -793,7 +806,8 @@ def test_evaluate_refuses_destinations(layout, capsys, argv, parts, elsewhere, p
         code, _, err = textprefbench(capsys, "evaluate", *(arg.format(**layout.paths) for arg in argv))
         assert code == 2 and all(part.format(**layout.paths) in err for part in parts), err
         assert err.endswith("write it elsewhere\n") or not elsewhere, err
-    assert snapshot(*layout.trees) == before
+    after = snapshot(*layout.trees)
+    assert after == before, sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))
 
 
 def test_evaluate_writes_where_it_may(root, stub_run, predictions, tmp_path, capsys):

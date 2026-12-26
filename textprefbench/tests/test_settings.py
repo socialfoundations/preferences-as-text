@@ -19,10 +19,13 @@ def test_the_file_of_a_model(model, backend, stem):
     assert (found and found.stem) == stem
 
 
-def test_every_file_loads():
+def test_a_cache_folder_names_its_model_and_an_unknown_model_gets_the_defaults():
     assert settings.model_name("/cache/hub/models--zai-org--GLM-5.3-Flash/snapshots/0123abc") == (
         "models--zai-org--GLM-5.3-Flash")
-    assert settings.load("/models/Some-New-Model", "vllm").answer_after == "</think>"  # the defaults
+    assert settings.load("/models/Some-New-Model", "vllm").answer_after == "</think>"
+
+
+def test_every_file_loads():
     files = sorted(settings.MODELS.glob("*.toml"))
     assert len(files) >= 21 and files[0].parent.name == "models"
     for path in files:

@@ -199,9 +199,9 @@ def test_provider_endpoints(backends, monkeypatch, model, endpoint, key_env):
     assert (seen[0]["max_retries"], seen[0]["num_retries"], seen[0]["timeout"]) == (0, 0, 9)  # one call, one request
 
 
-def refusal(message, model=MODEL, phase="init", error=InputError, env=(), modules=(), **kw):
-    """A row of test_backend_refusals: ChatAPIBackend(model, options(), **kw) refuses in `phase` (init or start)."""
-    return pytest.param(model, kw, dict(env), dict(modules), phase, error, message)
+def refusal(name, message, model=MODEL, phase="init", error=InputError, env=(), modules=(), **kw):
+    """Row `name` of test_backend_refusals: ChatAPIBackend(model, options(), **kw) refuses in `phase` (init/start)."""
+    return pytest.param(model, kw, dict(env), dict(modules), phase, error, message, id=name)
 
 
 LITELLM_VERBOSE = {"litellm": SimpleNamespace(set_verbose=True)}
@@ -209,38 +209,47 @@ LITELLM_VERBOSE = {"litellm": SimpleNamespace(set_verbose=True)}
 
 @pytest.mark.parametrize("model, kw, env, modules, phase, error, message", [
     # LiteLLM would send their calls through a client of its own
-    *(refusal(re.escape(f"--model {model}: use an OpenAI-compatible endpoint (most providers offer one) as "
+    *(refusal(f"own-client-{model}",
+              re.escape(f"--model {model}: use an OpenAI-compatible endpoint (most providers offer one) as "
                         "openai/<model> --base-url URL"), model, base_url=URL)
       for model in ("my-model", "gpt-4o", "hosted_vllm/m", "bedrock/m", "openrouter/m", "cohere/m")),
-    refusal("needs --model", " "),
-    *(refusal(message, base_url=url) for url, message in [
-        ("http://api.example.org/v1", "use HTTPS"), ("ftp://localhost/v1", "use HTTPS"),
-        ("https://user:pw@api.example.org/v1", "without credentials"), ("https://api.example.org/v1?key=1", "query"),
-        ("https://api.example.org/v1#x", "fragment"), ("/v1", "without credentials"),
-        ("https://api.example.org:99999/v1", "give the API root")]),
-    refusal("--workers must be a positive integer", workers=0), refusal("--max-rpm", max_rpm=True),
-    refusal("--timeout must be a positive number", timeout_s=-1), refusal("--max-requests", max_requests=0),
-    refusal("--api-key-env must name", api_key_env="1KEY"), refusal("max_consecutive", max_consecutive_failures=0),
-    refusal("--api-key-env applies with --base-url", api_key_env="MY_KEY"),  # it would never be read
+    refusal("no-model", "needs --model", " "),
+    *(refusal(f"base-url-{name}", message, base_url=url) for name, url, message in [
+        ("http", "http://api.example.org/v1", "use HTTPS"), ("ftp", "ftp://localhost/v1", "use HTTPS"),
+        ("credentials", "https://user:pw@api.example.org/v1", "without credentials"),
+        ("query", "https://api.example.org/v1?key=1", "query"),
+        ("fragment", "https://api.example.org/v1#x", "fragment"), ("no-host", "/v1", "without credentials"),
+        ("bad-port", "https://api.example.org:99999/v1", "give the API root")]),
+    refusal("workers", "--workers must be a positive integer", workers=0),
+    refusal("max-rpm", "--max-rpm", max_rpm=True),
+    refusal("timeout", "--timeout must be a positive number", timeout_s=-1),
+    refusal("max-requests", "--max-requests", max_requests=0),
+    refusal("key-env-name", "--api-key-env must name", api_key_env="1KEY"),
+    refusal("max-consecutive-failures", "max_consecutive", max_consecutive_failures=0),
+    refusal("key-env-without-base-url", "--api-key-env applies with --base-url", api_key_env="MY_KEY"),  # never read
     # a misspelt parameter in `flags`, rather than left to the package's option name
-    refusal("unknown parameters max_tpms", error=ValueError, base_url=URL, flags={"max_tpms": "--param max_api_tpm"}),
-    refusal(r"reads its key from \$OPENAI_API_KEY, which is not set", "openai/gpt-x", "start",
+    refusal("unknown-flag", "unknown parameters max_tpms", error=ValueError, base_url=URL,
+            flags={"max_tpms": "--param max_api_tpm"}),
+    refusal("openai-key-unset", r"reads its key from \$OPENAI_API_KEY, which is not set", "openai/gpt-x", "start",
             env={"OPENAI_API_KEY": None}),
-    refusal(r"set \$AZURE_API_BASE", "azure/x", env={"AZURE_API_BASE": None}),
-    refusal(r"^\$AZURE_API_BASE: provide the API base URL without credentials", "azure/x",
+    refusal("azure-base-unset", r"set \$AZURE_API_BASE", "azure/x", env={"AZURE_API_BASE": None}),
+    refusal("azure-base-credentials", r"^\$AZURE_API_BASE: provide the API base URL without credentials", "azure/x",
             env={"AZURE_API_BASE": "https://resource.example.org/?api-key=x"}),
-    refusal(r"set \$AZURE_API_VERSION", "azure/x", "start", env={
+    refusal("azure-version-unset", r"set \$AZURE_API_VERSION", "azure/x", "start", env={
         "AZURE_API_BASE": "https://resource.example.org", "AZURE_API_KEY": KEY, "AZURE_API_VERSION": None}),
     # LiteLLM may log such a key escaped (api_key='...\\r'), which the redaction cannot match
-    *(refusal(re.escape(f"${name} holds white space or control characters"), phase="start", env={name: key}, **kw)
+    *(refusal(f"{name}-{where}", re.escape(f"${name} holds white space or control characters"), phase="start",
+              env={name: key}, **kw)
       for name, kw in [("TEXTPREFBENCH_API_KEY", {"base_url": URL}), ("OPENAI_API_KEY", {})]
-      for key in (KEY + "\r", KEY + "\n", " " + KEY, KEY[:4] + "\t" + KEY[4:])),
+      for where, key in [("cr", KEY + "\r"), ("lf", KEY + "\n"), ("leading-space", " " + KEY),
+                         ("tab", KEY[:4] + "\t" + KEY[4:])]),
     # also with the placeholder key and on the provider's endpoint
-    *(refusal("litellm.set_verbose prints every call, API key included", phase="start", env=env,
-              modules=LITELLM_VERBOSE, **kw)
-      for env, kw in [({"TEXTPREFBENCH_API_KEY": KEY}, {"base_url": URL}), ({"TEXTPREFBENCH_API_KEY": None},
-                                                                            {"base_url": URL}), ({}, {})]),
-    refusal(r"pip install '\./textprefbench\[api\]'", phase="start", error=MissingExtra,
+    *(refusal(f"verbose-litellm-{name}", "litellm.set_verbose prints every call, API key included", phase="start",
+              env=env, modules=LITELLM_VERBOSE, **kw)
+      for name, env, kw in [("own-key", {"TEXTPREFBENCH_API_KEY": KEY}, {"base_url": URL}),
+                            ("placeholder-key", {"TEXTPREFBENCH_API_KEY": None}, {"base_url": URL}),
+                            ("provider-endpoint", {}, {})]),
+    refusal("missing-extra", r"pip install '\./textprefbench\[api\]'", phase="start", error=MissingExtra,
             modules={"llm_api_client": None}),
 ])
 def test_backend_refusals(monkeypatch, model, kw, env, modules, phase, error, message):

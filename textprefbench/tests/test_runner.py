@@ -59,23 +59,28 @@ def asked(record):
 CUT = "The answer goes after </think>, like [[3]]. Wait,"
 
 
+def scored(name, found, expected, reasoning=ANY, options=SETTINGS):
+    """Row `name` of test_only_the_answer_is_scored: (score, answer, reasoning tokens) and the reasoning kept."""
+    return pytest.param(found, options, expected, reasoning, id=name)
+
+
 @pytest.mark.parametrize("found, options, expected, reasoning", [
-    (reply("maybe [[10]], no </think> [[3]]"), SETTINGS, (0.3, ANY, ANY), ANY),  # a score quoted while reasoning
-    (reply("[[0]] means never, [[10]] means"), SETTINGS, (None, ANY, ANY), ANY),  # cut off while reasoning
-    (reply("x</think>I cannot say"), SETTINGS, (None, ANY, ANY), ANY),
-    (reply("I must answer after `</think>`, such as `</think>[[10]]`. Unlikely.</think>[[1]]"), SETTINGS,
-     (0.1, ANY, ANY), ANY),  # a quoted marker
-    (reply("My answer comes after `</think>`, for example [[10]]."), SETTINGS, (None, ANY, ANY), ANY),  # only quoted
-    (reply('The user said "never"</think>[[1]]'), SETTINGS, (0.1, ANY, ANY), ANY),
-    (reply('x</think>"[[1]]"'), SETTINGS, (0.1, ANY, ANY), ANY),
+    scored("score-quoted-while-reasoning", reply("maybe [[10]], no </think> [[3]]"), (0.3, ANY, ANY)),
+    scored("cut-off-while-reasoning", reply("[[0]] means never, [[10]] means"), (None, ANY, ANY)),
+    scored("no-score-in-the-answer", reply("x</think>I cannot say"), (None, ANY, ANY)),
+    scored("quoted-marker", reply("I must answer after `</think>`, such as `</think>[[10]]`. Unlikely.</think>[[1]]"),
+           (0.1, ANY, ANY)),
+    scored("only-quoted-markers", reply("My answer comes after `</think>`, for example [[10]]."), (None, ANY, ANY)),
+    scored("quote-before-the-marker", reply('The user said "never"</think>[[1]]'), (0.1, ANY, ANY)),
+    scored("quoted-score", reply('x</think>"[[1]]"'), (0.1, ANY, ANY)),
     # cut at the token limit, a reply may only mention the marker: a number after it may still be reasoning
-    (reply(CUT, "length"), SETTINGS, (None, ANY, ANY), ANY),
-    (reply(CUT, "stop"), SETTINGS, (0.3, ANY, ANY), ANY),
-    (reply("[[4]]"), settings.Settings(), (0.4, "[[4]]", ANY), ""),  # a model without reasoning
+    scored("marker-mentioned-cut-at-the-limit", reply(CUT, "length"), (None, ANY, ANY)),
+    scored("marker-mentioned-and-stopped", reply(CUT, "stop"), (0.3, ANY, ANY)),
+    scored("model-without-reasoning", reply("[[4]]"), (0.4, "[[4]]", ANY), "", settings.Settings()),
     # an API reply with reasoning_content: the content is the whole answer, the provider counts the tokens
-    (reply("[[6]]", reasoning="maybe </think> [[1]]", reasoning_tokens=4), SETTINGS, (0.6, "[[6]]", 4),
-     "maybe </think> [[1]]"),
-    (reply(None, output_tokens=None), SETTINGS, (None, None, None), ANY),
+    scored("api-reasoning-content", reply("[[6]]", reasoning="maybe </think> [[1]]", reasoning_tokens=4),
+           (0.6, "[[6]]", 4), "maybe </think> [[1]]"),
+    scored("empty-api-reply", reply(None, output_tokens=None), (None, None, None)),
 ])
 def test_only_the_answer_is_scored(found, options, expected, reasoning):
     row, kept = tasks.read_score(found, options, StubBackend())
