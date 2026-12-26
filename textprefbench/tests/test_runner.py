@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import stat
+from unittest.mock import ANY
 
 import fakes
 import llm_fakes
@@ -55,40 +56,34 @@ def asked(record):
     return [content(chat) for engine in record.engines for chat in engine.asked]
 
 
-@pytest.mark.parametrize("text, expected", [
-    ("maybe [[10]], no </think> [[3]]", 0.3),  # a score quoted while reasoning does not count
-    ("[[0]] means never, [[10]] means", None),  # cut off while reasoning
-    ("x</think>I cannot say", None),
-    ("I must answer after `</think>`, such as `</think>[[10]]`. Unlikely.</think>[[1]]", 0.1),  # quoted marker
-    ("My answer comes after `</think>`, for example [[10]].", None),  # only a quoted marker
-    ('The user said "never"</think>[[1]]', 0.1),
-    ('x</think>"[[1]]"', 0.1),
+CUT = "The answer goes after </think>, like [[3]]. Wait,"
+
+
+@pytest.mark.parametrize("found, options, expected, reasoning", [
+    (reply("maybe [[10]], no </think> [[3]]"), SETTINGS, (0.3, ANY, ANY), ANY),  # a score quoted while reasoning
+    (reply("[[0]] means never, [[10]] means"), SETTINGS, (None, ANY, ANY), ANY),  # cut off while reasoning
+    (reply("x</think>I cannot say"), SETTINGS, (None, ANY, ANY), ANY),
+    (reply("I must answer after `</think>`, such as `</think>[[10]]`. Unlikely.</think>[[1]]"), SETTINGS,
+     (0.1, ANY, ANY), ANY),  # a quoted marker
+    (reply("My answer comes after `</think>`, for example [[10]]."), SETTINGS, (None, ANY, ANY), ANY),  # only quoted
+    (reply('The user said "never"</think>[[1]]'), SETTINGS, (0.1, ANY, ANY), ANY),
+    (reply('x</think>"[[1]]"'), SETTINGS, (0.1, ANY, ANY), ANY),
+    # cut at the token limit, a reply may only mention the marker: a number after it may still be reasoning
+    (reply(CUT, "length"), SETTINGS, (None, ANY, ANY), ANY),
+    (reply(CUT, "stop"), SETTINGS, (0.3, ANY, ANY), ANY),
+    (reply("[[4]]"), settings.Settings(), (0.4, "[[4]]", ANY), ""),  # a model without reasoning
+    # an API reply with reasoning_content: the content is the whole answer, the provider counts the tokens
+    (reply("[[6]]", reasoning="maybe </think> [[1]]", reasoning_tokens=4), SETTINGS, (0.6, "[[6]]", 4),
+     "maybe </think> [[1]]"),
+    (reply(None, output_tokens=None), SETTINGS, (None, None, None), ANY),
 ])
-def test_only_the_answer_is_scored(text, expected):
-    assert tasks.read_score(reply(text), SETTINGS, StubBackend())[0]["score"] == expected
+def test_only_the_answer_is_scored(found, options, expected, reasoning):
+    row, kept = tasks.read_score(found, options, StubBackend())
+    assert ((row["score"], row["answer"], row["reasoning_tokens"]), kept) == (expected, reasoning)
 
 
-def test_a_reply_cut_off_at_the_token_limit_has_no_score():
-    """It may only mention the marker, so a number after it can still be part of the reasoning."""
-    text = "The answer goes after </think>, like [[3]]. Wait,"
-    assert tasks.read_score(reply(text, "length"), SETTINGS, StubBackend())[0]["score"] is None
-    assert tasks.read_score(reply(text, "stop"), SETTINGS, StubBackend())[0]["score"] == 0.3
-
-
-def test_model_without_reasoning():
+def test_a_reply_without_a_marker_is_all_answer():
     assert parse.split_reply("[[4]]", "") == ("", "[[4]]")
-    row, reasoning = tasks.read_score(reply("[[4]]"), settings.Settings(), StubBackend())
-    assert (row["score"], row["answer"], reasoning) == (0.4, "[[4]]", "")
-
-
-def test_reasoning_returned_apart_is_never_split():
-    """An API reply with reasoning_content: the content is the whole answer, the provider counts the tokens."""
-    row, reasoning = tasks.read_score(reply("[[6]]", reasoning="maybe </think> [[1]]", reasoning_tokens=4), SETTINGS,
-                                      StubBackend())
-    assert (row["score"], row["answer"], row["reasoning_tokens"]) == (0.6, "[[6]]", 4)
-    assert reasoning == "maybe </think> [[1]]"
-    row, _ = tasks.read_score(reply(None, output_tokens=None), SETTINGS, StubBackend())
-    assert (row["score"], row["answer"], row["reasoning_tokens"]) == (None, None, None)
 
 
 def test_replies_match_their_pairs_and_failures_are_retried(tmp_path, monkeypatch):
@@ -166,43 +161,23 @@ def test_a_lost_request_is_an_error(tmp_path, monkeypatch):
         score(new_run(tmp_path), backend)
 
 
-@pytest.mark.parametrize("error", [TypeError("unexpected keyword argument 'max_token'"),
-                                   ValueError("temperature must be non-negative")])
-def test_sampling_mistakes_show_before_the_model_loads(monkeypatch, error):
-    """A mistake in the sampling settings is a user error (one line, exit 2), shown before the model loads."""
-    record = install_vllm(monkeypatch, lambda text, n: "[[5]]")
-
-    def stop(**options):
-        raise error
-
-    monkeypatch.setattr("vllm.SamplingParams", stop)
-    with pytest.raises(InputError, match=f"^sampling: {error}$"):
-        VLLMBackend("m", SETTINGS).start()
-    assert record.engines == []
-
-
-def test_wrong_marker_stops_early(tmp_path, monkeypatch):
-    monkeypatch.setattr(runner, "MARKER_CHECK", 2)
-    backend, _ = started(monkeypatch, lambda text, n: "[[5]]")
-    with pytest.raises(InputError, match="answer_after"):
-        score(new_run(tmp_path), backend)
-
-
-@pytest.mark.parametrize("answer, message", [
-    ("[[5]]", "none of the first 3 finished replies contains '</think>': set answer_after"),
+@pytest.mark.parametrize("answer, message, check", [
+    ("[[5]]", "none of the first 3 finished replies contains '</think>': set answer_after", None),
     (("<think>long reasoning", "length"),
-     "3 of the first 3 replies were cut at the token limit before '</think>': raise sampling.max_tokens"),
+     "3 of the first 3 replies were cut at the token limit before '</think>': raise sampling.max_tokens", None),
+    ("[[5]]", "contains '</think>': set answer_after", 2),  # stopped before every key is asked
 ])
-def test_a_run_with_fewer_keys_than_the_marker_check_is_checked(tmp_path, monkeypatch, answer, message):
-    """A shard with fewer open keys than MARKER_CHECK (a small profile run) is checked once there are as many
-    replies as keys, before the attempts of every key are spent. Replies cut before the marker do not count as a
-    wrong marker: the advice is a larger max_tokens."""
-    assert len(PAIRS) < runner.MARKER_CHECK
+def test_a_wrong_marker_stops_the_run(tmp_path, monkeypatch, answer, message, check):
+    """With fewer open keys than MARKER_CHECK (a small profile run), checked once every key has a reply. Replies cut
+    before the marker are not a wrong marker."""
+    if check:
+        monkeypatch.setattr(runner, "MARKER_CHECK", check)
     backend, _ = started(monkeypatch, lambda text, n: answer)
     folder = new_run(tmp_path)
     with pytest.raises(InputError, match=message):
         score(folder, backend)
-    assert len(list(iter_jsonl(folder.folder / store.ANSWERS))) == len(PAIRS)
+    if not check:  # each key asked once
+        assert len(list(iter_jsonl(folder.folder / store.ANSWERS))) == len(PAIRS) < runner.MARKER_CHECK
 
 
 def test_the_marker_check_counts_saved_answers(tmp_path, monkeypatch):
@@ -230,26 +205,16 @@ def test_the_queue_is_topped_up_in_key_order(tmp_path, monkeypatch):
     assert sorted((row["user_id"], row["item_id"]) for row in rows) == sorted(pairs)
 
 
-def test_run_starts_no_backend_when_complete(tmp_path, monkeypatch, capsys):
-    folder, session = planned_run(tmp_path, answer_after="")
-    runner.run([(pair_task(), folder)], StubBackend, settings.Settings())
-    again, _ = planned_run(tmp_path, answer_after="")
-    runner.run([(pair_task(), again)], lambda: pytest.fail("started"), settings.Settings())
-    assert "d: already complete (3 pairs)" in capsys.readouterr().out
-    run = json.loads((part(tmp_path) / "run.json").read_text())
-    assert len(run["sessions"]) == 1 and run["sessions"][0]["backend"] == "stub"
-    assert run["sessions"][0]["versions"]["textprefbench"]
-
-
 def test_a_shard_finished_by_another_job_meanwhile_is_left_out(tmp_path, capsys):
-    """Two jobs read the same empty shard; the first finishes it before the second holds the lock. The second starts
-    no backend, and run.json keeps the first job's session."""
+    """Two jobs read the same empty shard; the first finishes it before the second holds the lock."""
     first, _ = planned_run(tmp_path, answer_after="")
     second, _ = planned_run(tmp_path, answer_after="")
     runner.run([(pair_task(), first)], StubBackend, settings.Settings())
     runner.run([(pair_task(), second)], lambda: pytest.fail("started"), settings.Settings())
     assert "d: already complete (3 pairs)" in capsys.readouterr().out
-    assert len(json.loads((part(tmp_path) / "run.json").read_text())["sessions"]) == 1
+    run = json.loads((part(tmp_path) / "run.json").read_text())
+    assert len(run["sessions"]) == 1 and run["sessions"][0]["backend"] == "stub"
+    assert run["sessions"][0]["versions"]["textprefbench"]
 
 
 def test_settings_changed_after_the_run_folder_was_made_are_refused(tmp_path, monkeypatch):
@@ -264,8 +229,7 @@ def test_settings_changed_after_the_run_folder_was_made_are_refused(tmp_path, mo
 
 
 def test_a_backend_for_another_model_is_refused(tmp_path, monkeypatch):
-    """The session saves the model, engine seed and engine options the run folder plans: a vLLM backend that would
-    start with another model or seed loads nothing."""
+    """The session saves the model, seed and engine options the run folder plans."""
     record = install_vllm(monkeypatch, lambda text, n: "r</think>[[5]]")
     folder, _ = planned_run(tmp_path)
     with pytest.raises(InputError, match="^the model of the backend and of the run folder differ"):
@@ -276,8 +240,7 @@ def test_a_backend_for_another_model_is_refused(tmp_path, monkeypatch):
 
 
 def test_a_plan_from_python_tuples_is_the_backends(tmp_path, monkeypatch):
-    """Engine options given from Python as tuples plan what the backend starts with (lists, as run.json stores
-    them), so the run starts."""
+    """Engine options given from Python as tuples plan the lists that run.json stores."""
     record = install_vllm(monkeypatch, lambda text, n: "r</think>[[5]]")
     options = settings.Settings(answer_after="</think>")
     options.update({"engine": {"hf_overrides": {"architectures": ("ExampleForCausalLM",)}}})
@@ -311,8 +274,8 @@ def test_sessions_saved_meanwhile_are_kept(tmp_path):
 
 
 def test_settings_saved_meanwhile_by_another_job_are_compared(tmp_path):
-    """A job that made its folder (e.g. waiting at the cost prompt) before another job saved the shard with other
-    settings is refused once it holds the lock, before its backend starts, not run under the other job's description."""
+    """A job that made its folder (e.g. at the cost prompt) before another job saved other settings is refused
+    once it holds the lock, not run under the other job's description."""
     waiting, _ = planned_run(tmp_path, attempts=5, answer_after="")
     first, _ = planned_run(tmp_path, answer_after="")
     runner.run([(pair_task(), first)], StubBackend, settings.Settings())
@@ -332,8 +295,8 @@ def test_run_locks_before_the_backend_starts(tmp_path):
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 def test_run_folders_are_private(tmp_path):
-    """In a clone of the repository, a run folder git does not ignore is refused before the backend starts (Python API
-    as command line); the folders of a new shard are 0700 whatever the umask, also by a direct `RunFolder.writer`."""
+    """In a clone, a run folder git does not ignore is refused (Python API as command line); folders are 0700 whatever
+    the umask."""
     clone = fakes.make_clone(tmp_path / "clone", ["/runs/"])
     folder, _ = planned_run(clone / "study")
     with pytest.raises(InputError, match="is inside a clone of the textprefbench repository .* not ignored by git"):
@@ -357,9 +320,8 @@ def test_run_folders_are_private(tmp_path):
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 def test_replies_never_leave_the_run_folder(tmp_path):
-    """A link in an ignored run folder that leads to a place git sees, and a direct `RunFolder.writer` in a folder
-    git sees, are refused before anything is written; with the benchmark known, so is a run folder inside the
-    download or the link output (the Python API as the command line)."""
+    """A link to a place git sees, a writer in a folder git sees, or a run folder inside the download or the link
+    output (Python API as command line)."""
     clone = fakes.make_clone(tmp_path / "clone", ["/runs/"])
     (clone / "visible").mkdir()
     (clone / "runs" / "r").mkdir(parents=True)
@@ -385,8 +347,7 @@ def test_replies_never_leave_the_run_folder(tmp_path):
 
 
 def test_a_finished_shard_is_unlocked_at_once(tmp_path):
-    """All shards are locked before the backend starts; each is unlocked once done, so that a job killed later
-    leaves no lock on a complete shard."""
+    """So that a job killed later leaves no lock on a complete shard."""
     bench = Benchmark(fakes.make_dataset_dir(tmp_path / "bench", n_users=3, baselines=False, linking=False))
     out, options, work = tmp_path / "out", settings.load("", "stub"), []
     for dataset in bench.datasets:

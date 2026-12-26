@@ -4,29 +4,31 @@ import pytest
 from textprefbench.errors import InputError
 from textprefbench.llm import runner, settings, vllm
 
+NON_FINITE = ["nan", "inf", "-inf", "+nan", "[1.0, nan]"]
 
-def test_every_file_loads_and_fits_its_model():
-    for model, name in {"zai-org--GLM-5.3-Flash": "glm-5.3-flash", "deepseek-ai/DeepSeek-V4-Flash-0731":
-                        "deepseek-v4-flash", "Qwen/Qwen3.5-122B-A10B": "qwen3.5-122b",
-                        "mistralai--NemoChonk-Flash-422B-A24B-Preview": "nemochonk-flash"}.items():
-        assert settings.find_file(model, "vllm").stem == name
+
+@pytest.mark.parametrize("model, backend, stem", [
+    ("zai-org--GLM-5.3-Flash", "vllm", "glm-5.3-flash"),
+    ("deepseek-ai/DeepSeek-V4-Flash-0731", "vllm", "deepseek-v4-flash"),
+    ("Qwen/Qwen3.5-122B-A10B", "vllm", "qwen3.5-122b"),
+    ("mistralai--NemoChonk-Flash-422B-A24B-Preview", "vllm", "nemochonk-flash"),
+    ("/cache/hub/models--zai-org--GLM-5.3-Flash/snapshots/0123abc", "vllm", "glm-5.3-flash"),  # the cache's folder
+    ("/models/Some-New-Model", "vllm", None), ("Qwen/Qwen3.5-122B-A10B", "api", None)])
+def test_the_file_of_a_model(model, backend, stem):
+    found = settings.find_file(model, backend)
+    assert (found and found.stem) == stem
+
+
+def test_every_file_loads():
+    assert settings.model_name("/cache/hub/models--zai-org--GLM-5.3-Flash/snapshots/0123abc") == (
+        "models--zai-org--GLM-5.3-Flash")
+    assert settings.load("/models/Some-New-Model", "vllm").answer_after == "</think>"  # the defaults
     files = sorted(settings.MODELS.glob("*.toml"))
     assert len(files) >= 21 and files[0].parent.name == "models"
     for path in files:
         assert settings.load("some-model", "vllm", str(path)).sampling["max_tokens"] > 0
     for path in sorted((settings.MODELS / "api").glob("*.toml")):
         assert settings.load("some-model", "api", str(path)).request["temperature"] == 1.0
-
-
-def test_a_folder_of_the_hugging_face_cache_names_its_model():
-    folder = "/cache/hub/models--zai-org--GLM-5.3-Flash/snapshots/0123abc"
-    assert settings.model_name(folder) == "models--zai-org--GLM-5.3-Flash"
-    assert settings.find_file(folder, "vllm").stem == "glm-5.3-flash"
-
-
-def test_unknown_model_uses_the_defaults():
-    assert settings.find_file("/models/Some-New-Model", "vllm") is None
-    assert settings.load("/models/Some-New-Model", "vllm").answer_after == "</think>"
 
 
 def test_overrides_win():
@@ -82,61 +84,21 @@ def test_a_date_given_with_set_stays_text(text):
         settings.load("m", "vllm", overrides=["template.x=[2026-12-23]"])
 
 
-@pytest.mark.parametrize("task", settings.TASKS)
-def test_a_date_in_a_settings_file_is_refused(tmp_path, task):
-    path = tmp_path / "mine.toml"
-    path.write_text("[template]\ncurrent_date = 2026-12-23\n")
-    with pytest.raises(InputError, match=r'template\.current_date is a TOML date or time, which run.json cannot '
-                                         r'store: quote it$'):
-        settings.load("m", "vllm", path, task=task)
-    path.write_text("[profile.sampling]\nx = 2026-12-23T10:00:00\n")
-    with pytest.raises(InputError, match=r"profile\.sampling\.x is a TOML date"):
-        settings.load("m", "vllm", path, task=task)
-
-
-@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "+nan", "[1.0, nan]"])
-def test_non_finite_numbers_are_refused(tmp_path, value):
-    """nan and inf cannot be stored in run.json, and nan never equals itself, so a run would never match its own
-    run.json: refused before anything starts, naming the key."""
-    with pytest.raises(InputError, match=r"--set request\.temperature: request\.temperature(\.0|\.1)? is nan or "
-                                         "infinite, which run.json cannot store: use a finite number"):
-        settings.load("m", "api", overrides=[f"request.temperature={value}"])
-    path = tmp_path / "mine.toml"
-    path.write_text(f"[profile.sampling]\ntemperature = {value}\n")
-    with pytest.raises(InputError, match=r"profile\.sampling\.temperature(\.1)? is .*, which run.json cannot store"):
-        settings.load("m", "vllm", path)
-
-
-def test_subclasses_of_plain_values_are_sent_as_their_values():
-    """A setting given from Python as an enum of text or numbers, or a NumPy number, is sent and saved as the value
-    JSON writes for it, not as the enum's name."""
+def test_subclasses_of_plain_values_are_checked_and_sent_as_their_values():
+    """Values and keys given from Python as enums of text or numbers, or NumPy numbers, are checked and sent as what
+    JSON writes for them, not as an enum's name, at any level."""
     import enum
 
     import numpy as np
-
-    class Effort(str, enum.Enum):
-        HIGH = "high"
-
-    class Tokens(enum.IntEnum):
-        MANY = 4096
-
-    options = settings.load("openai/m", "api")
-    options.update({"request": {"reasoning_effort": Effort.HIGH, "max_completion_tokens": Tokens.MANY,
-                                "temperature": np.float64(0.5)}})
-    sent = settings.checked(options, "api").request
-    assert {key: (value, type(value)) for key, value in sent.items()} == {
-        "reasoning_effort": ("high", str), "max_completion_tokens": (4096, int), "temperature": (0.5, float)}
-
-
-def test_text_subclass_keys_are_checked_and_saved_as_their_text():
-    """A key given from Python as an enum of text is checked and saved as its text, at any level: a credential's
-    name is refused in nested tables and lists too, and another key is sent as plain text."""
-    import enum
 
     class Field(str, enum.Enum):
         KEY = "api_key"
         HEADERS = "headers"
         EFFORT = "reasoning_effort"
+        HIGH = "high"
+
+    class Tokens(enum.IntEnum):
+        MANY = 4096
 
     for request in ({Field.KEY: "x"}, {"extra_body": {Field.KEY: "x"}},
                     {"extra_body": {"routes": [{"name": "r", Field.HEADERS: {"a": "b"}}]}}):
@@ -145,79 +107,16 @@ def test_text_subclass_keys_are_checked_and_saved_as_their_text():
         with pytest.raises(InputError, match="hold no endpoint or credential"):
             settings.checked(options, "api")
     options = settings.load("openai/m", "api")
-    options.update({"request": {Field.EFFORT: "high", "extra_body": {Field.EFFORT: "low"}}})
+    options.update({"request": {Field.EFFORT: Field.HIGH, "max_completion_tokens": Tokens.MANY,
+                                "temperature": np.float64(0.5), "extra_body": {Field.EFFORT: "low"}}})
     sent = settings.checked(options, "api").request
-    assert sent["reasoning_effort"] == "high" and sent["extra_body"] == {"reasoning_effort": "low"}
+    assert {key: (value, type(value)) for key, value in sent.items() if key != "extra_body"} == {
+        "reasoning_effort": ("high", str), "max_completion_tokens": (4096, int), "temperature": (0.5, float)}
+    assert sent["extra_body"] == {"reasoning_effort": "low"}
     assert all(type(key) is str for key in [*sent, *sent["extra_body"]])
 
 
-@pytest.mark.parametrize("override", ["answer_after", "sampling.max_tokens", "=3", "sampling. x=3", "sampling.=3",
-                                      "answer_after=3", "template=high", "max_tokens=3"])
-def test_malformed_overrides_are_refused(override):
-    with pytest.raises(InputError):
-        settings.load("some-model", "vllm", overrides=[override])
-
-
-@pytest.mark.parametrize("override", ['request.metadata=[{api_key="MARKER",date=2026-12-24}]',
-                                      'request.metadata={token="MARKER",x=nan}', "MARKER", "bad key=MARKER",
-                                      "request.x MARKER"])
-def test_refused_overrides_name_keys_only(override):
-    """A diagnostic names the keys, never the values or the text of an override: one of them may be a credential."""
-    with pytest.raises(InputError) as raised:
-        settings.load("openai/m", "api", overrides=[override])
-    assert "MARKER" not in str(raised.value)
-
-
-def test_remote_code_needs_the_flag():
-    """Neither a model's settings file nor --set may switch it on."""
-    for model, overrides in (("org/my-MiMo-V2.6-Flash", []), ("m", ["engine.trust_remote_code=true"])):
-        options = settings.load(model, "vllm", overrides=overrides)
-        with pytest.raises(InputError, match="--trust-remote-code"):
-            vllm.VLLMBackend(model, options)
-        with pytest.raises(InputError, match="--trust-remote-code"):
-            runner.planned_session("vllm", model, options)
-        assert runner.planned_session("vllm", model, options, trust_remote_code=True)["engine"][
-            "trust_remote_code"] is True
-    assert "trust_remote_code" not in settings.load("m", "vllm").engine
-
-
-def test_mistakes_end_in_one_line(tmp_path):
-    for call, message in ((lambda: settings.load("m", "vllm", tmp_path / "absent.toml"), "no such file"),
-                          (lambda: settings.load("m", "gpu"), "unknown backend"),
-                          (lambda: settings.load("m", "vllm", task="tags"), "unknown task"),
-                          (lambda: settings.load("m", "vllm", overrides=["engines.x=1"]), "unknown setting")):
-        with pytest.raises(InputError, match=message) as error:
-            call()
-        assert "\n" not in str(error.value)
-    (tmp_path / "bad.toml").write_text("answer_after = ")
-    with pytest.raises(InputError, match="not a valid TOML file"):
-        settings.load("m", "vllm", tmp_path / "bad.toml")
-
-
-def test_api_settings():
-    luna = settings.load("openai/gpt-6-luna", "api")
-    assert (luna.answer_after, luna.request) == ("", {"temperature": 1.0, "seed": 0})
-    assert settings.load("openai/gpt-6-luna", "stub").request == {"temperature": 1.0, "seed": 0}
-    assert settings.load("bifrost/gpt-6-luna", "api").request == {"temperature": 1.0, "seed": 0}
-    assert settings.load("openai/other", "api").request == {"temperature": 1.0}
-    recipe = settings.load("openai/gpt-6-luna", "api", overrides=["request.max_completion_tokens=1024",
-                                                                  "retry_request.max_completion_tokens=4096"])
-    assert recipe.retry_request == {"max_completion_tokens": 4096} and recipe.request["max_completion_tokens"] == 1024
-    assert settings.find_file("Qwen/Qwen3.5-122B-A10B", "api") is None
-
-
-@pytest.mark.parametrize("backend, override, message", [
-    ("vllm", "request.seed=1", "request applies to the api backend only"),
-    ("vllm", "retry_request.max_completion_tokens=9", "retry_request applies to the api backend only"),
-    ("api", "sampling.max_tokens=9", "sampling applies to the vllm backend only"),
-    ("stub", "engine.max_model_len=9", "engine applies to the vllm backend only"),
-])
-def test_sections_of_the_other_backend_are_refused(backend, override, message):
-    with pytest.raises(InputError, match=message):
-        settings.load("m", backend, overrides=[override])
-
-
-@pytest.mark.parametrize("override, message", [
+OVERRIDES = [
     ("request.model=x", "request.model is set by --model"),
     ("retry_request.messages=[]", "retry_request.messages is set by the benchmark's prompts"),
     ("request.api_key=sk-x", "request.api_key: settings are saved in run.json.*--api-key-env"),
@@ -261,31 +160,103 @@ def test_sections_of_the_other_backend_are_refused(backend, override, message):
     # a streamed reply, which the backend does not read
     ("request.stream=true", "request.stream is set by the backend, which reads whole replies"),
     ("retry_request.extra_body={stream=true}", "retry_request.extra_body.stream is set by the backend"),
-])
-def test_requests_hold_no_credentials_and_no_prompt(override, message):
-    """run.json and leaderboard rows keep the request settings: an endpoint or key there would be published, and
-    a model or messages field would replace the request's own."""
-    with pytest.raises(InputError, match=message) as raised:
-        settings.load("openai/gpt-6-luna", "api", overrides=[override])
-    assert "MARKER" not in str(raised.value)
-    allowed = ["request.prompt_cache_key=a", "request.top_p=0.9", "request.extra_body={top_k=20}",
-               "retry_request.max_completion_tokens=4096"]
-    assert settings.load("openai/gpt-6-luna", "api", overrides=allowed).request["prompt_cache_key"] == "a"
-
-
-@pytest.mark.parametrize("override, message", [
+]
+# the engine options go into every session of run.json and into the run's identity: no token there
+VLLM_OVERRIDES = [
     ("engine.hf_token=hf_SECRET", "engine.hf_token: settings are saved in run.json.*HF_TOKEN"),
     ("engine.hf_overrides={api_key='k'}", "engine.hf_overrides.api_key: "),
     ("template.token=t", "template.token: "),
     ("engine.hf_overrides={x=[{api_key='k'}]}", r"engine.hf_overrides.x\[0\].api_key: "),
     ("sampling.skip_special_tokens=true", "sampling.skip_special_tokens: the vllm backend keeps special tokens"),
+]
+
+
+@pytest.mark.parametrize("model, backend, override, message", [
+    # run.json and leaderboard rows keep the request settings: an endpoint or key there would be published, and a
+    # model or messages field would replace the request's own
+    *(("openai/gpt-6-luna", "api", override, message) for override, message in OVERRIDES),
+    *(("Qwen/Qwen3-0.6B", "vllm", override, message) for override, message in VLLM_OVERRIDES),
+    ("m", "vllm", "request.seed=1", "request applies to the api backend only"),
+    ("m", "vllm", "retry_request.max_completion_tokens=9", "retry_request applies to the api backend only"),
+    ("m", "api", "sampling.max_tokens=9", "sampling applies to the vllm backend only"),
+    ("m", "stub", "engine.max_model_len=9", "engine applies to the vllm backend only"),
+    *(("some-model", "vllm", override, None) for override in [
+        "answer_after", "sampling.max_tokens", "=3", "sampling. x=3", "sampling.=3", "answer_after=3",
+        "template=high", "max_tokens=3"]),
+    # a diagnostic names the keys, never the values or the text of an override: one of them may be a credential
+    *(("openai/m", "api", override, None) for override in [
+        'request.metadata=[{api_key="MARKER",date=2026-12-24}]', 'request.metadata={token="MARKER",x=nan}', "MARKER",
+        "bad key=MARKER", "request.x MARKER"]),
+    ("m", "vllm", "engines.x=1", "unknown setting"),
+    ("m", "gpu", None, "unknown backend"),
+    # nan never equals itself, so a run would never match its own run.json
+    *(("m", "api", f"request.temperature={value}", r"--set request\.temperature: request\.temperature(\.0|\.1)? is "
+       "nan or infinite, which run.json cannot store: use a finite number") for value in NON_FINITE),
 ])
-def test_vllm_settings_hold_no_credentials(override, message):
-    """The engine options go into every session of run.json and into the run's identity: no token there."""
-    with pytest.raises(InputError, match=message):
-        settings.load("Qwen/Qwen3-0.6B", "vllm", overrides=[override])
+def test_overrides_are_refused(model, backend, override, message):
+    """In one line, naming no value."""
+    with pytest.raises(InputError, match=message) as raised:
+        settings.load(model, backend, overrides=[override] if override else [])
+    assert "\n" not in str(raised.value) and "MARKER" not in str(raised.value)
+
+
+@pytest.mark.parametrize("text, message, tasks", [
+    ("[template]\ncurrent_date = 2026-12-23\n",
+     r"template\.current_date is a TOML date or time, which run.json cannot store: quote it$", settings.TASKS),
+    ("[profile.sampling]\nx = 2026-12-23T10:00:00\n", r"profile\.sampling\.x is a TOML date", settings.TASKS),
+    *((f"[profile.sampling]\ntemperature = {value}\n", r"profile\.sampling\.temperature(\.1)? is .*, which "
+       "run.json cannot store", ["score"]) for value in NON_FINITE),
+    ("profile = 3\n", "profile must be a table of settings", settings.TASKS),
+    ("[profile.engines]\nx = 1\n", "unknown setting 'engines'", settings.TASKS),
+    ("[profile.profile.engine]\nx = 1\n", "profile tables do not nest", settings.TASKS),
+    ("answer_after = ", "not a valid TOML file", ["score"]),
+    (None, "no such file", ["score"]),
+])
+def test_settings_files_are_refused(tmp_path, text, message, tasks):
+    path = tmp_path / "mine.toml"
+    if text is not None:
+        path.write_text(text)
+    for task in tasks:
+        with pytest.raises(InputError, match=message) as raised:
+            settings.load("m", "vllm", path, task=task)
+        assert "\n" not in str(raised.value)
+
+
+def test_an_unknown_task_is_refused():
+    with pytest.raises(InputError, match="unknown task"):
+        settings.load("m", "vllm", task="tags")
+
+
+def test_overrides_that_are_allowed():
+    allowed = ["request.prompt_cache_key=a", "request.top_p=0.9", "request.extra_body={top_k=20}",
+               "retry_request.max_completion_tokens=4096"]
+    assert settings.load("openai/gpt-6-luna", "api", overrides=allowed).request["prompt_cache_key"] == "a"
     allowed = ["engine.max_num_batched_tokens=8192", "engine.tokenizer_mode='auto'", "sampling.max_tokens=10"]
     assert settings.load("Qwen/Qwen3-0.6B", "vllm", overrides=allowed).engine["max_num_batched_tokens"] == 8192
+
+
+def test_remote_code_needs_the_flag():
+    """Neither a model's settings file nor --set may switch it on."""
+    for model, overrides in (("org/my-MiMo-V2.6-Flash", []), ("m", ["engine.trust_remote_code=true"])):
+        options = settings.load(model, "vllm", overrides=overrides)
+        with pytest.raises(InputError, match="--trust-remote-code"):
+            vllm.VLLMBackend(model, options)
+        with pytest.raises(InputError, match="--trust-remote-code"):
+            runner.planned_session("vllm", model, options)
+        assert runner.planned_session("vllm", model, options, trust_remote_code=True)["engine"][
+            "trust_remote_code"] is True
+    assert "trust_remote_code" not in settings.load("m", "vllm").engine
+
+
+def test_api_settings():
+    luna = settings.load("openai/gpt-6-luna", "api")
+    assert (luna.answer_after, luna.request) == ("", {"temperature": 1.0, "seed": 0})
+    assert settings.load("openai/gpt-6-luna", "stub").request == {"temperature": 1.0, "seed": 0}
+    assert settings.load("bifrost/gpt-6-luna", "api").request == {"temperature": 1.0, "seed": 0}
+    assert settings.load("openai/other", "api").request == {"temperature": 1.0}
+    recipe = settings.load("openai/gpt-6-luna", "api", overrides=["request.max_completion_tokens=1024",
+                                                                  "retry_request.max_completion_tokens=4096"])
+    assert recipe.retry_request == {"max_completion_tokens": 4096} and recipe.request["max_completion_tokens"] == 1024
 
 
 def test_describe_keeps_runner_identities():
@@ -337,19 +308,6 @@ def test_a_settings_file_of_the_user_overrides_the_profile_defaults(tmp_path):
     assert settings.load("m", "vllm", path, task="profile").engine["max_model_len"] == 65536
     path.write_text('[engine]\nmax_num_seqs = 8\n')
     assert settings.load("m", "vllm", path, task="profile").engine["max_model_len"] == -1
-
-
-@pytest.mark.parametrize("text, message", [
-    ("profile = 3\n", "profile must be a table of settings"),
-    ("[profile.engines]\nx = 1\n", "unknown setting 'engines'"),
-    ("[profile.profile.engine]\nx = 1\n", "profile tables do not nest"),
-])
-def test_profile_table_mistakes_show_in_every_task(tmp_path, text, message):
-    path = tmp_path / "bad.toml"
-    path.write_text(text)
-    for task in settings.TASKS:
-        with pytest.raises(InputError, match=message):
-            settings.load("m", "vllm", path, task=task)
 
 
 def test_the_prompt_limit_of_the_profile_task():

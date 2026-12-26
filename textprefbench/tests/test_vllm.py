@@ -1,5 +1,6 @@
 """The vLLM backend around a stand-in engine (fakes.FakeEngine), and the stub backend."""
 import hashlib
+import re
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -42,9 +43,8 @@ def test_start_passes_the_settings_to_the_engine(monkeypatch):
 
 
 def test_the_engine_options_saved_are_those_the_engine_gets(monkeypatch, tmp_path, capsys):
-    """The session saves the engine options the engine gets: settings changed between the run folder and the backend
-    are refused before the model is loaded, and changing the settings once the backend is made, or its copies
-    (`backend.settings`, `backend.engine`), changes neither."""
+    """Settings changed between the run folder and the backend are refused; later changes, or changes of its copies
+    (`backend.settings`, `backend.engine`), change nothing."""
     import json
 
     import llm_fakes
@@ -93,43 +93,83 @@ class ValidationError(ValueError):
     """pydantic's ValidationError is a ValueError, with a message over several lines."""
 
 
-def failing_engine(monkeypatch, raised: BaseException) -> None:
-    """Install the fake vllm with an LLM whose constructor raises `raised`."""
-    install_vllm(monkeypatch, lambda text, n: "[[5]]")
-    import vllm
+def engine(**attributes):
+    """A patch of the fake vllm whose LLM class has (only) `attributes`."""
+    return lambda monkeypatch, vllm: monkeypatch.setattr(vllm, "LLM", type("LLM", (), attributes))
 
+
+def engine_raising(raised):
+    """A patch of the fake vllm whose LLM constructor raises `raised`."""
     def fail(self, model, **options):
         raise raised
+    return engine(__init__=fail, enqueue_chat=None)
 
-    monkeypatch.setattr(vllm, "LLM", type("LLM", (), {"__init__": fail, "enqueue_chat": None}))
+
+def sampling_raising(raised):
+    def fail(**options):
+        raise raised
+    return lambda monkeypatch, vllm: monkeypatch.setattr(vllm, "SamplingParams", fail)
 
 
-@pytest.mark.parametrize("raised, kind", [
-    (ValidationError("1 validation error for ModelConfig\n  Value error, User-specified max_model_len (65536) is "
-                     "greater than the derived max_model_len (max_position_embeddings=40960.0)"), "ValidationError"),
-    (TypeError("EngineArgs.__init__() got an unexpected keyword argument 'max_modle_len'"), "TypeError"),
+def failure(patch, message, *, model="m", options=None, phase="start", error=InputError, raised=None, kept=None,
+            id):
+    """A row of test_engine_start_failures; `kept`: the error passed through ("itself") or as the cause."""
+    return pytest.param(patch, model, options or settings.Settings(), phase, error, message, raised, kept, id=id)
+
+
+SETTINGS_REFUSED = [
+    ValidationError("1 validation error for ModelConfig\n  Value error, User-specified max_model_len (65536) is "
+                    "greater than the derived max_model_len (max_position_embeddings=40960.0)"),
+    TypeError("EngineArgs.__init__() got an unexpected keyword argument 'max_modle_len'")]
+
+
+@pytest.mark.parametrize("patch, model, options, phase, error, message, raised, kept", [
+    # a setting vLLM refuses while it builds the engine is the user's to change (exit 2), not a bug
+    *(failure(engine_raising(raised), rf"^vLLM cannot start org/m with these settings \({type(raised).__name__}: .*"
+              + re.escape(" ".join(str(raised).split())) + r".*\(--set engine\.<name>=<value>\)$", model="org/m",
+              options=settings.Settings(engine={"max_model_len": 65536}), raised=raised, kept="cause",
+              id=type(raised).__name__) for raised in SETTINGS_REFUSED),
+    # vLLM's engine runs in its own process: a setting it refuses there (such as a context larger than the KV cache
+    # holds) reaches the caller as this RuntimeError, after the engine's log
+    *(failure(engine_raising(RuntimeError(text)), r"vLLM could not start org/m with these settings: its engine "
+              r"failed while loading \(see the engine log above\); check engine.max_model_len", model="org/m",
+              id=text[:20]) for text in [
+        "Engine core initialization failed. See root cause above. Failed core proc(s): {'EngineCore_DP0': 1}",
+        "Frontend process failed during engine core initialization. See root cause above."]),
+    # errors not about a setting (a TypeError raised inside vLLM is a bug) keep their type and traceback
+    *(failure(engine_raising(raised), None, model="org/m", error=type(raised), raised=raised, kept="itself",
+              id=type(raised).__name__ + " in vLLM") for raised in [
+        RuntimeError("CUDA error: an illegal memory access was encountered"),
+        TypeError("'NoneType' object is not subscriptable")]),
+    failure(engine(), "needs vllm>=0.22", id="old vLLM"),
+    failure(lambda monkeypatch, vllm: monkeypatch.setitem(sys.modules, "vllm", None), r"textprefbench\[vllm\]",
+            error=MissingExtra, id="no vLLM"),
+    # before the model loads
+    *(failure(None, f"^engine.max_num_seqs must be a positive integer, not {value!r}$", phase="init",
+              options=settings.Settings(engine={"max_num_seqs": value}), id=f"max_num_seqs {value!r}")
+      for value in ["abc", 0, -2, True, 2.5]),
+    *(failure(sampling_raising(raised), f"^sampling: {re.escape(str(raised))}$", id=f"sampling {type(raised).__name__}")
+      for raised in [TypeError("unexpected keyword argument 'max_token'"),
+                     ValueError("temperature must be non-negative")]),
 ])
-def test_engine_settings_vllm_refuses_are_input_errors(monkeypatch, raised, kind):
-    """A setting vLLM refuses while it builds the engine is the user's to change (exit 2), not a bug."""
-    failing_engine(monkeypatch, raised)
-    with pytest.raises(InputError) as error:
-        VLLMBackend("org/m", settings.Settings(engine={"max_model_len": 65536})).start()
-    message = str(error.value)
-    assert message.startswith(f"vLLM cannot start org/m with these settings ({kind}: ") and "\n" not in message
-    assert " ".join(str(raised).split()) in message and message.endswith("(--set engine.<name>=<value>)")
-    assert error.value.__cause__ is raised  # kept for a traceback in Python
-
-
-@pytest.mark.parametrize("message", [
-    "Engine core initialization failed. See root cause above. Failed core proc(s): {'EngineCore_DP0': 1}",
-    "Frontend process failed during engine core initialization. See root cause above."])
-def test_an_engine_that_fails_while_it_starts_is_an_input_error(monkeypatch, message):
-    """vLLM's engine runs in its own process: a setting it refuses there (such as a context larger than the KV cache
-    holds) reaches the caller as this RuntimeError, after the engine's log."""
-    failing_engine(monkeypatch, RuntimeError(message))
-    with pytest.raises(InputError, match=r"vLLM could not start org/m with these settings: its engine failed while "
-                                         r"loading \(see the engine log above\); check engine.max_model_len"):
-        VLLMBackend("org/m", settings.Settings()).start()
+def test_engine_start_failures(monkeypatch, patch, model, options, phase, error, message, raised, kept):
+    record = install_vllm(monkeypatch, lambda text, n: "[[5]]")
+    if patch is not None:
+        patch(monkeypatch, sys.modules["vllm"])
+    if phase == "init":
+        with pytest.raises(error, match=message) as failed:
+            VLLMBackend(model, options)
+    else:
+        backend = VLLMBackend(model, options)
+        with pytest.raises(error, match=message) as failed:
+            backend.start()
+    assert record.engines == []
+    if error is InputError:
+        assert "\n" not in str(failed.value)
+    if kept == "cause":
+        assert failed.value.__cause__ is raised  # kept for a traceback in Python
+    elif kept == "itself":
+        assert failed.value is raised
 
 
 class EngineDeadError(Exception):
@@ -159,16 +199,6 @@ def test_an_engine_that_dies_while_running_stops_the_run(monkeypatch, where, rai
                                          "replies are kept") as error:
         backend.poll() if where == "step" else backend.submit([Request(("u", "i"), chat(2), 1)])
     assert "\n" not in str(error.value) and error.value.__cause__ is raised
-
-
-@pytest.mark.parametrize("raised", [RuntimeError("CUDA error: an illegal memory access was encountered"),
-                                    TypeError("'NoneType' object is not subscriptable")])
-def test_other_engine_errors_are_not_input_errors(monkeypatch, raised):
-    """Errors that are not about a setting (a TypeError raised inside vLLM is a bug) keep their type and traceback."""
-    failing_engine(monkeypatch, raised)
-    with pytest.raises(type(raised)) as error:
-        VLLMBackend("org/m", settings.Settings()).start()
-    assert error.value is raised
 
 
 def hub_cache(root, repo, commit, ref="main", name="config.json"):
@@ -203,35 +233,10 @@ def test_model_commit_of_a_hub_id_comes_from_the_cache(monkeypatch, tmp_path):
     hub_cache(tmp_path / "weights", "org/w", other, ref="v1", name="params.json")
     assert vllm_module.model_commit("org/w", {"revision": "v1", "download_dir": str(tmp_path / "weights")}) == other
     assert vllm_module.model_commit("org/m", {}, SimpleNamespace(_commit_hash="abc")) == "abc"  # older transformers
-
-
-def test_model_commit_of_a_folder_is_none(monkeypatch, tmp_path):
-    pytest.importorskip("huggingface_hub")
-    from huggingface_hub import constants
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(constants, "HF_HUB_CACHE", str(hub_cache(tmp_path / "hub", "org/m", COMMIT)))
     (tmp_path / "org" / "m").mkdir(parents=True)  # a folder of the same name wins, as in vLLM
     assert vllm_module.model_commit("org/m", {}) is None
     assert vllm_module.model_commit(str(tmp_path / "org" / "m"), {}) is None
     assert vllm_module.model_commit("./org/m", {}) is None
-
-
-def test_old_vllm_is_named(monkeypatch):
-    install_vllm(monkeypatch, lambda text, n: "[[5]]")
-    import vllm
-
-    monkeypatch.setattr(vllm, "LLM", type("LLM", (), {}))
-    with pytest.raises(InputError, match="needs vllm>=0.22"):
-        VLLMBackend("m", settings.Settings()).start()
-
-
-def test_missing_vllm_names_the_extra(monkeypatch):
-    import sys
-
-    monkeypatch.setitem(sys.modules, "vllm", None)
-    with pytest.raises(MissingExtra, match=r"textprefbench\[vllm\]"):
-        VLLMBackend("m", settings.Settings()).start()
 
 
 def started(monkeypatch, *, max_model_len, max_tokens):
@@ -309,8 +314,7 @@ def test_preflight_reports_template_arguments_the_template_refuses(monkeypatch, 
 
 
 def test_open_tokenizer_loads_hugging_face_tokenizers_only(monkeypatch):
-    """preview --profiler: a tokenizer that cannot load is an InputError; one only the engine loads (another
-    engine.tokenizer_mode) is None."""
+    """preview --profiler: one that cannot load is refused; one only the engine loads (another tokenizer_mode) None."""
     loaded = []
 
     def from_pretrained(name, **options):
@@ -412,12 +416,3 @@ def test_the_api_and_stub_backends_estimate_prompt_tokens():
     assert estimate_tokens(messages) == 3
     assert [estimate_tokens([{"role": "user", "content": "a" * n}]) for n in (22, 23)] == [5, 6]
     assert StubBackend().prompt_tokens(messages, limit=1) == api.prompt_tokens(messages) == 3
-
-
-@pytest.mark.parametrize("value", ["abc", 0, -2, True, 2.5])
-def test_max_num_seqs_must_be_a_positive_integer(monkeypatch, value):
-    """A wrong engine.max_num_seqs is a user error before the model loads, not an internal error."""
-    record = install_vllm(monkeypatch, lambda text, n: "[[5]]")
-    with pytest.raises(InputError, match=f"^engine.max_num_seqs must be a positive integer, not {value!r}$"):
-        VLLMBackend("m", settings.Settings(engine={"max_num_seqs": value}))
-    assert record.engines == []
